@@ -1,0 +1,98 @@
+// What the machine may do to a person's terminal: write text, move the cursor and use colours.
+// Everything that reaches further is dropped: the clipboard, the window's title, files, the printer.
+namespace botbox
+
+@derive(Copy)
+priv enum Reading {
+    Text
+    /// After the first byte of a two-byte control character.
+    Control
+    Escape
+    /// After an escape that takes one more byte, such as the choice of letters.
+    Letters
+    Sequence
+    /// In a message to the terminal, which is dropped up to its end.
+    Message
+    MessageEscape
+}
+
+priv const ESCAPE: u8 = 27
+priv const BELL: u8 = 7
+priv const CONTROL_LEAD: u8 = 0xC2
+
+/// The state between two reads, since a sequence can be cut anywhere.
+pub struct Screen {
+    priv reading: Reading = .Text
+    priv held: std.bytes.Bytes
+}
+
+pub fn new_screen() -> Screen { Screen { held: std.bytes.Bytes.new() } }
+
+/// Bell, backspace, tab, line end and carriage return.
+priv fn is_text(byte: u8) -> bool { byte >= 32 && byte != 127 || (byte >= BELL && byte <= 10) || byte == 13 }
+
+priv fn after_escape(mut screen: Screen, mut out: std.bytes.Bytes, byte: u8) {
+    screen.held.clear()
+    screen.held.push_byte(ESCAPE)
+    screen.held.push_byte(byte)
+    screen.reading = match byte {
+        '[' => .Sequence
+        ']' | 'P' | 'X' | '^' | '_' => .Message
+        '(' | ')' => .Letters
+        ESCAPE => .Escape
+        _ => .Text
+    }
+    // Save and restore the cursor, move by a line, choose the keypad, start anew.
+    if "78DEHM=>c".contains("${std.text.from_utf8_lossy([byte])}") { out.push_bytes(screen.held.view_of()) }
+}
+
+/// Windows and printers are not the machine's. A sequence without an end is none.
+priv fn end_sequence(mut screen: Screen, mut out: std.bytes.Bytes, last: u8) {
+    if last != 't' && last != 'i' && screen.held.len() < MAX_SEQUENCE_BYTES {
+        screen.held.push_byte(last)
+        out.push_bytes(screen.held.view_of())
+    }
+    screen.reading = .Text
+}
+
+priv fn read_byte(mut screen: Screen, mut out: std.bytes.Bytes, byte: u8) {
+    match screen.reading {
+        .Text => {
+            if byte == ESCAPE { screen.reading = .Escape } else if byte == CONTROL_LEAD { screen.reading = .Control } else if is_text(byte) { out.push_byte(byte) }
+        }
+        .Control => {
+            screen.reading = .Text
+            // The same controls as after an escape, in another spelling.
+            if byte >= 0x80 && byte < 0xA0 {
+                if byte - 0x40 == '[' || byte - 0x40 == ']' || "PX^_".contains("${std.text.from_utf8_lossy([byte - 0x40])}") { after_escape(mut screen, mut out, byte - 0x40) }
+            } else {
+                out.push_byte(CONTROL_LEAD)
+                read_byte(mut screen, mut out, byte)
+            }
+        }
+        .Escape => after_escape(mut screen, mut out, byte)
+        .Letters => {
+            screen.held.push_byte(byte)
+            if byte >= '0' && byte < 127 { out.push_bytes(screen.held.view_of()) }
+            screen.reading = .Text
+        }
+        .Sequence => {
+            if byte == ESCAPE { screen.reading = .Escape } else if byte >= '@' && byte < 127 { end_sequence(mut screen, mut out, byte) } else if byte >= ' ' && byte < '@' {
+                if screen.held.len() < MAX_SEQUENCE_BYTES { screen.held.push_byte(byte) }
+            } else if byte >= 127 { screen.reading = .Text }
+        }
+        .Message => {
+            if byte == ESCAPE { screen.reading = .MessageEscape } else if byte == BELL { screen.reading = .Text }
+        }
+        .MessageEscape => {
+            if byte == '\\' { screen.reading = .Text } else { after_escape(mut screen, mut out, byte) }
+        }
+    }
+}
+
+/// The part of `bytes` that a terminal gets.
+pub fn screened(mut screen: Screen, bytes: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for byte in bytes { read_byte(mut screen, mut out, byte) }
+    out
+}

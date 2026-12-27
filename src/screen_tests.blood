@@ -1,0 +1,26 @@
+namespace botbox
+
+priv fn shown(text: str) -> str {
+    let screen = new_screen()
+    std.text.from_utf8_lossy(screened(mut screen, text))
+}
+
+test "text, colours and cursor moves reach the terminal" {
+    for text in ["plain é ü ✓ \t\r\n", "\u{1b}[1;31mred\u{1b}[0m", "\u{1b}[2J\u{1b}[10;5H\u{1b}[?1049h\u{1b}[?25l", "\u{1b}7\u{1b}8\u{1b}(B", "\u{a0}\u{c2}"] { assert shown(text) == text }
+}
+
+test "nothing reaches the clipboard, the window, a file or the printer" {
+    for evil in [
+        "\u{1b}]52;c;ZXZpbA==\u{7}", "\u{1b}]0;title\u{1b}\\", "\u{1b}]1337;File=name=eA==:AAAA\u{7}", "\u{1b}P+q544e\u{1b}\\", "\u{1b}_Gf=100;AAAA\u{1b}\\", "\u{1b}^x\u{1b}\\",
+        "\u{1b}[21t", "\u{1b}[5i", "\u{9d}52;c;ZXZpbA==\u{7}", "\u{9b}21t", "\u{0}\u{5}\u{e}\u{7f}", "\u{1b}[3\u{1b}]0;x\u{7}",
+    ] {
+        assert shown("a${evil}b") == "ab"
+    }
+}
+
+test "a sequence that is cut between two reads is still known" {
+    let screen = new_screen()
+    let got = ""
+    for part in ["a\u{1b}", "]52;c;", "ZXZp\u{1b}", "\\b\u{1b}[3", "1mc"] { got.push(std.text.from_utf8_lossy(screened(mut screen, part))) }
+    assert got == "ab\u{1b}[31mc"
+}

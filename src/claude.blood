@@ -19,9 +19,54 @@ priv fn ask_for_pass(bot: botbox.Bot) -> (std.os.Fd, str) needs { std.sys.Unix, 
     (desk, name)
 }
 
+/// What the run prints, on its way to a person's terminal.
+priv struct Views {
+    out: botbox.Screen
+    err: botbox.Screen
+    /// Only a terminal obeys what it is told to show. A program gets every byte.
+    out_is_terminal: bool
+    err_is_terminal: bool
+    out_open: bool
+    err_open: bool
+}
+
+/// Reads one of the two outputs for a moment. False when it has ended.
+priv fn read_some(mut child: std.sys.IoChild, mut bytes: std.bytes.Bytes, errors: bool) -> bool fails { std.sys.IoError } {
+    let got: Result<u64, std.sys.IoError> = if errors {
+        try std.sys.IoChild.read_stderr_within(mut child, mut bytes, 0)
+    } else {
+        try std.sys.IoChild.read_stdout_within(mut child, mut bytes, botbox.STAND_IN_LOOK_NS)
+    }
+    match got {
+        .Ok(count) => count > 0
+        .Err(error) => if error.kind == .TimedOut { true } else { fail error }
+    }
+}
+
+/// Shows what came since the last time.
+priv fn show_new(mut child: std.sys.IoChild, mut views: Views) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if views.out_open {
+        let bytes = std.bytes.Bytes.new()
+        views.out_open = read_some(mut child, mut bytes, false)?
+        let shown = if views.out_is_terminal { botbox.screened(mut views.out, bytes.view_of()) } else { move bytes }
+        std.sys.Stdio.write_out(shown.view_of())?
+    }
+    if views.err_open {
+        let bytes = std.bytes.Bytes.new()
+        views.err_open = read_some(mut child, mut bytes, true)?
+        let shown = if views.err_is_terminal { botbox.screened(mut views.err, bytes.view_of()) } else { move bytes }
+        std.sys.Stdio.write_err_bytes(shown.view_of())?
+    }
+}
+
 /// Waits for the run. A signal ends it, and the supervisor sees to what is left in the machine.
-priv fn accompany(mut child: std.sys.IoChild, signals: std.sys.SignalWatcher) -> u8 needs { std.sys.Signals } fails { std.sys.IoError } {
+priv fn accompany(mut child: std.sys.IoChild, mut views: Views, signals: std.sys.SignalWatcher) -> u8 needs { std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
     loop {
+        if views.out_open || views.err_open {
+            show_new(mut child, mut views)?
+            if std.sys.Signals.wait(signals, .Some(0))? is .Some(_) { return 130 }
+            continue
+        }
         if std.sys.IoChild.try_wait(mut child)? is .Some(exit) {
             return match exit {
                 .Code { code } => code
@@ -39,14 +84,15 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, 
     let folder = try { std.sys.Fs.resolve(".")? } catch { error => fail botbox.problem_of("this folder", error) }
     let (desk, name) = ask_for_pass(bot)?
     defer std.sys.Net.close_quiet(move desk)
-    let terminal = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
+    let views = Views { out: botbox.new_screen(), err: botbox.new_screen(), out_is_terminal: std.sys.Stdio.is_tty(1), err_is_terminal: std.sys.Stdio.is_tty(2), out_open: true, err_open: true }
+    let terminal = std.sys.Stdio.is_tty(0) && views.out_is_terminal
     let command = botbox.attached_command(bot, botbox.claude_line(name, folder, std.os.args()), terminal)
     try {
         let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
         defer { std.sys.Signals.close(move signals) ?? () }
         // In the caller's own group, so that a terminal belongs to ssh as well.
-        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true })?
-        let ended: Result<u8, std.sys.IoError> = try accompany(mut child, signals)
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Capture, stderr: .Capture, own_group: false, reset_sigpipe: true })?
+        let ended: Result<u8, std.sys.IoError> = try accompany(mut child, mut views, signals)
         std.sys.IoChild.abort(move child)
         match ended {
             .Ok(code) => code
