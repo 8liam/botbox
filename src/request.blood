@@ -1,0 +1,115 @@
+// Reads what a program in the machine asks the proxy for.
+namespace botbox
+
+priv const HEAD_END: str = "\r\n\r\n"
+priv const LINE_END: str = "\r\n"
+priv const TUNNEL_METHOD: str = "CONNECT"
+priv const PLAIN_SCHEME: str = "http://"
+priv const PLAIN_PORT: u16 = 80
+priv const VERSION_PREFIX: str = "HTTP/1."
+/// Headers between a client and its proxy. The site must not see them, and the answer to one
+/// request must be the last thing on its connection.
+priv const HOP_HEADERS: [str; 5] = ["connection", "keep-alive", "proxy-connection", "proxy-authorization", "upgrade"]
+
+/// Where a program wants to go.
+pub struct Wanted {
+    pub host: str
+    pub port: u16
+    /// What the site gets first. Empty for a tunnel, whose client speaks for itself.
+    pub opening: str
+}
+
+@derive(Copy)
+pub enum Refusal {
+    Malformed
+    Port { port: u16 }
+}
+
+/// Where the head ends, or none while it is incomplete.
+pub fn head_length(bytes: [u8]) -> Option<u64> {
+    let end: [u8] = HEAD_END
+    if bytes.len() < end.len() { return .None }
+    for at in 0..(bytes.len() - end.len() + 1) {
+        if bytes[at] == end[0] && bytes[at + 1] == end[1] && bytes[at + 2] == end[2] && bytes[at + 3] == end[3] {
+            return .Some(at + end.len())
+        }
+    }
+    .None
+}
+
+priv fn is_host(text: str) -> bool {
+    if text.is_empty() || text.len() > MAX_HOST_BYTES { return false }
+    let bytes: [u8] = text
+    for byte in bytes {
+        if !(std.text.is_ascii_alnum(byte) || byte == '.' || byte == '-' || byte == '_') { return false }
+    }
+    true
+}
+
+priv fn is_open_port(port: u16) -> bool {
+    for open in OPEN_PORTS { if port == open { return true } }
+    false
+}
+
+/// Splits `host` or `host:port`. A name with anything unusual in it is refused.
+priv fn authority(text: str, default_port: Option<u16>) -> (str, u16) fails { Refusal } {
+    let colon = try text.find(":")
+    let (host, port): (str, u16) = match colon {
+        .Ok(at) => {
+            let digits = text[at + 1..].clone()
+            let number: Option<u64> = try std.text.parse_u64(digits)
+            let .Some(parsed) = number else { fail Refusal.Malformed }
+            if parsed > 65535 { fail Refusal.Malformed }
+            (text[0..at].clone(), parsed.to_u16())
+        }
+        .Err(_) => {
+            let .Some(port) = default_port else { fail Refusal.Malformed }
+            (text.clone(), port)
+        }
+    }
+    if !is_host(host) { fail Refusal.Malformed }
+    if !is_open_port(port) { fail Refusal.Port { port } }
+    (host, port)
+}
+
+priv fn is_hop_header(name: str) -> bool {
+    let lower = std.text.ascii_lower_str(name)
+    for hop in HOP_HEADERS { if lower == hop { return true } }
+    false
+}
+
+/// The head as the site gets it: a path instead of an address, and no headers for the proxy.
+priv fn rewritten(method: str, path: str, lines: Vec<str>) -> str {
+    let out = "$method $path HTTP/1.1$LINE_END"
+    for at in 1..lines.len() {
+        let line = lines[at].clone()
+        if line.is_empty() { continue }
+        let name = line.clone()
+        if (try line.find(":")) is .Ok(colon) { name = line[0..colon].clone() }
+        let plain = name.trim().clone()
+        if is_hop_header(plain) { continue }
+        out.push(line)
+        out.push(LINE_END)
+    }
+    out.push("Connection: close$HEAD_END")
+    out
+}
+
+/// `head` is everything up to and with the empty line.
+pub fn read_wanted(head: str) -> Wanted fails { Refusal } {
+    let lines = head.split(LINE_END)
+    let words = lines[0].split(" ")
+    if words.len() != 3 || !words[2].starts_with(VERSION_PREFIX) { fail Refusal.Malformed }
+    let target = words[1].clone()
+    if words[0] == TUNNEL_METHOD {
+        let (host, port) = authority(target, .None)?
+        return Wanted { host, port, opening: "" }
+    }
+    if !target.starts_with(PLAIN_SCHEME) { fail Refusal.Malformed }
+    let rest = target[PLAIN_SCHEME.len()..].clone()
+    let slash = rest.len()
+    if (try rest.find("/")) is .Ok(at) { slash = at }
+    let (host, port) = authority(rest[0..slash].clone(), .Some(PLAIN_PORT))?
+    let path = if slash == rest.len() { "/" } else { rest[slash..].clone() }
+    Wanted { host, port, opening: rewritten(words[0], path, lines) }
+}

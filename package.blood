@@ -1,0 +1,5 @@
+/// A computer of its own for a coding agent, sealed off from everything at home.
+Package {
+    name: "botbox"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
+}

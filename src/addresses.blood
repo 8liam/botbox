@@ -1,0 +1,57 @@
+// Which addresses the Bot may reach: public IPv4, and nothing that could be this home.
+namespace botbox
+
+/// A block of addresses that is not the public internet.
+@derive(Copy)
+priv struct Block {
+    first: u32
+    bits: u32
+}
+
+/// The special-purpose registry of IANA for IPv4, plus multicast and the reserved top.
+/// 100.64.0.0/10 is also what Tailscale uses.
+priv fn closed_blocks() -> Vec<Block> {
+    [
+        Block { first: 0x0000_0000, bits: 8 }
+        Block { first: 0x0a00_0000, bits: 8 }
+        Block { first: 0x6440_0000, bits: 10 }
+        Block { first: 0x7f00_0000, bits: 8 }
+        Block { first: 0xa9fe_0000, bits: 16 }
+        Block { first: 0xac10_0000, bits: 12 }
+        Block { first: 0xc000_0000, bits: 24 }
+        Block { first: 0xc000_0200, bits: 24 }
+        Block { first: 0xc058_6300, bits: 24 }
+        Block { first: 0xc0a8_0000, bits: 16 }
+        Block { first: 0xc612_0000, bits: 15 }
+        Block { first: 0xc633_6400, bits: 24 }
+        Block { first: 0xcb00_7100, bits: 24 }
+        Block { first: 0xe000_0000, bits: 4 }
+        Block { first: 0xf000_0000, bits: 4 }
+    ]
+}
+
+priv fn holds_address(block: Block, address: u32) -> bool {
+    let rest = 32 - block.bits
+    (address >> rest) == (block.first >> rest)
+}
+
+pub fn is_public(address: std.sys.Ipv4Addr) -> bool {
+    for block in closed_blocks() {
+        if holds_address(block, address.bits()) { return false }
+    }
+    true
+}
+
+/// The address to connect to, or none. One private answer spoils the name: a site has no reason to
+/// mix them, and an attack does. IPv6 is left out, because a home network has public IPv6
+/// addresses that cannot be told apart from the internet.
+pub fn choose_address(answers: Vec<str>) -> Option<std.sys.Ipv4Addr> {
+    let chosen: Option<std.sys.Ipv4Addr> = .None
+    for answer in answers {
+        let parsed = try std.sys.Ipv4Addr.parse(answer)
+        let .Ok(address) = parsed else { continue }
+        if !is_public(address) { return .None }
+        if chosen is .None { chosen = .Some(address) }
+    }
+    chosen
+}
