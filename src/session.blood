@@ -120,7 +120,9 @@ priv fn open_desk(bot: Bot, browser_listener: std.os.Fd, signals: std.sys.Signal
             let _: Result<(), std.sys.IoError> = try serve_viewers(viewers, bot, token, windows)
             broke.store(true, .Release)
         }
+        let routines = fork { serve_routines(bot) }
         let result: Result<(), Problem> = try keep_watch(bot, signals, broke, mut tunnel)
+        std.tasks.Task.cancel(move routines)
         std.tasks.Task.cancel(move page)
         std.tasks.Task.cancel(move browsers)
         std.tasks.Task.cancel(move desk)

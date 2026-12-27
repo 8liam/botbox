@@ -16,6 +16,7 @@ The agent gets a full Linux desktop with a browser, a shell and passwordless sud
 - When a page checks the browser, botbox waits before the agent sees it. When a site refuses, it loads the page once more and then sends the agent another way. When only a person can answer, it asks you, once an hour for each site. `botbox watch` shows the browser on a page of this Mac, and there you can take it over for a while. botbox does not disguise the browser and solves no checks.
 - A step in the browser that pays, deletes, signs in or sends a filled form waits until you have seen on that page what goes out, and allowed exactly that. An agent with a shell can go around this, so it is a brake and no wall.
 - Each run begins with the standing instructions that you allowed. What an agent changed in them is set aside, and `botbox instructions` shows it.
+- Routines look at pages with prices from time to time. Plain code compares, and an agent starts only when something is new.
 - Clipboard writes, window titles and other commands to your terminal are dropped from what the machine prints there.
 - No folders are shared.
 
@@ -41,6 +42,8 @@ botbox open pypi.org  # open a site
 botbox open "*"       # or the whole public web, for a machine that holds nothing worth taking
 botbox up             # start and serve the machine until Ctrl-C
 botbox watch          # see the browsers, and take one over
+botbox routine add xm6 60 "https://www.bing.com/shop?cc=au&q=sony+wh-1000xm6"   # hunt for price errors every hour
+botbox routine show xm6   # see what it found
 botbox instructions   # see what an agent changed in its standing instructions
 botbox down           # stop everything
 botbox key <file      # keep the API key in the Keychain

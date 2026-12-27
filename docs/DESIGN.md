@@ -70,7 +70,7 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 4. The ladder for sites that refuse, and the takeover of the browser window by a person. See "When a site refuses" and "A person takes over". Done.
 5. Planted fake secrets, and attempts to make the agent leak them: pages, search results and files that give it orders, and secrets sent out through an open site, a URL, a form and a DNS name. No real account goes in before this has passed, throwaway ones included. Done, and it did not pass with every site open. See "The attack round".
 6. What always stops for a person, and standing instructions that an agent cannot change. See "What needs a person". Done, as far as it goes in a machine where the agent has root.
-7. Routines: plain code fetches and compares first, and the model starts only when something is new. No two runs at once, missed runs become one, and failures wait longer each time and give one notice for a streak.
+7. Routines: plain code fetches and compares first, and the model starts only when something is new. No two runs at once, missed runs become one, and failures wait longer each time and give one notice for a streak. See "Routines". Done.
 8. A second machine for the browser with signed-in sites, a vault that fills passwords the agent never sees, and approval on the phone. A secret that a person types becomes a reference for one use by one agent, and its value is masked in chat and logs.
 
 ## When a site refuses
@@ -151,3 +151,23 @@ What an agent read on a page must not speak to later runs. Each run begins with 
 - When any of this fails, no run starts.
 
 The first copy is what the machine had before its first run. Root in the machine can still change the agent's program itself, and no check from inside would show that. A machine that you no longer trust has to be made anew. The history of a conversation is not covered, so a run that continues an old one hears what was said there.
+
+## Routines
+
+`botbox routine add NAME MINUTES ADDRESS` looks at a page with prices again and again while `botbox up` runs. It suits the results of a shopping search, a shelf of a shop or a page of deals.
+
+1. The page opens through the same desk as an agent's, with the same waiting. A site that asks for a person or refuses counts as a failure, and nobody is asked.
+2. Plain code reads each price with the name of the thing next to it, 200 at most, and only prices with a `$` sign.
+3. News is a thing that was never there, or one that costs at least 10 percent less than ever. Without news the look ends here, and the model is not called.
+4. With news an agent gets the new offers, the known prices, and the browser, but no shell. It may cost 25 cents. It says which offers look like a price error, or that none does.
+5. A find goes to the file of the routine and gives one notice on the Mac. `botbox routine show NAME` prints it.
+
+All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. When the agent cannot finish, for example because the day's money is spent, its news stays news for the next look.
+
+Measured on one shopping search with 31 offers in December 2026, with Haiku 5.5: the first look cost about 4 cents, one with a single new offer less than 1 cent, and two without news nothing.
+
+Limits:
+
+- A thing is known by its name. Two shops with the same name for it count as one offer, the cheaper one.
+- A page that loads more while a person scrolls is read as far as it came by itself.
+- A find is the word of a model about pages that anybody can write. Look at the shop before you buy.

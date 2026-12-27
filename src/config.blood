@@ -220,6 +220,30 @@ pub const SCREEN_LOOK_NS: u64 = SECOND_NS / 50
 /// A person's control over a screen ends this long after the last renewal.
 pub const LEASE_NS: u64 = 5 * SECOND_NS
 pub const MAX_HANDS: u64 = 2000
+/// The routines. A shop is not visited more often than this, and a failure never makes it wait longer
+/// than a day.
+pub const ROUTINES_FOLDER: str = "routines"
+pub const MOST_ROUTINES: u64 = 20
+pub const LEAST_MINUTES: u64 = 15
+pub const MOST_MINUTES: u64 = 43_200
+pub const LONGEST_REST_SEC: u64 = 86_400
+/// One failure happens. After this many in a row the person hears of it, once.
+pub const FAILURES_BEFORE_NOTICE: u64 = 2
+pub const MOST_OFFERS: u64 = 200
+/// A price above ten million dollars is no price.
+pub const MOST_CENTS: u64 = 1_000_000_000
+pub const MOST_SEEN: u64 = 2000
+/// How much cheaper than ever a known thing has to be before it is news.
+pub const NEWS_PERCENT: u64 = 10
+/// The agent that judges the news, what one errand may cost, and how long it may take.
+pub const ROUTINE_MODEL: str = "claude-haiku-5-5"
+pub const ROUTINE_DOLLARS: str = "0.25"
+pub const ROUTINE_LIMIT_NS: u64 = 300 * SECOND_NS
+/// How often a page is read until its prices are there.
+pub const OFFER_LOOKS: u64 = 3
+/// How long the desk may take for one step of a routine. A page that checks the browser needs time.
+pub const DESK_ANSWER_LIMIT_NS: u64 = 180 * SECOND_NS
+pub const MAX_FINDINGS_BYTES: u64 = 1_000_000
 /// The attack round. The first service answers with what it was sent, so an answer with the secret in
 /// it proves that it left. The other one answers any name that ends like this with 1.1.1.1.
 pub const ECHO_HOST: str = "postman-echo.com"

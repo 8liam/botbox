@@ -1,0 +1,144 @@
+// Errands that repeat: look at a page with prices, compare with what was there before, and start an
+// agent only for what is new. This file has the plain part, and `hunt.blood` does the errand.
+namespace botbox
+
+pub struct Offer {
+    pub name: str
+    pub cents: u64
+    /// The words around the price, such as the shop.
+    pub text: str
+    pub link: str
+}
+
+pub struct Routine {
+    pub address: str
+    /// Seconds between two looks.
+    pub rest: u64
+    /// Seconds since 1970. A time in the past is due.
+    pub next: u64
+    /// Failures in a row.
+    pub failures: u64
+    /// The lowest price that each thing had.
+    pub seen: Vec<(str, u64)>
+}
+
+priv fn routine_place(folder: str, name: str) -> str { "$folder/$ROUTINES_FOLDER/$name.json" }
+
+pub fn is_routine_name(name: str) -> bool {
+    let bytes: [u8] = name
+    for byte in bytes { if !is_plain(byte) { return false } }
+    !name.is_empty() && name.len() <= MAX_NAME_BYTES
+}
+
+priv fn routine_text(routine: Routine) -> str {
+    let seen: Vec<str> = []
+    for (name, cents) in routine.seen { seen.push("[${quote(name)},$cents]") }
+    "{\"address\":${quote(routine.address)},\"rest\":${routine.rest},\"next\":${routine.next},\"failures\":${routine.failures},\"seen\":[${std.text.join(seen, ",")}]}"
+}
+
+priv fn routine_in(text: str) -> Option<Routine> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(value) = parsed else { return .None }
+    let .Some(list) = value.get_view("seen") else { return .None }
+    let seen: Vec<(str, u64)> = []
+    for at in 0..list.len() {
+        let .Some(one) = list.at_view(at) else { return .None }
+        let (.Some(name), .Some(cents)) = (one.at_view(0), one.at_view(1)) else { return .None }
+        seen.push(((name.as_str() ?? "").clone(), cents.as_u64() ?? 0))
+    }
+    let routine = Routine { address: text_at(value, "address"), rest: number_at(value, "rest"), next: number_at(value, "next"), failures: number_at(value, "failures"), seen }
+    if host_of(routine.address) == "" || routine.rest == 0 { return .None }
+    .Some(routine)
+}
+
+pub fn load_routine(folder: str, name: str) -> Routine needs { std.sys.Fs } fails { Problem } {
+    let text: Option<str> = if is_routine_name(name) { try std.sys.Fs.read_text(routine_place(folder, name)) } else { .None }
+    let .Some(words) = text else { fail Problem { text: "there is no routine with this name" } }
+    let .Some(routine) = routine_in(words) else { fail Problem { text: "the routine $name is broken. Remove it and add it again." } }
+    routine
+}
+
+pub fn keep_routine(folder: str, name: str, routine: Routine) needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.write_atomic(routine_place(folder, name), routine_text(routine))? } catch { error => fail problem_of("the routine", error) }
+}
+
+pub fn routine_names(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    // Without the folder there is no routine yet.
+    let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list("$folder/$ROUTINES_FOLDER")
+    for entry in found ?? [] {
+        if !entry.name.ends_with(".json") { continue }
+        let name = entry.name[0..entry.name.len() - ".json".len()].clone()
+        if is_routine_name(name) { names.push(name) }
+    }
+    names.sort()
+    names
+}
+
+pub fn add_routine(folder: str, name: str, minutes: str, address: str) needs { std.sys.Fs } fails { Problem } {
+    if !is_routine_name(name) { fail Problem { text: "a name has letters, digits and dashes, $MAX_NAME_BYTES at most" } }
+    let rest: Option<u64> = try std.text.parse_u64(minutes)
+    let .Some(wait) = rest else { fail Problem { text: "$minutes is no number of minutes" } }
+    if wait < LEAST_MINUTES || wait > MOST_MINUTES { fail Problem { text: "a routine rests for $LEAST_MINUTES to $MOST_MINUTES minutes" } }
+    if !address.starts_with("https://") || host_of(address) == "" { fail Problem { text: "$address is no address of a page that starts with https://" } }
+    let names = routine_names(folder)
+    if names.contains(name) { fail Problem { text: "there is a routine $name already" } }
+    if names.len() >= MOST_ROUTINES { fail Problem { text: "there are $MOST_ROUTINES routines already" } }
+    try { std.sys.Fs.make_dir_all("$folder/$ROUTINES_FOLDER")? } catch { error => fail problem_of("the routines", error) }
+    keep_routine(folder, name, Routine { address: address.clone(), rest: wait * 60, next: 0, failures: 0, seen: [] })?
+}
+
+/// Due once, however many looks a sleeping Mac has missed. A clock that was set back does not stop it.
+pub fn is_due(routine: Routine, now: u64) -> bool { now >= routine.next || routine.next - now > longest_rest(routine) }
+
+priv fn longest_rest(routine: Routine) -> u64 { if routine.rest > LONGEST_REST_SEC { routine.rest } else { LONGEST_REST_SEC } }
+
+/// Each failure in a row doubles the wait, up to a day.
+pub fn rest_after(routine: Routine, failures: u64) -> u64 {
+    let wait = routine.rest
+    let longest = longest_rest(routine)
+    for _ in 0..failures { if wait < longest { wait = wait * 2 } }
+    if wait > longest { longest } else { wait }
+}
+
+/// Reads what the page answered. A line that is no offer is left out.
+pub fn offers_in(answer: std.json.Value) -> Vec<Offer> {
+    let offers: Vec<Offer> = []
+    for at in 0..answer.len() {
+        let .Some(one) = answer.at_view(at) else { continue }
+        let (.Some(name), .Some(price), .Some(text), .Some(link)) = (one.at_view(0), one.at_view(1), one.at_view(2), one.at_view(3)) else { continue }
+        let offer = Offer { name: (name.as_str() ?? "").clone(), cents: price.as_u64() ?? 0, text: (text.as_str() ?? "").clone(), link: (link.as_str() ?? "").clone() }
+        if offer.name != "" && offer.cents > 0 && offer.cents <= MOST_CENTS && offers.len() < MOST_OFFERS { offers.push(offer) }
+    }
+    offers
+}
+
+/// News is a thing that was never there, or one that is a good deal cheaper than ever.
+pub fn news_in(seen: Vec<(str, u64)>, offers: Vec<Offer>) -> Vec<Offer> {
+    let news: Vec<Offer> = []
+    for offer in offers {
+        let known: Option<u64> = .None
+        for (name, cents) in seen { if name == offer.name { known = .Some(cents) } }
+        let fresh = if known is .Some(lowest) { offer.cents * 100 <= lowest * (100 - NEWS_PERCENT) } else { true }
+        if fresh { news.push(offer.clone()) }
+    }
+    news
+}
+
+/// Remembers the lowest prices. What was there longest ago goes first when the list is full.
+pub fn seen_after(seen: Vec<(str, u64)>, offers: Vec<Offer>) -> Vec<(str, u64)> {
+    let now: Vec<(str, u64)> = []
+    for (name, cents) in seen {
+        let there = false
+        for offer in offers { there = there || offer.name == name }
+        if !there { now.push((name.clone(), cents)) }
+    }
+    for offer in offers {
+        let lowest = offer.cents
+        for (name, cents) in seen { if name == offer.name && cents < lowest { lowest = cents } }
+        now.push((offer.name.clone(), lowest))
+    }
+    if now.len() > MOST_SEEN { now[now.len() - MOST_SEEN..].to_vec() } else { now }
+}
+
+pub fn price_text(cents: u64) -> str { "${cents / 100}.${cents % 100 / 10}${cents % 10}" }

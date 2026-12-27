@@ -14,8 +14,10 @@ priv const PERSON_TOOL_TEXT: str = "{\"name\":\"browser_ask_person\",\"descripti
 /// Marks the desk's own questions. An answer to one never goes to the agent.
 priv const OWN_MARK: str = "botbox-"
 
-priv const CHECK_NOTE: str = "\n### State of the site: check\nThis page asks something that only a person can answer. Do not try to answer it. Take another route first: a public interface or feed of the site, a shopping search, another shop. If none gives what the task needs, call browser_ask_person once."
-priv const BLOCKED_NOTE: str = "\n### State of the site: blocked\nThe site refused this browser, also after a reload. A person cannot change that. Take another route: a public interface or feed of the site, a shopping search, another shop."
+/// How a note about the state begins.
+priv const STATE_WORDS: str = "### State of the site:"
+priv const CHECK_NOTE: str = "\n$STATE_WORDS check\nThis page asks something that only a person can answer. Do not try to answer it. Take another route first: a public interface or feed of the site, a shopping search, another shop. If none gives what the task needs, call browser_ask_person once."
+priv const BLOCKED_NOTE: str = "\n$STATE_WORDS blocked\nThe site refused this browser, also after a reload. A person cannot change that. Take another route: a public interface or feed of the site, a shopping search, another shop."
 
 /// One agent and its browser, without the connection and the process.
 priv struct Sitting {
