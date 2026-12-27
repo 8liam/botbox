@@ -117,7 +117,7 @@ priv fn act_on(call: Call, body: str, bot: Bot, windows: std.sync.Mutex<Vec<Wind
 priv fn serve_viewer(client: std.os.Fd, bot: Bot, digest: std.Vec<u8>, windows: std.sync.Mutex<Vec<Window>>, streams: std.sync.Mutex<u64>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let bytes = std.bytes.Bytes.new()
-    let .Some(length) = head_of(client, mut bytes)? else { return }
+    let .Some(length) = head_of(client, mut bytes, VIEWER_HEAD_LIMIT_NS)? else { return }
     let text: Option<str> = try std.bytes.to_str(bytes.view_range(0, length))
     let asked: Option<Call> = if text is .Some(head) { read_call(head) } else { .None }
     let .Some(call) = asked else {

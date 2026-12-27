@@ -55,3 +55,15 @@ test "only the holder's hand moves, and nothing is left over for the next one" {
     assert take_control(windows, "s", "bob", T)
     assert hands_of(windows, "s", "bob", T) == .Some([])
 }
+
+test "a clock that another thread read later does no harm" {
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    open_window(windows, "w")
+    assert take_control(windows, "w", "v", 5000)
+    assert !begin_step(windows, "w", 4000)
+    let asks = std.sync.Mutex.new<Vec<Ask>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move asks) }
+    assert may_ask(asks, "a.example", 5000)
+    assert !may_ask(asks, "a.example", 4000)
+}

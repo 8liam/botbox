@@ -22,7 +22,8 @@ pub const WATCH_PAGE: str = """
     <p id="warning" hidden>What you type goes into the machine, and the agent can read it. Type no password.</p>
     <section id="proposal" hidden aria-live="assertive">
     <h1 id="what"></h1>
-    <dl id="fields"></dl>
+    <dl id="fields" tabindex="0"></dl>
+    <p id="more" hidden>There is more below. Scroll to the end of the list to allow it.</p>
     <p id="hidden"></p>
     <button id="allow">Let exactly this through</button>
     <button id="refuse">Do not</button>
@@ -129,7 +130,14 @@ pub const WATCH_SCRIPT: str = """
     // Characters that hide or turn text are shown by their numbers.
     const plain = (text) => text.replace(/[\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0]|[\\u{e0000}-\\u{e0fff}]/gu, (one) => "[U+" + one.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "]");
 
-    let proposed = "";
+    let proposed = "", settled = false, timer = 0;
+    // Nobody allows what they have not seen: the list has to be read to its end.
+    function offer() {
+      const list = at("fields");
+      const read = list.scrollTop + list.clientHeight >= list.scrollHeight - 2;
+      at("more").hidden = read;
+      if (settled && read) at("allow").disabled = false;
+    }
     function showProposal(proposal) {
       const id = proposal ? proposal.id : "";
       if (id === proposed) return;
@@ -148,11 +156,16 @@ pub const WATCH_SCRIPT: str = """
       at("hidden").textContent = hidden ? "Fields that the page sends and does not show: " + hidden + "." : "";
       // A click that was meant for something else does not count.
       at("allow").disabled = true;
-      setTimeout(() => { at("allow").disabled = false; }, 1500);
+      settled = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => { settled = true; offer(); }, 1500);
+      at("fields").scrollTop = 0;
+      offer();
     }
     const decide = (act) => async () => {
       const id = proposed;
       at("allow").disabled = true;
+      settled = false;
       if (!await tell(act, id)) notice = "That was not taken: the step is gone or has changed.";
       look();
     };
@@ -299,6 +312,7 @@ pub const WATCH_SCRIPT: str = """
       if (mine) await giveBack(); else { wanted = true; canvas.focus(); }
       look();
     };
+    at("fields").onscroll = offer;
     at("allow").onclick = decide("allow");
     at("refuse").onclick = decide("refuse");
     at("skip").onclick = async () => { await tell("skip"); await giveBack(); look(); };

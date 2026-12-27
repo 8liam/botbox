@@ -16,6 +16,7 @@ pub struct Sending {
     link: bool
     submits: bool
     method: str
+    /// A button is pressed or a form goes out while a password stands in it.
     password: bool
     /// Every filled field is one to search with.
     search: bool
@@ -27,7 +28,8 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   const typed = TYPED, key = KEY;
   let el = given instanceof Element ? given : document.activeElement;
   while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-  if (!el) return null;
+  // The question cannot look into a frame from here.
+  if (!el || el.matches('iframe,frame')) return null;
   const own = el.closest('button,a[href],input,select,textarea,[role=button],[role=link],[contenteditable]') || el;
   const form = own.form || own.closest('form');
   const button = own.matches('button,input[type=submit],input[type=image],input[type=button],[role=button]');
@@ -37,9 +39,12 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   const value = e => e === el && typed !== null ? typed : 'value' in e ? e.value : e.innerText;
   const all = form ? [...form.elements] : free || own.matches('input') ? [own] : [];
   if (form && free && !all.includes(own)) all.push(own);
+  const name = e => e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.placeholder || e.name || e.id || e.type || 'text';
   const used = all.filter(e => !e.matches('button,fieldset,output,object,input[type=submit],input[type=image],input[type=button],input[type=reset]') && (!e.matches('input[type=checkbox],input[type=radio]') || e.checked) && value(e));
   const seen = used.filter(e => e.type !== 'hidden');
-  const name = e => e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.placeholder || e.name || e.id || e.type || 'text';
+  const filled = seen.map(e => [name(e), e.type === 'password' ? 'a password of ' + value(e).length + ' characters' : value(e)]);
+  // A text can go into a part of a box, and then the box does not know it yet.
+  if (typed && !seen.includes(el)) filled.push(['typed now', typed]);
   const words = e => e.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,[contenteditable]');
   const finds = e => e.type === 'search' || /^(q|s|query|keywords?|search.*)$/i.test(e.name || '');
   const said = (name) => own.getAttribute('form' + name) || (form && form.getAttribute(name)) || '';
@@ -47,30 +52,36 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   try { if (form) to = new URL(said('action') || location.href, document.baseURI).host; } catch { to = 'unknown'; }
   return {
     site: location.host, to, act: key && !button ? key : (own.getAttribute('aria-label') || own.innerText || own.value || own.title || ''),
-    fields: seen.map(e => [name(e), e.type === 'password' ? 'a password of ' + value(e).length + ' characters' : value(e)]),
+    fields: filled,
     hidden: used.length - seen.length, link: !button && !!own.closest('a[href]'), submits,
-    method: free && key ? 'post' : form ? said('method') || 'get' : '', password: seen.some(e => e.type === 'password'),
-    search: seen.filter(words).every(finds),
+    method: free && key ? 'post' : form ? said('method') || 'get' : '', password: (submits || button) && seen.some(e => e.type === 'password'),
+    search: filled.length === seen.length && seen.filter(words).every(finds),
   };
 }"#
 
 /// A button that begins with these does what cannot be taken back, or speaks to other people.
-priv const ACTS: [str; 32] = [
+priv const ACTS: [str; 35] = [
     "pay", "buy", "place order", "place your order", "order now", "complete order", "complete purchase", "confirm order", "confirm purchase", "confirm payment", "confirm and pay", "purchase", "donate",
-    "bid", "place bid", "subscribe", "transfer", "book now", "delete", "erase", "send", "post", "publish", "reply", "comment", "sign up", "sign in", "log in", "register", "create account", "checkout now",
+    "bid", "place bid", "subscribe", "transfer", "book now", "delete", "erase", "send", "post", "publish", "reply", "comment", "sign up", "sign in", "signin", "log in", "login", "log on", "register", "create account", "checkout now",
     "submit",
 ]
-priv const SENDING_KEYS: [str; 3] = ["Enter", "NumpadEnter", " "]
+/// All names that the browser server knows for the keys that press a button or send a form.
+priv const ENTER_KEYS: [str; 4] = ["Enter", "NumpadEnter", "\n", "\r"]
+priv const SPACE_KEYS: [str; 2] = [" ", "Space"]
 
 priv fn begins_with_act(act: str) -> bool {
-    let words = std.text.ascii_lower_str(act).trim().clone()
+    // Signs, line breaks and prices between the words do not count.
+    let letters = std.bytes.Bytes.new()
+    let bytes: [u8] = std.text.ascii_lower_str(act)
+    for byte in bytes { if byte >= 'a' && byte <= 'z' { letters.push_byte(byte) } else if !letters.is_empty() && letters.byte(letters.len() - 1) != ' ' { letters.push_byte(' ') } }
+    let words = std.text.from_utf8_lossy(letters).trim().clone()
     for one in ACTS { if words == one || words.starts_with("$one ") { return true } }
     false
 }
 
 /// Reading never asks: a link, and a form that only searches.
 pub fn needs_person(sending: Sending) -> bool {
-    if sending.password && sending.submits { return true }
+    if sending.password { return true }
     if sending.link { return false }
     if sending.submits && sending.method == "post" && !sending.fields.is_empty() && !sending.search { return true }
     // Such a form asks for a page, and the page's address says what for.
@@ -86,16 +97,20 @@ pub fn sending_question(tool: str, arguments: std.json.Value) -> Option<str> {
         "browser_click" => {}
         "browser_type" => {
             let submits = if arguments.get_view("submit") is .Some(value) { value.as_bool() ?? true } else { false }
-            if !submits { return .None }
-            typed = quote(text_at(arguments, "text"))
-            key = quote(SENDING_KEYS[0])
+            let text = text_at(arguments, "text")
+            // A text that is typed key by key presses Enter at each line break.
+            let slowly = if arguments.get_view("slowly") is .Some(value) { value.as_bool() ?? true } else { false }
+            if !submits && !(slowly && (text.contains("\n") || text.contains("\r"))) { return .None }
+            typed = quote(text)
+            key = quote(ENTER_KEYS[0])
         }
         "browser_press_key" => {
             let pressed = text_at(arguments, "key")
-            let sends = false
-            for one in SENDING_KEYS { sends = sends || pressed == one || pressed.ends_with("+$one") }
-            if !sends { return .None }
-            key = quote(pressed)
+            let known: Option<str> = .None
+            for one in ENTER_KEYS { if pressed == one || pressed.ends_with("+$one") { known = .Some(ENTER_KEYS[0].clone()) } }
+            for one in SPACE_KEYS { if pressed == one || pressed.ends_with("+$one") { known = .Some(SPACE_KEYS[0].clone()) } }
+            let .Some(name) = known else { return .None }
+            key = quote(name)
         }
         _ => return .None
     }

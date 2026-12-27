@@ -242,7 +242,7 @@ priv fn read_body(client: std.os.Fd, mut bytes: std.bytes.Bytes, whole: u64) nee
 priv fn take_order(client: std.os.Fd, passes: std.sync.Mutex<Vec<Pass>>) -> Option<(Order, str, str)>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, Refused } {
     let bytes = std.bytes.Bytes.new()
-    let .Some(length) = head_of(client, mut bytes)? else { return .None }
+    let .Some(length) = head_of(client, mut bytes, HEAD_LIMIT_NS)? else { return .None }
     let text: Option<str> = try std.bytes.to_str(bytes.view_range(0, length))
     let .Some(head) = text else { fail refuse(400, "not a request this broker serves") }
     let letter = read_letter(head)?

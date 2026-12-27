@@ -56,7 +56,7 @@ pub fn pass_of(passes: std.sync.Mutex<Vec<Pass>>, token: str, now: u64) -> Optio
     let digest = digest_of(token)
     std.sync.Mutex.with(passes) { mut all =>
         let found: Option<str> = .None
-        for pass in all { if std.crypto.ct_eq(pass.digest, digest) && now - pass.opened < PASS_LIMIT_NS { found = .Some(pass.name.clone()) } }
+        for pass in all { if std.crypto.ct_eq(pass.digest, digest) && now < pass.opened + PASS_LIMIT_NS { found = .Some(pass.name.clone()) } }
         found
     }
 }

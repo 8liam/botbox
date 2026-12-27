@@ -42,7 +42,8 @@ pub fn may_ask(asks: std.sync.Mutex<Vec<Ask>>, site: str, now: u64) -> bool {
         let recent: Vec<Ask> = []
         let known = false
         for ask in all {
-            if now - ask.at >= ASK_REST_NS { continue }
+            // Another thread may have read the clock a moment later than this one.
+            if now >= ask.at + ASK_REST_NS { continue }
             known = known || ask.site == site
             recent.push(ask.clone())
         }
@@ -53,7 +54,7 @@ pub fn may_ask(asks: std.sync.Mutex<Vec<Ask>>, site: str, now: u64) -> bool {
     }
 }
 
-priv fn Window.is_held(window: Window, now: u64) -> bool { window.holder != "" && now - window.renewed < LEASE_NS }
+priv fn Window.is_held(window: Window, now: u64) -> bool { window.holder != "" && now < window.renewed + LEASE_NS }
 
 pub fn open_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
     std.sync.Mutex.with(windows) { mut all => all.push(Window { name: name.clone(), asked: .None, proposal: .None, busy: false, holder: "", renewed: 0, hands: [] }) }

@@ -26,6 +26,8 @@ pub const HOME_SUFFIXES: [str; 6] = [".local.", ".localhost.", ".home.", ".lan."
 pub const MAX_HEAD_BYTES: u64 = 65536
 pub const MAX_HOST_BYTES: u64 = 253
 pub const HEAD_LIMIT_NS: u64 = 15 * SECOND_NS
+/// On the page for the person each worker counts, for a late renewal ends the lease.
+pub const VIEWER_HEAD_LIMIT_NS: u64 = 2 * SECOND_NS
 pub const CONNECT_LIMIT_SEC: i64 = 15
 /// A model can think for minutes without sending a byte.
 pub const IDLE_LIMIT_NS: u64 = 900 * SECOND_NS
@@ -156,7 +158,9 @@ pub const INSTRUCTIONS_FILE: str = "instructions.json"
 pub const INSTRUCTIONS_BEFORE_FILE: str = "instructions.before.json"
 pub const INSTRUCTIONS_ASIDE_FILE: str = "instructions.aside.json"
 /// More than this nobody reads before allowing it.
-pub const MAX_INSTRUCTION_BYTES: u64 = 200_000
+pub const MAX_INSTRUCTION_BYTES: u64 = 150_000
+/// Stands in the place of a set that is longer.
+pub const TOO_LONG: str = "too long to show"
 
 pub const LIMIT_FILE: str = "limit.txt"
 pub const SPENT_FILE: str = "spent.txt"
@@ -198,6 +202,9 @@ pub const QUESTION_LIMIT_NS: u64 = 60 * SECOND_NS
 /// cannot flood the person.
 pub const ASK_REST_NS: u64 = 3600 * SECOND_NS
 pub const MOST_ASKS: u64 = 10
+/// Requests of one agent that wait for their turn, and the longest one.
+pub const MOST_WAITING: u64 = 32
+pub const MAX_REQUEST_BYTES: u64 = 2_000_000
 pub const PERSON_LIMIT_NS: u64 = 600 * SECOND_NS
 pub const PROGRESS_NS: u64 = 10 * SECOND_NS
 /// A step that sends more text than this is not done, for no person reads it.

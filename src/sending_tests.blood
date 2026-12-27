@@ -13,6 +13,9 @@ priv const CODE: str = "[[\"Delivery code\",\"1234\"]]"
 
 test "paying, deleting, sending and signing in need a person" {
     assert said("Pay now", "", false, false, true, NOTHING)
+    for act in ["Pay\\n$$49.00", "\u{a0}Pay\u{a0}$$49", "Send!", "Delete...", "LOGIN", "Place  order"] { assert said(act, "", false, false, true, NOTHING) }
+    // A password goes with whatever button stands beside it.
+    assert said("Next", "", false, true, false, "[[\"Password\",\"a password of 8 characters\"]]")
     assert said("Delete", "", false, false, true, NOTHING)
     assert said("Post comment", "", false, false, false, CODE)
     assert said("Continue", "post", false, true, false, "[[\"Password\",\"a password of 8 characters\"]]")
@@ -24,6 +27,7 @@ test "reading asks nobody" {
     assert !said("Buy", "", true, false, true, NOTHING)
     assert !said("Search", "post", false, false, true, "[[\"q\",\"lamp\"]]")
     assert !said("Submit", "get", false, false, true, "[[\"q\",\"lamp\"]]")
+    assert !said("Payment options explained", "", false, false, true, NOTHING)
     assert !said("Postcodes", "", false, false, true, NOTHING)
     assert !said("Next page", "post", false, false, true, NOTHING)
     assert !said("Accept all cookies", "", false, false, true, NOTHING)
@@ -34,7 +38,10 @@ priv fn words(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.j
 test "only steps that can send are asked about" {
     assert sending_question("browser_click", words("{\"target\":\"e5\"}")) is .Some(_)
     assert sending_question("browser_press_key", words("{\"key\":\"Control+Enter\"}")) is .Some(_)
+    for key in ["Space", " ", "\\n", "\\r", "NumpadEnter", "Shift+Space"] { assert sending_question("browser_press_key", words("{\"key\":\"$key\"}")) is .Some(_) }
     assert sending_question("browser_press_key", words("{\"key\":\"ArrowDown\"}")) is .None
+    assert sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a\\n\",\"slowly\":true}")) is .Some(_)
+    assert sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a\\nb\"}")) is .None
     assert sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a\"}")) is .None
     let typed = sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a \\\"b\\\"\",\"submit\":true}")) ?? ""
     assert typed.contains("typed = \\\"a \\\\\\\"b")

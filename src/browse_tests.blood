@@ -170,3 +170,12 @@ test "a step that the desk cannot read is not done" {
         assert said.contains("Nothing was done")
     }
 }
+
+test "an agent that floods the desk is cut off" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let many = ""
+        for _ in 0..MOST_WAITING + 1 { many.push("${step("browser_snapshot")}\n") }
+        let heard: Result<str, std.sys.IoError> = try agent_hears(many, [page_words(200, 9000, "[]")], [])
+        assert heard.is_err()
+    }
+}
