@@ -229,6 +229,8 @@ pub const MOST_MINUTES: u64 = 43_200
 pub const LONGEST_REST_SEC: u64 = 86_400
 /// One failure happens. After this many in a row the person hears of it, once.
 pub const FAILURES_BEFORE_NOTICE: u64 = 2
+/// A routine whose file cannot be written does nothing for this long.
+pub const TROUBLE_REST_SEC: u64 = 60
 pub const MOST_OFFERS: u64 = 200
 /// A price above ten million dollars is no price.
 pub const MOST_CENTS: u64 = 1_000_000_000

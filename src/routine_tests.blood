@@ -61,6 +61,15 @@ test "an offer cannot leave its place in the errand" {
     assert errand.contains("[\"NEWS\",\"0.05\"]")
 }
 
+test "the agent compares with the old price of the news, however long the list" {
+    let seen: Vec<(str, u64)> = [("Lamp", 5000)]
+    for at in 0..MOST_OFFERS + 5 { seen.push(("Thing $at", 100)) }
+    let list = compared([offer("Lamp", 100)], seen)
+    assert list.len() == MOST_OFFERS
+    assert list[0].0 == "Lamp" && list[0].1 == 5000
+    assert list[1].0 == "Thing ${MOST_OFFERS + 4}"
+}
+
 test "a routine is added once and with sense" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/bot")?

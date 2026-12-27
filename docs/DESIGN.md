@@ -157,12 +157,12 @@ The first copy is what the machine had before its first run. Root in the machine
 `botbox routine add NAME MINUTES ADDRESS` looks at a page with prices again and again while `botbox up` runs. It suits the results of a shopping search, a shelf of a shop or a page of deals.
 
 1. The page opens through the same desk as an agent's, with the same waiting. A site that asks for a person or refuses counts as a failure, and nobody is asked.
-2. Plain code reads each price with the name of the thing next to it, 200 at most, and only prices with a `$` sign.
+2. Plain code reads the lowest price of each thing with its name, 200 at most, and only prices with a `$` sign. Discounts, delivery and weekly rates are left out where the words around them say so. It was tried on a shopping search, two shops and a page of deals.
 3. News is a thing that was never there, or one that costs at least 10 percent less than ever. Without news the look ends here, and the model is not called.
 4. With news an agent gets the new offers, the known prices, and the browser, but no shell. It may cost 25 cents. It says which offers look like a price error, or that none does.
 5. A find goes to the file of the routine and gives one notice on the Mac. `botbox routine show NAME` prints it.
 
-All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. When the agent cannot finish, for example because the day's money is spent, its news stays news for the next look.
+All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. An errand counts as failed from its start until it is done, so a crash or a full disk cannot start it again and again. When the agent cannot finish, for example because the day's money is spent, its news stays news for the next look.
 
 Measured on one shopping search with 31 offers in December 2026, with Haiku 5.5: the first look cost about 4 cents, one with a single new offer less than 1 cent, and two without news nothing.
 
