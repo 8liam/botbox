@@ -1,0 +1,116 @@
+namespace botbox
+
+priv const TEST_KEY: str = "sk-test-000000000000000000000000"
+priv const TEST_BODY: str = "{\"model\":\"claude-opus-5-6\",\"max_tokens\":100,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"a \\\"b\\\" \\\\ \\n @x\"}]}"
+priv const STREAM: str = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\n"
+
+/// A service that answers one request and tells what it heard.
+priv fn hear_one(listener: std.os.Fd, answer: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let client = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move client)
+    let heard = std.bytes.Bytes.new()
+    // The body ends with the only brace that is followed by nothing.
+    while !std.text.from_utf8_lossy(heard).ends_with("}]}") { if std.sys.Net.recv(client, mut heard)? == 0 { break } }
+    std.sys.Net.send(client, answer)?
+    std.text.from_utf8_lossy(heard)
+}
+
+priv fn letter_with(token: str) -> str {
+    "POST /v1/messages HTTP/1.1\r\nanthropic-version: 2023-06-01\r\nAuthorization: Bearer $token\r\nX-Evil: 1\r\nCookie: a=b\r\nContent-Length: ${TEST_BODY.len()}\r\n\r\n$TEST_BODY"
+}
+
+/// Sends a request to a broker in front of the service and answers what the program and the service heard.
+priv fn exchange(answer: str) -> (str, str)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, Problem } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let upstream = Upstream { address: "http://127.0.0.1:${std.sys.Net.local_port(listener)?}", protocol: "=http", profile: "" }
+    let broker = Broker { folder: "/bot", key: .Some(TEST_KEY), upstream }
+    let passes = std.sync.Mutex.new<Vec<Pass>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move passes) }
+    let till = std.sync.Mutex.new(true)
+    defer { let _ = std.sync.Mutex.into_inner(move till) }
+    let (_, token) = open_pass(passes)?
+    let (client, program) = socket_pair()?
+    defer std.sys.Net.close_quiet(move program)
+    let sent: Result<(), std.sys.IoError> = try std.sys.Net.send(program, letter_with(token))
+    let heard: Result<str, std.sys.IoError> = scope {
+        let service = fork { hear_one(listener, answer)? }
+        answer_client(client, broker, passes, till)
+        std.sys.Net.close_quiet(move client)
+        std.tasks.Task.join(move service)
+    }
+    if sent is .Err(error) { fail error }
+    let got = std.bytes.Bytes.new()
+    while std.sys.Net.recv(program, mut got)? > 0 {}
+    match heard {
+        .Ok(text) => (std.text.from_utf8_lossy(got), text.clone())
+        .Err(error) => fail error
+    }
+}
+
+test "the service gets the key and the broker's own words, the program gets the answer" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let (got, heard) = exchange("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nanthropic-organization-id: secret-org\r\nConnection: close\r\n\r\n$STREAM")?
+        assert heard.contains("x-api-key: $TEST_KEY\r\n")
+        assert heard.ends_with(TEST_BODY)
+        for hidden in ["Bearer", "X-Evil", "Cookie"] { assert !heard.contains(hidden) }
+        assert got.starts_with("HTTP/1.1 200 ")
+        assert got.ends_with(STREAM)
+        assert !got.contains("secret-org")
+        assert !got.contains(TEST_KEY)
+        assert spent_today("/bot")? == 10 * 4_000 + 5 * 20_000
+        assert !std.sys.Fs.read_text("/bot/$LOG_FILE")?.contains(TEST_KEY)
+    }
+}
+
+test "an answer that holds the key stops before it" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let (got, _) = exchange("HTTP/1.1 400 Bad\r\nrequest-id: $TEST_KEY\r\nConnection: close\r\n\r\nyour key $TEST_KEY is odd")?
+        assert !got.contains(TEST_KEY)
+    }
+}
+
+test "an answer that breaks off keeps the money set aside" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/bot")?
+        exchange("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: {\"type\":\"message_start\"}\n")?
+        assert spent_today("/bot")? >= 100 * 20_000
+    }
+}
+
+test "a redirect is not followed" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let (got, _) = exchange("HTTP/1.1 307 Go\r\nLocation: http://127.0.0.1:1/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?
+        assert got.starts_with("HTTP/1.1 307 ")
+        assert !got.contains("Location")
+    }
+}
+
+test "a token is good until its pass ends or grows old" {
+    provide { std.sys.Random.Live, std.sys.Clock.Live } {
+        let passes = std.sync.Mutex.new<Vec<Pass>>([])
+        defer { let _ = std.sync.Mutex.into_inner(move passes) }
+        let (name, token) = open_pass(passes)?
+        let (other, second) = open_pass(passes)?
+        let now = std.sys.Clock.now()
+        assert is_pass_name(name)
+        assert pass_of(passes, token, now) == .Some(name.clone())
+        assert pass_of(passes, "", now) is .None
+        assert pass_of(passes, "${token}0", now) is .None
+        assert pass_of(passes, token, now + PASS_LIMIT_NS) is .None
+        end_pass(passes, name)
+        assert pass_of(passes, token, now) is .None
+        assert pass_of(passes, second, now) == .Some(other)
+    }
+}
+
+test "the program that fetches reaches port 443 and no file of a person" {
+    let profile = real_upstream().profile
+    assert profile.contains("(deny network*)")
+    assert profile.contains("\"*:443\"")
+    assert profile.contains("(subpath \"/Users\")")
+}

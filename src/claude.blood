@@ -1,0 +1,67 @@
+// The stand-in for `claude`. A client on this Mac starts it like Claude Code, and Claude Code runs
+// in the machine.
+namespace botbox.claude
+
+/// The name of the run, once the supervisor has made its token.
+priv fn ask_for_pass(bot: botbox.Bot) -> (std.os.Fd, str) needs { std.sys.Unix, std.sys.Net } fails { botbox.Problem } {
+    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Unix.connect("${bot.folder}/${botbox.PASS_SOCKET}")
+    let desk = match move connected {
+        .Ok(socket) => socket
+        .Err(_) => fail botbox.Problem { text: "the machine is not ready. Start it with `botbox up`." }
+    }
+    let heard = std.bytes.Bytes.new()
+    let read: Result<(), std.sys.IoError> = try { while std.sys.Net.recv(desk, mut heard)? > 0 && !std.text.from_utf8_lossy(heard).ends_with("\n") {} }
+    let name = std.text.from_utf8_lossy(heard).trim().clone()
+    if read.is_err() || !botbox.is_pass_name(name) {
+        std.sys.Net.close_quiet(move desk)
+        fail botbox.Problem { text: "the machine gave no token. `botbox up` says why." }
+    }
+    (desk, name)
+}
+
+/// Waits for the run. A signal ends it, and the supervisor sees to what is left in the machine.
+priv fn accompany(mut child: std.sys.IoChild, signals: std.sys.SignalWatcher) -> u8 needs { std.sys.Signals } fails { std.sys.IoError } {
+    loop {
+        if std.sys.IoChild.try_wait(mut child)? is .Some(exit) {
+            return match exit {
+                .Code { code } => code
+                .Signal { number } => 128 + number
+                .Unknown => 1
+            }
+        }
+        if std.sys.Signals.wait(signals, .Some(botbox.STAND_IN_LOOK_NS))? is .Some(_) { return 130 }
+    }
+}
+
+priv fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio, botbox.Seatbelt } fails { botbox.Problem } {
+    let bot = botbox.find_bot()?
+    if !botbox.is_sealed(bot) { fail botbox.Problem { text: "the machine is not running under its seal. Start it with `botbox up`." } }
+    let folder = try { std.sys.Fs.resolve(".")? } catch { error => fail botbox.problem_of("this folder", error) }
+    let (desk, name) = ask_for_pass(bot)?
+    defer std.sys.Net.close_quiet(move desk)
+    let terminal = std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1)
+    let command = botbox.attached_command(bot, botbox.claude_line(name, folder, std.os.args()), terminal)
+    try {
+        let signals = std.sys.Signals.open([.Int, .Term, .Hup])?
+        defer { std.sys.Signals.close(move signals) ?? () }
+        // In the caller's own group, so that a terminal belongs to ssh as well.
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true })?
+        let ended: Result<u8, std.sys.IoError> = try accompany(mut child, signals)
+        std.sys.IoChild.abort(move child)
+        match ended {
+            .Ok(code) => code
+            .Err(error) => fail error
+        }
+    } catch { error => fail botbox.problem_of("ssh into the machine", error) }
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
+    provide { botbox.Seatbelt } {
+        try { run()? } catch {
+            botbox.Problem { text } => {
+                std.sys.Stdio.eprintln("botbox: $text")
+                1
+            }
+        }
+    }
+}

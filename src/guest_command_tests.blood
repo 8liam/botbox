@@ -1,0 +1,27 @@
+namespace botbox
+
+/// What a shell hears as the arguments of `claude`, one on each line.
+priv fn heard(arguments: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let line = claude_line("0123456789abcdef", "/work/app", arguments)
+    let start = (line.find(" claude ") ?? 0) + " claude ".len()
+    let shell = std.sys.command("/bin/sh")
+    std.sys.arg(mut shell, "-c")
+    std.sys.arg(mut shell, "printf '%s\\n' ${line[start..line.len()].clone()}")
+    std.sys.Process.run(shell)?.stdout
+}
+
+test "arguments arrive as they were given" {
+    provide { std.sys.Host } {
+        let hard: Vec<str> = ["-p", "it's; echo out $$HOME `id` $$(id)", "", "two\nlines", "\"q\"", "\\", "--x={\"a\": 1}"]
+        assert heard(hard)? == "${std.text.join(hard, "\n")}\n"
+    }
+}
+
+test "folders with one name stay apart and odd names are cleaned" {
+    assert guest_folder("/a/app") != guest_folder("/b/app")
+    assert guest_folder("/a/app") == guest_folder("/a/app")
+    assert guest_folder("/a/app").starts_with("$GUEST_WORK/app-")
+    assert guest_folder("/a/my app';x").starts_with("$GUEST_WORK/myappx-")
+    assert guest_folder("/").starts_with("$GUEST_WORK/folder-")
+    assert !guest_folder("/a/..").contains("..")
+}

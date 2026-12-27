@@ -10,6 +10,8 @@ priv const USAGE: str = """
     botbox sites                   list the open sites
     botbox open SITE..             open site.example, or *.site.example
     botbox close SITE..            close sites again
+    botbox key                     read the API key from the input and keep it in the Keychain
+    botbox limit [DOLLARS]         show or set what the model may cost in a day
     """
 
 priv fn say(text: str) needs { std.sys.Stdio } {
@@ -28,6 +30,12 @@ priv fn places_of(words: Vec<str>) -> Vec<Place> fails { Problem } {
         places.push(Place { address: ip, port: number.to_u16() })
     }
     places
+}
+
+priv fn read_input() -> str needs { std.sys.Stdio } fails { Problem } {
+    let bytes = std.bytes.Bytes.new()
+    try { while std.sys.Stdio.read_in(mut bytes)? > 0 && bytes.len() <= MAX_KEY_BYTES {} } catch { error => fail problem_of("the input", error) }
+    std.text.from_utf8_lossy(bytes)
 }
 
 priv fn no_more(words: Vec<str>) fails { Problem } { if !words.is_empty() { fail Problem { text: "I do not know what to do with ${words[0]}" } } }
@@ -85,6 +93,17 @@ priv fn obey(words: Vec<str>) -> u8
         }
         "close" => {
             for site in rest { close_site(bot.folder, site)? }
+            0
+        }
+        "key" => {
+            no_more(rest)?
+            store_key(read_input()?)?
+            say("the key is in the Keychain")
+            0
+        }
+        "limit" => {
+            if rest.len() == 1 { set_limit(bot.folder, rest[0])? } else { no_more(rest)? }
+            say("${dollars(spent_today(bot.folder)?)} of ${dollars(day_limit(bot.folder)?)} dollars spent today")
             0
         }
         _ => {

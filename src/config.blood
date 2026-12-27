@@ -38,6 +38,12 @@ pub const OPEN_ANSWER: str = "HTTP/1.1 200 Connection established\r\n\r\n"
 pub const REFUSED_ANSWER: str = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 27\r\nConnection: close\r\n\r\nbotbox: this site is closed"
 pub const SILENT_ANSWER: str = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: 31\r\nConnection: close\r\n\r\nbotbox: the site did not answer"
 
+/// Inside the machine. These hold no character that means something to a shell.
+pub const GUEST_WORK: str = "/home/tester/.local/share/t3os-guest/work"
+pub const GUEST_RUNNER: str = "/home/tester/.local/share/t3os-guest/current/bin/t3os-guest"
+pub const MAX_NAME_BYTES: u64 = 40
+/// Enough of the hash to keep two folders with the same name apart.
+pub const FOLDER_MARK_BYTES: u64 = 4
 
 /// Files below the Bot folder.
 pub const LOCK_FILE: str = "botbox.lock"
@@ -90,3 +96,43 @@ pub const CLOSED_NAME: str = "api.anthropic.com"
 pub const TRAP_NAME: str = "127.0.0.1.nip.io"
 /// Addresses, text and the zone's own record. The last takes another way through the gateway.
 pub const LOOKUP_KINDS: [u16; 3] = [1, 16, 6]
+
+/// The broker. Its port in the machine leads to a socket in the Bot folder, like the proxy's.
+pub const GUEST_BROKER_PORT: u16 = 3129
+pub const BROKER_SOCKET: str = "broker.sock"
+pub const BROKER_WORKERS: u64 = 24
+/// The one place that requests go to.
+pub const UPSTREAM: str = "https://api.anthropic.com"
+pub const FETCH_PROGRAM: str = "/usr/bin/curl"
+pub const MAX_BODY_BYTES: u64 = 8_000_000
+/// `curl` takes no longer line.
+pub const MAX_ORDER_BYTES: u64 = 10_000_000
+pub const MAX_ANSWER_LINE_BYTES: u64 = 16_000_000
+pub const MAX_HEADER_BYTES: u64 = 2000
+pub const MAX_DEPTH: u64 = 64
+pub const MAX_OUTPUT_TOKENS: u64 = 128_000
+pub const BODY_LIMIT_NS: u64 = 60 * SECOND_NS
+pub const REQUEST_LIMIT_SEC: u64 = 1800
+
+/// Billionths, so that the price of one token is a whole number.
+pub const DOLLAR: u64 = 1_000_000_000
+pub const DAY_LIMIT: u64 = 5 * DOLLAR
+pub const MAX_DAY_DOLLARS: u64 = 1000
+pub const LIMIT_FILE: str = "limit.txt"
+pub const SPENT_FILE: str = "spent.txt"
+
+/// The stand-in asks here for a token.
+pub const PASS_SOCKET: str = "pass.sock"
+pub const PASS_WORKERS: u64 = 16
+/// However long an agent runs, its token ends here.
+pub const PASS_LIMIT_NS: u64 = 12 * 3600 * SECOND_NS
+pub const PASS_BYTES: u64 = 32
+pub const PASS_NAME_BYTES: u64 = 8
+/// How soon the end of a stand-in is noticed, and how often a stand-in looks after its run.
+pub const DESK_PAUSE_MS: i64 = 200
+pub const STAND_IN_LOOK_NS: u64 = SECOND_NS / 20
+
+pub const KEYCHAIN_PROGRAM: str = "/usr/bin/security"
+pub const KEYCHAIN_ACCOUNT: str = "anthropic"
+pub const MIN_KEY_BYTES: u64 = 20
+pub const MAX_KEY_BYTES: u64 = 300

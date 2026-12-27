@@ -1,0 +1,159 @@
+// Reads what a program in the machine wants from the model, and writes it anew. Nothing of the
+// original reaches the model's service but what is allowed here.
+namespace botbox
+
+/// Why the broker refuses. The text goes to the program in the machine and into the log, so it holds
+/// nothing that the program wrote.
+pub struct Refused {
+    pub status: u16
+    pub why: str
+}
+
+/// The parts of a request's head that matter.
+pub struct Letter {
+    path: str
+    query: str
+    token: str
+    length: u64
+    version: str
+    betas: str
+}
+
+/// A request in the broker's own words.
+pub struct Order {
+    pub path: str
+    pub version: str
+    pub betas: str
+    pub body: str
+    pub price: u64
+    pub max_tokens: u64
+    /// Counts tokens and costs nothing. An answer of no tokens still costs its input.
+    pub counting: bool
+}
+
+priv const ASK_PATH: str = "/v1/messages"
+priv const COUNT_PATH: str = "/v1/messages/count_tokens"
+priv const BETA_QUERY: str = "beta=true"
+
+/// Fields of the body. What is missing here is refused: `mcp_servers` and `container` make the
+/// model's service open connections itself, `speed`, `service_tier` and `fallbacks` change the price,
+/// and `thread` keeps the conversation there.
+priv const OPEN_FIELDS: [str; 18] = [
+    "model", "messages", "system", "max_tokens", "metadata", "stop_sequences", "stream", "temperature", "top_k", "top_p", "tools", "tool_choice",
+    "thinking", "output_config", "context_management", "cache_control", "diagnostics", "output_format",
+]
+/// Tools that run in the machine, and the search among tools. The others run at the model's service:
+/// they open web sites past the list of sites.
+priv const OPEN_TOOLS: [str; 6] = ["custom", "bash_", "text_editor_", "computer_", "memory_", "tool_search_tool_"]
+
+priv fn refuse(status: u16, why: str) -> Refused { Refused { status, why: why.clone() } }
+
+/// Visible ASCII of a harmless kind, for the few values that are passed on in a header.
+priv fn is_plain_value(text: str) -> bool {
+    let bytes: [u8] = text
+    if bytes.len() > MAX_HEADER_BYTES { return false }
+    for byte in bytes { if !(std.text.is_ascii_alnum(byte) || byte == '-' || byte == '_' || byte == ',' || byte == '.' || byte == ' ') { return false } }
+    true
+}
+
+/// The one value of a header, or an empty text. Two of the same name are refused, since two readers
+/// could each pick another.
+priv fn only_value(lines: Vec<str>, wanted: str) -> str fails { Refused } {
+    let found: Option<str> = .None
+    for at in 1..lines.len() {
+        let line = lines[at].clone()
+        if line.is_empty() { continue }
+        let colon = try line.find(":")
+        let .Ok(end) = colon else { fail refuse(400, "a header has no colon") }
+        let name = line[0..end].clone()
+        if name.trim() != name || name.is_empty() { fail refuse(400, "a header has a space in its name") }
+        if std.text.ascii_lower_str(name) != wanted { continue }
+        if found is .Some(_) { fail refuse(400, "a header comes twice") }
+        found = .Some(line[end + 1..].trim().clone())
+    }
+    found ?? ""
+}
+
+/// `head` is everything up to and with the empty line.
+pub fn read_letter(head: str) -> Letter fails { Refused } {
+    let lines = head.split("\r\n")
+    for line in lines { if has_control(line) { fail refuse(400, "the head has a control character") } }
+    let words = lines[0].split(" ")
+    if words.len() != 3 || words[2] != "HTTP/1.1" { fail refuse(400, "not a request this broker serves") }
+    let parts = words[1].split("?")
+    let path = parts[0].clone()
+    let query = if parts.len() == 2 { parts[1].clone() } else { "" }
+    if words[0] != "POST" || (path != ASK_PATH && path != COUNT_PATH) || parts.len() > 2 || (query != "" && query != BETA_QUERY) {
+        fail refuse(404, "only messages to the model pass here")
+    }
+    if only_value(lines, "transfer-encoding")? != "" || only_value(lines, "content-encoding")? != "" || only_value(lines, "expect")? != "" { fail refuse(411, "the length has to be known") }
+    let digits = only_value(lines, "content-length")?
+    let bytes: [u8] = digits
+    for byte in bytes { if !std.text.is_ascii_digit(byte) { fail refuse(400, "the length is no number") } }
+    let number: Option<u64> = try std.text.parse_u64(digits)
+    let .Some(length) = number else { fail refuse(411, "the length has to be known") }
+    if length > MAX_BODY_BYTES { fail refuse(413, "the request is too long") }
+    let bearer = only_value(lines, "authorization")?
+    let key = only_value(lines, "x-api-key")?
+    if (bearer == "") == (key == "") { fail refuse(401, "no token, or two") }
+    if key == "" && !bearer.starts_with("Bearer ") { fail refuse(401, "no token") }
+    let version = only_value(lines, "anthropic-version")?
+    let betas = only_value(lines, "anthropic-beta")?
+    if version == "" || !is_plain_value(version) || !is_plain_value(betas) { fail refuse(400, "a header has an odd value") }
+    Letter { path, query, token: if key == "" { bearer["Bearer ".len()..].clone() } else { key }, length, version, betas }
+}
+
+/// Two members of one name let two readers see two requests. A place on the web would be opened by
+/// the model's service, past the list of sites.
+priv fn check_value(value: std.json.Value, depth: u64) fails { Refused } {
+    if depth > MAX_DEPTH { fail refuse(400, "the request is nested too deep") }
+    match value {
+        .List { items } => for at in 0..items.len() { check_value(items[at], depth + 1)? }
+        .Object { keys, values } => {
+            let seen: Map<str, bool> = Map.new()
+            for at in 0..keys.len() {
+                if seen.lookup(keys[at]) is .Some(_) { fail refuse(400, "a field comes twice") }
+                seen.insert(keys[at].clone(), true)
+                if keys[at] == "source" && values[at].get_view("type") is .Some(kind) && kind.as_str() == .Some("url") {
+                    fail refuse(403, "the model's service may not open web addresses")
+                }
+                check_value(values[at], depth + 1)?
+            }
+        }
+        _ => {}
+    }
+}
+
+priv fn check_tools(tools: std.json.Value) fails { Refused } {
+    for at in 0..tools.len() {
+        let .Some(tool) = tools.at_view(at) else { fail refuse(400, "the tools are no list") }
+        let .Some(kind) = tool.get_view("type") else { continue }
+        let name = kind.as_str() ?? ""
+        let open = false
+        for start in OPEN_TOOLS { open = open || name.starts_with(start) }
+        if !open { fail refuse(403, "a tool that runs at the model's service is closed") }
+    }
+}
+
+/// Reads the body and writes it anew from what was understood.
+pub fn read_order(letter: Letter, body: [u8]) -> Order fails { Refused } {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse_bytes(body)
+    let .Some(value) = parsed else { fail refuse(400, "the body is not JSON") }
+    let .Object { keys, .. } = value else { fail refuse(400, "the body is no object") }
+    for at in 0..keys.len() {
+        let open = false
+        for field in OPEN_FIELDS { open = open || keys[at] == field }
+        if !open { fail refuse(403, "a field of the request is closed here") }
+    }
+    check_value(value, 0)?
+    if value.get_view("tools") is .Some(tools) { check_tools(tools)? }
+    let model = if value.get_view("model") is .Some(name) { name.as_str() ?? "" } else { "" }
+    let .Some(price) = price_at(model) else { fail refuse(403, "this model is closed here") }
+    let counting = letter.path == COUNT_PATH
+    let wanted: Option<u64> = if value.get_view("max_tokens") is .Some(number) { number.as_u64() } else { .None }
+    let max_tokens = wanted ?? 0
+    if !counting && wanted is .None { fail refuse(400, "max_tokens is missing") }
+    if max_tokens > MAX_OUTPUT_TOKENS { fail refuse(400, "max_tokens is too high") }
+    let path = if letter.query == "" { letter.path.clone() } else { "${letter.path}?${letter.query}" }
+    Order { path, version: letter.version.clone(), betas: letter.betas.clone(), body: value.encode(), price, max_tokens, counting }
+}

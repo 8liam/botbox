@@ -1,0 +1,151 @@
+// What a request to the model may cost, what it did cost, and what is left of the day.
+// All amounts are billionths of a dollar.
+namespace botbox
+
+/// The price of one token.
+priv struct Price {
+    model: str
+    input: u64
+    output: u64
+}
+
+/// Models that the broker lets through. List prices of December 2026, the higher one where a model
+/// has two.
+priv const PRICES: [Price; 9] = [
+    Price { model: "claude-fable-5-2", input: 8_000, output: 40_000 },
+    Price { model: "claude-fable-5-1", input: 10_000, output: 50_000 },
+    Price { model: "claude-opus-5-6", input: 4_000, output: 20_000 },
+    Price { model: "claude-opus-5-5", input: 4_000, output: 20_000 },
+    Price { model: "claude-opus-5", input: 5_000, output: 25_000 },
+    Price { model: "claude-sonnet-5-6", input: 2_000, output: 10_000 },
+    Price { model: "claude-sonnet-5-5", input: 2_000, output: 10_000 },
+    Price { model: "claude-haiku-5-5", input: 500, output: 2_500 },
+    Price { model: "claude-haiku-4-5", input: 1_000, output: 5_000 },
+]
+
+priv const DATE_DIGITS: u64 = 8
+
+/// The price of a model by its name, with or without a date behind it.
+pub fn price_at(model: str) -> Option<u64> {
+    for at in 0..PRICES.len() {
+        let name = PRICES[at].model
+        if model == name { return .Some(at) }
+        if !model.starts_with("$name-") { continue }
+        let date: [u8] = model[name.len() + 1..]
+        let digits = date.len() == DATE_DIGITS
+        for byte in date { digits = digits && std.text.is_ascii_digit(byte) }
+        if digits { return .Some(at) }
+    }
+    .None
+}
+
+/// Set aside before a request leaves. A token is seldom shorter than two bytes, and an input that is
+/// written to the cache costs a quarter more.
+pub fn most_it_costs(price: u64, body_bytes: u64, max_tokens: u64) -> u64 {
+    body_bytes / 2 * PRICES[price].input * 5 / 4 + max_tokens * PRICES[price].output
+}
+
+/// What the model's service counted.
+@derive(Copy, Eq)
+pub struct Usage {
+    pub input: u64
+    pub output: u64
+    pub cache_read: u64
+    /// Kept for five minutes, and for an hour.
+    pub cache_short: u64
+    pub cache_long: u64
+}
+
+pub fn cost_of(price: u64, usage: Usage) -> u64 {
+    let input = PRICES[price].input
+    usage.input * input + usage.output * PRICES[price].output + usage.cache_read * input / 10 + usage.cache_short * input * 5 / 4 + usage.cache_long * input * 2
+}
+
+priv fn number(value: std.json.Value, key: str) -> Option<u64> {
+    let .Some(found) = value.get_view(key) else { return .None }
+    found.as_u64()
+}
+
+/// Reads a `usage` object over what is known already. A later one holds fewer fields.
+pub fn read_usage(value: std.json.Value, known: Usage) -> Usage {
+    let usage = known
+    if number(value, "input_tokens") is .Some(count) { usage.input = count }
+    if number(value, "output_tokens") is .Some(count) { usage.output = count }
+    if number(value, "cache_read_input_tokens") is .Some(count) { usage.cache_read = count }
+    if number(value, "cache_creation_input_tokens") is .Some(count) {
+        // Without the split, all of it counts as the dearer kind.
+        usage.cache_long = count
+        usage.cache_short = 0
+        if value.get_view("cache_creation") is .Some(split) && number(split, "ephemeral_5m_input_tokens") is .Some(short) && short <= count {
+            usage.cache_short = short
+            usage.cache_long = count - short
+        }
+    }
+    usage
+}
+
+/// The day and what it has cost so far, as the file says. None when the file cannot be trusted.
+priv fn spent_on(text: str, day: str) -> Option<u64> {
+    let words = text.trim().split(" ")
+    if words.len() != 2 { return .None }
+    let amount: Option<u64> = try std.text.parse_u64(words[1])
+    if words[0] == day { amount } else if amount is .Some(_) { .Some(0) } else { .None }
+}
+
+priv fn today() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall())[0..10].clone() }
+
+pub fn spent_today(folder: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    let place = "$folder/$SPENT_FILE"
+    let there: Option<bool> = try std.sys.Fs.exists(place)
+    let text: Option<str> = try std.sys.Fs.read_text(place)
+    let amount: Option<u64> = if there == .Some(false) { .Some(0) } else if text is .Some(words) { spent_on(words, today()) } else { .None }
+    let .Some(spent) = amount else { fail Problem { text: "$place cannot be read, so nobody knows what is left of the day's money" } }
+    spent
+}
+
+pub fn day_limit(folder: str) -> u64 needs { std.sys.Fs } fails { Problem } {
+    let place = "$folder/$LIMIT_FILE"
+    let there: Option<bool> = try std.sys.Fs.exists(place)
+    if there == .Some(false) { return DAY_LIMIT }
+    let text: Option<str> = try std.sys.Fs.read_text(place)
+    let amount: Option<u64> = try std.text.parse_u64((text ?? "").trim())
+    let .Some(limit) = amount else { fail Problem { text: "$place cannot be read" } }
+    limit
+}
+
+pub fn set_limit(folder: str, text: str) needs { std.sys.Fs } fails { Problem } {
+    let amount: Option<u64> = try std.text.parse_u64(text)
+    let .Some(whole) = amount else { fail Problem { text: "the limit is a whole number of dollars" } }
+    if whole > MAX_DAY_DOLLARS { fail Problem { text: "the limit is at most $MAX_DAY_DOLLARS dollars" } }
+    try { std.sys.Fs.write_atomic("$folder/$LIMIT_FILE", "${whole * DOLLAR}\n")? } catch { error => fail problem_of("the limit", error) }
+}
+
+/// Sets money aside. False when the day's limit does not hold it.
+pub fn set_aside(folder: str, till: std.sync.Mutex<bool>, amount: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    let limit = day_limit(folder)?
+    std.sync.Mutex.with(till) { mut _ =>
+        let spent = spent_today(folder)?
+        let fits = amount <= limit && spent <= limit - amount
+        if fits { write_spent(folder, spent + amount)? }
+        fits
+    }
+}
+
+/// Gives back what a request did not use. When this fails the day has less money and never more.
+pub fn give_back(folder: str, till: std.sync.Mutex<bool>, amount: u64) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    std.sync.Mutex.with(till) { mut _ =>
+        let spent = spent_today(folder)?
+        write_spent(folder, if spent > amount { spent - amount } else { 0 })?
+    }
+}
+
+priv fn write_spent(folder: str, amount: u64) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    try { std.sys.Fs.write_atomic("$folder/$SPENT_FILE", "${today()} $amount\n")? } catch { error => fail problem_of("the day's money", error) }
+}
+
+/// Dollars with two digits behind the point, rounded down.
+pub fn dollars(amount: u64) -> str {
+    let cents = amount / (DOLLAR / 100)
+    let rest = cents % 100
+    "${cents / 100}.${rest / 10}${rest % 10}"
+}

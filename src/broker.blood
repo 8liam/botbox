@@ -1,0 +1,305 @@
+// The way to the model. A program in the machine shows its token, and the broker asks in its own
+// words, with the key that the machine never sees.
+namespace botbox
+
+/// Where orders go and by which rules. Only the tests have another one than the real service.
+pub struct Upstream {
+    pub address: str
+    pub protocol: str
+    /// The sandbox of the program that fetches, or empty.
+    pub profile: str
+}
+
+pub struct Broker {
+    folder: str
+    key: Option<str>
+    upstream: Upstream
+}
+
+pub fn real_upstream() -> Upstream {
+    let rules = COMMON_RULES.clone()
+    rules.push("(allow network-outbound (remote tcp \"*:443\") (literal \"/private/var/run/mDNSResponder\"))\n")
+    Upstream { address: UPSTREAM, protocol: "=https", profile: rules }
+}
+
+/// Text between quotes in a file for `curl`.
+priv fn quoted(text: str) -> str { "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+/// Everything for `curl` goes through a pipe: other programs can read the arguments of a process,
+/// and a file would stay.
+priv fn fetch_script(upstream: Upstream, key: str, order: Order) -> str {
+    let script = """
+        silent
+        no-buffer
+        include
+        http1.1
+        tlsv1.2
+        noproxy = "*"
+        request = "POST"
+        header = "Expect:"
+        header = "User-Agent: $PROGRAM_NAME"
+        header = "Content-Type: application/json"
+
+        """
+    script.push("proto = ${quoted(upstream.protocol)}\n")
+    script.push("max-time = $REQUEST_LIMIT_SEC\nconnect-timeout = $CONNECT_LIMIT_SEC\n")
+    script.push("url = ${quoted("${upstream.address}${order.path}")}\n")
+    script.push("header = ${quoted("x-api-key: $key")}\n")
+    script.push("header = ${quoted("anthropic-version: ${order.version}")}\n")
+    if order.betas != "" { script.push("header = ${quoted("anthropic-beta: ${order.betas}")}\n") }
+    script.push("data-binary = ${quoted(order.body)}\n")
+    script
+}
+
+priv fn fetch(upstream: Upstream) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let words: Vec<str> = if upstream.profile == "" { [] } else { [SANDBOX_PROGRAM, "-p", upstream.profile.clone()] }
+    // `-q` first: no settings of this Mac's user.
+    for word in [FETCH_PROGRAM, "-q", "-K", "-"] { words.push(word.clone()) }
+    let command = std.sys.argv_command(words)
+    std.sys.in_dir(mut command, "/")
+    command.env = .Some(["HOME=/var/empty", "PATH=$PLAIN_PATH"])
+    std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
+/// The answer on its way back, and what it says about its cost.
+priv struct Answer {
+    waiting: std.bytes.Bytes
+    /// The status, once the head was read.
+    status: Option<u16>
+    usage: Usage
+    /// The service said how much it was in the end.
+    counted: bool
+}
+
+/// Headers of the answer that a client needs. The others say something about the account.
+priv const OPEN_HEADERS: [str; 4] = ["content-type", "retry-after", "request-id", "x-should-retry"]
+
+priv fn status_of(line: str) -> Option<u16> {
+    let words = line.split(" ")
+    if words.len() < 2 || !words[0].starts_with("HTTP/") { return .None }
+    let number: Option<u64> = try std.text.parse_u64(words[1])
+    let .Some(status) = number else { return .None }
+    if status < 100 || status > 599 { .None } else { .Some(status.to_u16()) }
+}
+
+/// The head for the program in the machine, from the head of the service.
+priv fn answer_head(status: u16, lines: Vec<str>) -> str {
+    let out = "HTTP/1.1 $status Answer\r\n"
+    for line in lines {
+        let colon = try line.find(":")
+        let .Ok(end) = colon else { continue }
+        let name = std.text.ascii_lower_str(line[0..end].clone())
+        for open in OPEN_HEADERS { if name == open && !has_control(line) { out.push("$name: ${line[end + 1..].trim()}\r\n") } }
+    }
+    out.push("Connection: close\r\n\r\n")
+    out
+}
+
+/// Learns what a line of the answer says about the cost. A stream has lines that begin with `data:`,
+/// a plain answer is one object.
+priv fn read_cost(mut answer: Answer, line: str) {
+    let data = if line.starts_with("data:") { line["data:".len()..].trim().clone() } else { line.trim().clone() }
+    if !data.starts_with("{") || !data.contains("usage") { return }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(data)
+    let .Some(value) = parsed else { return }
+    let kind = if value.get_view("type") is .Some(name) { name.as_str() ?? "" } else { "" }
+    if kind == "message_start" && value.get_view("message") is .Some(message) && message.get_view("usage") is .Some(usage) { answer.usage = read_usage(usage, answer.usage) }
+    if (kind == "message_delta" || kind == "message") && value.get_view("usage") is .Some(usage) {
+        answer.usage = read_usage(usage, answer.usage)
+        answer.counted = true
+    }
+}
+
+/// Takes the head off the answer once it is whole. Heads that only announce another are dropped.
+priv fn take_head(mut answer: Answer) -> Option<str> fails { std.sys.IoError } {
+    while head_length(answer.waiting.view_of()) is .Some(length) {
+        let head = std.text.from_utf8_lossy(answer.waiting.view_range(0, length))
+        let rest = std.bytes.Bytes.new()
+        rest.push_bytes(answer.waiting.view_range(length, answer.waiting.len()))
+        answer.waiting = rest
+        let lines = head.split("\r\n")
+        let .Some(status) = status_of(lines[0]) else { fail std.sys.io(.Invalid, "the answer") }
+        if status < 200 { continue }
+        answer.status = .Some(status)
+        return .Some(answer_head(status, lines))
+    }
+    .None
+}
+
+/// Passes on every whole line, or all that is left at the end. A line that holds the key ends the
+/// answer: whatever the service sent there, the machine does not get it.
+priv fn pass_lines(client: std.os.Fd, mut answer: Answer, key: str, at_end: bool) needs { std.sys.Net } fails { std.sys.IoError } {
+    let end = answer.waiting.len()
+    if !at_end {
+        while end > 0 && answer.waiting.byte(end - 1) != '\n' { end -= 1 }
+    }
+    if end == 0 {
+        if answer.waiting.len() > MAX_ANSWER_LINE_BYTES { fail std.sys.io(.Invalid, "the answer") }
+        return
+    }
+    let text = std.text.from_utf8_lossy(answer.waiting.view_range(0, end))
+    if text.contains(key) { fail std.sys.io(.Denied, "the answer") }
+    for line in text.lines() { read_cost(mut answer, line) }
+    std.sys.Net.send(client, answer.waiting.view_range(0, end))?
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(answer.waiting.view_range(end, answer.waiting.len()))
+    answer.waiting = rest
+}
+
+/// Copies the answer as it comes. Ends when the service is done, the client is gone or the pass ended.
+priv fn carry(client: std.os.Fd, mut child: std.sys.IoChild, mut answer: Answer, key: str, passes: std.sync.Mutex<Vec<Pass>>, token: str)
+    needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    loop {
+        if std.tasks.scope_cancelled() || pass_of(passes, token, std.sys.Clock.now()) is .None { fail std.sys.io(.Denied, "the pass") }
+        let got: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stdout_within(mut child, mut answer.waiting, LOOK_NS)
+        let count = match got {
+            .Ok(count) => count
+            .Err(error) => if error.kind == .TimedOut { continue } else { fail error }
+        }
+        if answer.status is .None {
+            if take_head(mut answer)? is .Some(head) {
+                if head.contains(key) { fail std.sys.io(.Denied, "the answer") }
+                std.sys.Net.send(client, head)?
+            } else if count == 0 || answer.waiting.len() > MAX_HEAD_BYTES { fail std.sys.io(.Invalid, "the answer") } else { continue }
+        }
+        pass_lines(client, mut answer, key, count == 0)?
+        if count == 0 { return }
+    }
+}
+
+/// What a program hears when the broker does not serve it, in the form of the model's service.
+priv fn refusal_text(refused: Refused) -> str {
+    let kind = if refused.status == 401 { "authentication_error" } else { "invalid_request_error" }
+    let body = "{\"type\":\"error\",\"error\":{\"type\":\"$kind\",\"message\":\"botbox: ${refused.why}\"}}"
+    "HTTP/1.1 ${refused.status} Refused\r\nContent-Type: application/json\r\nx-should-retry: false\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"
+}
+
+/// Reads the rest of the body after what came with the head.
+priv fn read_body(client: std.os.Fd, mut bytes: std.bytes.Bytes, whole: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let read: Result<(), std.sys.IoError> = try {
+        std.sys.Poll.register_fd(mut poller, client.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+        let events: Vec<std.sys.PollEvent> = []
+        let started = std.sys.Clock.now()
+        while bytes.len() < whole {
+            if std.sys.Clock.now() - started > BODY_LIMIT_NS || std.tasks.scope_cancelled() { fail std.sys.io(.TimedOut, "the request") }
+            let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(client, mut bytes, COPY_BYTES)
+            match got {
+                .Ok(count) => if count == 0 { fail std.sys.io(.Invalid, "the request") }
+                .Err(error) => {
+                    if !is_waiting(error) { fail error }
+                    events.clear()
+                    std.sys.Poll.wait(mut poller, mut events, .Some(LOOK_NS))?
+                }
+            }
+        }
+    }
+    std.sys.Poll.close(mut poller)?
+    if read is .Err(error) { fail error }
+}
+
+/// Reads the request. The token is looked at before the body, so a stranger cannot make the broker
+/// hold megabytes.
+priv fn take_order(client: std.os.Fd, passes: std.sync.Mutex<Vec<Pass>>) -> Option<(Order, str, str)>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, Refused } {
+    let bytes = std.bytes.Bytes.new()
+    let .Some(length) = head_of(client, mut bytes)? else { return .None }
+    let text: Option<str> = try std.bytes.to_str(bytes.view_range(0, length))
+    let .Some(head) = text else { fail refuse(400, "not a request this broker serves") }
+    let letter = read_letter(head)?
+    let .Some(name) = pass_of(passes, letter.token, std.sys.Clock.now()) else { fail refuse(401, "this token is not good, or not any more") }
+    let whole = length + letter.length
+    if bytes.len() > whole { fail refuse(400, "more came than was announced") }
+    read_body(client, mut bytes, whole)?
+    .Some((read_order(letter, bytes.view_range(length, whole))?, name, letter.token.clone()))
+}
+
+/// Sends the order and carries the answer back. Answers what it cost, or none when nobody knows.
+priv fn fulfil(client: std.os.Fd, broker: Broker, key: str, order: Order, passes: std.sync.Mutex<Vec<Pass>>, token: str) -> Option<u64>
+    needs { std.sys.Net, std.sys.Process, std.sys.Clock } {
+    let answer = Answer { waiting: std.bytes.Bytes.new(), status: .None, usage: Usage { input: 0, output: 0, cache_read: 0, cache_short: 0, cache_long: 0 }, counted: false }
+    let done: Result<(), std.sys.IoError> = try {
+        let child = fetch(broker.upstream)?
+        let carried: Result<(), std.sys.IoError> = try {
+            std.sys.IoChild.write_all(mut child, fetch_script(broker.upstream, key, order))?
+            std.sys.IoChild.close_stdin(mut child)
+            carry(client, mut child, mut answer, key, passes, token)?
+        }
+        std.sys.IoChild.abort(move child)
+        if carried is .Err(error) { fail error }
+    }
+    if done.is_err() && answer.status is .None {
+        // The client may be gone too.
+        let _: Result<(), std.sys.IoError> = try std.sys.Net.send(client, refusal_text(refuse(502, "the model's service did not answer")))
+    }
+    if answer.status is .Some(status) && status >= 400 { return .Some(0) }
+    if answer.counted { .Some(cost_of(order.price, answer.usage)) } else { .None }
+}
+
+/// One request, from its first byte to the last of the answer.
+priv fn serve_order(client: std.os.Fd, broker: Broker, passes: std.sync.Mutex<Vec<Pass>>, till: std.sync.Mutex<bool>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Refused, Problem } {
+    let .Some((order, name, token)) = take_order(client, passes)? else { return }
+    let .Some(key) = broker.key else { fail refuse(503, "there is no API key on the Mac yet") }
+    let model = PRICES[order.price].model
+    let aside = if order.counting { 0 } else { most_it_costs(order.price, order.body.len(), order.max_tokens) }
+    if !set_aside(broker.folder, till, aside)? { fail refuse(403, "the money for today is spent, or this request could cost more than is left") }
+    if (try note(broker.folder, "model $model for $name")).is_err() {
+        give_back(broker.folder, till, aside)?
+        fail refuse(503, "the log is not writable")
+    }
+    // An answer that broke off keeps what was set aside: the service may have counted more.
+    let cost = fulfil(client, broker, key, order, passes, token) ?? aside
+    if cost < aside { give_back(broker.folder, till, aside - cost)? }
+    if cost > aside && !set_aside(broker.folder, till, cost - aside)? { note(broker.folder, "the day's limit was passed by a request for $name")? }
+    note(broker.folder, "model $model for $name cost ${dollars(cost)} dollars")?
+}
+
+priv fn work_orders(waiting: std.sync.Channel<std.os.Fd>, broker: Broker, passes: std.sync.Mutex<Vec<Pass>>, till: std.sync.Mutex<bool>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    while !std.tasks.scope_cancelled() {
+        let next = waiting.recv_timeout(LOOK_NS)
+        match move next {
+            .Ok(client) => {
+                answer_client(client, broker, passes, till)
+                std.sys.Net.close_quiet(move client)
+            }
+            .Err(.Timeout) => {}
+            .Err(.Closed) => return
+        }
+    }
+}
+
+priv fn answer_client(client: std.os.Fd, broker: Broker, passes: std.sync.Mutex<Vec<Pass>>, till: std.sync.Mutex<bool>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs } {
+    try { serve_order(client, broker, passes, till)? } catch {
+        Refused { status, why } => {
+            let _: Result<(), std.sys.IoError> = try std.sys.Net.send(client, refusal_text(Refused { status, why: why.clone() }))
+            let _: Result<(), std.sys.IoError> = try note(broker.folder, "model refused, $why")
+        }
+        Problem { .. } => {
+            let _: Result<(), std.sys.IoError> = try std.sys.Net.send(client, refusal_text(refuse(503, "the broker cannot count its money")))
+        }
+        // A connection that broke is the machine's business.
+        std.sys.IoError { .. } => {}
+    }
+}
+
+/// Serves until the task is cancelled or the listener breaks.
+pub fn serve_broker(listener: std.os.Fd, broker: Broker, passes: std.sync.Mutex<Vec<Pass>>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    let till = std.sync.Mutex.new(true)
+    defer { let _ = std.sync.Mutex.into_inner(move till) }
+    let waiting = std.sync.Channel.new<std.os.Fd>(BROKER_WORKERS)
+    defer hang_up_all(move waiting)
+    let accepted: Result<(), std.sys.IoError> = scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..BROKER_WORKERS { tasks.push_linear(fork { work_orders(waiting, broker, passes, till) }) }
+        let ended: Result<(), std.sys.IoError> = try accept_clients(listener, waiting)
+        waiting.close()
+        std.Vec.drain_with(move tasks) { move task => std.tasks.Task.join_ok(move task) }
+        ended
+    }
+    if accepted is .Err(error) { fail error }
+}

@@ -55,6 +55,8 @@ pub fn tunnel_command(bot: Bot) -> std.sys.Command {
     let words = ssh_words(bot, true)
     for word in TUNNEL_WORDS { words.push(word.clone()) }
     words.push("127.0.0.1:$GUEST_PROXY_PORT:${bot.folder}/$PROXY_SOCKET")
+    words.push("-R")
+    words.push("127.0.0.1:$GUEST_BROKER_PORT:${bot.folder}/$BROKER_SOCKET")
     words.push("lima-$MACHINE")
     ssh_command(bot, words)
 }
@@ -82,6 +84,15 @@ priv fn proxy_script() -> str {
     systemctl --user daemon-reload
 
     """
+}
+
+/// The words that run one line in the machine with the caller's own input and output.
+pub fn attached_command(bot: Bot, line: str, terminal: bool) -> std.sys.Command {
+    let words = ssh_words(bot, false)
+    for word in [if terminal { "-t" } else { "-T" }, "lima-$MACHINE", line.clone()] { words.push(word.clone()) }
+    let command = ssh_command(bot, words)
+    // Only the name of the terminal's kind. ssh passes it on.
+    command
 }
 
 pub fn point_at_proxy(bot: Bot) needs { std.sys.Process } fails { Problem } {

@@ -1,0 +1,100 @@
+namespace botbox
+
+priv fn head_with(first: str, more: str) -> str { "$first HTTP/1.1\r\nHost: 127.0.0.1\r\nanthropic-version: 2023-06-01\r\n$more\r\n" }
+
+priv const ASK: str = "POST /v1/messages?beta=true"
+priv const TOKEN_LINE: str = "Authorization: Bearer abc\r\n"
+
+priv fn status_for(head: str) -> u16 {
+    let read: Result<Letter, Refused> = try read_letter(head)
+    match read {
+        .Ok(_) => 200
+        .Err(refused) => refused.status
+    }
+}
+
+priv fn body_status(body: str) -> u16 {
+    let letter = Letter { path: ASK_PATH, query: "", token: "abc", length: body.len(), version: "2023-06-01", betas: "" }
+    let read: Result<Order, Refused> = try read_order(letter, std.bytes.of_str(body))
+    match read {
+        .Ok(_) => 200
+        .Err(refused) => refused.status
+    }
+}
+
+test "a letter to the model is read" {
+    let letter = read_letter(head_with(ASK, "${TOKEN_LINE}Content-Length: 12\r\nanthropic-beta: a-1,b-2\r\n"))?
+    assert letter.token == "abc"
+    assert letter.length == 12
+    assert letter.betas == "a-1,b-2"
+}
+
+test "only messages pass, and only at the fixed address" {
+    let rest = "${TOKEN_LINE}Content-Length: 2\r\n"
+    for first in [
+        "GET /v1/messages", "POST /v1/files", "POST /v1/messages/batches", "POST /v1/organizations/api_keys", "POST http://evil.example/v1/messages", "POST //evil.example/v1/messages",
+        "POST /v1/messages/../files", "POST /v1/messages?beta=true&x=1", "POST /v1/messages?x", "CONNECT api.anthropic.com:443", "POST /v1/messages#a", "POST /V1/messages",
+    ] {
+        assert status_for(head_with(first, rest)) == 404
+    }
+}
+
+test "a length that two readers could see in two ways is refused" {
+    for more in [
+        "Content-Length: 2\r\nContent-Length: 3\r\n", "Content-Length: 2\r\nTransfer-Encoding: chunked\r\n", "Transfer-Encoding: chunked\r\n", "Content-Length: +2\r\n", "Content-Length: 2, 2\r\n",
+        "Content-Length : 2\r\n", " Content-Length: 2\r\n", "Content-Length: 2\r\n folded\r\n", "Content-Length: 2\nX: y\r\n", "", "Content-Length: -1\r\n", "Content-Length: 99999999999999999999999\r\n",
+    ] {
+        assert status_for(head_with(ASK, "$TOKEN_LINE$more")) >= 400
+    }
+    assert status_for(head_with(ASK, "${TOKEN_LINE}Content-Length: 900000000\r\n")) == 413
+}
+
+test "one token is needed and no more" {
+    let length = "Content-Length: 2\r\n"
+    assert status_for(head_with(ASK, length)) == 401
+    assert status_for(head_with(ASK, "${length}Authorization: Basic abc\r\n")) == 401
+    assert status_for(head_with(ASK, "$length${TOKEN_LINE}x-api-key: abc\r\n")) == 401
+    assert status_for(head_with(ASK, "$length$TOKEN_LINE$TOKEN_LINE")) == 400
+    assert status_for(head_with(ASK, "${length}x-api-key: abc\r\n")) == 200
+}
+
+test "a value with a quote or a line end does not reach a header" {
+    assert status_for(head_with(ASK, "${TOKEN_LINE}Content-Length: 2\r\nanthropic-beta: a\"\\nurl = \"http://evil.example\r\n")) == 400
+}
+
+test "a plain body passes and says its cost" {
+    assert body_status("{\"model\":\"claude-opus-5-6\",\"max_tokens\":10,\"messages\":[]}") == 200
+    assert body_status("{\"model\":\"claude-haiku-4-5-20251001\",\"max_tokens\":0,\"messages\":[],\"tools\":[{\"name\":\"a\"},{\"type\":\"bash_20250124\",\"name\":\"bash\"}]}") == 200
+}
+
+test "what costs more or opens connections elsewhere is refused" {
+    let start = "{\"model\":\"claude-opus-5-6\",\"max_tokens\":10,\"messages\":[]"
+    for more in [
+        "\"mcp_servers\":[]", "\"container\":{}", "\"speed\":\"fast\"", "\"service_tier\":\"priority\"", "\"fallbacks\":\"default\"", "\"thread\":{}", "\"unknown\":1",
+        "\"tools\":[{\"type\":\"web_fetch_20260318\",\"name\":\"web_fetch\"}]", "\"tools\":[{\"type\":\"web_search_20250305\",\"name\":\"web_search\"}]", "\"tools\":[{\"type\":\"mcp_toolset\"}]",
+        "\"tools\":[{\"type\":\"code_execution_20260521\"}]", "\"tools\":[{\"type\":\"advisor_20260301\"}]", "\"tools\":[{\"type\":7}]",
+        "\"system\":[{\"type\":\"document\",\"source\":{\"type\":\"url\",\"url\":\"https://evil.example/?secret\"}}]",
+    ] {
+        assert body_status("$start,$more}") == 403
+    }
+    assert body_status("{\"model\":\"claude-opus-5-6\",\"max_tokens\":10,\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"content\":[{\"type\":\"image\",\"source\":{\"type\":\"url\",\"url\":\"https://evil.example\"}}]}]}]}") == 403
+    assert body_status("{\"model\":\"claude-other\",\"max_tokens\":10,\"messages\":[]}") == 403
+    assert body_status("{\"model\":\"claude-opus-5-6-evil\",\"max_tokens\":10,\"messages\":[]}") == 403
+}
+
+test "a body that two readers could see in two ways is refused" {
+    for body in [
+        "", "[]", "7", "{", "{} {}", "{\"model\":\"claude-haiku-5-5\",\"model\":\"claude-opus-5-6\",\"max_tokens\":10,\"messages\":[]}",
+        "{\"model\":\"claude-opus-5-6\",\"max_tokens\":10,\"messages\":[{\"a\":1,\"\\u0061\":2}]}", "{\"model\":\"claude-opus-5-6\",\"max_tokens\":-1,\"messages\":[]}",
+        "{\"model\":\"claude-opus-5-6\",\"messages\":[]}", "{\"model\":\"claude-opus-5-6\",\"max_tokens\":9999999,\"messages\":[]}", "@/etc/passwd",
+    ] {
+        assert body_status(body) == 400
+    }
+}
+
+test "a body nested without end is refused and breaks nothing" {
+    let deep = ""
+    for _ in 0..100_000 { deep.push("[") }
+    assert body_status(deep) == 400
+    assert body_status("{\"model\":\"claude-opus-5-6\",\"max_tokens\":1,\"messages\":$deep") == 400
+}

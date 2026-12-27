@@ -1,0 +1,66 @@
+// What runs in the machine when a client on the Mac starts `claude`.
+namespace botbox
+
+priv fn is_plain(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '-' || byte == '_' }
+
+/// The name of a folder with everything unusual taken out, for people who look into the machine.
+priv fn plain_name(folder: str) -> str {
+    let last = std.path.file_name(folder) ?? ""
+    let bytes: [u8] = last
+    let name = std.bytes.Bytes.new()
+    for byte in bytes { if is_plain(byte) && name.len() < MAX_NAME_BYTES { name.push_byte(byte) } }
+    if name.is_empty() { return "folder" }
+    std.text.from_utf8_lossy(name)
+}
+
+/// Each folder on the Mac has a folder of its own in the machine. Nothing is copied between them.
+pub fn guest_folder(folder: str) -> str {
+    let mark = std.bytes.Bytes.new()
+    let digest = std.crypto.sha256(folder)
+    for at in 0..FOLDER_MARK_BYTES { mark.push_hex(digest[at].to_u64(), 2, .Lower) }
+    "$GUEST_WORK/${plain_name(folder)}-${std.text.from_utf8_lossy(mark)}"
+}
+
+/// Where a run keeps its token and its process number: in memory, for one user.
+priv fn run_folder() -> str { "/run/user/$$(id -u)/$PROGRAM_NAME" }
+
+/// Puts the token where the run finds it. It goes through a pipe, since the arguments of a process
+/// can be read by others.
+pub fn hand_over_script(name: str, token: str) -> str {
+    """
+    set -eu
+    umask 077
+    d=${run_folder()}
+    mkdir -p "$$d"
+    printf %s '$token' >"$$d/$name"
+
+    """
+}
+
+/// Ends the run with all it started. A run that is gone already is fine.
+pub fn end_script(name: str) -> str {
+    """
+    d=${run_folder()}
+    [ ! -e "$$d/$name" ] || unlink "$$d/$name"
+    read -r p <"$$d/$name.pid" || exit 0
+    unlink "$$d/$name.pid"
+    kill -TERM "$$p" 2>/dev/null || exit 0
+    for i in $$(seq 100); do kill -0 "$$p" 2>/dev/null || exit 0; sleep 0.1; done
+    kill -KILL "$$p"
+
+    """
+}
+
+/// One line for the shell in the machine. The arguments come from a client on the Mac and must
+/// arrive as they are.
+pub fn claude_line(name: str, folder: str, arguments: Vec<str>) -> str {
+    let place = std.os.shell_quote(guest_folder(folder))
+    let line = "umask 077; d=${run_folder()}; echo $$$$ >\"$$d/$name.pid\"; ANTHROPIC_AUTH_TOKEN=$$(cat \"$$d/$name\") && unlink \"$$d/$name\" || exit 1; export ANTHROPIC_AUTH_TOKEN"
+    line.push(" ANTHROPIC_BASE_URL=http://127.0.0.1:$GUEST_BROKER_PORT CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1; unset ANTHROPIC_API_KEY")
+    line.push("; mkdir -p -- $place && cd -- $place || exit 1; exec $GUEST_RUNNER claude")
+    for argument in arguments {
+        line.push(" ")
+        line.push(std.os.shell_quote(argument))
+    }
+    line
+}

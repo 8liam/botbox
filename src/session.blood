@@ -46,13 +46,13 @@ pub fn stop_all(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } f
     stop_machine(bot)?
 }
 
-priv fn listen_for_tunnel(bot: Bot) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix } fails { Problem } {
-    let place = "${bot.folder}/$PROXY_SOCKET"
+priv fn listen_at(bot: Bot, name: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix } fails { Problem } {
+    let place = "${bot.folder}/$name"
     try {
         // The lock is ours, so a socket that lies here is left from a run that broke off.
         if std.sys.Fs.exists(place)? { std.sys.Fs.remove(place)? }
         std.sys.Unix.listen_with_mode(place, WAITING_CONNECTIONS.to_i32(), PRIVATE_MODE)?
-    } catch { error => fail problem_of("the proxy's socket", error) }
+    } catch { error => fail problem_of("a socket of botbox", error) }
 }
 
 priv fn open_tunnel(bot: Bot) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
@@ -80,7 +80,7 @@ priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sy
     loop {
         let signal = try { std.sys.Signals.wait(signals, .Some(LOOK_NS))? } catch { error => fail problem_of("the signals", error) }
         if signal is .Some(_) { return }
-        if proxy_ended.load(.Acquire) { fail Problem { text: "the proxy broke down, so the machine was stopped" } }
+        if proxy_ended.load(.Acquire) { fail Problem { text: "a part of botbox broke down, so the machine was stopped" } }
         if !is_sealed(bot) { fail Problem { text: "the machine ended or lost its seal, so it was stopped" } }
         let ended: Option<Option<std.sys.Exit>> = try std.sys.IoChild.try_wait(mut tunnel)
         if ended is .Some(.None) { continue }
@@ -91,19 +91,36 @@ priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sy
     }
 }
 
+/// From here on a stand-in can start an agent. A check never opens the desk.
+priv fn open_desk(bot: Bot, signals: std.sys.SignalWatcher, broke: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>, mut tunnel: std.sys.IoChild)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt } fails { Problem } {
+    let listener = listen_at(bot, PASS_SOCKET)?
+    defer std.sys.Net.close_quiet(move listener)
+    let watched: Result<(), Problem> = scope {
+        let desk = fork {
+            let _: Result<(), std.sys.IoError> = try serve_desk(listener, bot, passes)
+            broke.store(true, .Release)
+        }
+        let result: Result<(), Problem> = try keep_watch(bot, signals, broke, mut tunnel)
+        std.tasks.Task.cancel(move desk)
+        result
+    }
+    if watched is .Err(problem) { fail Problem { text: problem.text.clone() } }
+}
+
 priv fn nonce() -> str needs { std.sys.Random } fails { Problem } {
     try { std.Uuid.v4()?.text() } catch { _ => fail Problem { text: "this Mac gave no random bytes" } }
 }
 
-priv fn do_task(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>) -> Vec<Finding>
-    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
+priv fn do_task(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>) -> Vec<Finding>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.tasks.Tasks, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
     let tunnel = open_tunnel(bot)?
     let done: Result<Vec<Finding>, Problem> = try {
         await_tunnel(bot)?
         point_at_proxy(bot)?
         match task {
             .Serve => {
-                keep_watch(bot, signals, proxy_ended, mut tunnel)?
+                open_desk(bot, signals, proxy_ended, passes, mut tunnel)?
                 []
             }
             .Check { places, port } => run_checks(bot, port, places, gap, nonce()?)?
@@ -120,8 +137,13 @@ priv fn do_task(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher, 
 priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher) -> Vec<Finding>
     needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
     fails { Problem } {
-    let listener = listen_for_tunnel(bot)?
+    let listener = listen_at(bot, PROXY_SOCKET)?
     defer std.sys.Net.close_quiet(move listener)
+    let broker_listener = listen_at(bot, BROKER_SOCKET)?
+    defer std.sys.Net.close_quiet(move broker_listener)
+    let broker = Broker { folder: bot.folder.clone(), key: stored_key(), upstream: real_upstream() }
+    let passes = std.sync.Mutex.new<Vec<Pass>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move passes) }
     let trial: Option<u16> = if task is .Check { port, .. } { .Some(port) } else { .None }
     let gate = Gate { folder: bot.folder.clone(), trial, gap }
     let ended = std.sync.Atomic.new(false)
@@ -130,7 +152,12 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
             let _: Result<(), std.sys.IoError> = try serve_proxy(listener, gate)
             ended.store(true, .Release)
         }
-        let result: Result<Vec<Finding>, Problem> = try do_task(bot, gap, task, signals, ended)
+        let brokerage = fork {
+            let _: Result<(), std.sys.IoError> = try serve_broker(broker_listener, broker, passes)
+            ended.store(true, .Release)
+        }
+        let result: Result<Vec<Finding>, Problem> = try do_task(bot, gap, task, signals, ended, passes)
+        std.tasks.Task.cancel(move brokerage)
         std.tasks.Task.cancel(move proxy)
         result
     }

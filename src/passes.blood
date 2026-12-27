@@ -1,0 +1,62 @@
+// Tokens for the broker. Each belongs to one stand-in on this Mac and dies with it.
+namespace botbox
+
+pub struct Pass {
+    /// Names the run in files and logs. No secret.
+    pub name: str
+    /// The token itself is kept nowhere on this Mac.
+    digest: std.Vec<u8>
+    opened: u64
+}
+
+priv fn hex(bytes: std.Vec<u8>) -> str {
+    let text = std.bytes.Bytes.new()
+    for byte in bytes { text.push_hex(byte.to_u64(), 2, .Lower) }
+    std.text.from_utf8_lossy(text)
+}
+
+priv fn random_hex(count: u64) -> str needs { std.sys.Random } fails { Problem } {
+    try { hex(std.sys.Random.bytes(count)?) } catch { _ => fail Problem { text: "this Mac gave no random bytes" } }
+}
+
+priv fn digest_of(token: str) -> std.Vec<u8> {
+    let digest = std.crypto.sha256(token)
+    let bytes: std.Vec<u8> = []
+    for byte in digest { bytes.push(byte) }
+    bytes
+}
+
+/// Whether the text can be the name of a run. It goes into a command line.
+pub fn is_pass_name(text: str) -> bool {
+    let bytes: [u8] = text
+    for byte in bytes { if !std.text.is_ascii_hexdigit(byte) { return false } }
+    bytes.len() == 2 * PASS_NAME_BYTES
+}
+
+/// Makes a pass and answers its token.
+pub fn open_pass(passes: std.sync.Mutex<Vec<Pass>>) -> (str, str) needs { std.sys.Random, std.sys.Clock } fails { Problem } {
+    let name = random_hex(PASS_NAME_BYTES)?
+    let token = random_hex(PASS_BYTES)?
+    let pass = Pass { name: name.clone(), digest: digest_of(token), opened: std.sys.Clock.now() }
+    std.sync.Mutex.with(passes) { mut all => all.push(pass.clone()) }
+    (name, token)
+}
+
+pub fn end_pass(passes: std.sync.Mutex<Vec<Pass>>, name: str) {
+    std.sync.Mutex.with(passes) { mut all =>
+        let kept: Vec<Pass> = []
+        for pass in all { if pass.name != name { kept.push(pass.clone()) } }
+        all = kept
+    }
+}
+
+/// The name of the pass behind a token, while it is good. Every pass is compared, and each in the
+/// same time, whether it fits or not.
+pub fn pass_of(passes: std.sync.Mutex<Vec<Pass>>, token: str, now: u64) -> Option<str> {
+    let digest = digest_of(token)
+    std.sync.Mutex.with(passes) { mut all =>
+        let found: Option<str> = .None
+        for pass in all { if std.crypto.ct_eq(pass.digest, digest) && now - pass.opened < PASS_LIMIT_NS { found = .Some(pass.name.clone()) } }
+        found
+    }
+}

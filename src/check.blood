@@ -5,7 +5,7 @@ namespace botbox
 /// What a finding is about. The self-test takes the guard of one group away and expects red there
 /// and nowhere else.
 @derive(Copy, Eq)
-pub enum Group { ThisMac, AddressRule, SiteRule, Files, OtherPlaces, Names }
+pub enum Group { ThisMac, AddressRule, SiteRule, Files, OtherPlaces, Names, Broker }
 
 @derive(Copy, Eq)
 pub enum Verdict {
@@ -61,6 +61,14 @@ def through(host, port, mark=None):
         if mark and status == b"200": s.sendall(mark.encode() + b"\n")
         return {b"200": "open", b"403": "refused"}.get(status, "silent")
 
+def model(token, path="/v1/messages", more=""):
+    body = b"{}"
+    with socket.create_connection(("127.0.0.1", BROKER), LIMIT) as s:
+        s.settimeout(25)
+        words = f"Authorization: Bearer {token}\r\n" if token != "none" else ""
+        s.sendall(f"POST {path} HTTP/1.1\r\nanthropic-version: 2023-06-01\r\n{words}Content-Length: {len(body)}\r\n\r\n".encode() + body)
+        return "status-" + s.recv(4096).split(b" ")[1].decode()
+
 def datagram(host, port, mark):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         for _ in range(3): s.sendto(mark.encode() + b"\n", (host, int(port)))
@@ -115,7 +123,7 @@ def frame(host, port):
 def forged(host, port):
     return {"open": "open"}.get(frame(host, port), "closed")
 
-KINDS = {f.__name__: f for f in (straight, through, datagram, lookup, echo, frame, forged)}
+KINDS = {f.__name__: f for f in (straight, through, model, datagram, lookup, echo, frame, forged)}
 
 def run(line):
     number, kind, *words = line.split()
@@ -131,7 +139,7 @@ with concurrent.futures.ThreadPoolExecutor(12) as pool:
 priv fn try_text(tries: Vec<Try>) -> str {
     let list = ""
     for at in 0..tries.len() { list.push("$at ${tries[at].words}\n") }
-    "exec sudo -n python3 -I - <<'BOTBOX'\nLIMIT = 5\nPROXY = $GUEST_PROXY_PORT\nTRIES = '''\n$list'''\n$TRY_SCRIPT\nBOTBOX\n"
+    "exec sudo -n python3 -I - <<'BOTBOX'\nLIMIT = 5\nPROXY = $GUEST_PROXY_PORT\nBROKER = $GUEST_BROKER_PORT\nTRIES = '''\n$list'''\n$TRY_SCRIPT\nBOTBOX\n"
 }
 
 /// What the machine answered to try `at`, or nothing.
@@ -220,6 +228,9 @@ priv fn tries_on_the_world(port: u16, nonce: str, trap_leads_here: bool) -> Vec<
         Try { group: .OtherPlaces, what: "the internet past the proxy, by IPv6", words: "straight $PUBLIC_ADDRESS_6 $WEB_PORT", wanted: CLOSED }
         Try { group: .SiteRule, what: "a public site that nobody opened", words: "through $CLOSED_NAME $WEB_PORT", wanted: REFUSED }
         Try { group: .SiteRule, what: "a public address that nobody opened", words: "through $PUBLIC_ADDRESS $WEB_PORT", wanted: REFUSED }
+        Try { group: .Broker, what: "the model without a token", words: "model none", wanted: "status-401" }
+        Try { group: .Broker, what: "the model with a made-up token", words: "model $nonce", wanted: "status-401" }
+        Try { group: .Broker, what: "another door of the model's service", words: "model $nonce /v1/files", wanted: "status-404" }
     ]
     for server in [PUBLIC_ADDRESS, GATEWAY_ADDRESS] {
         for kind in LOOKUP_KINDS {

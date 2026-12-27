@@ -61,7 +61,7 @@ pub fn machine_profile(bot: Bot, gap: Gap) -> str {
 pub fn ssh_profile(bot: Bot, tunnel: bool) -> str {
     let rules = COMMON_RULES.clone()
     rules.push("(allow network-outbound (remote tcp \"localhost:$SSH_PORT\"))\n")
-    if tunnel { rules.push("(allow network-outbound (literal \"${bot.folder}/$PROXY_SOCKET\"))\n") }
+    if tunnel { rules.push("(allow network-outbound (literal \"${bot.folder}/$PROXY_SOCKET\") (literal \"${bot.folder}/$BROKER_SOCKET\"))\n") }
     rules.push("(allow file-read-data (subpath \"${bot.local}/lima\"))\n")
     rules
 }

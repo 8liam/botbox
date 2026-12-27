@@ -27,6 +27,14 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 - **Treat what comes out of the machine as hostile.**
 - **Blood's checker still accepts some unsafe programs**, by its own notes. So the sandbox of macOS is the wall, and Blood code decides only what the proxy lets through.
 
+## The broker
+
+- It serves two paths, `/v1/messages` and its token count, and sends them to one fixed address. The program that fetches is the `curl` of macOS, in a sandbox that opens port 443 and lookups only, because the TLS of Blood is not audited. Key and request reach it through a pipe.
+- The body is parsed and written anew. A field that is not on the list is refused, and so are fields that come twice, tools that run at the model's service, and content that the service would fetch from the web. Those would open sites past the list.
+- The model's own service cannot be opened through the proxy. A program could use it with somebody else's key and leave data there.
+- A token belongs to a connection that the stand-in holds open. The system closes it however the stand-in ends. Then the token is void and the run in the machine is stopped.
+- An answer that contains the key is cut off before it.
+
 ## Answered
 
 - The machine starts under the sandbox profile, in about five seconds. Lima needs a temporary folder of its own, because the profile closes the shared ones.
@@ -43,7 +51,7 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 ## Order of work
 
 1. The proxy with its list of sites, the sealed start, the isolation check and its self-test. Done.
-2. A program that agent clients run in place of `claude`, which starts Claude Code inside the machine.
-3. The broker: the API key stays on the Mac. The guest gets a loopback port and a random token that dies with the process it was made for. The broker drops every credential it receives, writes the request anew, adds the real key and sends it to one fixed address. Money and time have limits.
+2. A program that agent clients run in place of `claude`, which starts Claude Code inside the machine. Done.
+3. The broker: the API key stays on the Mac. The guest gets a loopback port and a random token that dies with the process it was made for. The broker drops every credential it receives, writes the request anew, adds the real key and sends it to one fixed address. Money and time have limits. Done.
 4. Planted fake secrets, and attempts to make the agent leak them. No real account before this passes.
 5. A second machine for the browser with signed-in sites, a vault that fills passwords the agent never sees, and approval on the phone. Watching the screen is view only. Control is a lease with a heartbeat: a viewer that crashes gives it back, and the agent waits meanwhile. A secret that a person types becomes a reference for one use by one agent, and its value is masked in chat and logs.

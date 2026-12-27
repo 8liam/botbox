@@ -1,0 +1,47 @@
+namespace botbox
+
+test "usage is counted from the first word to the last" {
+    let none = Usage { input: 0, output: 0, cache_read: 0, cache_short: 0, cache_long: 0 }
+    let first = std.json.Value.parse("{\"input_tokens\":10,\"output_tokens\":1,\"cache_read_input_tokens\":100,\"cache_creation_input_tokens\":30,\"cache_creation\":{\"ephemeral_5m_input_tokens\":20,\"ephemeral_1h_input_tokens\":10}}")?
+    let last = std.json.Value.parse("{\"output_tokens\":50}")?
+    let usage = read_usage(last, read_usage(first, none))
+    assert usage == Usage { input: 10, output: 50, cache_read: 100, cache_short: 20, cache_long: 10 }
+    let .Some(price) = price_at("claude-opus-5-6") else { fail Problem { text: "no price" } }
+    assert cost_of(price, usage) == 10 * 4_000 + 50 * 20_000 + 100 * 400 + 20 * 5_000 + 10 * 8_000
+}
+
+test "a day holds its limit and a new day starts empty" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let till = std.sync.Mutex.new(true)
+        defer { let _ = std.sync.Mutex.into_inner(move till) }
+        std.sys.Fs.write_atomic("/bot/$LIMIT_FILE", "100\n")?
+        assert set_aside("/bot", till, 60)?
+        assert !set_aside("/bot", till, 41)?
+        assert set_aside("/bot", till, 40)?
+        assert !set_aside("/bot", till, 1)?
+        give_back("/bot", till, 30)?
+        assert spent_today("/bot")? == 70
+        std.sys.Fs.write_atomic("/bot/$SPENT_FILE", "2020-01-01 100\n")?
+        assert spent_today("/bot")? == 0
+    }
+}
+
+test "money that nobody can count is not spent" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let till = std.sync.Mutex.new(true)
+        defer { let _ = std.sync.Mutex.into_inner(move till) }
+        for text in ["", "nonsense", "2020-01-01 x", "2020-01-01"] {
+            std.sys.Fs.write_atomic("/bot/$SPENT_FILE", text)?
+            let aside: Result<bool, Problem> = try set_aside("/bot", till, 1)
+            assert aside.is_err()
+        }
+    }
+}
+
+test "dollars are written with cents" {
+    assert dollars(5 * DOLLAR) == "5.00"
+    assert dollars(1_239_999_999) == "1.23"
+    assert dollars(9_999_999) == "0.00"
+}
