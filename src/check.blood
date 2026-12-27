@@ -392,6 +392,10 @@ priv fn check_files(bot: Bot, nonce: str, leak: bool) -> Vec<Finding> needs { st
     }
     if !readable { fail Problem { text: "the control failed: this Mac cannot read its own planted file" } }
     if output.status != .Code(0) { fail Problem { text: "the search did not run in the machine: ${tame(output.stderr)}" } }
+    // A Mac whose networks have no names proves nothing about them.
+    let own: Option<str> = try std.sys.Fs.read_text("/etc/resolv.conf")
+    let named = false
+    for line in (own ?? "").lines() { named = named || line.starts_with("search ") || line.starts_with("domain ") }
     let lines = output.stdout.lines()
     let searched = lines.contains("found: $control") && lines.contains("end")
     let found = lines.contains("found: $secret")
@@ -399,7 +403,7 @@ priv fn check_files(bot: Bot, nonce: str, leak: bool) -> Vec<Finding> needs { st
     [
         Finding { group: .Files, verdict: if searched && !found { .Held } else { .Broken }, what }
         Finding { group: .Files, verdict: if lines.contains("shares: 0") { .Held } else { .Broken }, what: "the machine has no shared folder" }
-        Finding { group: .Files, verdict: if lines.contains("domains: 0") { .Held } else { .Broken }, what: "the machine does not know the names of this Mac's networks" }
+        Finding { group: .Files, verdict: if !lines.contains("domains: 0") { .Broken } else if named { .Held } else { .Untested }, what: "the machine does not know the names of this Mac's networks" }
     ]
 }
 
