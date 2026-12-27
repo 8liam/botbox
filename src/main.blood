@@ -4,6 +4,7 @@ namespace botbox
 priv const USAGE: str = """
     botbox up                      start the machine under the seal and serve it until Ctrl-C
     botbox down                    stop everything, at once
+    botbox watch                   show the browsers on a page of this Mac, and take one over
     botbox status                  say what runs
     botbox check [ADDRESS:PORT..]  prove what the machine cannot reach, these places included
     botbox selftest                take each protection away once and prove that the check notices
@@ -70,6 +71,11 @@ priv fn obey(words: Vec<str>) -> u8
             no_more(rest)?
             stop_all(bot)?
             say("stopped")
+            0
+        }
+        "watch" => {
+            no_more(rest)?
+            open_watch(bot)?
             0
         }
         "status" => {

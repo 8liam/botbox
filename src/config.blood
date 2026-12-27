@@ -47,8 +47,12 @@ pub const GUEST_RUNNER: str = "/home/tester/.local/share/t3os-guest/current/bin/
 pub const GUEST_CLAUDE_RULES: str = "/etc/claude-code"
 pub const GUEST_CLAUDE_STATE: str = "/home/tester/.local/share/t3os-guest/state/claude/.claude.json"
 pub const GUEST_BROWSER: str = "/usr/local/bin/botbox-browser"
-/// Width, height and colours of the screen that the browser has for itself.
-pub const GUEST_SCREEN: str = "1440x1000x24"
+/// Width and height of the screen that a browser has for itself, and its pictures in a second.
+pub const SCREEN_WIDTH: u64 = 1440
+pub const SCREEN_HEIGHT: u64 = 1000
+pub const SCREEN_RATE: u64 = 10
+/// Where the sockets of these screens begin. The user of the machine has this number.
+pub const GUEST_SCREENS: str = "/run/user/1001/botbox-"
 /// The name that the agent knows its browser by.
 pub const BROWSER_NAME: str = "browser"
 pub const MAX_NAME_BYTES: u64 = 40
@@ -163,3 +167,38 @@ pub const KEYCHAIN_PROGRAM: str = "/usr/bin/security"
 pub const KEYCHAIN_ACCOUNT: str = "anthropic"
 pub const MIN_KEY_BYTES: u64 = 20
 pub const MAX_KEY_BYTES: u64 = 300
+
+/// The browser desk. The agent's browser tools lead from this port in the machine to a socket in the
+/// Bot folder, and from there back to the browser in the machine.
+pub const GUEST_DESK_PORT: u16 = 3130
+pub const BROWSER_SOCKET: str = "browser.sock"
+/// Browsers at one time.
+pub const BROWSER_WORKERS: u64 = 4
+pub const MAX_MESSAGE_BYTES: u64 = 32_000_000
+/// A page of a guard is short. More text than this makes it a page with content.
+pub const GUARD_PAGE_LENGTH: u64 = 1500
+/// How often a page that is busy is looked at, when it is loaded once more, and when it is given up.
+pub const PAGE_PAUSE_NS: u64 = 2 * SECOND_NS
+pub const PAGE_RELOAD_NS: u64 = 15 * SECOND_NS
+pub const PAGE_LIMIT_NS: u64 = 45 * SECOND_NS
+/// How long the browser may take to answer the desk's own question.
+pub const QUESTION_LIMIT_NS: u64 = 60 * SECOND_NS
+pub const PERSON_LIMIT_NS: u64 = 600 * SECOND_NS
+pub const PROGRESS_NS: u64 = 10 * SECOND_NS
+/// How long the desk waits for the browser before it looks at the agent again.
+pub const DESK_LOOK_NS: u64 = SECOND_NS / 50
+
+/// The page that shows the browsers. It answers on this Mac only.
+pub const WATCH_PORT: u16 = 60630
+pub const WATCH_FILE: str = "watch.txt"
+pub const WATCH_WORKERS: u64 = 8
+pub const OPEN_PROGRAM: str = "/usr/bin/open"
+pub const MAX_WATCH_BODY_BYTES: u64 = 65536
+/// A screen larger than this in one direction is not believed.
+pub const MAX_SCREEN_SIDE: u64 = 4096
+/// How often a screen looks for moves of the hand.
+pub const SCREEN_LOOK_NS: u64 = SECOND_NS / 50
+/// A person's control over a screen ends this long after the last renewal.
+pub const LEASE_NS: u64 = 5 * SECOND_NS
+pub const MAX_HANDS: u64 = 2000
+pub const NOTICE_PROGRAM: str = "/usr/bin/osascript"

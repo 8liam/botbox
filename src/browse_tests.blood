@@ -1,0 +1,107 @@
+namespace botbox
+
+/// A browser server in few words. It answers each question about the page with the next of its
+/// arguments, and stays with the last one.
+priv const FAKE_BROWSER: str = """
+    import json, sys
+    pages = sys.argv[1:]
+    for line in sys.stdin:
+        asked = json.loads(line)
+        name = asked.get("params", {}).get("name", "")
+        if name == "browser_evaluate":
+            said = "### Result\\n" + (pages.pop(0) if len(pages) > 1 else pages[0]) + "\\n### Page\\n"
+        else:
+            said = {"browser_navigate": "went there", "browser_snapshot": "the tree"}.get(name, "")
+        result = {"content": [{"type": "text", "text": said}]}
+        if asked["method"] == "tools/list":
+            result = {"tools": [{"name": "browser_click"}, {"name": "browser_take_screenshot"}]}
+        print(json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": result}), flush=True)
+
+    """
+
+priv fn page_words(status: u64, length: u64, sources: str) -> str {
+    "{\"address\":\"https://shop.example/a\",\"title\":\"\",\"status\":$status,\"text\":\"\",\"length\":$length,\"inner\":$sources,\"sources\":$sources}"
+}
+
+priv fn serve_one(client: std.os.Fd, request: str, pages: Vec<str>, asked: Vec<str>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(client, true)?
+    let words: Vec<str> = ["/usr/bin/python3", "-I", "-c", FAKE_BROWSER]
+    for page in pages { words.push(page.clone()) }
+    let state = Sitting { window: "w", from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), waiting: [], listing: [], questions: 0, asked: asked.clone() }
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    open_window(windows, "w")
+    std.sys.Fs.make_dir_all("/bot")?
+    let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "" }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(request)
+    let child = std.sys.spawn_io(std.sys.argv_command(words), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let served: Result<(), std.sys.IoError> = try {
+        serve_request(client, mut child, mut state, parsed ?? std.json.Value.Null, bot, windows)?
+        // The answer to a question about the tools passes by itself.
+        if request.contains("tools/list") { pause(client, mut child, mut state, SECOND_NS)? }
+    }
+    std.sys.IoChild.abort(move child)
+    if served is .Err(error) { fail error }
+}
+
+/// Gives the desk one request of an agent and answers what the agent hears.
+priv fn agent_hears(request: str, pages: Vec<str>, asked: Vec<str>) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let (client, program) = socket_pair()?
+    defer std.sys.Net.close_quiet(move program)
+    let served: Result<(), std.sys.IoError> = try serve_one(client, request, pages, asked)
+    std.sys.Net.close_quiet(move client)
+    if served is .Err(error) { fail error }
+    read_all(program)?
+}
+
+priv fn step(tool: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":{}}}" }
+
+test "an open page reaches the agent as it is" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(step("browser_navigate"), [page_words(200, 9000, "[]")], [])?
+        assert said.contains("went there")
+        assert !said.contains("State of the site")
+    }
+}
+
+test "a site that refuses once and opens after a reload is no news" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(step("browser_navigate"), [page_words(403, 0, "[]"), page_words(200, 9000, "[]")], [])?
+        assert said.contains("the tree")
+        assert !said.contains("State of the site")
+    }
+}
+
+test "a site that refuses twice sends the agent another way" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(step("browser_navigate"), [page_words(403, 0, "[]")], [])?
+        assert said.contains("State of the site: blocked")
+    }
+}
+
+test "nobody is asked about a site that refuses" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(step("browser_ask_person"), [page_words(403, 0, "[]")], [])?
+        assert said.contains("Nobody was asked")
+    }
+}
+
+test "a person is asked once about a site" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(step("browser_ask_person"), [page_words(403, 0, "[\"https://geo.captcha-delivery.com/captcha/\"]")], ["shop.example"])?
+        assert said.contains("was asked about shop.example already")
+    }
+}
+
+test "the agent gets no screenshots" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let list = agent_hears("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}", [""], [])?
+        assert list.contains("browser_ask_person")
+        assert list.contains("browser_click")
+        assert !list.contains("browser_take_screenshot")
+        let said = agent_hears(step("browser_take_screenshot"), [""], [])?
+        assert said.contains("This tool is closed")
+    }
+}

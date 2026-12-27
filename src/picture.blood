@@ -1,0 +1,196 @@
+// The picture of a browser's screen. It speaks the RFB protocol with the screen server in the
+// machine, in its plainest form: no other encoding than bare pixels, and no clipboard. The machine
+// may send anything, so every number is checked before it is believed.
+namespace botbox
+
+priv const RFB_VERSION: str = "RFB 003.008\n"
+priv const RFB_NO_SECURITY: u8 = 1
+priv const PIXEL_BYTES: u64 = 4
+/// Four bytes for a pixel: red, green, blue and one that means nothing.
+priv const PIXEL_FORMAT: [u8; 20] = [0, 0, 0, 0, 32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 0, 8, 16, 0, 0, 0]
+/// One encoding, number 0: bare pixels.
+priv const ENCODINGS: [u8; 8] = [2, 0, 0, 1, 0, 0, 0, 0]
+priv const MAX_RFB_WORDS: u64 = 1_000_000
+
+/// One person who looks at one screen.
+priv struct Look {
+    window: str
+    viewer: str
+    from_screen: std.bytes.Bytes
+    /// What the person holds down, so that it can be let go when the control ends.
+    keys: Vec<u32>
+    buttons: u8
+    x: u16
+    y: u16
+}
+
+pub fn u16_at(bytes: std.bytes.Bytes, at: u64) -> u64 { bytes.byte(at).to_u64() * 256 + bytes.byte(at + 1).to_u64() }
+
+pub fn u32_at(bytes: std.bytes.Bytes, at: u64) -> u64 { u16_at(bytes, at) * 65536 + u16_at(bytes, at + 2) }
+
+/// The bytes that move the hand in the machine.
+pub fn hand_bytes(hand: Hand) -> std.bytes.Bytes {
+    let bytes = std.bytes.Bytes.new()
+    match hand {
+        .Pointer { buttons, x, y } => {
+            bytes.push_byte(5)
+            bytes.push_byte(buttons)
+            bytes.push_u16_be(x)
+            bytes.push_u16_be(y)
+        }
+        .Key { code, down } => {
+            bytes.push_byte(4)
+            bytes.push_byte(if down { 1 } else { 0 })
+            bytes.push_u16_be(0)
+            bytes.push_u32_be(code)
+        }
+    }
+    bytes
+}
+
+/// Asks for the whole screen, or for what changed since the last picture.
+priv fn ask_picture(mut child: std.sys.IoChild, width: u16, height: u16, changed_only: bool) fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_byte(3)
+    bytes.push_byte(if changed_only { 1 } else { 0 })
+    bytes.push_u32_be(0)
+    bytes.push_u16_be(width)
+    bytes.push_u16_be(height)
+    std.sys.IoChild.write_all(mut child, bytes.view_range(0, bytes.len()))?
+}
+
+/// Keeps in mind what is held down.
+priv fn remember(mut look: Look, hand: Hand) {
+    match hand {
+        .Pointer { buttons, x, y } => {
+            look.buttons = buttons
+            look.x = x
+            look.y = y
+        }
+        .Key { code, down } => {
+            let kept: Vec<u32> = []
+            for key in look.keys { if key != code { kept.push(key) } }
+            if down { kept.push(code) }
+            look.keys = kept
+        }
+    }
+}
+
+/// Everything that has to be let go.
+priv fn releases(look: Look) -> Vec<Hand> {
+    let hands: Vec<Hand> = []
+    for key in look.keys { hands.push(.Key { code: key, down: false }) }
+    if look.buttons != 0 { hands.push(.Pointer { buttons: 0, x: look.x, y: look.y }) }
+    hands
+}
+
+/// Carries the person's hand into the machine, and lets go when the control has ended.
+priv fn move_hands(mut child: std.sys.IoChild, mut look: Look, windows: std.sync.Mutex<Vec<Window>>) needs { std.sys.Clock } fails { std.sys.IoError } {
+    let hands = hands_of(windows, look.window, look.viewer, std.sys.Clock.now()) ?? releases(look)
+    for hand in hands {
+        let move_it = hand_bytes(hand)
+        std.sys.IoChild.write_all(mut child, move_it.view_range(0, move_it.len()))?
+        remember(mut look, hand)
+    }
+}
+
+/// Waits until so many bytes of the screen are here. The hand moves meanwhile.
+priv fn await_screen(client: std.os.Fd, mut child: std.sys.IoChild, mut look: Look, count: u64, windows: std.sync.Mutex<Vec<Window>>) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let scratch = std.bytes.Bytes.new()
+    while look.from_screen.len() < count {
+        if std.tasks.scope_cancelled() || !is_there(client, mut scratch) { fail std.sys.io(.Denied, "the viewer") }
+        move_hands(mut child, mut look, windows)?
+        let got: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stdout_within(mut child, mut look.from_screen, SCREEN_LOOK_NS)
+        match got {
+            .Ok(read) => if read == 0 { fail std.sys.io(.Invalid, "the screen is gone") }
+            .Err(error) => if error.kind != .TimedOut { fail error }
+        }
+    }
+}
+
+/// Agrees with the screen server on everything and answers the size of the screen.
+priv fn greet_screen(client: std.os.Fd, mut child: std.sys.IoChild, mut look: Look, windows: std.sync.Mutex<Vec<Window>>) -> (u16, u16) needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let wrong = std.sys.io(.Invalid, "the screen server")
+    await_screen(client, mut child, mut look, RFB_VERSION.len(), windows)?
+    if std.text.from_utf8_lossy(look.from_screen.view_range(0, RFB_VERSION.len())) != RFB_VERSION { fail wrong }
+    look.from_screen.consume(RFB_VERSION.len())
+    std.sys.IoChild.write_all(mut child, RFB_VERSION)?
+    await_screen(client, mut child, mut look, 1, windows)?
+    let kinds = look.from_screen.byte(0).to_u64()
+    await_screen(client, mut child, mut look, 1 + kinds, windows)?
+    let open = false
+    for at in 0..kinds { open = open || look.from_screen.byte(1 + at) == RFB_NO_SECURITY }
+    if !open { fail wrong }
+    look.from_screen.consume(1 + kinds)
+    std.sys.IoChild.write_all(mut child, [RFB_NO_SECURITY])?
+    await_screen(client, mut child, mut look, 4, windows)?
+    if u32_at(look.from_screen, 0) != 0 { fail wrong }
+    look.from_screen.consume(4)
+    // Others may look at the same time.
+    std.sys.IoChild.write_all(mut child, [1])?
+    await_screen(client, mut child, mut look, 24, windows)?
+    let width = u16_at(look.from_screen, 0)
+    let height = u16_at(look.from_screen, 2)
+    let words = u32_at(look.from_screen, 20)
+    if width == 0 || height == 0 || width > MAX_SCREEN_SIDE || height > MAX_SCREEN_SIDE || words > MAX_RFB_WORDS { fail wrong }
+    await_screen(client, mut child, mut look, 24 + words, windows)?
+    look.from_screen.consume(24 + words)
+    std.sys.IoChild.write_all(mut child, PIXEL_FORMAT)?
+    std.sys.IoChild.write_all(mut child, ENCODINGS)?
+    (width.to_u16(), height.to_u16())
+}
+
+/// Passes one rectangle on: its place and size, then its pixels.
+priv fn pass_rectangle(client: std.os.Fd, mut child: std.sys.IoChild, mut look: Look, width: u16, height: u16, windows: std.sync.Mutex<Vec<Window>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    await_screen(client, mut child, mut look, 12, windows)?
+    let right = u16_at(look.from_screen, 0) + u16_at(look.from_screen, 4)
+    let bottom = u16_at(look.from_screen, 2) + u16_at(look.from_screen, 6)
+    if right > width.to_u64() || bottom > height.to_u64() || u32_at(look.from_screen, 8) != 0 { fail std.sys.io(.Invalid, "a picture of the screen") }
+    let left = u16_at(look.from_screen, 4) * u16_at(look.from_screen, 6) * PIXEL_BYTES
+    send_whole(client, look.from_screen.view_range(0, 8))?
+    look.from_screen.consume(12)
+    while left > 0 {
+        await_screen(client, mut child, mut look, 1, windows)?
+        let part = if look.from_screen.len() < left { look.from_screen.len() } else { left }
+        send_whole(client, look.from_screen.view_range(0, part))?
+        look.from_screen.consume(part)
+        left -= part
+    }
+}
+
+/// Shows the screen until the viewer goes or the browser ends.
+priv fn show_screen(client: std.os.Fd, mut child: std.sys.IoChild, mut look: Look, windows: std.sync.Mutex<Vec<Window>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let (width, height) = greet_screen(client, mut child, mut look, windows)?
+    let size = std.bytes.Bytes.new()
+    size.push_u16_be(width)
+    size.push_u16_be(height)
+    send_whole(client, size.view_range(0, size.len()))?
+    ask_picture(mut child, width, height, false)?
+    while !std.tasks.scope_cancelled() {
+        await_screen(client, mut child, mut look, 1, windows)?
+        match look.from_screen.byte(0) {
+            0 => {
+                await_screen(client, mut child, mut look, 4, windows)?
+                let count = u16_at(look.from_screen, 2)
+                look.from_screen.consume(4)
+                for _ in 0..count { pass_rectangle(client, mut child, mut look, width, height, windows)? }
+                ask_picture(mut child, width, height, true)?
+            }
+            // A bell.
+            2 => look.from_screen.consume(1)
+            // Colours for screens that have few of them, and the clipboard, are not in use here.
+            _ => fail std.sys.io(.Invalid, "the screen server")
+        }
+    }
+}
+
+/// Opens the screen of a window for one viewer. The head of the answer has gone out already.
+pub fn stream_screen(client: std.os.Fd, bot: Bot, window: str, viewer: str, windows: std.sync.Mutex<Vec<Window>>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(attached_command(bot, "exec /usr/bin/nc -U $GUEST_SCREENS$window.sock", false), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let look = Look { window: window.clone(), viewer: viewer.clone(), from_screen: std.bytes.Bytes.new(), keys: [], buttons: 0, x: 0, y: 0 }
+    let shown: Result<(), std.sys.IoError> = try show_screen(client, mut child, mut look, windows)
+    // The page is gone, so the control ends now and not when it runs out.
+    give_control(windows, window, viewer)
+    std.sys.IoChild.abort(move child)
+    if shown is .Err(error) { fail error }
+}

@@ -1,0 +1,47 @@
+namespace botbox
+
+priv const T: u64 = 1_000 * SECOND_NS
+
+test "control is a lease that a crashed viewer gives back" {
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    open_window(windows, "s")
+    assert take_control(windows, "s", "ann", T)
+    assert !begin_step(windows, "s", T)
+    assert !take_control(windows, "s", "bob", T)
+    assert renew_control(windows, "s", "ann", T + LEASE_NS - 1)
+    // Ann's page is gone. The agent goes on, and Ann's late words mean nothing.
+    let later = T + 2 * LEASE_NS
+    assert begin_step(windows, "s", later)
+    assert !renew_control(windows, "s", "ann", later)
+    assert !move_hand(windows, "s", "ann", [.Key { code: 65, down: true }], later)
+}
+
+test "a hand moves nothing before the agent's step has ended" {
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    open_window(windows, "s")
+    assert begin_step(windows, "s", T)
+    assert take_control(windows, "s", "ann", T)
+    assert !move_hand(windows, "s", "ann", [.Key { code: 65, down: true }], T)
+    end_step(windows, "s")
+    assert move_hand(windows, "s", "ann", [.Key { code: 65, down: true }], T)
+    assert !begin_step(windows, "s", T)
+}
+
+test "only the holder's hand moves, and nothing is left over for the next one" {
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    open_window(windows, "s")
+    let press: Hand = .Pointer { buttons: 1, x: 10, y: 20 }
+    assert !move_hand(windows, "s", "ann", [press], T)
+    assert take_control(windows, "s", "ann", T)
+    assert !move_hand(windows, "s", "bob", [press], T)
+    assert move_hand(windows, "s", "ann", [press], T)
+    assert hands_of(windows, "s", "bob", T) is .None
+    assert hands_of(windows, "s", "ann", T) == .Some([press])
+    assert move_hand(windows, "s", "ann", [press], T)
+    give_control(windows, "s", "ann")
+    assert take_control(windows, "s", "bob", T)
+    assert hands_of(windows, "s", "bob", T) == .Some([])
+}

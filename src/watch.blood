@@ -1,0 +1,216 @@
+// The page on this Mac that shows the browsers and lets a person take one over for a while.
+namespace botbox
+
+/// A request to the page's server.
+pub struct Call {
+    pub method: str
+    /// What to do, and with which window.
+    pub act: str
+    pub window: str
+    pub host: str
+    pub token: str
+    pub viewer: str
+    pub length: u64
+}
+
+priv const PAGE_RULES: str = "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nCross-Origin-Resource-Policy: same-origin\r\nConnection: close\r\n"
+
+pub fn read_call(head: str) -> Option<Call> {
+    let lines = head.trim().split("\r\n")
+    let words = lines[0].split(" ")
+    if words.len() != 3 || !words[1].starts_with("/") { return .None }
+    let path = words[1][1..].clone()
+    let parts = path.split("/")
+    if parts.len() > 2 { return .None }
+    let call = Call { method: words[0].clone(), act: parts[0].clone(), window: if parts.len() == 2 { parts[1].clone() } else { "" }, host: "", token: "", viewer: "", length: 0 }
+    if call.window != "" && !is_pass_name(call.window) { return .None }
+    for line in lines[1..].to_vec() {
+        let colon = try line.find(":")
+        let .Ok(at) = colon else { return .None }
+        let value = line[at + 1..].trim().clone()
+        let name = line[0..at].clone()
+        match std.text.ascii_lower_str(name) {
+            "host" => call.host = value
+            "x-botbox-token" => call.token = value
+            "x-botbox-viewer" => call.viewer = value
+            "content-length" => {
+                let length: Option<u64> = try std.text.parse_u64(value)
+                let .Some(number) = length else { return .None }
+                call.length = number
+            }
+            "transfer-encoding" => return .None
+            _ => {}
+        }
+    }
+    .Some(call)
+}
+
+/// Another site in the person's browser can send requests to this port, and can point a name of its
+/// own at this Mac. The first has no token, and the second not this host.
+pub fn is_admitted(call: Call, digest: std.Vec<u8>) -> bool { call.host == "127.0.0.1:$WATCH_PORT" && std.crypto.ct_eq(digest_of(call.token), digest) && is_pass_name(call.viewer) }
+
+/// Reads moves of the hand, one in a line: `p BUTTONS X Y`, or `d KEY` and `u KEY`.
+pub fn read_hands(text: str) -> Option<Vec<Hand>> {
+    let hands: Vec<Hand> = []
+    for line in text.trim().split("\n") {
+        let words = line.split(" ")
+        let numbers: Vec<u64> = []
+        for word in words[1..].to_vec() {
+            let number: Option<u64> = try std.text.parse_u64(word)
+            let .Some(good) = number else { return .None }
+            numbers.push(good)
+        }
+        if words[0] == "p" && numbers.len() == 3 && numbers[0] < 256 && numbers[1] < MAX_SCREEN_SIDE && numbers[2] < MAX_SCREEN_SIDE {
+            hands.push(.Pointer { buttons: numbers[0].to_u8(), x: numbers[1].to_u16(), y: numbers[2].to_u16() })
+        } else if (words[0] == "d" || words[0] == "u") && numbers.len() == 1 && numbers[0] < 0x2000_0000 {
+            hands.push(.Key { code: numbers[0].to_u32(), down: words[0] == "d" })
+        } else {
+            return .None
+        }
+    }
+    .Some(hands)
+}
+
+priv fn page_head(kind: str, length: u64) -> str { "HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: $length\r\n$PAGE_RULES\r\n" }
+
+priv fn short_answer(status: str) -> str { "HTTP/1.1 $status\r\nContent-Length: 0\r\n$PAGE_RULES\r\n" }
+
+/// The list of windows, as the viewer sees it.
+priv fn window_list(windows: std.sync.Mutex<Vec<Window>>, viewer: str, now: u64) -> str {
+    let list: Vec<str> = []
+    for window in all_windows(windows) {
+        let asked = if window.asked is .Some(site) { quote(site) } else { "null" }
+        list.push("{\"name\":${quote(window.name)},\"asked\":$asked,\"busy\":${window.busy},\"mine\":${holds_window(windows, window.name, viewer, now)}}")
+    }
+    "[${std.text.join(list, ",")}]"
+}
+
+priv fn send_page(client: std.os.Fd, kind: str, text: str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } { send_whole(client, "${page_head(kind, text.len())}$text")? }
+
+/// Does what an admitted viewer asks, and answers whether it was possible.
+priv fn act_on(call: Call, body: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>) -> bool needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let now = std.sys.Clock.now()
+    match call.act {
+        "take" => {
+            let taken = take_control(windows, call.window, call.viewer, now)
+            if taken { note(bot.folder, "person takes browser ${call.window}")? }
+            taken
+        }
+        "renew" => renew_control(windows, call.window, call.viewer, now)
+        "give" => {
+            give_control(windows, call.window, call.viewer)
+            note(bot.folder, "person gives back browser ${call.window}")?
+            true
+        }
+        "skip" => {
+            set_asked(windows, call.window, .None)
+            true
+        }
+        "hand" => if read_hands(body) is .Some(hands) { move_hand(windows, call.window, call.viewer, hands, now) } else { false }
+        _ => false
+    }
+}
+
+priv fn serve_viewer(client: std.os.Fd, bot: Bot, digest: std.Vec<u8>, windows: std.sync.Mutex<Vec<Window>>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    let .Some(length) = head_of(client, mut bytes)? else { return }
+    let text: Option<str> = try std.bytes.to_str(bytes.view_range(0, length))
+    let asked: Option<Call> = if text is .Some(head) { read_call(head) } else { .None }
+    let .Some(call) = asked else {
+        send_whole(client, short_answer("400 Bad Request"))?
+        return
+    }
+    if call.method == "GET" && call.window == "" && call.host == "127.0.0.1:$WATCH_PORT" {
+        // These three hold nothing about any browser.
+        match call.act {
+            "" => return send_page(client, "text/html; charset=utf-8", WATCH_PAGE)?
+            "watch.js" => return send_page(client, "text/javascript; charset=utf-8", WATCH_SCRIPT)?
+            "watch.css" => return send_page(client, "text/css; charset=utf-8", WATCH_STYLE)?
+            _ => {}
+        }
+    }
+    if !is_admitted(call, digest) {
+        send_whole(client, short_answer("403 Forbidden"))?
+        return
+    }
+    if call.method == "GET" && call.act == "windows" {
+        send_page(client, "application/json", window_list(windows, call.viewer, std.sys.Clock.now()))?
+    } else if call.method == "GET" && call.act == "pixels" && call.window != "" {
+        send_whole(client, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n$PAGE_RULES\r\n")?
+        stream_screen(client, bot, call.window, call.viewer, windows)?
+    } else if call.method == "POST" && call.window != "" && call.length <= MAX_WATCH_BODY_BYTES {
+        let whole = length + call.length
+        read_body(client, mut bytes, whole)?
+        let done = act_on(call, std.text.from_utf8_lossy(bytes.view_range(length, whole)), bot, windows)?
+        send_whole(client, short_answer(if done { "204 No Content" } else { "409 Conflict" }))?
+    } else {
+        send_whole(client, short_answer("404 Not Found"))?
+    }
+}
+
+priv fn work_viewers(waiting: std.sync.Channel<std.os.Fd>, bot: Bot, digest: std.Vec<u8>, windows: std.sync.Mutex<Vec<Window>>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    while !std.tasks.scope_cancelled() {
+        let next = waiting.recv_timeout(LOOK_NS)
+        match move next {
+            .Ok(client) => {
+                // A page that was closed is no fault.
+                let _: Result<(), std.sys.IoError> = try {
+                    std.sys.Net.set_nonblocking(client, true)?
+                    serve_viewer(client, bot, digest, windows)?
+                }
+                std.sys.Net.close_quiet(move client)
+            }
+            .Err(.Timeout) => {}
+            .Err(.Closed) => return
+        }
+    }
+}
+
+pub fn listen_to_viewers() -> std.os.Fd needs { std.sys.Net } fails { Problem } {
+    try { std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: WATCH_PORT }, std.sys.ListenOptions {})? } catch { error => fail problem_of("the page of `botbox watch`", error) }
+}
+
+pub fn serve_viewers(listener: std.os.Fd, bot: Bot, token: str, windows: std.sync.Mutex<Vec<Window>>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    let digest = digest_of(token)
+    let waiting = std.sync.Channel.new<std.os.Fd>(WATCH_WORKERS)
+    defer hang_up_all(move waiting)
+    let accepted: Result<(), std.sys.IoError> = scope {
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..WATCH_WORKERS { tasks.push_linear(fork { work_viewers(waiting, bot, digest, windows) }) }
+        let ended: Result<(), std.sys.IoError> = try accept_clients(listener, waiting)
+        waiting.close()
+        std.Vec.drain_with(move tasks) { move task => std.tasks.Task.join_ok(move task) }
+        ended
+    }
+    if accepted is .Err(error) { fail error }
+}
+
+/// Makes the token of this run and leaves it where only this user can read it.
+pub fn new_watch_token(folder: str) -> str needs { std.sys.Random, std.sys.Fs } fails { Problem } {
+    let token = random_hex(PASS_BYTES)?
+    let place = "$folder/$WATCH_FILE"
+    try {
+        if std.sys.Fs.exists(place)? { std.sys.Fs.remove(place)? }
+        let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(place), .ReadWriteCreateNew, PRIVATE_MODE)?
+        let written: Result<(), std.sys.IoError> = try std.sys.Fs.write_all(file, token)
+        std.sys.Fs.close_quiet(move file)
+        if written is .Err(error) { fail error }
+    } catch { error => fail problem_of("the token of the page", error) }
+    token
+}
+
+/// Opens the page in the person's own browser. The token stands behind the #, which no browser sends.
+pub fn open_watch(bot: Bot) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    if keeper_of(bot)? is .None { fail Problem { text: "nothing runs. Start it with `botbox up`." } }
+    let token: Option<str> = try std.sys.Fs.read_text("${bot.folder}/$WATCH_FILE")
+    let .Some(word) = token else { fail Problem { text: "the page of this run is not there" } }
+    let command = std.sys.argv_command([OPEN_PROGRAM, "http://127.0.0.1:$WATCH_PORT/#${word.trim()}"])
+    std.sys.timeout(mut command, HOME_LIMIT_SEC * SECOND_NS)
+    let output: Option<std.sys.Output> = try std.sys.Process.run(command)
+    if output is .Some(done) && done.status == .Code(0) { return }
+    fail Problem { text: "this Mac did not open the page" }
+}

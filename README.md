@@ -13,6 +13,7 @@ The agent gets a full Linux desktop with a browser, a shell and passwordless sud
 - The one way out is a small proxy on the Mac. It serves the sites on your list, on ports 80 and 443 and at public IPv4 addresses, and refuses everything else. Every request is in a log.
 - The API key stays on the Mac, in the Keychain. The machine gets a random token that a broker on the Mac exchanges for answers of the model, and that dies with the run it was made for. The broker writes every request anew and has a limit for the day.
 - The agent browses with a real Chrome through its accessibility tree: names, roles and links as text. Screenshots are turned off. The tree of a page goes to a file that the agent searches, so a big page costs little.
+- When a page checks the browser, botbox waits before the agent sees it. When a site refuses, it loads the page once more and then sends the agent another way. When only a person can answer, it asks you, once for each site in a run. `botbox watch` shows the browser on a page of this Mac, and there you can take it over for a while. botbox does not disguise the browser and solves no checks.
 - Clipboard writes, window titles and other commands to your terminal are dropped from what the machine prints there.
 - No folders are shared.
 
@@ -35,6 +36,7 @@ botbox selftest       # prove that the check can fail
 botbox open pypi.org  # open a site
 botbox open "*"       # or the whole public web, for a machine that holds nothing worth taking
 botbox up             # start and serve the machine until Ctrl-C
+botbox watch          # see the browsers, and take one over
 botbox down           # stop everything
 botbox key <file      # keep the API key in the Keychain
 botbox limit 5        # let the model cost five dollars a day
@@ -50,6 +52,7 @@ Not covered:
 
 - A check on a machine that someone took over. What the planted listeners saw is this Mac's word, but the other answers are the machine's own, and root there could lie. Run the check before an agent has had the machine.
 - Lookups at the machine's own gateway have no control in the check, since this Mac cannot ask that gateway. They were seen to work by hand on a machine without the seal.
+- What you type while you have the browser. It goes into the machine, and root there can read it. Type no password.
 - An unknown hole in macOS or its virtualization. The process that runs the virtual hardware belongs to Apple and stands outside the sandbox.
 - What an open site does with the data it gets. The agent can send an open site anything it can read.
 - Software that already runs on the Mac under your account. It can change all of this, and it can ask the Keychain for the API key.

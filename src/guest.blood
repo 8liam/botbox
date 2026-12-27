@@ -57,6 +57,8 @@ pub fn tunnel_command(bot: Bot) -> std.sys.Command {
     words.push("127.0.0.1:$GUEST_PROXY_PORT:${bot.folder}/$PROXY_SOCKET")
     words.push("-R")
     words.push("127.0.0.1:$GUEST_BROKER_PORT:${bot.folder}/$BROKER_SOCKET")
+    words.push("-R")
+    words.push("127.0.0.1:$GUEST_DESK_PORT:${bot.folder}/$BROWSER_SOCKET")
     words.push("lima-$MACHINE")
     ssh_command(bot, words)
 }

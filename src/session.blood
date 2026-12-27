@@ -98,16 +98,31 @@ priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sy
 }
 
 /// From here on a stand-in can start an agent. A check never opens the desk.
-priv fn open_desk(bot: Bot, signals: std.sys.SignalWatcher, broke: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>, mut tunnel: std.sys.IoChild)
+priv fn open_desk(bot: Bot, browser_listener: std.os.Fd, signals: std.sys.SignalWatcher, broke: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>, mut tunnel: std.sys.IoChild)
     needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt } fails { Problem } {
     let listener = listen_at(bot, PASS_SOCKET)?
     defer std.sys.Net.close_quiet(move listener)
+    let viewers = listen_to_viewers()?
+    defer std.sys.Net.close_quiet(move viewers)
+    let token = new_watch_token(bot.folder)?
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
     let watched: Result<(), Problem> = scope {
         let desk = fork {
             let _: Result<(), std.sys.IoError> = try serve_desk(listener, bot, passes)
             broke.store(true, .Release)
         }
+        let browsers = fork {
+            let _: Result<(), std.sys.IoError> = try serve_browsers(browser_listener, bot, windows)
+            broke.store(true, .Release)
+        }
+        let page = fork {
+            let _: Result<(), std.sys.IoError> = try serve_viewers(viewers, bot, token, windows)
+            broke.store(true, .Release)
+        }
         let result: Result<(), Problem> = try keep_watch(bot, signals, broke, mut tunnel)
+        std.tasks.Task.cancel(move page)
+        std.tasks.Task.cancel(move browsers)
         std.tasks.Task.cancel(move desk)
         result
     }
@@ -118,7 +133,7 @@ priv fn nonce() -> str needs { std.sys.Random } fails { Problem } {
     try { std.Uuid.v4()?.text() } catch { _ => fail Problem { text: "this Mac gave no random bytes" } }
 }
 
-priv fn do_task(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>) -> Vec<Finding>
+priv fn do_task(bot: Bot, browser_listener: std.os.Fd, gap: Gap, task: Task, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>) -> Vec<Finding>
     needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.tasks.Tasks, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
     let tunnel = open_tunnel(bot)?
     let done: Result<Vec<Finding>, Problem> = try {
@@ -127,7 +142,7 @@ priv fn do_task(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher, 
         give_browser(bot)?
         match task {
             .Serve => {
-                open_desk(bot, signals, proxy_ended, passes, mut tunnel)?
+                open_desk(bot, browser_listener, signals, proxy_ended, passes, mut tunnel)?
                 []
             }
             .Check { places, port } => run_checks(bot, port, places, gap, nonce()?)?
@@ -148,6 +163,9 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
     defer std.sys.Net.close_quiet(move listener)
     let broker_listener = listen_at(bot, BROKER_SOCKET)?
     defer std.sys.Net.close_quiet(move broker_listener)
+    // Nobody answers here during a check.
+    let browser_listener = listen_at(bot, BROWSER_SOCKET)?
+    defer std.sys.Net.close_quiet(move browser_listener)
     let broker = Broker { folder: bot.folder.clone(), key: stored_key(), upstream: real_upstream() }
     let passes = std.sync.Mutex.new<Vec<Pass>>([])
     defer { let _ = std.sync.Mutex.into_inner(move passes) }
@@ -163,7 +181,7 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
             let _: Result<(), std.sys.IoError> = try serve_broker(broker_listener, broker, passes)
             ended.store(true, .Release)
         }
-        let result: Result<Vec<Finding>, Problem> = try do_task(bot, gap, task, signals, ended, passes)
+        let result: Result<Vec<Finding>, Problem> = try do_task(bot, browser_listener, gap, task, signals, ended, passes)
         std.tasks.Task.cancel(move brokerage)
         std.tasks.Task.cancel(move proxy)
         result

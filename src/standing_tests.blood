@@ -1,0 +1,41 @@
+// Pages as real sites served them in December 2026, without their names, addresses and numbers.
+namespace botbox
+
+priv fn standing(title: str, status: u64, text: str, inner: str, sources: Vec<str>) -> Standing {
+    standing_of(Page { address: "https://shop.example/", title: title.clone(), status, text: text.clone(), length: text.len(), inner: inner.clone(), sources: sources.clone() })
+}
+
+priv const VERIFYING: str = "shop.example Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot."
+priv const PUZZLE: str = "All Images Videos News Maps Settings Homepage Themes. Unfortunately, bots use us too. Please complete the following challenge to confirm this search was made by a human. Select all squares containing a duck: Submit"
+
+test "an ordinary page is clear, also with a form that has a robot question" {
+    assert standing("Shop", 200, "Fridges $499 ".repeat(400), "", []) == .Clear
+    assert standing("Demo", 200, "Sample form. First name. Last name.", "I'm not a robot", ["https://www.google.example/recaptcha/api2/anchor?k=1"]) == .Clear
+    assert standing("Not found", 404, "This page is gone", "", []) == .Clear
+    assert standing("News", 200, "Access denied: how shops block bots. ".repeat(200), "", []) == .Clear
+    assert standing("", 0, "", "", []) == .Checking
+}
+
+test "a page that looks at the browser is checking" {
+    assert standing("Just a moment...", 403, VERIFYING, "", ["https://shop.example/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=1"]) == .Checking
+    assert standing("", 200, "", "", ["https://shop.example/_Incapsula_Resource?SWJIYLWA=1"]) == .Checking
+    assert standing("shop.example", 403, "", "", ["https://geo.captcha-delivery.com/interstitial/?cid=1"]) == .Checking
+}
+
+test "a question for a person is a check" {
+    assert standing("shop.example", 403, "", "", ["https://ct.captcha-delivery.com/c.js", "https://geo.captcha-delivery.com/captcha/?cid=1&t=fe"]) == .Check
+    assert standing("turntable at Search", 202, PUZZLE, " ", []) == .Check
+    assert standing("", 403, "", "Additional security check is required", ["https://shop.example/_Incapsula_Resource?CWUDNSAI=9"]) == .Check
+}
+
+test "a flat refusal is blocked" {
+    assert standing("ERROR: The request could not be satisfied", 403, "403 ERROR The request could not be satisfied. Request blocked.", "", []) == .Blocked
+    assert standing("", 403, "", "Access denied Error 15 This request was blocked by our security service", ["https://shop.example/_Incapsula_Resource?SWJIYLWA=1"]) == .Blocked
+    assert standing("shop.example", 403, "", "", ["https://geo.captcha-delivery.com/captcha/?cid=1&t=bv"]) == .Blocked
+    assert standing("Too many", 429, "Slow down", "", []) == .Blocked
+}
+
+test "a host is read from an address and nothing else is" {
+    assert host_of("https://Shop.example:8443/a?b") == "shop.example:8443"
+    for odd in ["", "about:blank", "https://", "javascript://shop.example/", "https://a\"b/", "https://user@shop.example/"] { assert host_of(odd) == "" }
+}

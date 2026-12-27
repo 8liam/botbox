@@ -1,0 +1,129 @@
+// The windows of the browsers that run, and who may use one: the agent, or for a while a person.
+namespace botbox
+
+/// One move of a person's hand.
+@derive(Copy, Eq)
+pub enum Hand {
+    Pointer { buttons: u8, x: u16, y: u16 }
+    Key { code: u32, down: bool }
+}
+
+pub struct Window {
+    pub name: str
+    /// The site that waits for a person, or none.
+    pub asked: Option<str>
+    /// The agent is in the middle of a step.
+    pub busy: bool
+    /// Names the viewer that has control, or is empty.
+    holder: str
+    renewed: u64
+    hands: Vec<Hand>
+}
+
+priv fn Window.is_held(window: Window, now: u64) -> bool { window.holder != "" && now - window.renewed < LEASE_NS }
+
+pub fn open_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
+    std.sync.Mutex.with(windows) { mut all => all.push(Window { name: name.clone(), asked: .None, busy: false, holder: "", renewed: 0, hands: [] }) }
+}
+
+pub fn close_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
+    std.sync.Mutex.with(windows) { mut all =>
+        let kept: Vec<Window> = []
+        for window in all { if window.name != name { kept.push(window.clone()) } }
+        all = kept
+    }
+}
+
+/// Lets the agent begin a step, unless a person has control.
+pub fn begin_step(windows: std.sync.Mutex<Vec<Window>>, name: str, now: u64) -> bool {
+    std.sync.Mutex.with(windows) { mut all =>
+        let begun = false
+        for at in 0..all.len() {
+            if all[at].name == name && !all[at].is_held(now) {
+                all[at].busy = true
+                begun = true
+            }
+        }
+        begun
+    }
+}
+
+pub fn end_step(windows: std.sync.Mutex<Vec<Window>>, name: str) {
+    std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name { all[at].busy = false } } }
+}
+
+/// Says that a site waits for a person, or that none does any more.
+pub fn set_asked(windows: std.sync.Mutex<Vec<Window>>, name: str, site: Option<str>) {
+    std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name { all[at].asked = site.clone() } } }
+}
+
+pub fn is_asked(windows: std.sync.Mutex<Vec<Window>>, name: str) -> bool {
+    std.sync.Mutex.with(windows) { mut all =>
+        let asked = false
+        for window in all { if window.name == name && window.asked is .Some(_) { asked = true } }
+        asked
+    }
+}
+
+/// Gives control to a viewer, or keeps it there for another moment. False when somebody else has it.
+/// A step that the agent has begun ends first, and the hand moves nothing until then.
+pub fn take_control(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str, now: u64) -> bool {
+    std.sync.Mutex.with(windows) { mut all =>
+        let taken = false
+        for at in 0..all.len() {
+            if all[at].name != name { continue }
+            let held = all[at].is_held(now)
+            if held && all[at].holder != viewer { continue }
+            if !held { all[at].hands = [] }
+            all[at].holder = viewer.clone()
+            all[at].renewed = now
+            taken = true
+        }
+        taken
+    }
+}
+
+/// Renews control that the viewer still has. One that ran out has to be taken anew.
+pub fn renew_control(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str, now: u64) -> bool { holds_window(windows, name, viewer, now) && take_control(windows, name, viewer, now) }
+
+pub fn holds_window(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str, now: u64) -> bool {
+    std.sync.Mutex.with(windows) { mut all =>
+        let has = false
+        for window in all { if window.name == name && window.holder == viewer && window.is_held(now) { has = true } }
+        has
+    }
+}
+
+/// An empty viewer means whoever has it.
+pub fn give_control(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str) {
+    std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name && (viewer == "" || all[at].holder == viewer) { all[at].holder = "" } } }
+}
+
+/// Queues what a person's hand did. False when the viewer has no control, when the agent's step has
+/// not ended, or when it is too much.
+pub fn move_hand(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str, hands: Vec<Hand>, now: u64) -> bool {
+    std.sync.Mutex.with(windows) { mut all =>
+        let queued = false
+        for at in 0..all.len() {
+            if all[at].name != name || all[at].holder != viewer || !all[at].is_held(now) || all[at].busy || all[at].hands.len() + hands.len() > MAX_HANDS { continue }
+            for hand in hands { all[at].hands.push(hand) }
+            queued = true
+        }
+        queued
+    }
+}
+
+/// What the hand of `viewer` did since the last time. None when the viewer has no control.
+pub fn hands_of(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str, now: u64) -> Option<Vec<Hand>> {
+    std.sync.Mutex.with(windows) { mut all =>
+        let found: Option<Vec<Hand>> = .None
+        for at in 0..all.len() {
+            if all[at].name != name || all[at].holder != viewer || !all[at].is_held(now) { continue }
+            found = .Some(all[at].hands.clone())
+            all[at].hands = []
+        }
+        found
+    }
+}
+
+pub fn all_windows(windows: std.sync.Mutex<Vec<Window>>) -> Vec<Window> { std.sync.Mutex.with(windows) { mut all => all.clone() } }

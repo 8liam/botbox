@@ -1,0 +1,27 @@
+namespace botbox
+
+priv const VIEWER: str = "0011223344556677"
+
+priv fn call_with(line: str, host: str, token: str) -> Call {
+    read_call("$line HTTP/1.1\r\nHost: $host\r\nX-Botbox-Token: $token\r\nX-Botbox-Viewer: $VIEWER\r\nContent-Length: 3\r\n\r\n") ?? Call { method: "unread", act: "", window: "", host: "", token: "", viewer: "", length: 0 }
+}
+
+test "only the page with the token of this run gets in" {
+    let digest = digest_of("secret")
+    let own = "127.0.0.1:$WATCH_PORT"
+    assert is_admitted(call_with("GET /windows", own, "secret"), digest)
+    assert !is_admitted(call_with("GET /windows", own, "secreT"), digest)
+    assert !is_admitted(call_with("GET /windows", own, ""), digest)
+    assert !is_admitted(call_with("GET /windows", "evil.example:$WATCH_PORT", "secret"), digest)
+}
+
+test "the name of a window can be nothing but a name" {
+    let call = call_with("POST /take/8899aabbccddeeff", "h", "t")
+    assert call.act == "take" && call.window == "8899aabbccddeeff" && call.length == 3
+    for path in ["/pixels/..", "/pixels/x.sock;id", "/pixels/8899aabbccddeeff/more", "pixels"] { assert call_with("GET $path", "h", "t").method == "unread" }
+}
+
+test "moves of the hand are numbers in their bounds" {
+    assert read_hands("p 1 20 30\nd 65\nu 65") == .Some([.Pointer { buttons: 1, x: 20, y: 30 }, .Key { code: 65, down: true }, .Key { code: 65, down: false }])
+    for bad in ["", "p 1 2", "p 256 0 0", "p 0 4096 0", "d -1", "x 1", "d 65 66", "d 4294967296"] { assert read_hands(bad) is .None }
+}

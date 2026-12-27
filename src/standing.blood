@@ -1,0 +1,115 @@
+// Where a page stands: open, busy with a check of its own, waiting for a person, or refused.
+namespace botbox
+
+@derive(Copy, Eq)
+pub enum Standing {
+    Clear
+    /// The page looks at the browser by itself and may open in a moment.
+    Checking
+    /// Only a person can answer what it asks.
+    Check
+    Blocked
+}
+
+/// What the browser says about a page. All of it is the site's word: a page can feign any state, and
+/// wins no more by it than one request to the person.
+pub struct Page {
+    pub address: str
+    title: str
+    /// Of the page's own request, or 0 when the browser does not know it.
+    status: u64
+    /// The beginning of the text, and the length of all of it.
+    text: str
+    length: u64
+    /// Text in frames of the same site.
+    inner: str
+    /// Addresses of scripts and frames.
+    sources: Vec<str>
+}
+
+/// Runs in the page and answers a `Page`.
+pub const PAGE_QUESTION: str = r#"() => {
+  const seen = d => { try { return d.body ? d.body.innerText : '' } catch { return '' } };
+  const all = seen(document);
+  return {
+    address: location.href, title: document.title, text: all.slice(0, 3000), length: all.length,
+    status: (performance.getEntriesByType('navigation')[0] || {}).responseStatus || 0,
+    inner: [...document.querySelectorAll('iframe')].map(f => { try { return seen(f.contentDocument) } catch { return '' } }).join(' ').slice(0, 1000),
+    sources: [...document.querySelectorAll('script[src],iframe[src]')].slice(0, 80).map(e => e.src.slice(0, 300)),
+  };
+}"#
+
+/// Frames that hold a question for a person. Ordinary pages have such frames in their forms too, so
+/// these count only on a page that shows nothing else.
+priv const PERSON_SOURCES: [str; 5] = ["captcha-delivery.com/captcha", "hcaptcha.com/", "arkoselabs.com/", "/recaptcha/", "px-captcha"]
+priv const PERSON_WORDS: [str; 9] = [
+    "select all squares", "made by a human", "press & hold", "press and hold", "verify you are human", "verify that you are human", "are you a robot", "unusual traffic",
+    "additional security check",
+]
+priv const CHECKING_SOURCES: [str; 5] = ["/orchestrate/chl_page", "captcha-delivery.com/interstitial", "_Incapsula_Resource?SWJIYLWA", "awswaf.com/", "/_sec/cp_challenge"]
+priv const CHECKING_WORDS: [str; 3] = ["just a moment...", "performing security verification", "checking your browser"]
+priv const BLOCKED_WORDS: [str; 6] = ["access denied", "request blocked", "you have been blocked", "you've been blocked", "request could not be satisfied", "blocked by our security service"]
+priv const BLOCKED_STATUSES: [u64; 5] = [401, 403, 429, 451, 503]
+/// This guard says in the address of its frame that it asks no question any more.
+priv const FINAL_SOURCE: str = "captcha-delivery.com/captcha"
+priv const FINAL_MARK: str = "&t=bv"
+
+priv fn holds_any(text: str, words: [str]) -> bool {
+    for word in words { if text.contains(word) { return true } }
+    false
+}
+
+priv fn any_source(page: Page, marks: [str]) -> bool {
+    for source in page.sources { if holds_any(source, marks) { return true } }
+    false
+}
+
+priv fn is_final(page: Page) -> bool {
+    for source in page.sources { if source.contains(FINAL_SOURCE) && source.contains(FINAL_MARK) { return true } }
+    false
+}
+
+pub fn standing_of(page: Page) -> Standing {
+    let refused = false
+    for status in BLOCKED_STATUSES { refused = refused || page.status == status }
+    // A page with this much text is one, whatever words stand in it.
+    if page.length > GUARD_PAGE_LENGTH && !refused { return .Clear }
+    let words = std.text.ascii_lower_str("${page.title}\n${page.text}")
+    let inner = std.text.ascii_lower_str(page.inner)
+    if is_final(page) { return .Blocked }
+    let bare = page.length == 0 || refused
+    if holds_any(words, PERSON_WORDS) || holds_any(inner, PERSON_WORDS) && bare || bare && any_source(page, PERSON_SOURCES) { return .Check }
+    if holds_any(inner, BLOCKED_WORDS) && bare { return .Blocked }
+    if holds_any(words, CHECKING_WORDS) && (refused || any_source(page, CHECKING_SOURCES)) || bare && any_source(page, CHECKING_SOURCES) { return .Checking }
+    if refused { return .Blocked }
+    // Nothing to see yet.
+    if page.length == 0 && page.title == "" && page.address.starts_with("http") { return .Checking }
+    .Clear
+}
+
+priv fn text_at(value: std.json.Value, key: str) -> str { if value.get_view(key) is .Some(found) { (found.as_str() ?? "").clone() } else { "" } }
+
+priv fn number_at(value: std.json.Value, key: str) -> u64 { if value.get_view(key) is .Some(found) { found.as_u64() ?? 0 } else { 0 } }
+
+/// Reads what the browser answered to the question. None when it answered something else.
+pub fn page_of(answer: std.json.Value) -> Option<Page> {
+    if answer.get_view("address") is .None { return .None }
+    let sources: Vec<str> = []
+    if answer.get_view("sources") is .Some(list) {
+        for at in 0..list.len() { if list.at_view(at) is .Some(one) && one.as_str() is .Some(source) { sources.push(source.clone()) } }
+    }
+    .Some(Page {
+        address: text_at(answer, "address"), title: text_at(answer, "title"), status: number_at(answer, "status"), text: text_at(answer, "text"), length: number_at(answer, "length"),
+        inner: text_at(answer, "inner"), sources,
+    })
+}
+
+/// The host of a web address, for people and logs: only the bytes that a host can have.
+pub fn host_of(address: str) -> str {
+    let parts = address.split("/")
+    if parts.len() < 3 || (parts[0] != "https:" && parts[0] != "http:") { return "" }
+    let bytes: [u8] = parts[2]
+    if bytes.len() > MAX_HOST_BYTES { return "" }
+    for byte in bytes { if !(std.text.is_ascii_alnum(byte) || byte == '-' || byte == '.' || byte == ':') { return "" } }
+    std.text.ascii_lower_str(parts[2])
+}

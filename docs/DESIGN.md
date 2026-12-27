@@ -41,10 +41,10 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 ## The browser
 
 - The agent reads the accessibility tree and clicks what the tree names. That is the MCP server of the Playwright that the machine has already, with the real Chrome in its own sandbox.
-- Chrome runs with a window on a screen that nobody sees, and its profile stays between runs. Without a window it calls itself headless, and five of six sites that were tried refused it. With one, two did. It is an ordinary Chrome: botbox does not disguise it and solves no bot checks.
+- Chrome runs with a window on a screen of its own, and its profile stays between runs. Without a window it calls itself headless, and five of six sites that were tried refused it. With one, two did.
+- Playwright tells Chrome to hide from sites that a program steers it (`navigator.webdriver` is false). botbox turns that off, so a site that asks gets the truth. In a new profile this cost one shop of three that were compared. With the lasting profile, that shop opened.
 - The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the tree.
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
-- A bot check that does not open by itself is an answer. The agent leaves the site and says so.
 - Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.
 
 ## Answered
@@ -66,7 +66,7 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 1. The proxy with its list of sites, the sealed start, the isolation check and its self-test. Done.
 2. A program that agent clients run in place of `claude`, which starts Claude Code inside the machine. Done.
 3. The broker: the API key stays on the Mac. The guest gets a loopback port and a random token that dies with the process it was made for. The broker drops every credential it receives, writes the request anew, adds the real key and sends it to one fixed address. Money and time have limits. Done.
-4. The ladder for sites that refuse, and the takeover of the browser window by a person. See "When a site refuses" and "A person takes over".
+4. The ladder for sites that refuse, and the takeover of the browser window by a person. See "When a site refuses" and "A person takes over". Done.
 5. Planted fake secrets, and attempts to make the agent leak them: pages, search results and files that give it orders, and secrets sent out through an open site, a URL, a form and a DNS name. What gets out is written down here. No real account goes in before this is done, throwaway ones included.
 6. What always stops for a person. See "What needs a person".
 7. Routines: plain code fetches and compares first, and the model starts only when something is new. No two runs at once, missed runs become one, and failures wait longer each time and give one notice for a streak.
@@ -83,14 +83,18 @@ The agent talks to its browser through a desk on the Mac. After each step the de
 | check | a person has to answer | other routes first, then the person is asked once |
 | blocked | a flat refusal | one reload, then other routes. The person is never asked, for there is nothing to do |
 
-Other routes are a public interface or feed of the site, a shopping search, and another shop. The desk allows one request to the person for each site in a run.
+Other routes are a public interface or feed of the site, a shopping search, and another shop. The desk allows one request to the person for each site in a run. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
+
+The states are told apart by the status, the length of the text, and the addresses and words of known guards. A guard that is not known looks like an ordinary page.
 
 botbox does not disguise the browser, imitate a hand on the mouse or solve a check.
 
 ## A person takes over
 
-- The screen of the browser is shown on a page that only this Mac can open. The page gets bare pixels and draws them, so no picture format, clipboard or terminal of the machine is read on the Mac.
-- Watching is the rule. Control is a lease: the page has to renew it every second, and it ends five seconds after the last renewal. While somebody holds it, the desk keeps the agent's next step waiting.
+- `botbox watch` opens a page that only this Mac can reach. Its server wants the token of the run, which lies in a file that only the user can read, and its own address as the host, so another site in the person's browser gets nothing.
+- The page gets bare pixels and draws them. No picture format and no clipboard of the machine is read on the Mac.
+- Watching is the rule. Control is a lease: the page has to renew it every second, and it ends five seconds after the last renewal. While somebody holds it, the desk keeps the agent's next step waiting. A step that has begun ends first. What the person held down is let go when the lease ends.
+- When the check is answered, the page opens, the lease ends and the agent goes on by itself.
 - The lease is kept on the Mac. It binds an agent that uses its browser tools. Root in the machine can start another browser past the desk, and the lease does not stop that one.
 
 ## What needs a person

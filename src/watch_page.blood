@@ -1,0 +1,236 @@
+// The page of `botbox watch`: a list of browsers, one of them on show, and the way to take it over.
+namespace botbox
+
+pub const WATCH_PAGE: str = """
+    <!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>$PROGRAM_NAME</title>
+    <link rel="stylesheet" href="/watch.css">
+    <script src="/watch.js" defer></script>
+    </head>
+    <body>
+    <header>
+    <strong>$PROGRAM_NAME</strong>
+    <nav id="tabs" aria-label="Browsers"></nav>
+    <p id="state" role="status">Looking for a browser.</p>
+    <button id="skip" hidden>I will not answer this</button>
+    <button id="hand" hidden>Take over</button>
+    </header>
+    <p id="warning" hidden>What you type goes into the machine, and the agent can read it. Type no password.</p>
+    <main><canvas id="screen" width="1440" height="1000" tabindex="0" aria-label="The browser's screen"></canvas></main>
+    </body>
+    </html>
+
+    """
+
+pub const WATCH_STYLE: str = """
+    :root { color-scheme: light dark; font: 15px/1.4 system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: Canvas; color: CanvasText; }
+    header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 16px; border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); }
+    #state { margin: 0; flex: 1 1 20ch; }
+    nav { display: flex; gap: 6px; }
+    button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas); background: Canvas; color: CanvasText; cursor: pointer; }
+    button:hover { background: color-mix(in srgb, CanvasText 8%, Canvas); }
+    button:focus-visible, canvas:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+    button[aria-pressed="true"], #hand { background: CanvasText; color: Canvas; }
+    [hidden] { display: none !important; }
+    #warning { margin: 0; padding: 8px 16px; background: #ffe08a; color: #221a00; }
+    main { flex: 1; min-height: 0; padding: 12px 16px; display: grid; place-items: start center; }
+    canvas { max-width: 100%; max-height: calc(100vh - 110px); background: #888; border-radius: 4px; }
+    body.mine canvas { box-shadow: 0 0 0 3px #d98e00; }
+
+    """
+
+pub const WATCH_SCRIPT: str = """
+    "use strict";
+    const token = location.hash.slice(1);
+    const viewer = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+    const at = (id) => document.getElementById(id);
+    const canvas = at("screen");
+    const paint = canvas.getContext("2d");
+    const KEYS = { Backspace: 0xff08, Tab: 0xff09, Enter: 0xff0d, Escape: 0xff1b, Delete: 0xffff, Home: 0xff50, ArrowLeft: 0xff51, ArrowUp: 0xff52, ArrowRight: 0xff53, ArrowDown: 0xff54, PageUp: 0xff55, PageDown: 0xff56, End: 0xff57, Shift: 0xffe1, Control: 0xffe3, Alt: 0xffe9 };
+    let shown = "";
+    let wanted = false;
+    let mine = false;
+    let stream = null;
+    let notice = "";
+    let queue = [];
+    let sending = false;
+    let buttons = 0;
+    const held = new Map();
+
+    const call = (method, path, body, signal) => fetch(path, { method, body, signal, headers: { "X-Botbox-Token": token, "X-Botbox-Viewer": viewer } });
+    const tell = async (act, body) => { try { return (await call("POST", "/" + act + "/" + shown, body)).ok; } catch { return false; } };
+
+    async function show(name) {
+      if (stream) stream.abort();
+      shown = name;
+      const own = stream = new AbortController();
+      try {
+        const answer = await call("GET", "/pixels/" + name, undefined, own.signal);
+        const reader = answer.body.getReader();
+        let rest = new Uint8Array(0);
+        const take = async (count) => {
+          const parts = [];
+          let have = 0;
+          while (have < count) {
+            if (!rest.length) {
+              const { value, done } = await reader.read();
+              if (done) throw new Error("ended");
+              rest = value;
+            }
+            const part = rest.subarray(0, count - have);
+            rest = rest.subarray(part.length);
+            parts.push(part);
+            have += part.length;
+          }
+          const whole = new Uint8Array(count);
+          let to = 0;
+          for (const part of parts) { whole.set(part, to); to += part.length; }
+          return whole;
+        };
+        const numbers = async (count) => {
+          const view = new DataView((await take(count * 2)).buffer);
+          return Array.from({ length: count }, (_, index) => view.getUint16(index * 2));
+        };
+        [canvas.width, canvas.height] = await numbers(2);
+        for (;;) {
+          const [x, y, width, height] = await numbers(4);
+          if (!width || !height) continue;
+          const pixels = await take(width * height * 4);
+          for (let index = 3; index < pixels.length; index += 4) pixels[index] = 255;
+          paint.putImageData(new ImageData(new Uint8ClampedArray(pixels.buffer), width, height), x, y);
+        }
+      } catch {
+        if (stream === own) { stream = null; shown = ""; wanted = mine = false; }
+      }
+    }
+
+    async function look() {
+      let windows = [];
+      try {
+        const answer = await call("GET", "/windows");
+        if (!answer.ok) throw new Error("refused");
+        windows = await answer.json();
+      } catch {
+        at("state").textContent = "botbox does not answer. Open this page again with: botbox watch";
+        at("hand").hidden = at("skip").hidden = true;
+        return;
+      }
+      const asking = windows.find((window) => window.asked);
+      if (!windows.some((window) => window.name === shown)) {
+        if (stream) stream.abort();
+        stream = null;
+        shown = "";
+        wanted = mine = false;
+        if (windows.length) show((asking || windows[0]).name);
+      }
+      const now = windows.find((window) => window.name === shown);
+      if (mine && now && !now.mine) { mine = wanted = false; letGo(); notice = "The control went back to the agent."; }
+      if (now && wanted) { mine = await tell(mine ? "renew" : "take"); if (!mine) notice = "Somebody else has the control."; wanted = mine; }
+      const tabs = at("tabs");
+      tabs.replaceChildren(...(windows.length > 1 ? windows : []).map((window, index) => {
+        const tab = document.createElement("button");
+        tab.textContent = "Browser " + (index + 1) + (window.asked ? " (asks)" : "");
+        tab.setAttribute("aria-pressed", String(window.name === shown));
+        tab.onclick = async () => { if (window.name !== shown) { await giveBack(); show(window.name); look(); } };
+        return tab;
+      }));
+      at("hand").hidden = !now;
+      at("hand").textContent = mine ? "Give back" : "Take over";
+      at("skip").hidden = !now || !now.asked;
+      at("warning").hidden = !mine;
+      document.body.classList.toggle("mine", mine);
+      const site = now && now.asked;
+      at("state").textContent = !now ? "No browser runs."
+        : mine && now.busy ? "Yours in a moment: the agent ends its step."
+        : mine ? (site ? site + ": answer the check. The agent goes on by itself when the page opens." : "You have the control. The agent waits.")
+        : site ? site + " asks for a person."
+        : notice || "You are watching. The agent has the control.";
+    }
+
+    async function giveBack() {
+      if (!mine) return;
+      letGo();
+      await flush();
+      mine = wanted = false;
+      await tell("give");
+    }
+
+    async function flush() {
+      if (sending) return;
+      sending = true;
+      while (queue.length) await tell("hand", queue.splice(0, 200).join("\\n"));
+      sending = false;
+    }
+
+    function move(line) {
+      if (!mine) return;
+      // Only the last of several moves without a press counts.
+      if (line[0] === "p" && queue.length && queue.at(-1).startsWith("p " + buttons + " ") && line.startsWith("p " + buttons + " ")) queue.pop();
+      queue.push(line);
+      flush();
+    }
+
+    function letGo() {
+      for (const key of held.values()) queue.push("u " + key);
+      held.clear();
+      buttons = 0;
+    }
+
+    function place(event) {
+      const box = canvas.getBoundingClientRect();
+      const x = Math.min(canvas.width - 1, Math.max(0, Math.floor((event.clientX - box.left) * canvas.width / box.width)));
+      const y = Math.min(canvas.height - 1, Math.max(0, Math.floor((event.clientY - box.top) * canvas.height / box.height)));
+      return x + " " + y;
+    }
+
+    const pointer = (event) => {
+      // The page counts right before middle, the screen middle before right.
+      const pressed = (event.buttons & 1) | (event.buttons & 2) << 1 | (event.buttons & 4) >> 1;
+      const changed = pressed !== buttons;
+      if (changed) queue.push("p " + buttons + " " + place(event));
+      buttons = pressed;
+      move("p " + buttons + " " + place(event));
+    };
+    canvas.addEventListener("pointerdown", (event) => { canvas.focus(); canvas.setPointerCapture(event.pointerId); pointer(event); });
+    canvas.addEventListener("pointermove", pointer);
+    canvas.addEventListener("pointerup", pointer);
+    canvas.addEventListener("contextmenu", (event) => event.preventDefault());
+    canvas.addEventListener("wheel", (event) => {
+      if (!mine) return;
+      event.preventDefault();
+      const wheel = event.deltaY < 0 ? 8 : 16;
+      queue.push("p " + (buttons | wheel) + " " + place(event));
+      queue.push("p " + buttons + " " + place(event));
+      flush();
+    }, { passive: false });
+    canvas.addEventListener("keydown", (event) => {
+      if (!mine || event.metaKey) return;
+      const code = event.key.length === 1 ? event.key.codePointAt(0) : 0;
+      const key = KEYS[event.key] || (code && (code < 256 ? code : 0x1000000 + code));
+      if (!key) return;
+      event.preventDefault();
+      held.set(event.code, key);
+      move("d " + key);
+    });
+    canvas.addEventListener("keyup", (event) => {
+      const key = held.get(event.code);
+      if (!key) return;
+      event.preventDefault();
+      held.delete(event.code);
+      move("u " + key);
+    });
+    window.addEventListener("blur", () => { letGo(); flush(); });
+
+    at("hand").onclick = async () => {
+      notice = "";
+      if (mine) await giveBack(); else { wanted = true; canvas.focus(); }
+      look();
+    };
+    at("skip").onclick = async () => { await tell("skip"); await giveBack(); look(); };
+    (async () => { for (;;) { await look(); await new Promise((done) => setTimeout(done, 1000)); } })();
+    """
