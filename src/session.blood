@@ -77,7 +77,13 @@ priv enum Task {
 priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>, mut tunnel: std.sys.IoChild)
     needs { std.sys.Process, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
     std.sys.Stdio.eprintln("The machine is ready. Ctrl-C stops it.")
+    let looked = std.sys.Clock.now()
     loop {
+        if std.sys.Clock.now() - looked > HOME_LOOK_NS {
+            looked = std.sys.Clock.now()
+            let learned: Result<(), Problem> = try learn_home(bot.folder)
+            if learned is .Err(problem) { std.sys.Stdio.eprintln("botbox: ${problem.text}. The last one is still in use.") }
+        }
         let signal = try { std.sys.Signals.wait(signals, .Some(LOOK_NS))? } catch { error => fail problem_of("the signals", error) }
         if signal is .Some(_) { return }
         if proxy_ended.load(.Acquire) { fail Problem { text: "a part of botbox broke down, so the machine was stopped" } }
@@ -173,6 +179,7 @@ priv fn run(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher) -> V
     fails { Problem } {
     // A machine that still runs was left behind, and nobody knows with which rules.
     stop_machine(bot)?
+    learn_home(bot.folder)?
     start_machine(bot, gap)?
     let done: Result<Vec<Finding>, Problem> = try with_proxy(bot, gap, task, signals)
     let stopped: Result<(), Problem> = try stop_machine(bot)

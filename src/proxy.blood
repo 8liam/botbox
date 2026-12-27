@@ -60,7 +60,7 @@ priv fn full_name(host: str) -> Option<str> {
 }
 
 /// The address behind a host, looked up here and checked here.
-priv fn find_site(host: str) -> std.sys.Ipv4Addr needs { std.sys.Dns, std.sys.Net } fails { Denial } {
+priv fn find_site(host: str, home: std.sys.Ipv4Addr) -> std.sys.Ipv4Addr needs { std.sys.Dns, std.sys.Net } fails { Denial } {
     let written: Result<std.sys.Ipv4Addr, std.Malformed> = try std.sys.Ipv4Addr.parse(host)
     let answers: Vec<str> = []
     if written is .Ok(address) {
@@ -72,6 +72,7 @@ priv fn find_site(host: str) -> std.sys.Ipv4Addr needs { std.sys.Dns, std.sys.Ne
         answers = addresses
     }
     let .Some(address) = choose_address(answers) else { fail Denial.Address }
+    if address.bits() == home.bits() { fail Denial.Address }
     // A Mac can have a public address of its own.
     let own: Option<Vec<std.sys.Ipv4Addr>> = try std.sys.Net.local_addrs()
     let .Some(here) = own else { fail Denial.Address }
@@ -135,7 +136,9 @@ priv fn connect_site(wanted: Wanted, gate: Gate) -> std.os.Fd needs { std.sys.Dn
     if (try note(gate.folder, "open ${wanted.host}:${wanted.port}")).is_err() { fail Denial.Log }
     let planted: Option<std.sys.Ipv4Addr> = .None
     if gate.gap is .Proxy(plant) && wanted.host == plant.address.text() && wanted.port == plant.port { planted = .Some(plant.address) }
-    let ip = if planted is .Some(address) { address } else { find_site(wanted.host)? }
+    // The router may answer from inside at the address that the internet sees this home at.
+    let .Some(home) = kept_home(gate.folder) else { fail Denial.Address }
+    let ip = if planted is .Some(address) { address } else { find_site(wanted.host, home)? }
     let limit = std.os.Timespec { sec: CONNECT_LIMIT_SEC, nsec: 0 }
     let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip, port: wanted.port }, .Some(limit))
     match move connected {

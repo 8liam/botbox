@@ -26,6 +26,7 @@ The machine lives in `~/.botbox`, which may be a link to a bigger disk. Its `t3o
 botbox check          # prove what the machine cannot reach
 botbox selftest       # prove that the check can fail
 botbox open pypi.org  # open a site
+botbox open "*"       # or the whole public web, for a machine that holds nothing worth taking
 botbox up             # start and serve the machine until Ctrl-C
 botbox down           # stop everything
 botbox key <file      # keep the API key in the Keychain

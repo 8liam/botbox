@@ -5,6 +5,9 @@ namespace botbox
 /// it with a key that somebody else gave it, and leave data there.
 priv const NEVER_OPEN: [str; 2] = ["anthropic.com", "claude.ai"]
 priv const ANY_BELOW: str = "*."
+/// Opens every public name but the ones that stay closed. Meant for a machine that holds nothing
+/// worth taking.
+pub const WHOLE_WEB: str = "*"
 
 /// `site.example`, or `*.site.example` for all names below it.
 priv fn bare_name(rule: str) -> str { if rule.starts_with(ANY_BELOW) { rule[ANY_BELOW.len()..].clone() } else { rule.clone() } }
@@ -13,6 +16,7 @@ priv fn bare_name(rule: str) -> str { if rule.starts_with(ANY_BELOW) { rule[ANY_
 /// who is there, an address only where.
 pub fn site_rule(text: str) -> Option<str> {
     let rule = std.text.ascii_lower_str(text.trim())
+    if rule == WHOLE_WEB { return .Some(rule) }
     let name = bare_name(rule)
     if name.len() > MAX_HOST_BYTES { return .None }
     let labels = name.split(".")
@@ -39,9 +43,9 @@ priv fn read_rules(text: str) -> Vec<str> {
 priv fn is_open(rules: Vec<str>, host: str) -> bool {
     let lower = std.text.ascii_lower_str(host)
     let name = if lower.ends_with(".") { lower[0..lower.len() - 1].clone() } else { lower }
-    if site_rule(name) is .None { return false }
+    if name == WHOLE_WEB || site_rule(name) is .None { return false }
     for rule in rules {
-        if rule == name { return true }
+        if rule == name || rule == WHOLE_WEB { return true }
         if rule.starts_with(ANY_BELOW) && name.ends_with(rule[1..].clone()) { return true }
     }
     false
@@ -63,7 +67,7 @@ priv fn keep_rules(folder: str, rules: Vec<str>) needs { std.sys.Fs } fails { Pr
 }
 
 pub fn open_site(folder: str, text: str) needs { std.sys.Fs } fails { Problem } {
-    let .Some(rule) = site_rule(text) else { fail Problem { text: "$text cannot be opened. A rule is a public name such as site.example, or *.site.example." } }
+    let .Some(rule) = site_rule(text) else { fail Problem { text: "$text cannot be opened. A rule is a public name such as site.example, *.site.example, or * for the whole web." } }
     let rules = site_rules(folder)
     if !rules.contains(rule) { rules.push(rule) }
     keep_rules(folder, rules)?

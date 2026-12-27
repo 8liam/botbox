@@ -3,7 +3,7 @@ namespace botbox
 test "a rule is a public name" {
     assert site_rule(" Site.Example ") == .Some("site.example")
     assert site_rule("*.site.example") == .Some("*.site.example")
-    for text in ["", "localhost", "*", "*.com", "*.", "1.1.1.1", "127.1", "site..example", "-a.example", "nas.local", "a b.example", "site.example:22", "x\nsite.example", "**.site.example"] {
+    for text in ["", "localhost", "**", "*.com", "*.", "1.1.1.1", "127.1", "site..example", "-a.example", "nas.local", "a b.example", "site.example:22", "x\nsite.example", "**.site.example"] {
         assert site_rule(text) is .None
     }
 }
@@ -11,6 +11,11 @@ test "a rule is a public name" {
 test "the model's service cannot be opened, not even with a wide rule" {
     for text in ["api.anthropic.com", "anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai"] { assert site_rule(text) is .None }
     assert !is_open(["*.anthropic.com"], "api.anthropic.com")
+}
+
+test "the whole web is names only, without the model's service and without home" {
+    assert is_open(["*"], "shop.example")
+    for host in ["api.anthropic.com", "claude.ai", "1.1.1.1", "192.168.1.1", "127.1", "localhost", "nas.local", "router.lan", "*", ""] { assert !is_open(["*"], host) }
 }
 
 test "a rule opens its own name and nothing beside it" {

@@ -1,7 +1,7 @@
 namespace botbox
 
 priv fn verdict(host: str) -> str needs { std.sys.Dns, std.sys.Net } {
-    let found: Result<std.sys.Ipv4Addr, Denial> = try find_site(host)
+    let found: Result<std.sys.Ipv4Addr, Denial> = try find_site(host, std.sys.Ipv4Addr.UNSPECIFIED)
     match found {
         .Ok(address) => address.text()
         .Err(denial) => denial.reason()
@@ -46,6 +46,16 @@ test "an address needs no name and gets the same check" {
         assert verdict("93.184.216.34") == "93.184.216.34"
         assert verdict("192.168.1.1") == "no public address"
         assert verdict("127.0.0.1") == "no public address"
+    }
+}
+
+test "the public address of this home is closed" {
+    provide { std.sys.Net.Live, std.sys.Dns.Memory } {
+        std.sys.DnsTable.set("home.example.", ["93.184.216.34"])
+        let found: Result<std.sys.Ipv4Addr, Denial> = try find_site("home.example", std.sys.Ipv4Addr.parse("93.184.216.34")?)
+        assert found.is_err()
+        assert home_in("fl=1\nip=93.184.216.34\nts=2\n") is .Some(_)
+        for text in ["", "ip=", "ip=2606::1", "ip=1.2.3"] { assert home_in(text) is .None }
     }
 }
 

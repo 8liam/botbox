@@ -94,6 +94,12 @@ pub const PUBLIC_ADDRESS_6: str = "2606:4700:4700::1111"
 pub const CLOSED_NAME: str = "api.anthropic.com"
 /// A public service answers this name with 127.0.0.1.
 pub const TRAP_NAME: str = "127.0.0.1.nip.io"
+/// Answers with the address that the question came from, over IPv4.
+pub const HOME_QUESTION: str = "https://1.1.1.1/cdn-cgi/trace"
+pub const HOME_FILE: str = "home.txt"
+pub const HOME_LIMIT_SEC: u64 = 10
+/// The provider of this home can give it another address. The run looks again this often.
+pub const HOME_LOOK_NS: u64 = 300 * SECOND_NS
 /// Addresses, text and the zone's own record. The last takes another way through the gateway.
 pub const LOOKUP_KINDS: [u16; 3] = [1, 16, 6]
 

@@ -45,7 +45,8 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 
 ## Open
 
-- A router may answer on its public address from inside the home. The proxy cannot know that address. The list of sites covers this as long as nobody opens a name that leads there.
+- A router may answer on its public address from inside the home. botbox asks a server on the internet for that address every five minutes, and the proxy refuses it. After the provider changed it, up to five minutes pass without this protection.
+- The rule `*` opens every public name. It is meant for a machine that holds nothing worth taking, such as one that compares prices. A program there can send what it knows to anybody.
 - Several sites share the servers of one content network. A program can name an open site to the proxy and another one inside the encrypted connection, where the proxy cannot look.
 
 ## Order of work

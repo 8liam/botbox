@@ -1,0 +1,28 @@
+// The address that the internet sees this home at.
+namespace botbox
+
+priv fn home_in(answer: str) -> Option<std.sys.Ipv4Addr> {
+    for line in answer.lines() {
+        if !line.starts_with("ip=") { continue }
+        let address: Option<std.sys.Ipv4Addr> = try std.sys.Ipv4Addr.parse(line["ip=".len()..].clone())
+        return address
+    }
+    .None
+}
+
+/// What the proxy goes by. It reads the file for each connection.
+pub fn kept_home(folder: str) -> Option<std.sys.Ipv4Addr> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text("$folder/$HOME_FILE")
+    home_in(text ?? "")
+}
+
+/// Asks a server on the internet and keeps the answer.
+pub fn learn_home(folder: str) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let command = std.sys.argv_command([SANDBOX_PROGRAM, "-p", real_upstream().profile, FETCH_PROGRAM, "-q", "-s", "-m", "$HOME_LIMIT_SEC", "--proto", "=https", "--noproxy", "*", HOME_QUESTION])
+    command.stdout = .Capture
+    command.env = .Some(["HOME=/var/empty", "PATH=$PLAIN_PATH"])
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    let found: Option<std.sys.Ipv4Addr> = if ran is .Some(output) { home_in(output.stdout) } else { .None }
+    let .Some(address) = found else { fail Problem { text: "nobody told the public address of this home, so the proxy could not keep the router closed" } }
+    try { std.sys.Fs.write_atomic("$folder/$HOME_FILE", "ip=${address.text()}\n")? } catch { error => fail problem_of("the address of this home", error) }
+}
