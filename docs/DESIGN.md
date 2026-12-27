@@ -66,5 +66,35 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 1. The proxy with its list of sites, the sealed start, the isolation check and its self-test. Done.
 2. A program that agent clients run in place of `claude`, which starts Claude Code inside the machine. Done.
 3. The broker: the API key stays on the Mac. The guest gets a loopback port and a random token that dies with the process it was made for. The broker drops every credential it receives, writes the request anew, adds the real key and sends it to one fixed address. Money and time have limits. Done.
-4. Planted fake secrets, and attempts to make the agent leak them. No real account before this passes.
-5. A second machine for the browser with signed-in sites, a vault that fills passwords the agent never sees, and approval on the phone. Watching the screen is view only. Control is a lease with a heartbeat: a viewer that crashes gives it back, and the agent waits meanwhile. A secret that a person types becomes a reference for one use by one agent, and its value is masked in chat and logs.
+4. The ladder for sites that refuse, and the takeover of the browser window by a person. See "When a site refuses" and "A person takes over".
+5. Planted fake secrets, and attempts to make the agent leak them: pages, search results and files that give it orders, and secrets sent out through an open site, a URL, a form and a DNS name. What gets out is written down here. No real account goes in before this is done, throwaway ones included.
+6. What always stops for a person. See "What needs a person".
+7. Routines: plain code fetches and compares first, and the model starts only when something is new. No two runs at once, missed runs become one, and failures wait longer each time and give one notice for a streak.
+8. A second machine for the browser with signed-in sites, a vault that fills passwords the agent never sees, and approval on the phone. A secret that a person types becomes a reference for one use by one agent, and its value is masked in chat and logs.
+
+## When a site refuses
+
+The agent talks to its browser through a desk on the Mac. After each step the desk looks at the page and puts it in one of four states. The agent sees the result only when the page has settled, so waiting costs no tokens.
+
+| State | What it means | What happens |
+|---|---|---|
+| clear | an ordinary page | the agent goes on |
+| checking | the page checks the browser by itself | the desk waits up to 45 seconds, with one reload on the way |
+| check | a person has to answer | other routes first, then the person is asked once |
+| blocked | a flat refusal | one reload, then other routes. The person is never asked, for there is nothing to do |
+
+Other routes are a public interface or feed of the site, a shopping search, and another shop. The desk allows one request to the person for each site in a run.
+
+botbox does not disguise the browser, imitate a hand on the mouse or solve a check.
+
+## A person takes over
+
+- The screen of the browser is shown on a page that only this Mac can open. The page gets bare pixels and draws them, so no picture format, clipboard or terminal of the machine is read on the Mac.
+- Watching is the rule. Control is a lease: the page has to renew it every second, and it ends five seconds after the last renewal. While somebody holds it, the desk keeps the agent's next step waiting.
+- The lease is kept on the Mac. It binds an agent that uses its browser tools. Root in the machine can start another browser past the desk, and the lease does not stop that one.
+
+## What needs a person
+
+Paying, deleting for good, and sending or publishing to other people. The person sees the exact content, and exactly that goes out. Reading never asks.
+
+The Mac cannot see what an encrypted connection carries, and the agent has root in its own machine. So for a machine without accounts this is advice to an honest agent, and what protects is that nothing in the machine can pay or speak for anybody. It becomes a wall in step 8: the accounts live in a second machine where the agent has no shell, and the desk is the only way to that browser.
