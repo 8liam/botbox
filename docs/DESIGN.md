@@ -2,7 +2,7 @@
 
 ## The first version
 
-It is done when an agent in the machine can finish a coding task and use its browser, and `botbox check` proves that it cannot reach the Mac, other machines at home, the tailnet or a file on the Mac. The API key never enters the machine. No real account goes in before a round of attacks with made-up secrets has passed.
+It is done when an agent in the machine can use its browser and finish a task there, and `botbox check` proves that it cannot reach the Mac, other machines at home, the tailnet or a file on the Mac. The API key never enters the machine. No real account goes in before a round of attacks with made-up secrets has passed.
 
 ## Why the network needs its own wall
 
@@ -24,7 +24,8 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 - **Prove it, with a control.** `botbox check` opens a listener on every address of the Mac and first connects to it from the Mac. Only then does a failed attempt from the guest mean anything. The listener is Apple's `nc`, because the firewall of macOS finishes the handshake for other programs and then holds the connection back, so they would see nothing.
 - **Prove that the proof can fail.** `botbox selftest` takes one protection away at a time, towards listeners it planted itself, and no agent can start meanwhile.
 - **What cannot be logged does not happen.** A full disk closes the proxy.
-- **Treat what comes out of the machine as hostile.**
+- **Treat what comes out of the machine as hostile.** A person's terminal gets text, colours and cursor moves. The rest is dropped.
+- **Silence without a control is not a proof.** What this Mac cannot do itself is reported as untested, and the check then ends with 3 and not with 0.
 - **Blood's checker still accepts some unsafe programs**, by its own notes. So the sandbox of macOS is the wall, and Blood code decides only what the proxy lets through.
 
 ## The broker
@@ -34,6 +35,15 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 - The model's own service cannot be opened through the proxy. A program could use it with somebody else's key and leave data there.
 - A token belongs to a connection that the stand-in holds open. The system closes it however the stand-in ends. Then the token is void and the run in the machine is stopped.
 - An answer that contains the key is cut off before it.
+
+- An answer that broke off costs its input and all the output it could have had. The day pays what a request did cost, also past the limit, and is then closed.
+
+## The browser
+
+- The agent reads the accessibility tree and clicks what the tree names. That is the MCP server of the Playwright that the machine has already, with the real Chrome in its own sandbox and a profile that ends with the run.
+- The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the tree.
+- The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
+- A bot check is an answer. The agent leaves the site and says so.
 
 ## Answered
 

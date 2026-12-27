@@ -1,6 +1,6 @@
 # botbox
 
-A computer of its own for a coding agent, on your Mac.
+A computer of its own for an AI agent that browses the web, on your Mac.
 
 The agent gets a full Linux desktop with a browser, a shell and passwordless sudo. It reaches the web sites that you open for it, one by one. `botbox check` tries to get from the machine to your files, your Mac, your home network and your tailnet, and says what it found.
 
@@ -12,6 +12,8 @@ The agent gets a full Linux desktop with a browser, a shell and passwordless sud
 - The process behind the machine runs in a macOS sandbox that denies it every outgoing connection. Root inside the machine cannot change that.
 - The one way out is a small proxy on the Mac. It serves the sites on your list, on ports 80 and 443 and at public IPv4 addresses, and refuses everything else. Every request is in a log.
 - The API key stays on the Mac, in the Keychain. The machine gets a random token that a broker on the Mac exchanges for answers of the model, and that dies with the run it was made for. The broker writes every request anew and has a limit for the day.
+- The agent browses with a real Chrome through its accessibility tree: names, roles and links as text. Screenshots are turned off. The tree of a page goes to a file that the agent searches, so a big page costs little.
+- Clipboard writes, window titles and other commands to your terminal are dropped from what the machine prints there.
 - No folders are shared.
 
 [docs/DESIGN.md](docs/DESIGN.md) has the reasons, the order of work and what is still open.
@@ -19,6 +21,11 @@ The agent gets a full Linux desktop with a browser, a shell and passwordless sud
 ## Use
 
 `botbox-claude` takes the arguments of `claude` and runs Claude Code in the machine while `botbox up` runs. Each folder on the Mac has an empty folder of its own in the machine. Nothing is copied between them.
+
+```sh
+botbox open "*"
+botbox-claude -p "Compare the price of a Sony WH-1000XM6 at three Australian shops"
+```
 
 The machine lives in `~/.botbox`, which may be a link to a bigger disk. Its `t3os` folder is a checkout of the port with a machine that its own `./dev/guest bootstrap` has set up.
 
@@ -37,13 +44,19 @@ botbox limit 5        # let the model cost five dollars a day
 
 The check plants listeners on every address of the Mac and shows first that they hear the Mac itself. Then root in the machine tries them straight, by datagram, by a hand-made packet to the Mac's loopback and through the proxy. It also tries the router, the internet past the proxy over IPv4, IPv6 and ping, DNS lookups by two ways, and any `ADDRESS:PORT` you name. A made-up secret in a file on the Mac is searched for on the whole disk of the machine. The self-test takes the network seal, the address rule, the site rule and the file wall away one at a time and expects red in that place only.
 
+`botbox check` ends with 0 when everything held, with 1 when something was broken, and with 3 when nothing was broken but this Mac could not do the same thing itself, so that silence proves nothing. A Mac without IPv6 gets a 3.
+
 Not covered:
 
+- A check on a machine that someone took over. What the planted listeners saw is this Mac's word, but the other answers are the machine's own, and root there could lie. Run the check before an agent has had the machine.
+- Lookups at the machine's own gateway have no control in the check, since this Mac cannot ask that gateway. They were seen to work by hand on a machine without the seal.
 - An unknown hole in macOS or its virtualization. The process that runs the virtual hardware belongs to Apple and stands outside the sandbox.
 - What an open site does with the data it gets. The agent can send an open site anything it can read.
 - Software that already runs on the Mac under your account. It can change all of this, and it can ask the Keychain for the API key.
 - Runs that share the machine. They are one user there, so one can take the token of another while that one lives.
-- The exact cost. The day's limit is kept with list prices and with money set aside before each request, and one request can pass it by a little. Give the API key a limit of its own.
+- The exact cost. The day's limit is kept with list prices, and the most that a request of text and pictures can cost is set aside before it leaves. A PDF can cost more than was set aside. All of it is counted afterwards, and the day then ends. Give the API key a limit of its own.
+- What an agent did on a site. The log has the name of each site and the time of each connection. What goes through is encrypted.
+- Your own public address in the minutes after your provider changes it. The proxy refuses that address and looks for a new one every five minutes.
 
 ## Build
 
