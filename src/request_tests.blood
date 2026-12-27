@@ -1,26 +1,26 @@
 namespace botbox
 
 priv fn refused(head: str) -> bool {
-    let read: Result<Wanted, Refusal> = try read_wanted(head)
+    let read: Result<Wanted, Refusal> = try read_wanted(head, .None)
     read.is_err()
 }
 
 test "a tunnel names its host and port" {
-    let wanted = read_wanted("CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n")?
+    let wanted = read_wanted("CONNECT api.anthropic.com:443 HTTP/1.1\r\nHost: api.anthropic.com:443\r\n\r\n", .None)?
     assert wanted.host == "api.anthropic.com"
     assert wanted.port == 443
     assert wanted.opening == ""
 }
 
 test "a plain request reaches the site as a path, without the headers for the proxy" {
-    let wanted = read_wanted("GET http://ports.ubuntu.com/a?b=1 HTTP/1.1\r\nHost: ports.ubuntu.com\r\nProxy-Connection: keep-alive\r\nConnection: keep-alive\r\nAccept: */*\r\n\r\n")?
+    let wanted = read_wanted("GET http://ports.ubuntu.com/a?b=1 HTTP/1.1\r\nHost: ports.ubuntu.com\r\nProxy-Connection: keep-alive\r\nConnection: keep-alive\r\nAccept: */*\r\n\r\n", .None)?
     assert wanted.host == "ports.ubuntu.com"
     assert wanted.port == 80
     assert wanted.opening == "GET /a?b=1 HTTP/1.1\r\nHost: ports.ubuntu.com\r\nAccept: */*\r\nConnection: close\r\n\r\n"
 }
 
 test "an address without a path asks for the root" {
-    assert read_wanted("GET http://example.com HTTP/1.1\r\n\r\n")?.opening == "GET / HTTP/1.1\r\nConnection: close\r\n\r\n"
+    assert read_wanted("GET http://example.com HTTP/1.1\r\n\r\n", .None)?.opening == "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
 }
 
 test "only web ports are open" {
@@ -41,4 +41,19 @@ test "the end of a head is found once it is there" {
     assert head_length(std.bytes.of_str("GET / HTTP/1.1\r\n\r")) is .None
     assert head_length(std.bytes.of_str("A\r\n\r\nrest")) == .Some(5)
     assert head_length(std.bytes.of_str("")) is .None
+}
+
+test "the site gets the host that was checked and no other" {
+    let wanted = read_wanted("GET http://open.example:80/ HTTP/1.1\r\nHost: closed.example\r\nhost : closed.example\r\n\r\n", .None)?
+    assert wanted.opening == "GET / HTTP/1.1\r\nHost: open.example\r\nConnection: close\r\n\r\n"
+}
+
+test "a line end inside a line is refused" {
+    assert refused("GET http://open.example/ HTTP/1.1\r\nA: b\nHost: closed.example\r\n\r\n")
+    assert refused("GET http://open.example/ HTTP/1.1\r\nA: b\rHost: closed.example\r\n\r\n")
+}
+
+test "a check opens one port more" {
+    assert read_wanted("CONNECT site.example:4000 HTTP/1.1\r\n\r\n", .Some(4000))?.port == 4000
+    assert (try read_wanted("CONNECT site.example:4001 HTTP/1.1\r\n\r\n", .Some(4000))).is_err()
 }

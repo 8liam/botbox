@@ -1,0 +1,42 @@
+namespace botbox
+
+test "a rule is a public name" {
+    assert site_rule(" Site.Example ") == .Some("site.example")
+    assert site_rule("*.site.example") == .Some("*.site.example")
+    for text in ["", "localhost", "*", "*.com", "*.", "1.1.1.1", "127.1", "site..example", "-a.example", "nas.local", "a b.example", "site.example:22", "x\nsite.example", "**.site.example"] {
+        assert site_rule(text) is .None
+    }
+}
+
+test "the model's service cannot be opened, not even with a wide rule" {
+    for text in ["api.anthropic.com", "anthropic.com", "*.anthropic.com", "claude.ai", "*.claude.ai"] { assert site_rule(text) is .None }
+    assert !is_open(["*.anthropic.com"], "api.anthropic.com")
+}
+
+test "a rule opens its own name and nothing beside it" {
+    let rules = read_rules("site.example\n*.wide.example\nnonsense\n")
+    assert rules.len() == 2
+    assert is_open(rules, "SITE.example.")
+    assert is_open(rules, "a.b.wide.example")
+    for host in ["wide.example", "www.site.example", "evilsite.example", "xwide.example", "site.example.evil.example", "1.1.1.1", ""] {
+        assert !is_open(rules, host)
+    }
+}
+
+test "without a file every site is closed" {
+    provide { std.sys.MemFs } { assert !is_open_site("/bot", "site.example") }
+}
+
+test "a site opens and closes" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot") ?? ()
+        let opened: Result<(), Problem> = try open_site("/bot", "Site.example")
+        assert opened.is_ok()
+        assert is_open_site("/bot", "site.example")
+        let closed: Result<(), Problem> = try close_site("/bot", "site.example")
+        assert closed.is_ok()
+        assert !is_open_site("/bot", "site.example")
+        let refused: Result<(), Problem> = try open_site("/bot", "192.168.1.1")
+        assert refused.is_err()
+    }
+}

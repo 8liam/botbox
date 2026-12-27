@@ -1,0 +1,92 @@
+// The sites a person has opened for the machine, and the log of what the machine asked for.
+namespace botbox
+
+/// The model's own service has a door of its own, the broker. Through the proxy a program could use
+/// it with a key that somebody else gave it, and leave data there.
+priv const NEVER_OPEN: [str; 2] = ["anthropic.com", "claude.ai"]
+priv const ANY_BELOW: str = "*."
+
+/// `site.example`, or `*.site.example` for all names below it.
+priv fn bare_name(rule: str) -> str { if rule.starts_with(ANY_BELOW) { rule[ANY_BELOW.len()..].clone() } else { rule.clone() } }
+
+/// A rule as the file keeps it, or none when the text is no rule. An address is none: a name says
+/// who is there, an address only where.
+pub fn site_rule(text: str) -> Option<str> {
+    let rule = std.text.ascii_lower_str(text.trim())
+    let name = bare_name(rule)
+    if name.len() > MAX_HOST_BYTES { return .None }
+    let labels = name.split(".")
+    if labels.len() < 2 { return .None }
+    for label in labels {
+        if label.is_empty() || label.starts_with("-") { return .None }
+        let bytes: [u8] = label
+        for byte in bytes { if !(std.text.is_ascii_alnum(byte) || byte == '-') { return .None } }
+    }
+    let last: [u8] = labels[labels.len() - 1]
+    if std.text.is_ascii_digit(last[0]) { return .None }
+    for closed in HOME_SUFFIXES { if "$name.".ends_with(closed) { return .None } }
+    for closed in NEVER_OPEN { if name == closed || name.ends_with(".$closed") || closed.ends_with(".$name") { return .None } }
+    .Some(rule)
+}
+
+priv fn read_rules(text: str) -> Vec<str> {
+    let rules: Vec<str> = []
+    for line in text.lines() { if site_rule(line) is .Some(rule) { rules.push(rule.clone()) } }
+    rules
+}
+
+/// Whether one of the rules opens the host.
+priv fn is_open(rules: Vec<str>, host: str) -> bool {
+    let lower = std.text.ascii_lower_str(host)
+    let name = if lower.ends_with(".") { lower[0..lower.len() - 1].clone() } else { lower }
+    if site_rule(name) is .None { return false }
+    for rule in rules {
+        if rule == name { return true }
+        if rule.starts_with(ANY_BELOW) && name.ends_with(rule[1..].clone()) { return true }
+    }
+    false
+}
+
+/// The rules as they are now. Without a file, or with one that cannot be read, every site is closed.
+pub fn site_rules(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text("$folder/$SITES_FILE")
+    read_rules(text ?? "")
+}
+
+/// Asked anew for each connection, so that closing a site works at once.
+pub fn is_open_site(folder: str, host: str) -> bool needs { std.sys.Fs } { is_open(site_rules(folder), host) }
+
+priv fn keep_rules(folder: str, rules: Vec<str>) needs { std.sys.Fs } fails { Problem } {
+    let text = ""
+    for rule in rules { text.push("$rule\n") }
+    try { std.sys.Fs.write_atomic("$folder/$SITES_FILE", text)? } catch { error => fail problem_of("the list of sites", error) }
+}
+
+pub fn open_site(folder: str, text: str) needs { std.sys.Fs } fails { Problem } {
+    let .Some(rule) = site_rule(text) else { fail Problem { text: "$text cannot be opened. A rule is a public name such as site.example, or *.site.example." } }
+    let rules = site_rules(folder)
+    if !rules.contains(rule) { rules.push(rule) }
+    keep_rules(folder, rules)?
+}
+
+pub fn close_site(folder: str, text: str) needs { std.sys.Fs } fails { Problem } {
+    let gone = std.text.ascii_lower_str(text.trim())
+    let kept: Vec<str> = []
+    for rule in site_rules(folder) { if rule != gone { kept.push(rule.clone()) } }
+    keep_rules(folder, kept)?
+}
+
+/// One line in the log. The text must hold nothing that the machine could shape beyond a host name
+/// that was checked before. A log that is full moves aside, so the machine cannot fill the disk.
+pub fn note(folder: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let place = "$folder/$LOG_FILE"
+    let known: Option<std.sys.Stat> = try std.sys.Fs.stat(place)
+    if known is .Some(log) && log.len > MAX_LOG_BYTES {
+        // Another worker may have moved it first.
+        let moved: Result<(), std.sys.IoError> = try std.sys.Fs.rename(place, "$place.old")
+        if moved is .Err(error) && error.kind != .NotFound { fail error }
+    }
+    let file = std.sys.Fs.open(place, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, "${std.time.format_rfc3339(std.sys.Clock.wall())} $text\n")?
+}

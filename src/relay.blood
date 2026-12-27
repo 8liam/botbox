@@ -1,0 +1,114 @@
+// Copies bytes both ways between a program in the machine and a site.
+namespace botbox
+
+/// One direction. It holds one read at most, so a slow receiver slows the sender down.
+priv struct Flow {
+    held: std.bytes.Bytes
+    /// The sender said it is done.
+    ended: bool = false
+    /// The receiver was told so.
+    told: bool = false
+}
+
+@derive(Copy)
+priv enum Step { Moved, Waiting, Broken }
+
+/// A socket and what the queue was last asked to report about it.
+priv const CLIENT: std.sys.Token = std.sys.Token { raw: 1 }
+priv const SITE: std.sys.Token = std.sys.Token { raw: 2 }
+
+pub fn is_waiting(error: std.sys.IoError) -> bool {
+    match error.kind {
+        .WouldBlock => true
+        .Other(code) => code == std.os.EINTR
+        _ => false
+    }
+}
+
+priv fn pump(mut flow: Flow, from: std.os.Fd, to: std.os.Fd) -> Step needs { std.sys.Net } {
+    if flow.told { return .Waiting }
+    let step: Step = .Waiting
+    if flow.held.is_empty() && !flow.ended {
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(from, mut flow.held, COPY_BYTES)
+        match got {
+            .Ok(count) => {
+                if count == 0 { flow.ended = true }
+                step = .Moved
+            }
+            .Err(error) => if !is_waiting(error) { return .Broken }
+        }
+    }
+    if !flow.held.is_empty() {
+        let sent: Result<u64, std.sys.IoError> = try std.sys.Net.send_from(to, flow.held, 0)
+        match sent {
+            .Ok(count) => {
+                flow.held.consume(count)
+                step = .Moved
+            }
+            .Err(error) => if !is_waiting(error) { return .Broken }
+        }
+    }
+    if flow.ended && flow.held.is_empty() {
+        flow.told = true
+        if (try std.sys.Net.shutdown_write(to)).is_err() { return .Broken }
+        step = .Moved
+    }
+    step
+}
+
+priv fn wants_bytes(flow: Flow) -> bool { !flow.ended && flow.held.is_empty() }
+
+/// Asks the queue for exactly what can make progress. A socket that is readable while nobody reads
+/// it would wake the loop without end.
+priv fn watch(mut poller: std.sys.Poller, socket: std.os.Fd, token: std.sys.Token, read: bool, write: bool, mut watched: bool)
+    needs { std.sys.Poll } fails { std.sys.IoError } {
+    if !read && !write {
+        if watched { std.sys.Poll.deregister_fd(mut poller, socket.borrow())? }
+        watched = false
+        return
+    }
+    let interest = std.sys.Interest.empty()
+    if read { interest = interest.with(.Readable) }
+    if write { interest = interest.with(.Writable) }
+    if watched {
+        std.sys.Poll.modify_fd(mut poller, socket.borrow(), token, interest)?
+    } else {
+        std.sys.Poll.register_fd(mut poller, socket.borrow(), token, interest)?
+    }
+    watched = true
+}
+
+/// Copies until both sides are done, one breaks, nothing moves for `idle_limit_ns`, or the program
+/// stops. Both sockets must not block.
+priv fn copy(mut poller: std.sys.Poller, client: std.os.Fd, site: std.os.Fd, move opening: std.bytes.Bytes, idle_limit_ns: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let up = Flow { held: opening }
+    let down = Flow { held: std.bytes.Bytes.new() }
+    let client_watched = false
+    let site_watched = false
+    let events: Vec<std.sys.PollEvent> = []
+    let last_move = std.sys.Clock.now()
+    while !(up.told && down.told) {
+        let sent = pump(mut up, client, site)
+        let received = pump(mut down, site, client)
+        if sent is .Broken || received is .Broken || std.tasks.scope_cancelled() { return }
+        if sent is .Moved || received is .Moved {
+            last_move = std.sys.Clock.now()
+            continue
+        }
+        if std.sys.Clock.now() - last_move > idle_limit_ns { return }
+        watch(mut poller, client, CLIENT, wants_bytes(up), !down.held.is_empty(), mut client_watched)?
+        watch(mut poller, site, SITE, wants_bytes(down), !up.held.is_empty(), mut site_watched)?
+        events.clear()
+        std.sys.Poll.wait(mut poller, mut events, .Some(LOOK_NS))?
+    }
+}
+
+/// `opening` goes to the site before anything the client still sends.
+pub fn relay(client: std.os.Fd, site: std.os.Fd, move opening: std.bytes.Bytes, idle_limit_ns: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let copied: Result<(), std.sys.IoError> = try copy(mut poller, client, site, move opening, idle_limit_ns)
+    std.sys.Poll.close(mut poller)?
+    if copied is .Err(error) { fail error }
+}

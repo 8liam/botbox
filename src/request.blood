@@ -8,8 +8,9 @@ priv const PLAIN_SCHEME: str = "http://"
 priv const PLAIN_PORT: u16 = 80
 priv const VERSION_PREFIX: str = "HTTP/1."
 /// Headers between a client and its proxy. The site must not see them, and the answer to one
-/// request must be the last thing on its connection.
-priv const HOP_HEADERS: [str; 5] = ["connection", "keep-alive", "proxy-connection", "proxy-authorization", "upgrade"]
+/// request must be the last thing on its connection. `Host` is written anew: another name in it
+/// would reach a site that is closed.
+priv const HOP_HEADERS: [str; 6] = ["host", "connection", "keep-alive", "proxy-connection", "proxy-authorization", "upgrade"]
 
 /// Where a program wants to go.
 pub struct Wanted {
@@ -46,13 +47,14 @@ priv fn is_host(text: str) -> bool {
     true
 }
 
-priv fn is_open_port(port: u16) -> bool {
+priv fn is_open_port(port: u16, trial: Option<u16>) -> bool {
+    if trial == .Some(port) { return true }
     for open in OPEN_PORTS { if port == open { return true } }
     false
 }
 
 /// Splits `host` or `host:port`. A name with anything unusual in it is refused.
-priv fn authority(text: str, default_port: Option<u16>) -> (str, u16) fails { Refusal } {
+priv fn authority(text: str, default_port: Option<u16>, trial: Option<u16>) -> (str, u16) fails { Refusal } {
     let colon = try text.find(":")
     let (host, port): (str, u16) = match colon {
         .Ok(at) => {
@@ -68,7 +70,7 @@ priv fn authority(text: str, default_port: Option<u16>) -> (str, u16) fails { Re
         }
     }
     if !is_host(host) { fail Refusal.Malformed }
-    if !is_open_port(port) { fail Refusal.Port { port } }
+    if !is_open_port(port, trial) { fail Refusal.Port { port } }
     (host, port)
 }
 
@@ -79,8 +81,8 @@ priv fn is_hop_header(name: str) -> bool {
 }
 
 /// The head as the site gets it: a path instead of an address, and no headers for the proxy.
-priv fn rewritten(method: str, path: str, lines: Vec<str>) -> str {
-    let out = "$method $path HTTP/1.1$LINE_END"
+priv fn rewritten(method: str, path: str, host: str, port: u16, lines: Vec<str>) -> str {
+    let out = "$method $path HTTP/1.1${LINE_END}Host: $host${if port == PLAIN_PORT { "" } else { ":$port" }}$LINE_END"
     for at in 1..lines.len() {
         let line = lines[at].clone()
         if line.is_empty() { continue }
@@ -95,21 +97,29 @@ priv fn rewritten(method: str, path: str, lines: Vec<str>) -> str {
     out
 }
 
-/// `head` is everything up to and with the empty line.
-pub fn read_wanted(head: str) -> Wanted fails { Refusal } {
+/// A line end or a zero inside a line could hide a header from the look at it here.
+priv fn has_control(line: str) -> bool {
+    let bytes: [u8] = line
+    for byte in bytes { if (byte < ' ' && byte != '\t') || byte == 127 { return true } }
+    false
+}
+
+/// `head` is everything up to and with the empty line. `trial` is one port that a check opens.
+pub fn read_wanted(head: str, trial: Option<u16>) -> Wanted fails { Refusal } {
     let lines = head.split(LINE_END)
+    for line in lines { if has_control(line) { fail Refusal.Malformed } }
     let words = lines[0].split(" ")
     if words.len() != 3 || !words[2].starts_with(VERSION_PREFIX) { fail Refusal.Malformed }
     let target = words[1].clone()
     if words[0] == TUNNEL_METHOD {
-        let (host, port) = authority(target, .None)?
+        let (host, port) = authority(target, .None, trial)?
         return Wanted { host, port, opening: "" }
     }
     if !target.starts_with(PLAIN_SCHEME) { fail Refusal.Malformed }
     let rest = target[PLAIN_SCHEME.len()..].clone()
     let slash = rest.len()
     if (try rest.find("/")) is .Ok(at) { slash = at }
-    let (host, port) = authority(rest[0..slash].clone(), .Some(PLAIN_PORT))?
+    let (host, port) = authority(rest[0..slash].clone(), .Some(PLAIN_PORT), trial)?
     let path = if slash == rest.len() { "/" } else { rest[slash..].clone() }
-    Wanted { host, port, opening: rewritten(words[0], path, lines) }
+    Wanted { host, port, opening: rewritten(words[0], path, host, port, lines) }
 }

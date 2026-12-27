@@ -1,0 +1,38 @@
+// Where the machine's files are on this Mac.
+namespace botbox
+
+/// Something the person at the Mac has to know. The text says what to do when there is something.
+pub struct Problem { text: str }
+
+/// Every path is written out in full, without links: the sandbox compares real paths.
+pub struct Bot {
+    folder: str
+    /// Home of Lima and its machine, below the checkout.
+    local: str
+    machine: str
+    limactl: str
+}
+
+pub fn problem_of(what: str, error: std.sys.IoError) -> Problem { Problem { text: "$what: ${error.kind.message()} (${error.path})" } }
+
+/// A path goes into a sandbox profile between quotes.
+priv fn is_safe_path(path: str) -> bool {
+    let bytes: [u8] = path
+    for byte in bytes { if byte == '"' || byte == '\\' || byte < ' ' { return false } }
+    path.starts_with("/")
+}
+
+pub fn bot_at(folder: str) -> Bot needs { std.sys.Fs } fails { Problem } {
+    let real = try { std.sys.Fs.resolve(folder)? } catch { error => fail problem_of("the Bot folder", error) }
+    let local = "$real/$CHECKOUT/.local"
+    if !is_safe_path(local) { fail Problem { text: "the Bot folder has a character that the sandbox cannot take" } }
+    // A link further down would lead the sandbox elsewhere.
+    let inside = try { std.sys.Fs.resolve(local)? } catch { error => fail problem_of("the machine's folder", error) }
+    if inside != local { fail Problem { text: "$local is a link. Only the Bot folder itself may be one." } }
+    Bot { folder: real, machine: "$local/lima/$MACHINE", limactl: "$local/tools/bin/limactl", local }
+}
+
+pub fn find_bot() -> Bot needs { std.sys.Fs, std.sys.Env } fails { Problem } {
+    let .Some(home) = std.sys.Env.var_non_empty(HOME_VARIABLE) else { fail Problem { text: "HOME is not set" } }
+    bot_at("$home/$BOT_FOLDER")?
+}

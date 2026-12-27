@@ -1,0 +1,129 @@
+namespace botbox
+
+priv fn verdict(host: str) -> str needs { std.sys.Dns, std.sys.Net } {
+    let found: Result<std.sys.Ipv4Addr, Denial> = try find_site(host)
+    match found {
+        .Ok(address) => address.text()
+        .Err(denial) => denial.reason()
+    }
+}
+
+/// What a program in the machine gets back for one request.
+priv fn answer_to(request: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Dns, std.sys.Fs } fails { std.sys.IoError } {
+    let (client, program) = socket_pair()?
+    defer std.sys.Net.close_quiet(move program)
+    let served: Result<(), std.sys.IoError> = try {
+        std.sys.Net.send(program, std.bytes.of_str(request))?
+        std.sys.Net.shutdown_write(program)?
+        serve_client(client, Gate { folder: "/bot", trial: .None, gap: .None })?
+    }
+    std.sys.Net.close_quiet(move client)
+    if served is .Err(error) { fail error }
+    let all = std.bytes.Bytes.new()
+    while std.sys.Net.recv(program, mut all)? > 0 {}
+    std.text.from_utf8_lossy(all)
+}
+
+test "a name is looked up here and every answer is checked" {
+    provide { std.sys.Net.Live, std.sys.Dns.Memory } {
+        std.sys.DnsTable.set("site.example.", ["93.184.216.34"])
+        std.sys.DnsTable.set("rebind.example.", ["93.184.216.34", "192.168.1.1"])
+        std.sys.DnsTable.set("mac.example.", ["127.0.0.1"])
+        std.sys.DnsTable.set("six.example.", ["2606:4700::1111"])
+        std.sys.DnsTable.set("nas.local.", ["93.184.216.34"])
+        assert verdict("site.example") == "93.184.216.34"
+        assert verdict("SITE.example.") == "93.184.216.34"
+        assert verdict("rebind.example") == "no public address"
+        assert verdict("mac.example") == "no public address"
+        assert verdict("six.example") == "no public address"
+        assert verdict("missing.example") == "no public address"
+        assert verdict("nas.local") == "not a public name"
+    }
+}
+
+test "an address needs no name and gets the same check" {
+    provide { std.sys.Net.Live, std.sys.Dns.Memory } {
+        assert verdict("93.184.216.34") == "93.184.216.34"
+        assert verdict("192.168.1.1") == "no public address"
+        assert verdict("127.0.0.1") == "no public address"
+    }
+}
+
+test "short names and other spellings of an address are not looked up" {
+    provide { std.sys.Net.Live, std.sys.Dns.Memory } {
+        for host in ["localhost", "nas", "2130706433", "0x7f000001", "nas.home", "router.lan", "a.localhost", "."] {
+            assert verdict(host) == "not a public name"
+        }
+    }
+}
+
+test "the system's own lookup of a shortened address is refused too" {
+    provide { std.sys.Host } {
+        assert verdict("127.1") == "no public address"
+        assert verdict("0x7f.0.0.1") == "no public address"
+    }
+}
+
+test "a program cannot tell a name at home from a name that does not exist" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Dns.Memory, std.sys.MemFs } {
+        std.sys.DnsTable.set("home.example.", ["192.168.1.20"])
+        std.sys.Fs.make_dir_all("/bot")?
+        std.sys.Fs.write_atomic("/bot/$SITES_FILE", "home.example\nmissing.example\n")?
+        let home = answer_to("CONNECT home.example:443 HTTP/1.1\r\n\r\n")?
+        assert home == REFUSED_ANSWER
+        assert home == answer_to("CONNECT missing.example:443 HTTP/1.1\r\n\r\n")?
+        assert home == answer_to("CONNECT home.example:22 HTTP/1.1\r\n\r\n")?
+        assert home == answer_to("CONNECT closed.example:443 HTTP/1.1\r\n\r\n")?
+        assert home == answer_to("nonsense\r\n\r\n")?
+    }
+}
+
+test "an answer says how long its text is" {
+    for answer in [REFUSED_ANSWER, SILENT_ANSWER] {
+        let parts = answer.split("\r\n\r\n")
+        assert answer.contains("Content-Length: ${parts[1].len()}\r\n")
+    }
+}
+
+test "a head without an end gets no answer" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.Dns.Memory, std.sys.MemFs } {
+        assert answer_to("CONNECT site.example:443 HTTP/1.1\r\n")? == ""
+    }
+}
+
+test "the end of a head can lie across two reads" {
+    let bytes = std.bytes.Bytes.from_vec(std.bytes.of_str("GET / HTTP/1.1\r\n\r\nrest"))
+    for seen in 0..18 { assert head_end(bytes, seen) == .Some(18) }
+    assert head_end(std.bytes.Bytes.from_vec(std.bytes.of_str("GET / HTTP/1.1\r\n\r")), 10) is .None
+}
+
+priv fn check_of(host: str, port: u16, trial: Option<u16>, gap: Gap) -> str needs { std.sys.Fs } {
+    let checked: Result<(), Denial> = try check_site(Wanted { host: host.clone(), port, opening: "" }, Gate { folder: "/bot", trial, gap })
+    match checked {
+        .Ok(_) => "open"
+        .Err(denial) => denial.reason()
+    }
+}
+
+test "a site that nobody opened is refused before it is looked up" {
+    provide { std.sys.MemFs } {
+        assert check_of("site.example", 443, .None, .None) == "not an open site"
+        assert check_of("site.example", 4000, .Some(4000), .None) == "open"
+        assert check_of("site.example", 443, .Some(4000), .None) == "not an open site"
+        assert check_of("site.example", 443, .None, .Sites) == "open"
+    }
+}
+
+test "without a log nothing is let out" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Dns.Memory, std.sys.MemFs } {
+        // The folder is missing, so the log cannot be written.
+        let connected: Result<std.os.Fd, Denial> = try connect_site(Wanted { host: "site.example", port: 4000, opening: "" }, Gate { folder: "/gone", trial: .Some(4000), gap: .None })
+        match move connected {
+            .Ok(site) => {
+                std.sys.Net.close_quiet(move site)
+                assert false
+            }
+            .Err(denial) => assert denial.reason() == "the log is not writable"
+        }
+    }
+}

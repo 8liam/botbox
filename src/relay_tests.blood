@@ -1,0 +1,60 @@
+namespace botbox
+
+/// Both ends of a connection through the loopback of this Mac. The first end does not block.
+priv fn socket_pair() -> (std.os.Fd, std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener)?
+    let far = std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)?
+    errdefer std.sys.Net.close_quiet(move far)
+    let near = std.sys.Net.accept_nonblocking(listener)?
+    (near, far)
+}
+
+priv fn read_to_end(socket: std.os.Fd) -> u64 needs { std.sys.Net } fails { std.sys.IoError } {
+    let all = std.bytes.Bytes.new()
+    while std.sys.Net.recv(socket, mut all)? > 0 {}
+    all.len()
+}
+
+test "bytes pass both ways and an end is passed on" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (client, program) = socket_pair()?
+        defer std.sys.Net.close_quiet(move client)
+        defer std.sys.Net.close_quiet(move program)
+        let (site, server) = socket_pair()?
+        defer std.sys.Net.close_quiet(move site)
+        defer std.sys.Net.close_quiet(move server)
+        let sent: u64 = 3_000_000
+        let (_, _, heard, answered) = all {
+            relay(client, site, std.bytes.Bytes.from_vec(std.bytes.of_str("GET ")), IDLE_LIMIT_NS)?,
+            {
+                std.sys.Net.send(program, Vec.filled<u8>(sent, 'a'))?
+                std.sys.Net.shutdown_write(program)?
+            },
+            {
+                let count = read_to_end(server)?
+                std.sys.Net.send(server, std.bytes.of_str("done"))?
+                std.sys.Net.shutdown_write(server)?
+                count
+            },
+            read_to_end(program)?,
+        }
+        assert heard == sent + 4
+        assert answered == 4
+    }
+}
+
+test "a connection on which nothing moves ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (client, program) = socket_pair()?
+        defer std.sys.Net.close_quiet(move client)
+        defer std.sys.Net.close_quiet(move program)
+        let (site, server) = socket_pair()?
+        defer std.sys.Net.close_quiet(move site)
+        defer std.sys.Net.close_quiet(move server)
+        let before = std.sys.Clock.now()
+        relay(client, site, std.bytes.Bytes.new(), SECOND_NS / 10)?
+        assert std.sys.Clock.now() - before < 5 * SECOND_NS
+    }
+}

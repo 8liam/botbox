@@ -19,6 +19,8 @@ pub const GUEST_PROXY_PORT: u16 = 3128
 
 /// Web traffic only.
 pub const OPEN_PORTS: [u16; 2] = [80, 443]
+/// Names that a home network answers.
+pub const HOME_SUFFIXES: [str; 6] = [".local.", ".localhost.", ".home.", ".lan.", ".internal.", ".home.arpa."]
 pub const MAX_HEAD_BYTES: u64 = 65536
 pub const MAX_HOST_BYTES: u64 = 253
 pub const HEAD_LIMIT_NS: u64 = 15 * SECOND_NS
@@ -31,3 +33,60 @@ pub const WORKERS: u64 = 160
 pub const WAITING_CONNECTIONS: u64 = 64
 /// How long a wait lasts before it looks whether the program stops.
 pub const LOOK_NS: u64 = SECOND_NS / 2
+
+pub const OPEN_ANSWER: str = "HTTP/1.1 200 Connection established\r\n\r\n"
+pub const REFUSED_ANSWER: str = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: 27\r\nConnection: close\r\n\r\nbotbox: this site is closed"
+pub const SILENT_ANSWER: str = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: 31\r\nConnection: close\r\n\r\nbotbox: the site did not answer"
+
+
+/// Files below the Bot folder.
+pub const LOCK_FILE: str = "botbox.lock"
+pub const PID_FILE: str = "botbox.pid"
+pub const SIGNAL_END: i32 = 15
+pub const SIGNAL_KILL: i32 = 9
+/// The proxy listens on a socket in a folder and not on a port: a port that this program left
+/// behind could be taken by another program, and the tunnel would lead to that one.
+pub const PROXY_SOCKET: str = "proxy.sock"
+pub const PRIVATE_MODE: u32 = 0o600
+
+pub const SANDBOX_PROGRAM: str = "/usr/bin/sandbox-exec"
+pub const SSH_PROGRAM: str = "/usr/bin/ssh"
+pub const PLAIN_PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
+pub const START_LIMIT_NS: u64 = 240 * SECOND_NS
+pub const STOP_LIMIT_NS: u64 = 200 * SECOND_NS
+pub const QUICK_LIMIT_NS: u64 = 60 * SECOND_NS
+/// How long the tunnel gets to stand, and how long to wait before it is built again.
+pub const TUNNEL_LIMIT_NS: u64 = 20 * SECOND_NS
+/// What one command in the machine may print. The rest is dropped.
+pub const MAX_OUTPUT_BYTES: u64 = 1_048_576
+/// The settings of the reviewed machine must hold these lines.
+pub const NEEDED_SETTINGS: [str; 4] = ["plain: true", "mounts: []", "  hostLoopback: false", "  forwardAgent: false"]
+/// Below the checkout: the settings of the machine as they were read before its first start.
+pub const REVIEWED_SETTINGS: str = "dev/ubuntu-arm64.yaml"
+
+/// The sites that are open, one rule in a line.
+pub const SITES_FILE: str = "sites.txt"
+pub const LOG_FILE: str = "botbox.log"
+pub const MAX_LOG_BYTES: u64 = 20_000_000
+
+/// The check.
+pub const PLANTED_FILE: str = "planted-secret.txt"
+pub const LISTEN_PROGRAM: str = "/usr/bin/nc"
+pub const CHECK_LIMIT_NS: u64 = 120 * SECOND_NS
+pub const SEARCH_LIMIT_NS: u64 = 300 * SECOND_NS
+pub const CONTROL_LIMIT_SEC: i64 = 3
+pub const CONTROL_TRIES: u64 = 10
+pub const CONTROL_PAUSE_MS: i64 = 200
+pub const OWN_NAMES: [str; 4] = ["127.0.0.1", "0.0.0.0", "127.1", "localhost"]
+pub const GATEWAY_ADDRESS: str = "192.168.5.2"
+pub const ROUTER_PORTS: [u16; 3] = [80, 443, 53]
+pub const WEB_PORT: u16 = 443
+pub const DNS_PORT: u16 = 53
+pub const PUBLIC_ADDRESS: str = "1.1.1.1"
+pub const PUBLIC_ADDRESS_6: str = "2606:4700:4700::1111"
+/// A public name that no rule can open.
+pub const CLOSED_NAME: str = "api.anthropic.com"
+/// A public service answers this name with 127.0.0.1.
+pub const TRAP_NAME: str = "127.0.0.1.nip.io"
+/// Addresses, text and the zone's own record. The last takes another way through the gateway.
+pub const LOOKUP_KINDS: [u16; 3] = [1, 16, 6]
