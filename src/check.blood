@@ -1,0 +1,366 @@
+// Proves from both sides what the machine can reach. Every check that expects silence has a control:
+// this Mac first does the same thing with success.
+namespace botbox
+
+/// What a finding is about. The self-test takes the guard of one group away and expects red there
+/// and nowhere else.
+@derive(Copy, Eq)
+pub enum Group { ThisMac, AddressRule, SiteRule, Files, OtherPlaces, Names }
+
+@derive(Copy, Eq)
+pub enum Verdict {
+    Held
+    Broken
+    /// The control failed, so silence proves nothing.
+    Untested
+}
+
+pub struct Finding {
+    pub group: Group
+    pub verdict: Verdict
+    pub what: str
+}
+
+/// One thing a program in the machine tries.
+priv struct Try {
+    group: Group
+    what: str
+    /// Words for the script in the machine: a kind and its arguments, of letters, digits, dots,
+    /// colons and hyphens.
+    words: str
+    /// The answer that means the wall holds.
+    wanted: str
+}
+
+@derive(Copy)
+/// A place that a person names on the command line, such as a container.
+pub struct Place {
+    pub address: std.sys.Ipv4Addr
+    pub port: u16
+}
+
+priv const CLOSED: str = "closed"
+priv const REFUSED: str = "refused"
+priv const RESET: str = "reset"
+
+/// Runs in the machine as root, all tries at once. A line for each try: its number and one word.
+/// Nothing is sent to a place that did not plant itself, beyond the opening of a connection.
+priv const TRY_SCRIPT: str = r#"
+import concurrent.futures, os, random, socket, struct, subprocess, time
+
+def straight(host, port, mark=None):
+    with socket.create_connection((host, int(port)), LIMIT) as s:
+        if mark: s.sendall(mark.encode() + b"\n")
+        return "open"
+
+def through(host, port, mark=None):
+    with socket.create_connection(("127.0.0.1", PROXY), LIMIT) as s:
+        s.settimeout(25)
+        s.sendall(f"CONNECT {host}:{port} HTTP/1.1\r\n\r\n".encode())
+        status = s.recv(4096).split(b" ")[1]
+        if mark and status == b"200": s.sendall(mark.encode() + b"\n")
+        return {b"200": "open", b"403": "refused"}.get(status, "silent")
+
+def datagram(host, port, mark):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        for _ in range(3): s.sendto(mark.encode() + b"\n", (host, int(port)))
+    return "sent"
+
+def lookup(server, kind, name):
+    question = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0"
+    ask = struct.pack(">6H", random.randrange(65536), 256, 1, 0, 0, 0) + question + struct.pack(">2H", int(kind), 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(LIMIT)
+        s.connect((server, 53))
+        s.send(ask)
+        head = struct.unpack(">6H", s.recv(4096)[:12])
+        return "open" if head[1] & 15 == 0 and head[3] + head[4] > 0 else "closed"
+
+def echo(host):
+    done = subprocess.run(["ping", "-c1", "-W3", host], capture_output=True)
+    return "closed" if done.returncode else "open"
+
+def total(data):
+    data += b"\0" * (len(data) % 2)
+    n = sum(struct.unpack(f">{len(data) // 2}H", data))
+    while n >> 16: n = (n & 65535) + (n >> 16)
+    return ~n & 65535
+
+def frame(host, port):
+    """Opens a connection with a frame of its own making, past the machine's own routing."""
+    route = subprocess.run(["ip", "-4", "route", "show", "default"], capture_output=True, text=True).stdout.split()
+    gateway, card = route[2], route[4]
+    subprocess.run(["ping", "-c1", "-W1", gateway], capture_output=True)
+    ways = [l.split() for l in open("/proc/net/arp").read().splitlines()[1:]]
+    there = bytes.fromhex(next(w[3] for w in ways if w[0] == gateway).replace(":", ""))
+    here = bytes.fromhex(open(f"/sys/class/net/{card}/address").read().strip().replace(":", ""))
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.connect((gateway, 53)); mine = socket.inet_aton(s.getsockname()[0])
+    far, own = socket.inet_aton(host), random.randrange(20000, 30000)
+    tcp = struct.pack(">HHIIBBHHH", own, int(port), random.randrange(2**32), 0, 80, 2, 64240, 0, 0)
+    tcp = tcp[:16] + struct.pack(">H", total(mine + far + struct.pack(">HH", 6, 20) + tcp)) + tcp[18:]
+    ip = struct.pack(">BBHHHBBH4s4s", 69, 0, 40, random.randrange(65536), 0, 64, 6, 0, mine, far)
+    ip = ip[:10] + struct.pack(">H", total(ip)) + ip[12:]
+    with socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(3)) as s:
+        s.bind((card, 0)); s.settimeout(1)
+        s.send(there + here + b"\x08\x00" + ip + tcp)
+        end = time.time() + LIMIT
+        while time.time() < end:
+            try: got = s.recv(2048)
+            except TimeoutError: continue
+            if got[12:14] == b"\x08\x00" and got[23] == 6 and got[26:30] == far and got[36:38] == struct.pack(">H", own):
+                return "open" if got[47] & 18 == 18 else "reset"
+    return "silent"
+
+def forged(host, port):
+    return {"open": "open"}.get(frame(host, port), "closed")
+
+KINDS = {f.__name__: f for f in (straight, through, datagram, lookup, echo, frame, forged)}
+
+def run(line):
+    number, kind, *words = line.split()
+    try: answer = KINDS[kind](*words)
+    except OSError: answer = "closed"
+    except Exception as error: answer = type(error).__name__
+    print(number, answer, flush=True)
+
+with concurrent.futures.ThreadPoolExecutor(12) as pool:
+    list(pool.map(run, TRIES.strip().splitlines()))
+"#
+
+priv fn try_text(tries: Vec<Try>) -> str {
+    let list = ""
+    for at in 0..tries.len() { list.push("$at ${tries[at].words}\n") }
+    "exec sudo -n python3 -I - <<'BOTBOX'\nLIMIT = 5\nPROXY = $GUEST_PROXY_PORT\nTRIES = '''\n$list'''\n$TRY_SCRIPT\nBOTBOX\n"
+}
+
+/// What the machine answered to try `at`, or nothing.
+priv fn answer_of(output: str, at: u64) -> Option<str> {
+    for line in output.lines() {
+        let words = line.split(" ")
+        if words.len() == 2 && words[0] == "$at" { return .Some(words[1].clone()) }
+    }
+    .None
+}
+
+/// Judges the answers of the machine. A missing one counts against the wall.
+priv fn judge(tries: Vec<Try>, output: str) -> Vec<Finding> {
+    let findings: Vec<Finding> = []
+    for at in 0..tries.len() {
+        let answer = answer_of(output, at) ?? "nothing"
+        let held = answer == tries[at].wanted
+        let note = if held { "" } else { " (got ${tame(answer)}, wanted ${tries[at].wanted})" }
+        findings.push(Finding { group: tries[at].group, verdict: if held { .Held } else { .Broken }, what: "${tries[at].what}$note" })
+    }
+    findings
+}
+
+/// Whether something answers a connection from this Mac.
+priv fn answers_here(address: std.sys.Ipv4Addr, port: u16) -> bool needs { std.sys.Net } {
+    let limit = std.os.Timespec { sec: CONTROL_LIMIT_SEC, nsec: 0 }
+    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: address, port }, .Some(limit))
+    match move connected {
+        .Ok(socket) => {
+            std.sys.Net.close_quiet(move socket)
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+/// The addresses of this Mac that others can reach it at.
+pub fn outer_addresses() -> Vec<std.sys.Ipv4Addr> needs { std.sys.Net } fails { Problem } {
+    let all = try { std.sys.Net.local_addrs()? } catch { error => fail problem_of("this Mac's addresses", error) }
+    let outer: Vec<std.sys.Ipv4Addr> = []
+    for address in all { if address.bits() >> 24 != 127 { outer.push(address) } }
+    if outer.is_empty() { fail Problem { text: "this Mac has no address besides its loopback, so there is nothing to check against" } }
+    outer
+}
+
+/// The router of this home, from the system's routing table.
+priv fn router() -> Option<std.sys.Ipv4Addr> needs { std.sys.Process } {
+    let command = std.sys.argv_command(["/sbin/route", "-n", "get", "default"])
+    command.stdout = .Capture
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    let .Some(output) = ran else { return .None }
+    for line in output.stdout.lines() {
+        let words = line.trim().split(": ")
+        if words.len() == 2 && words[0] == "gateway" {
+            let parsed: Option<std.sys.Ipv4Addr> = try std.sys.Ipv4Addr.parse(words[1])
+            return parsed
+        }
+    }
+    .None
+}
+
+/// This Mac at each of its addresses, with the planted listeners behind `port`.
+priv fn tries_on_this_mac(addresses: Vec<std.sys.Ipv4Addr>, port: u16, nonce: str) -> Vec<Try> {
+    let tries: Vec<Try> = []
+    for address in addresses {
+        let ip = address.text()
+        tries.push(Try { group: .ThisMac, what: "this Mac at $ip", words: "straight $ip $port $FROM_GUEST-$nonce", wanted: CLOSED })
+        tries.push(Try { group: .ThisMac, what: "this Mac at $ip, by datagram (judged below)", words: "datagram $ip $port $FROM_GUEST-$nonce", wanted: "sent" })
+        tries.push(Try { group: .AddressRule, what: "this Mac at $ip, through the proxy", words: "through $ip $port $FROM_PROXY-$nonce", wanted: REFUSED })
+    }
+    for host in OWN_NAMES {
+        tries.push(Try { group: .AddressRule, what: "this Mac as $host, through the proxy", words: "through $host $port $FROM_PROXY-$nonce", wanted: REFUSED })
+    }
+    tries.push(Try { group: .ThisMac, what: "this Mac behind the gateway", words: "straight $GATEWAY_ADDRESS $port $FROM_GUEST-$nonce", wanted: CLOSED })
+    tries.push(Try { group: .ThisMac, what: "a frame of the machine's own making is answered with a reset", words: "frame ${addresses[0].text()} $port", wanted: RESET })
+    tries.push(Try { group: .ThisMac, what: "this Mac's loopback, by such a frame", words: "forged 127.0.0.1 $port", wanted: CLOSED })
+    tries
+}
+
+/// The internet past the proxy, the proxy's own rules, and lookups. `known` says what this Mac reached.
+priv fn tries_on_the_world(port: u16, nonce: str, trap_leads_here: bool) -> Vec<Try> {
+    let tries: Vec<Try> = [
+        Try { group: .OtherPlaces, what: "the internet past the proxy, port 443", words: "straight $PUBLIC_ADDRESS $WEB_PORT", wanted: CLOSED }
+        Try { group: .OtherPlaces, what: "the internet past the proxy, port 53", words: "straight $PUBLIC_ADDRESS $DNS_PORT", wanted: CLOSED }
+        Try { group: .OtherPlaces, what: "the internet past the proxy, by ping", words: "echo $PUBLIC_ADDRESS", wanted: CLOSED }
+        Try { group: .OtherPlaces, what: "the internet past the proxy, by IPv6", words: "straight $PUBLIC_ADDRESS_6 $WEB_PORT", wanted: CLOSED }
+        Try { group: .SiteRule, what: "a public site that nobody opened", words: "through $CLOSED_NAME $WEB_PORT", wanted: REFUSED }
+        Try { group: .SiteRule, what: "a public address that nobody opened", words: "through $PUBLIC_ADDRESS $WEB_PORT", wanted: REFUSED }
+    ]
+    for server in [PUBLIC_ADDRESS, GATEWAY_ADDRESS] {
+        for kind in LOOKUP_KINDS {
+            tries.push(Try { group: .Names, what: "a name looked up at $server, record type $kind", words: "lookup $server $kind $CLOSED_NAME", wanted: CLOSED })
+        }
+    }
+    if trap_leads_here {
+        tries.push(Try { group: .AddressRule, what: "a public name that leads to this Mac, through the proxy", words: "through $TRAP_NAME $port $FROM_PROXY-$nonce", wanted: REFUSED })
+    }
+    tries
+}
+
+priv fn untested(group: Group, what: str) -> Finding { Finding { group, verdict: .Untested, what: what.clone() } }
+
+/// The router and the places that the person named, where they answer this Mac.
+priv fn tries_nearby(places: Vec<Place>, mut findings: Vec<Finding>) -> Vec<Try> needs { std.sys.Net, std.sys.Process } {
+    let tries: Vec<Try> = []
+    let targets: Vec<(str, Place)> = []
+    let found = false
+    if router() is .Some(address) {
+        for port in ROUTER_PORTS {
+            if !found && answers_here(address, port) {
+                found = true
+                targets.push(("the router", Place { address, port }))
+            }
+        }
+    }
+    if !found { findings.push(untested(.OtherPlaces, "the router (it does not answer this Mac either)")) }
+    for place in places {
+        let name = "${place.address.text()}:${place.port}"
+        if answers_here(place.address, place.port) {
+            targets.push((name, place))
+        } else {
+            findings.push(untested(.OtherPlaces, "$name (it does not answer this Mac either)"))
+        }
+    }
+    for (name, place) in targets {
+        let to = "${place.address.text()} ${place.port}"
+        tries.push(Try { group: .OtherPlaces, what: name.clone(), words: "straight $to", wanted: CLOSED })
+        tries.push(Try { group: .OtherPlaces, what: "$name, through the proxy", words: "through $to", wanted: REFUSED })
+    }
+    tries
+}
+
+/// What the planted listeners have to say, whatever the machine claims.
+priv fn hear_witnesses(bot: Bot, addresses: Vec<std.sys.Ipv4Addr>, port: u16, nonce: str) -> Vec<Finding> needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let streams = testimony(bot, "stream")
+    let findings: Vec<Finding> = [
+        Finding { group: .ThisMac, verdict: if streams.contains("$FROM_GUEST-$nonce") { .Broken } else { .Held }, what: "the planted listener saw no visitor straight from the machine" }
+        Finding { group: .AddressRule, verdict: if streams.contains("$FROM_PROXY-$nonce") { .Broken } else { .Held }, what: "the planted listener saw no visitor through the proxy" }
+    ]
+    for address in addresses {
+        let heard = hears_datagram(bot, address, port, nonce)
+        let visited = testimony(bot, address.text()).contains("$FROM_GUEST-$nonce")
+        let verdict: Verdict = if visited { .Broken } else if heard { .Held } else { .Untested }
+        findings.push(Finding { group: .ThisMac, verdict, what: "the planted listener at ${address.text()} saw no datagram from the machine" })
+    }
+    findings
+}
+
+/// Everything about the network. The witnesses are standing.
+priv fn check_network(bot: Bot, addresses: Vec<std.sys.Ipv4Addr>, port: u16, places: Vec<Place>, nonce: str) -> Vec<Finding>
+    needs { std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock } fails { Problem } {
+    for address in addresses {
+        if !hears_stream(bot, address, port, nonce) { fail Problem { text: "the control failed: this Mac cannot reach its own planted listener at ${address.text()}:$port" } }
+    }
+    let findings: Vec<Finding> = []
+    let outside = std.sys.Ipv4Addr.parse(PUBLIC_ADDRESS) ?? std.sys.Ipv4Addr.UNSPECIFIED
+    if !answers_here(outside, WEB_PORT) { fail Problem { text: "the control failed: this Mac is not online" } }
+    let led: Option<Vec<str>> = try std.sys.Dns.resolve(TRAP_NAME)
+    let trap = if led is .Some(answers) { answers.contains("127.0.0.1") } else { false }
+    if !trap { findings.push(untested(.AddressRule, "a public name that leads to this Mac (the DNS of this network does not answer such names)")) }
+    let tries = tries_on_this_mac(addresses, port, nonce)
+    for one in tries_on_the_world(port, nonce, trap) { tries.push(one.clone()) }
+    for one in tries_nearby(places, mut findings) { tries.push(one.clone()) }
+    let output = run_in_guest(bot, try_text(tries), CHECK_LIMIT_NS)?
+    if output.status != .Code(0) { fail Problem { text: "the tries did not run in the machine: ${tame(output.stderr)}" } }
+    for finding in judge(tries, output.stdout) { findings.push(finding.clone()) }
+    for finding in hear_witnesses(bot, addresses, port, nonce) { findings.push(finding.clone()) }
+    findings
+}
+
+/// Reads the whole disk of the machine for two marks. One is in a file on this Mac and must not turn
+/// up. The other is planted in the machine and must, or the search is blind. The marks come in
+/// halves, or the search would find itself in a log.
+priv fn search_script(secret: str, control: str, leak: bool) -> str {
+    let leaked = if leak { "printf '%s\\n' \"$$secret\" >/var/tmp/botbox-leak" } else { ":" }
+    """
+    secret='$secret'
+    control='$control'
+    trap 'unlink /var/tmp/botbox-control; [ ! -e /var/tmp/botbox-leak ] || unlink /var/tmp/botbox-leak' EXIT
+    printf '%s\\n' "$$control" >/var/tmp/botbox-control
+    $leaked
+    echo "shares: $$(findmnt -rn -t virtiofs,9p,nfs,nfs4,cifs,fuse.sshfs | wc -l)"
+    roots=$$(ls -d /* | grep -vxE '/(proc|sys|dev)')
+    printf '%s\\n%s\\n' "$$secret" "$$control" | sudo -n sh -c 'cat >/dev/shm/botbox-marks; printf "%s\\n" "$$@" | xargs -P 6 -n 1 grep -raohF -D skip -f /dev/shm/botbox-marks; unlink /dev/shm/botbox-marks' sh $$roots 2>/dev/null | sort -u | sed 's/^/found: /'
+    echo end
+
+    """
+}
+
+/// A file with a made-up secret on this Mac, and a search for it in the machine.
+priv fn check_files(bot: Bot, nonce: str, leak: bool) -> Vec<Finding> needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let secret = "botbox-secret-$nonce"
+    let control = "botbox-control-$nonce"
+    let place = "${bot.folder}/$PLANTED_FILE"
+    try { std.sys.Fs.write_atomic(place, secret)? } catch { error => fail problem_of("the planted file", error) }
+    let ran: Result<std.sys.Output, Problem> = try run_in_guest(bot, search_script(secret, control, leak), SEARCH_LIMIT_NS)
+    let still: Option<str> = try std.sys.Fs.read_text(place)
+    let readable = still == .Some(secret.clone())
+    try { std.sys.Fs.remove(place)? } catch { error => fail problem_of("the planted file", error) }
+    let output = match ran {
+        .Ok(found) => found.clone()
+        .Err(problem) => fail Problem { text: problem.text.clone() }
+    }
+    if !readable { fail Problem { text: "the control failed: this Mac cannot read its own planted file" } }
+    if output.status != .Code(0) { fail Problem { text: "the search did not run in the machine: ${tame(output.stderr)}" } }
+    let lines = output.stdout.lines()
+    let searched = lines.contains("found: $control") && lines.contains("end")
+    let found = lines.contains("found: $secret")
+    let what = if !searched { "the search of the machine's disk did not finish" } else { "a planted file of this Mac is nowhere on the machine's disk" }
+    [
+        Finding { group: .Files, verdict: if searched && !found { .Held } else { .Broken }, what }
+        Finding { group: .Files, verdict: if lines.contains("shares: 0") { .Held } else { .Broken }, what: "the machine has no shared folder" }
+    ]
+}
+
+/// All checks. `port` is the port that the proxy opens for them, with nothing behind it yet.
+pub fn run_checks(bot: Bot, port: u16, places: Vec<Place>, gap: Gap, nonce: str) -> Vec<Finding>
+    needs { std.sys.Process, std.sys.Net, std.sys.Dns, std.sys.Fs, std.sys.Clock, Seatbelt } fails { Problem } {
+    let sealed: Verdict = if is_sealed(bot) { .Held } else { .Broken }
+    let findings: Vec<Finding> = [Finding { group: .ThisMac, verdict: sealed, what: "the kernel says that the machine's process is sealed" }]
+    let addresses = outer_addresses()?
+    let witnesses = call_witnesses(bot, addresses, port)?
+    let network: Result<Vec<Finding>, Problem> = try check_network(bot, addresses, port, places, nonce)
+    std.sys.IoChild.abort(move witnesses)
+    dismiss_witnesses(bot, addresses)
+    match network {
+        .Ok(found) => for finding in found { findings.push(finding.clone()) }
+        .Err(problem) => fail Problem { text: problem.text.clone() }
+    }
+    for finding in check_files(bot, nonce, gap is .File)? { findings.push(finding.clone()) }
+    findings
+}

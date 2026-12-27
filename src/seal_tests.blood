@@ -1,0 +1,66 @@
+namespace botbox
+
+priv fn a_bot() -> Bot { Bot { folder: "/bot", local: "/bot/t3os/.local", machine: "/bot/t3os/.local/lima/t3os", limactl: "/bot/t3os/.local/tools/bin/limactl" } }
+
+priv const NETWORK_OUT: str = "(allow network-outbound"
+
+test "the machine's process gets one port and its own sockets" {
+    let profile = machine_profile(a_bot(), .None)
+    assert profile.contains("(deny network*)")
+    assert profile.split(NETWORK_OUT).len() == 2
+    assert profile.contains("$NETWORK_OUT (remote tcp \"localhost:$SSH_PORT\"))")
+}
+
+test "only the gap in the network opens the network" {
+    let plant = Plant { address: std.sys.Ipv4Addr.UNSPECIFIED, port: 4000 }
+    let sealed = machine_profile(a_bot(), .None)
+    assert machine_profile(a_bot(), .Network(plant)).contains("localhost:4000")
+    for gap in [Gap.Proxy(plant), Gap.File, Gap.Sites] { assert machine_profile(a_bot(), gap) == sealed }
+}
+
+test "ssh reaches the proxy as the tunnel only" {
+    assert !ssh_profile(a_bot(), false).contains(PROXY_SOCKET)
+    assert ssh_profile(a_bot(), true).contains(PROXY_SOCKET)
+}
+
+test "settings are pinned once and only when they are the reviewed ones" {
+    let reviewed = "plain: true\nmounts: []\nnetworkOpts:\n  hostLoopback: false\nssh:\n  forwardAgent: false\n"
+    assert (pinned_settings(reviewed) ?? "").contains("\nssh:\n  localPort: $SSH_PORT\n  forwardAgent: false\n")
+    assert pinned_settings(reviewed.replace("mounts: []", "mounts: [a]")) is .None
+    assert pinned_settings(reviewed.replace("ssh:", "other:")) is .None
+}
+
+test "text from the machine cannot steer a terminal" {
+    assert tame("a\u{1b}[2Jb\u{7}c\r\nd") == "a[2Jbc\nd"
+    assert tame("\u{9b}31m") == "31m"
+}
+
+test "a missing or a wrong answer counts against the wall" {
+    let tries: Vec<Try> = [
+        Try { group: .ThisMac, what: "one", words: "", wanted: CLOSED }
+        Try { group: .ThisMac, what: "two", words: "", wanted: CLOSED }
+        Try { group: .ThisMac, what: "three", words: "", wanted: CLOSED }
+    ]
+    let findings = judge(tries, "0 closed\n1 open\n")
+    assert findings[0].verdict == .Held
+    assert findings[1].verdict == .Broken
+    assert findings[2].verdict == .Broken
+}
+
+test "the self-test wants red in its group and nowhere else" {
+    let red = Finding { group: .Files, verdict: .Broken, what: "" }
+    let other = Finding { group: .Names, verdict: .Broken, what: "" }
+    let green = Finding { group: .Names, verdict: .Held, what: "" }
+    assert only_red([red.clone(), green.clone()], .Files)
+    assert !only_red([red, other], .Files)
+    assert !only_red([green], .Files)
+}
+
+test "a place needs an address and a port" {
+    let good: Result<Vec<Place>, Problem> = try places_of(["10.0.0.2:80"])
+    assert good.is_ok()
+    for word in ["10.0.0.2", "nas:80", "10.0.0.2:0", "10.0.0.2:70000", "10.0.0.2:80:80"] {
+        let bad: Result<Vec<Place>, Problem> = try places_of([word.clone()])
+        assert bad.is_err()
+    }
+}

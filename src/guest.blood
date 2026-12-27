@@ -1,0 +1,90 @@
+// Talks to the machine over ssh, and tells its programs where the proxy is.
+namespace botbox
+
+/// A connection of its own each time. The config is Lima's, on this Mac, and the machine cannot
+/// change it. It names the key and the machine's own host key.
+priv const SSH_OPTIONS: [str; 7] = [
+    "ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "StrictHostKeyChecking=yes",
+    "ServerAliveInterval=15",
+]
+priv const TUNNEL_WORDS: [str; 6] = ["-o", "ExitOnForwardFailure=yes", "-N", "-T", "-n", "-R"]
+
+/// The program and arguments that lead into the machine, up to the name of the host.
+priv fn ssh_words(bot: Bot, tunnel: bool) -> Vec<str> {
+    let words: Vec<str> = [SANDBOX_PROGRAM, "-p", ssh_profile(bot, tunnel), SSH_PROGRAM, "-F", "${bot.machine}/ssh.config"]
+    for option in SSH_OPTIONS {
+        words.push("-o")
+        words.push(option.clone())
+    }
+    words
+}
+
+priv fn ssh_command(bot: Bot, words: Vec<str>) -> std.sys.Command {
+    let command = std.sys.argv_command(words)
+    command.stdout = .Capture
+    std.sys.in_dir(mut command, "/")
+    command.env = .Some(["HOME=${bot.local}", "PATH=$PLAIN_PATH"])
+    command
+}
+
+/// Text from the machine without the bytes that could steer a terminal.
+pub fn tame(text: str) -> str {
+    let clean = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    for byte in bytes { if byte == '\n' || (byte >= ' ' && byte < 127) { clean.push_byte(byte) } }
+    std.text.from_utf8_lossy(clean).trim().clone()
+}
+
+/// Runs a script in the machine and answers what it printed. Whatever comes back is the machine's word.
+pub fn run_in_guest(bot: Bot, script: str, limit_ns: u64) -> std.sys.Output needs { std.sys.Process } fails { Problem } {
+    let words = ssh_words(bot, false)
+    for word in ["-T", "lima-$MACHINE", "exec bash -s"] { words.push(word.clone()) }
+    let command = ssh_command(bot, words)
+    std.sys.timeout(mut command, limit_ns)
+    try {
+        let shell = std.sys.spawn_stdin(command)?
+        let written: Result<(), std.sys.IoError> = try std.sys.PipeChild.write_all(mut shell, script)
+        let output = std.sys.PipeChild.close(move shell)?
+        if written is .Err(error) && output.status == .Code(0) { fail error }
+        output
+    } catch { error => fail problem_of("ssh into the machine", error) }
+}
+
+/// The tunnel that gives the machine its proxy. It ends by itself when the port in the machine is taken.
+pub fn tunnel_command(bot: Bot) -> std.sys.Command {
+    let words = ssh_words(bot, true)
+    for word in TUNNEL_WORDS { words.push(word.clone()) }
+    words.push("127.0.0.1:$GUEST_PROXY_PORT:${bot.folder}/$PROXY_SOCKET")
+    words.push("lima-$MACHINE")
+    ssh_command(bot, words)
+}
+
+/// Login shells and services of the system read /etc/environment, services of the user read
+/// environment.d, apt under sudo reads neither, and Chrome obeys its policy.
+priv fn proxy_script() -> str {
+    let proxy = "http://127.0.0.1:$GUEST_PROXY_PORT"
+    let open = "localhost,127.0.0.1,::1"
+    let variables = "HTTP_PROXY=$proxy\nHTTPS_PROXY=$proxy\nhttp_proxy=$proxy\nhttps_proxy=$proxy\nNO_PROXY=$open\nno_proxy=$open\nNODE_USE_ENV_PROXY=1\n"
+    let apt = "Acquire::http::Proxy \"$proxy\";\nAcquire::https::Proxy \"$proxy\";\n"
+    let policy = "{\"ProxySettings\":{\"ProxyMode\":\"fixed_servers\",\"ProxyServer\":\"127.0.0.1:$GUEST_PROXY_PORT\",\"ProxyBypassList\":\"localhost,127.0.0.1,[::1]\"}}\n"
+    """
+    set -eu
+    put() {
+      sudo -n mkdir -p "$$(dirname "$$1")"
+      sudo -n tee "$$1" >/dev/null
+      sudo -n chmod 644 "$$1"
+    }
+    kept=$$(grep -viE '^(https?_proxy|no_proxy|node_use_env_proxy)=' /etc/environment || true)
+    { printf '%s\\n' "$$kept"; printf %s ${std.os.shell_quote(variables)}; } | put /etc/environment
+    printf %s ${std.os.shell_quote(variables)} | put /etc/environment.d/90-botbox.conf
+    printf %s ${std.os.shell_quote(apt)} | put /etc/apt/apt.conf.d/90botbox
+    printf %s ${std.os.shell_quote(policy)} | put /etc/opt/chrome/policies/managed/botbox.json
+    systemctl --user daemon-reload
+
+    """
+}
+
+pub fn point_at_proxy(bot: Bot) needs { std.sys.Process } fails { Problem } {
+    let output = run_in_guest(bot, proxy_script(), QUICK_LIMIT_NS)?
+    if output.status != .Code(0) { fail Problem { text: "the machine did not take its proxy settings: ${tame(output.stderr)}" } }
+}

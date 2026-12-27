@@ -1,0 +1,72 @@
+// Starts and stops the machine, always under the seal.
+namespace botbox
+
+@derive(Copy, Eq)
+pub enum MachineState { Running, Stopped, Other }
+
+/// Lima under the seal, with nothing of this Mac's environment.
+priv fn lima(bot: Bot, gap: Gap, arguments: Vec<str>, limit_ns: u64) -> str needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.command(SANDBOX_PROGRAM)
+    for word in ["-p", machine_profile(bot, gap), bot.limactl.clone(), "--tty=false", "--log-level=error"] { std.sys.arg(mut command, word) }
+    for argument in arguments { std.sys.arg(mut command, argument) }
+    std.sys.in_dir(mut command, "/")
+    std.sys.timeout(mut command, limit_ns)
+    command.env = .Some(["HOME=${bot.local}", "PATH=$PLAIN_PATH", "LIMA_HOME=${bot.local}/lima", "TMPDIR=${bot.local}/tmp", "USER=$PROGRAM_NAME"])
+    try {
+        std.sys.Process.run(command)?.stdout
+    } catch {
+        std.sys.IoError { kind, path } => fail Problem { text: "limactl: ${kind.message()} ($path)" }
+        std.sys.Nonzero { output } => fail Problem { text: "limactl ${arguments[0]} failed: ${tame(output.stderr)}" }
+    }
+}
+
+pub fn machine_state(bot: Bot) -> MachineState needs { std.sys.Process } fails { Problem } {
+    let answer = lima(bot, .None, ["list", "--format", "{{.Status}}", MACHINE], QUICK_LIMIT_NS)?
+    if answer.trim() == "Running" { return .Running }
+    if answer.trim() == "Stopped" { return .Stopped }
+    .Other
+}
+
+/// The reviewed settings with one line more: the port that the seal lets through. The port's own
+/// start command refuses changed settings, so this also closes the way to start without the seal.
+priv fn pinned_settings(reviewed: str) -> Option<str> {
+    let lines = reviewed.lines()
+    for needed in NEEDED_SETTINGS { if !lines.contains(needed) { return .None } }
+    let pinned = reviewed.replace("\nssh:\n", "\nssh:\n  localPort: $SSH_PORT\n")
+    if pinned == reviewed { return .None }
+    .Some(pinned)
+}
+
+/// Refuses a machine whose settings are not the reviewed ones.
+priv fn pin_settings(bot: Bot) needs { std.sys.Fs } fails { Problem } {
+    let place = "${bot.machine}/lima.yaml"
+    let (reviewed, current) = try {
+        (std.sys.Fs.read_text("${bot.folder}/$CHECKOUT/$REVIEWED_SETTINGS")?, std.sys.Fs.read_text(place)?)
+    } catch {
+        std.sys.IoError { kind, path } => fail Problem { text: "the machine's settings: ${kind.message()} ($path)" }
+        std.Malformed { .. } => fail Problem { text: "the machine's settings are not text" }
+    }
+    let .Some(pinned) = pinned_settings(reviewed) else { fail Problem { text: "the reviewed settings lack a line that the seal needs" } }
+    if current == pinned { return }
+    if current != reviewed { fail Problem { text: "$place differs from the reviewed settings" } }
+    try { std.sys.Fs.write_atomic(place, pinned)? } catch { error => fail problem_of("the machine's settings", error) }
+}
+
+pub fn start_machine(bot: Bot, gap: Gap) needs { std.sys.Fs, std.sys.Process, Seatbelt } fails { Problem } {
+    pin_settings(bot)?
+    // Lima gets no look at the temporary files of other programs.
+    try { std.sys.Fs.make_dir_all("${bot.local}/tmp")? } catch { error => fail problem_of("Lima's temporary folder", error) }
+    let started: Result<str, Problem> = try lima(bot, gap, ["start", "--timeout=180s", MACHINE], START_LIMIT_NS)
+    if started is .Ok(_) && is_sealed(bot) { return }
+    // Half a machine is worse than none.
+    let stopped: Result<(), Problem> = try stop_machine(bot)
+    let left = if stopped is .Err(problem) { " It may still run: ${problem.text}" } else { "" }
+    let why = if started is .Err(problem) { problem.text.clone() } else { "the machine came up without its seal and was stopped." }
+    fail Problem { text: "$why$left" }
+}
+
+pub fn stop_machine(bot: Bot) needs { std.sys.Process } fails { Problem } {
+    if machine_state(bot)? != .Running { return }
+    lima(bot, .None, ["stop", MACHINE], STOP_LIMIT_NS)?
+    if machine_state(bot)? == .Running { fail Problem { text: "the machine did not stop" } }
+}

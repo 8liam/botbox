@@ -1,0 +1,107 @@
+// The program that a person runs on the Mac.
+namespace botbox
+
+priv const USAGE: str = """
+    botbox up                      start the machine under the seal and serve it until Ctrl-C
+    botbox down                    stop everything, at once
+    botbox status                  say what runs
+    botbox check [ADDRESS:PORT..]  prove what the machine cannot reach, these places included
+    botbox selftest                take each protection away once and prove that the check notices
+    botbox sites                   list the open sites
+    botbox open SITE..             open site.example, or *.site.example
+    botbox close SITE..            close sites again
+    """
+
+priv fn say(text: str) needs { std.sys.Stdio } {
+    // Nobody is left to tell when this fails.
+    let _: Result<(), std.sys.IoError> = try std.sys.Stdio.write_out("$text\n")
+}
+
+priv fn places_of(words: Vec<str>) -> Vec<Place> fails { Problem } {
+    let places: Vec<Place> = []
+    for word in words {
+        let parts = word.split(":")
+        let address: Option<std.sys.Ipv4Addr> = try std.sys.Ipv4Addr.parse(parts[0])
+        let port: Option<u64> = if parts.len() == 2 { try std.text.parse_u64(parts[1]) } else { .None }
+        let (.Some(ip), .Some(number)) = (address, port) else { fail Problem { text: "$word is not an address with a port, such as 10.0.0.2:80" } }
+        if number == 0 || number > 65535 { fail Problem { text: "$word has no such port" } }
+        places.push(Place { address: ip, port: number.to_u16() })
+    }
+    places
+}
+
+priv fn no_more(words: Vec<str>) fails { Problem } { if !words.is_empty() { fail Problem { text: "I do not know what to do with ${words[0]}" } } }
+
+priv fn show_status(bot: Bot) needs { std.sys.Process, std.sys.Fs, std.sys.Stdio, Seatbelt } fails { Problem } {
+    let keeper = keeper_of(bot)?
+    let machine = match machine_state(bot)? {
+        .Running => if is_sealed(bot) { "running, sealed" } else { "running WITHOUT its seal" }
+        .Stopped => "stopped"
+        .Other => "in an unknown state"
+    }
+    say("machine: $machine")
+    say(if keeper is .Some(pid) { "botbox: running, process $pid" } else { "botbox: not running, so the machine has no way out" })
+}
+
+priv fn obey(words: Vec<str>) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    fails { Problem } {
+    if words.is_empty() {
+        say(USAGE)
+        return 2
+    }
+    let rest = words[1..].to_vec()
+    let bot = find_bot()?
+    match words[0] {
+        "up" => {
+            no_more(rest)?
+            serve(bot)?
+            0
+        }
+        "down" => {
+            no_more(rest)?
+            stop_all(bot)?
+            say("stopped")
+            0
+        }
+        "status" => {
+            no_more(rest)?
+            show_status(bot)?
+            0
+        }
+        "check" => if prove(bot, places_of(rest)?)? { 0 } else { 1 }
+        "selftest" => {
+            no_more(rest)?
+            if test_the_check(bot)? { 0 } else { 1 }
+        }
+        "sites" => {
+            no_more(rest)?
+            for rule in site_rules(bot.folder) { say(rule) }
+            0
+        }
+        "open" => {
+            for site in rest { open_site(bot.folder, site)? }
+            0
+        }
+        "close" => {
+            for site in rest { close_site(bot.folder, site)? }
+            0
+        }
+        _ => {
+            say(USAGE)
+            2
+        }
+    }
+}
+
+pub fn main() -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Stdio } {
+    provide { std.tasks.PoolTasks, Seatbelt } {
+        try { obey(std.os.args())? } catch {
+            Problem { text } => {
+                std.sys.Stdio.eprintln("botbox: $text")
+                1
+            }
+        }
+    }
+}

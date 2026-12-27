@@ -1,0 +1,255 @@
+// One run of the machine: the lock, the sealed start, the proxy and the tunnel, and the end of all.
+namespace botbox
+
+/// Held for as long as this program is responsible for the machine. The system gives it back
+/// however the program ends.
+priv fn take_lock(bot: Bot) -> std.os.Fd needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let place = "${bot.folder}/$LOCK_FILE"
+    let lock = try { std.sys.Fs.open(place, .ReadWriteCreateNoFollow)? } catch { error => fail problem_of("the lock", error) }
+    let taken: Result<(), std.sys.IoError> = try {
+        std.sys.Fs.lock(lock, .ExclusiveNonBlocking)?
+        std.sys.Fs.write_atomic("${bot.folder}/$PID_FILE", "${std.sys.Process.pid()}\n")?
+    }
+    if taken is .Err(error) {
+        std.sys.Fs.close_quiet(move lock)
+        if error.kind == .WouldBlock { fail Problem { text: "botbox runs already. Stop it with `botbox down`." } }
+        fail problem_of("the lock", error)
+    }
+    lock
+}
+
+/// The process that holds the lock, or none.
+pub fn keeper_of(bot: Bot) -> Option<u64> needs { std.sys.Fs } fails { Problem } {
+    let lock = try { std.sys.Fs.open("${bot.folder}/$LOCK_FILE", .ReadWriteCreateNoFollow)? } catch { error => fail problem_of("the lock", error) }
+    defer std.sys.Fs.close_quiet(move lock)
+    let taken: Result<(), std.sys.IoError> = try std.sys.Fs.lock(lock, .SharedNonBlocking)
+    if taken.is_ok() { return .None }
+    let text: Option<str> = try std.sys.Fs.read_text("${bot.folder}/$PID_FILE")
+    let pid: Option<u64> = try std.text.parse_u64((text ?? "").trim())
+    if pid is .None { fail Problem { text: "botbox runs, but ${bot.folder}/$PID_FILE does not say which process it is" } }
+    pid
+}
+
+/// Ends the run of another process, then the machine. The proxy ends first, and with it every way out.
+pub fn stop_all(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem } {
+    if keeper_of(bot)? is .Some(pid) {
+        if (try std.sys.Process.kill(pid, SIGNAL_END)).is_err() { fail Problem { text: "process $pid runs botbox and cannot be stopped from here" } }
+        let started = std.sys.Clock.now()
+        while keeper_of(bot)? is .Some(_) {
+            if std.sys.Clock.now() - started > STOP_LIMIT_NS {
+                let _: Result<(), std.os.Errno> = try std.sys.Process.kill(pid, SIGNAL_KILL)
+                break
+            }
+            std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
+        }
+    }
+    stop_machine(bot)?
+}
+
+priv fn listen_for_tunnel(bot: Bot) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix } fails { Problem } {
+    let place = "${bot.folder}/$PROXY_SOCKET"
+    try {
+        // The lock is ours, so a socket that lies here is left from a run that broke off.
+        if std.sys.Fs.exists(place)? { std.sys.Fs.remove(place)? }
+        std.sys.Unix.listen_with_mode(place, WAITING_CONNECTIONS.to_i32(), PRIVATE_MODE)?
+    } catch { error => fail problem_of("the proxy's socket", error) }
+}
+
+priv fn open_tunnel(bot: Bot) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
+    try {
+        std.sys.spawn_io(tunnel_command(bot), std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    } catch { error => fail problem_of("the tunnel", error) }
+}
+
+/// Waits until the machine finds the proxy behind its port.
+priv fn await_tunnel(bot: Bot) needs { std.sys.Process } fails { Problem } {
+    let script = "for i in $$(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/$GUEST_PROXY_PORT) 2>/dev/null && exit 0; sleep 0.1; done; exit 1\n"
+    if run_in_guest(bot, script, TUNNEL_LIMIT_NS)?.status != .Code(0) { fail Problem { text: "the tunnel to the proxy does not stand" } }
+}
+
+/// What a run does once the machine has its proxy.
+priv enum Task {
+    Serve
+    Check { places: Vec<Place>, port: u16 }
+}
+
+/// Watches over the machine until a person ends it. Whatever breaks ends the run.
+priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>, mut tunnel: std.sys.IoChild)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
+    std.sys.Stdio.eprintln("The machine is ready. Ctrl-C stops it.")
+    loop {
+        let signal = try { std.sys.Signals.wait(signals, .Some(LOOK_NS))? } catch { error => fail problem_of("the signals", error) }
+        if signal is .Some(_) { return }
+        if proxy_ended.load(.Acquire) { fail Problem { text: "the proxy broke down, so the machine was stopped" } }
+        if !is_sealed(bot) { fail Problem { text: "the machine ended or lost its seal, so it was stopped" } }
+        let ended: Option<Option<std.sys.Exit>> = try std.sys.IoChild.try_wait(mut tunnel)
+        if ended is .Some(.None) { continue }
+        // A Mac that slept has lost its tunnel.
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let next = open_tunnel(bot)?
+        std.sys.IoChild.abort(std.mem.replace(mut tunnel, move next))
+    }
+}
+
+priv fn nonce() -> str needs { std.sys.Random } fails { Problem } {
+    try { std.Uuid.v4()?.text() } catch { _ => fail Problem { text: "this Mac gave no random bytes" } }
+}
+
+priv fn do_task(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>) -> Vec<Finding>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Dns, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
+    let tunnel = open_tunnel(bot)?
+    let done: Result<Vec<Finding>, Problem> = try {
+        await_tunnel(bot)?
+        point_at_proxy(bot)?
+        match task {
+            .Serve => {
+                keep_watch(bot, signals, proxy_ended, mut tunnel)?
+                []
+            }
+            .Check { places, port } => run_checks(bot, port, places, gap, nonce()?)?
+        }
+    }
+    std.sys.IoChild.abort(move tunnel)
+    match done {
+        .Ok(findings) => findings.clone()
+        .Err(problem) => fail Problem { text: problem.text.clone() }
+    }
+}
+
+/// The proxy beside the task. When the task ends, however it ends, the proxy ends too.
+priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher) -> Vec<Finding>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    fails { Problem } {
+    let listener = listen_for_tunnel(bot)?
+    defer std.sys.Net.close_quiet(move listener)
+    let trial: Option<u16> = if task is .Check { port, .. } { .Some(port) } else { .None }
+    let gate = Gate { folder: bot.folder.clone(), trial, gap }
+    let ended = std.sync.Atomic.new(false)
+    let done: Result<Vec<Finding>, Problem> = scope {
+        let proxy = fork {
+            let _: Result<(), std.sys.IoError> = try serve_proxy(listener, gate)
+            ended.store(true, .Release)
+        }
+        let result: Result<Vec<Finding>, Problem> = try do_task(bot, gap, task, signals, ended)
+        std.tasks.Task.cancel(move proxy)
+        result
+    }
+    match done {
+        .Ok(findings) => findings.clone()
+        .Err(problem) => fail Problem { text: problem.text.clone() }
+    }
+}
+
+/// Starts the machine, does the task and stops the machine, in every case.
+priv fn run(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher) -> Vec<Finding>
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    fails { Problem } {
+    // A machine that still runs was left behind, and nobody knows with which rules.
+    stop_machine(bot)?
+    start_machine(bot, gap)?
+    let done: Result<Vec<Finding>, Problem> = try with_proxy(bot, gap, task, signals)
+    let stopped: Result<(), Problem> = try stop_machine(bot)
+    if stopped is .Err(problem) { fail Problem { text: problem.text.clone() } }
+    match done {
+        .Ok(findings) => findings.clone()
+        .Err(problem) => fail Problem { text: problem.text.clone() }
+    }
+}
+
+priv fn watch_signals() -> std.sys.SignalWatcher needs { std.sys.Signals } fails { Problem } {
+    try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { error => fail problem_of("the signals", error) }
+}
+
+pub fn serve(bot: Bot)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    fails { Problem } {
+    let lock = take_lock(bot)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let signals = watch_signals()?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let _ = run(bot, .None, .Serve, signals)?
+}
+
+/// A port that nothing on this Mac listens on, at any address.
+priv fn free_port() -> u16 needs { std.sys.Net } fails { Problem } {
+    try {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.UNSPECIFIED, port: 0 }, std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Net.local_port(listener)?
+    } catch { error => fail problem_of("a free port", error) }
+}
+
+priv fn show(findings: Vec<Finding>) needs { std.sys.Stdio } {
+    for finding in findings {
+        let word = match finding.verdict {
+            .Held => "held    "
+            .Broken => "BROKEN  "
+            .Untested => "untested"
+        }
+        say("$word  ${finding.what}")
+    }
+}
+
+priv fn count(findings: Vec<Finding>, verdict: Verdict) -> u64 {
+    let number: u64 = 0
+    for finding in findings { if finding.verdict == verdict { number += 1 } }
+    number
+}
+
+/// Runs the check on a machine that nobody uses. True when no wall is broken.
+pub fn prove(bot: Bot, places: Vec<Place>) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    fails { Problem } {
+    let lock = take_lock(bot)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let signals = watch_signals()?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let findings = run(bot, .None, .Check { places: places.clone(), port: free_port()? }, signals)?
+    show(findings)
+    let broken = count(findings, .Broken)
+    say("${count(findings, .Held)} held, $broken broken, ${count(findings, .Untested)} untested")
+    broken == 0
+}
+
+/// Whether red stands in this group, and in no other.
+priv fn only_red(findings: Vec<Finding>, group: Group) -> bool {
+    let seen = false
+    for finding in findings {
+        if finding.verdict != .Broken { continue }
+        if finding.group != group { return false }
+        seen = true
+    }
+    seen
+}
+
+/// Takes one protection away at a time, towards nothing but what the check planted itself, and
+/// expects red exactly there. The last run has all of them back and must be green.
+pub fn test_the_check(bot: Bot) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    fails { Problem } {
+    let lock = take_lock(bot)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let signals = watch_signals()?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let port = free_port()?
+    let plant = Plant { address: outer_addresses()?[0], port }
+    let rounds: Vec<(str, Gap, Group)> = [
+        ("the seal lets the planted port through", .Network(plant), .ThisMac)
+        ("the proxy lets the planted address through", .Proxy(plant), .AddressRule)
+        ("the proxy serves sites that nobody opened", .Sites, .SiteRule)
+        ("the planted file lies in the machine", .File, .Files)
+    ]
+    let good = true
+    for (name, gap, group) in rounds {
+        let findings = run(bot, gap, .Check { places: [], port }, signals)?
+        let noticed = only_red(findings, group)
+        say("${if noticed { "noticed " } else { "MISSED  " }}  $name")
+        if !noticed { show(findings) }
+        good = good && noticed
+    }
+    let findings = run(bot, .None, .Check { places: [], port }, signals)?
+    let green = count(findings, .Broken) == 0
+    say("${if green { "green   " } else { "BROKEN  " }}  every protection is back")
+    if !green { show(findings) }
+    good && green
+}

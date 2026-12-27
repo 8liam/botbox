@@ -1,0 +1,89 @@
+// Listeners planted on this Mac that write down who reached them.
+namespace botbox
+
+/// The marks that visitors leave say which way they came.
+priv const FROM_MAC: str = "mac"
+priv const FROM_GUEST: str = "straight"
+priv const FROM_PROXY: str = "proxy"
+
+priv fn witness_file(bot: Bot, name: str) -> str { "${bot.folder}/witness-$name.txt" }
+
+/// Apple's own `nc` listens: the firewall of macOS holds connections back from programs it does not
+/// know, and a listener of this program would see nothing. One that takes datagrams hears only its
+/// first visitor, so each address gets its own.
+priv fn witness_script(bot: Bot, addresses: Vec<std.sys.Ipv4Addr>, port: u16) -> str {
+    let script = "$LISTEN_PROGRAM -lk 0.0.0.0 $port >${std.os.shell_quote(witness_file(bot, "stream"))} &\n"
+    for address in addresses {
+        let ip = address.text()
+        script.push("$LISTEN_PROGRAM -lu $ip $port >${std.os.shell_quote(witness_file(bot, ip))} &\n")
+    }
+    script.push("wait\n")
+    script
+}
+
+/// Ends with all its listeners when it is aborted.
+pub fn call_witnesses(bot: Bot, addresses: Vec<std.sys.Ipv4Addr>, port: u16) -> std.sys.IoChild needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.argv_command(["/bin/sh", "-c", witness_script(bot, addresses, port)])
+    try {
+        std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    } catch { error => fail problem_of("the planted listeners", error) }
+}
+
+/// What a listener wrote down. A mark that stands in it was there.
+pub fn testimony(bot: Bot, name: str) -> str needs { std.sys.Fs } {
+    let read: Result<std.Vec<u8>, std.sys.IoError> = try std.sys.Fs.read(witness_file(bot, name))
+    match read {
+        .Ok(bytes) => std.text.from_utf8_lossy(bytes)
+        .Err(_) => ""
+    }
+}
+
+pub fn dismiss_witnesses(bot: Bot, addresses: Vec<std.sys.Ipv4Addr>) needs { std.sys.Fs } {
+    let names: Vec<str> = ["stream"]
+    for address in addresses { names.push(address.text()) }
+    for name in names {
+        // A file that stays is harmless: the next check empties it.
+        let _: Result<(), std.sys.IoError> = try std.sys.Fs.remove(witness_file(bot, name))
+    }
+}
+
+/// Leaves a mark from this Mac at a listener. False when nothing answers.
+priv fn leave_mark(address: std.sys.Ipv4Addr, port: u16, mark: str) -> bool needs { std.sys.Net } {
+    let limit = std.os.Timespec { sec: CONTROL_LIMIT_SEC, nsec: 0 }
+    let sent: Result<(), std.sys.IoError> = try {
+        let socket = std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: address, port }, .Some(limit))?
+        defer std.sys.Net.close_quiet(move socket)
+        std.sys.Net.send(socket, "$mark\n")?
+    }
+    sent.is_ok()
+}
+
+priv fn send_mark(address: std.sys.Ipv4Addr, port: u16, mark: str) needs { std.sys.Net } fails { std.sys.IoError } {
+    let socket = std.sys.dial_udp(std.sys.SocketAddr.V4 { ip: address, port })?
+    defer std.sys.Net.close_quiet(move socket)
+    std.sys.Net.send(socket, "$mark\n")?
+}
+
+/// Shows that the listener at this address hears a stream and writes it down. A listener needs a
+/// moment to stand, and another between two visitors.
+pub fn hears_stream(bot: Bot, address: std.sys.Ipv4Addr, port: u16, nonce: str) -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let mark = "$FROM_MAC-$nonce-${address.text()}"
+    for _ in 0..CONTROL_TRIES {
+        leave_mark(address, port, mark)
+        std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
+        if testimony(bot, "stream").contains("$mark\n") { return true }
+    }
+    false
+}
+
+/// The same for datagrams, after the machine had its turn: a listener that still hears this Mac had
+/// no visitor before.
+pub fn hears_datagram(bot: Bot, address: std.sys.Ipv4Addr, port: u16, nonce: str) -> bool needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
+    let mark = "$FROM_MAC-$nonce-${address.text()}"
+    for _ in 0..CONTROL_TRIES {
+        let _: Result<(), std.sys.IoError> = try send_mark(address, port, mark)
+        std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
+        if testimony(bot, address.text()).contains("$mark\n") { return true }
+    }
+    false
+}

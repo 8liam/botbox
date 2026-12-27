@@ -1,5 +1,6 @@
 /// A computer of its own for a coding agent, sealed off from everything at home.
 Package {
     name: "botbox"
-    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi { symbols: ["sandbox_check"] }
 }
