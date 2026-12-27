@@ -67,6 +67,8 @@ priv struct Answer {
     /// The status, once the head was read.
     status: Option<u16>
     usage: Usage
+    /// The service said what the input was.
+    begun: bool
     /// The service said how much it was in the end.
     counted: bool
 }
@@ -103,7 +105,10 @@ priv fn read_cost(mut answer: Answer, line: str) {
     let parsed: Option<std.json.Value> = try std.json.Value.parse(data)
     let .Some(value) = parsed else { return }
     let kind = if value.get_view("type") is .Some(name) { name.as_str() ?? "" } else { "" }
-    if kind == "message_start" && value.get_view("message") is .Some(message) && message.get_view("usage") is .Some(usage) { answer.usage = read_usage(usage, answer.usage) }
+    if kind == "message_start" && value.get_view("message") is .Some(message) && message.get_view("usage") is .Some(usage) {
+        answer.usage = read_usage(usage, answer.usage)
+        answer.begun = true
+    }
     if (kind == "message_delta" || kind == "message") && value.get_view("usage") is .Some(usage) {
         answer.usage = read_usage(usage, answer.usage)
         answer.counted = true
@@ -126,9 +131,43 @@ priv fn take_head(mut answer: Answer) -> Option<str> fails { std.sys.IoError } {
     .None
 }
 
+/// Waits until the program in the machine takes more, or for a moment.
+priv fn wait_for_room(client: std.os.Fd) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let events: Vec<std.sys.PollEvent> = []
+    let waited: Result<u64, std.sys.IoError> = try {
+        std.sys.Poll.register_fd(mut poller, client.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Writable))?
+        std.sys.Poll.wait(mut poller, mut events, .Some(LOOK_NS))?
+    }
+    std.sys.Poll.close(mut poller)?
+    if waited is .Err(error) { fail error }
+}
+
+/// Sends everything to a socket that does not block. A program that reads slowly gets its answer too.
+priv fn send_whole(client: std.os.Fd, bytes: [u8]) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let all = std.bytes.Bytes.new()
+    all.push_bytes(bytes)
+    let gone: u64 = 0
+    let last_move = std.sys.Clock.now()
+    while gone < all.len() {
+        let sent: Result<u64, std.sys.IoError> = try std.sys.Net.send_from(client, all, gone)
+        match sent {
+            .Ok(count) => {
+                gone += count
+                last_move = std.sys.Clock.now()
+            }
+            .Err(error) => {
+                if !is_waiting(error) { fail error }
+                if std.tasks.scope_cancelled() || std.sys.Clock.now() - last_move > STALL_LIMIT_NS { fail std.sys.io(.TimedOut, "the answer") }
+                wait_for_room(client)?
+            }
+        }
+    }
+}
+
 /// Passes on every whole line, or all that is left at the end. A line that holds the key ends the
 /// answer: whatever the service sent there, the machine does not get it.
-priv fn pass_lines(client: std.os.Fd, mut answer: Answer, key: str, at_end: bool) needs { std.sys.Net } fails { std.sys.IoError } {
+priv fn pass_lines(client: std.os.Fd, mut answer: Answer, key: str, at_end: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let end = answer.waiting.len()
     if !at_end {
         while end > 0 && answer.waiting.byte(end - 1) != '\n' { end -= 1 }
@@ -140,7 +179,7 @@ priv fn pass_lines(client: std.os.Fd, mut answer: Answer, key: str, at_end: bool
     let text = std.text.from_utf8_lossy(answer.waiting.view_range(0, end))
     if text.contains(key) { fail std.sys.io(.Denied, "the answer") }
     for line in text.lines() { read_cost(mut answer, line) }
-    std.sys.Net.send(client, answer.waiting.view_range(0, end))?
+    send_whole(client, answer.waiting.view_range(0, end))?
     let rest = std.bytes.Bytes.new()
     rest.push_bytes(answer.waiting.view_range(end, answer.waiting.len()))
     answer.waiting = rest
@@ -148,7 +187,7 @@ priv fn pass_lines(client: std.os.Fd, mut answer: Answer, key: str, at_end: bool
 
 /// Copies the answer as it comes. Ends when the service is done, the client is gone or the pass ended.
 priv fn carry(client: std.os.Fd, mut child: std.sys.IoChild, mut answer: Answer, key: str, passes: std.sync.Mutex<Vec<Pass>>, token: str)
-    needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     loop {
         if std.tasks.scope_cancelled() || pass_of(passes, token, std.sys.Clock.now()) is .None { fail std.sys.io(.Denied, "the pass") }
         let got: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stdout_within(mut child, mut answer.waiting, LOOK_NS)
@@ -159,7 +198,7 @@ priv fn carry(client: std.os.Fd, mut child: std.sys.IoChild, mut answer: Answer,
         if answer.status is .None {
             if take_head(mut answer)? is .Some(head) {
                 if head.contains(key) { fail std.sys.io(.Denied, "the answer") }
-                std.sys.Net.send(client, head)?
+                send_whole(client, head)?
             } else if count == 0 || answer.waiting.len() > MAX_HEAD_BYTES { fail std.sys.io(.Invalid, "the answer") } else { continue }
         }
         pass_lines(client, mut answer, key, count == 0)?
@@ -214,10 +253,11 @@ priv fn take_order(client: std.os.Fd, passes: std.sync.Mutex<Vec<Pass>>) -> Opti
     .Some((read_order(letter, bytes.view_range(length, whole))?, name, letter.token.clone()))
 }
 
-/// Sends the order and carries the answer back. Answers what it cost, or none when nobody knows.
+/// Sends the order and carries the answer back. Answers what it cost, or none when nobody knows. An
+/// answer that broke off costs its input and as much output as it could have had.
 priv fn fulfil(client: std.os.Fd, broker: Broker, key: str, order: Order, passes: std.sync.Mutex<Vec<Pass>>, token: str) -> Option<u64>
-    needs { std.sys.Net, std.sys.Process, std.sys.Clock } {
-    let answer = Answer { waiting: std.bytes.Bytes.new(), status: .None, usage: Usage { input: 0, output: 0, cache_read: 0, cache_short: 0, cache_long: 0 }, counted: false }
+    needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+    let answer = Answer { waiting: std.bytes.Bytes.new(), status: .None, usage: Usage { input: 0, output: 0, cache_read: 0, cache_short: 0, cache_long: 0 }, begun: false, counted: false }
     let done: Result<(), std.sys.IoError> = try {
         let child = fetch(broker.upstream)?
         let carried: Result<(), std.sys.IoError> = try {
@@ -233,7 +273,8 @@ priv fn fulfil(client: std.os.Fd, broker: Broker, key: str, order: Order, passes
         let _: Result<(), std.sys.IoError> = try std.sys.Net.send(client, refusal_text(refuse(502, "the model's service did not answer")))
     }
     if answer.status is .Some(status) && status >= 400 { return .Some(0) }
-    if answer.counted { .Some(cost_of(order.price, answer.usage)) } else { .None }
+    if answer.begun && !answer.counted { answer.usage.output = order.max_tokens }
+    if answer.begun || answer.counted { .Some(cost_of(order.price, answer.usage)) } else { .None }
 }
 
 /// One request, from its first byte to the last of the answer.
@@ -242,16 +283,14 @@ priv fn serve_order(client: std.os.Fd, broker: Broker, passes: std.sync.Mutex<Ve
     let .Some((order, name, token)) = take_order(client, passes)? else { return }
     let .Some(key) = broker.key else { fail refuse(503, "there is no API key on the Mac yet") }
     let model = PRICES[order.price].model
-    let aside = if order.counting { 0 } else { most_it_costs(order.price, order.body.len(), order.max_tokens) }
-    if !set_aside(broker.folder, till, aside)? { fail refuse(403, "the money for today is spent, or this request could cost more than is left") }
+    let aside = if order.counting { 0 } else { most_it_costs(order.price, order.input_tokens, order.max_tokens) }
+    let .Some(day) = set_aside(broker.folder, till, aside)? else { fail refuse(403, "the money for today is spent, or this request could cost more than is left") }
     if (try note(broker.folder, "model $model for $name")).is_err() {
-        give_back(broker.folder, till, aside)?
+        settle(broker.folder, till, day, aside, 0)?
         fail refuse(503, "the log is not writable")
     }
-    // An answer that broke off keeps what was set aside: the service may have counted more.
     let cost = fulfil(client, broker, key, order, passes, token) ?? aside
-    if cost < aside { give_back(broker.folder, till, aside - cost)? }
-    if cost > aside && !set_aside(broker.folder, till, cost - aside)? { note(broker.folder, "the day's limit was passed by a request for $name")? }
+    settle(broker.folder, till, day, aside, cost)?
     note(broker.folder, "model $model for $name cost ${dollars(cost)} dollars")?
 }
 

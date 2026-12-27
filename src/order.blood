@@ -26,6 +26,8 @@ pub struct Order {
     pub betas: str
     pub body: str
     pub price: u64
+    /// The input is this long at most: a token of text has at least one byte.
+    pub input_tokens: u64
     pub max_tokens: u64
     /// Counts tokens and costs nothing. An answer of no tokens still costs its input.
     pub counting: bool
@@ -135,6 +137,36 @@ priv fn check_tools(tools: std.json.Value) fails { Refused } {
     }
 }
 
+/// The pictures of a request: how many, and the bytes that they take up in it.
+@derive(Copy)
+priv struct Pictures {
+    count: u64 = 0
+    bytes: u64 = 0
+}
+
+/// Counts pictures where the service takes them for pictures. Anywhere else the same words are text.
+priv fn count_pictures(blocks: std.json.Value, mut seen: Pictures) {
+    for at in 0..blocks.len() {
+        let .Some(block) = blocks.at_view(at) else { return }
+        let kind = if block.get_view("type") is .Some(name) { name.as_str() ?? "" } else { "" }
+        if kind == "tool_result" && block.get_view("content") is .Some(inner) { count_pictures(inner, mut seen) }
+        if kind == "image" && block.get_view("source") is .Some(source) && source.get_view("data") is .Some(data) && data.as_str() is .Some(text) {
+            seen.count += 1
+            seen.bytes += text.len()
+        }
+    }
+}
+
+priv fn most_input_tokens(value: std.json.Value, length: u64) -> u64 {
+    let seen = Pictures {}
+    if value.get_view("messages") is .Some(messages) {
+        for at in 0..messages.len() {
+            if messages.at_view(at) is .Some(message) && message.get_view("content") is .Some(blocks) { count_pictures(blocks, mut seen) }
+        }
+    }
+    length - seen.bytes + seen.count * MOST_IMAGE_TOKENS
+}
+
 /// Reads the body and writes it anew from what was understood.
 pub fn read_order(letter: Letter, body: [u8]) -> Order fails { Refused } {
     let parsed: Option<std.json.Value> = try std.json.Value.parse_bytes(body)
@@ -155,5 +187,7 @@ pub fn read_order(letter: Letter, body: [u8]) -> Order fails { Refused } {
     if !counting && wanted is .None { fail refuse(400, "max_tokens is missing") }
     if max_tokens > MAX_OUTPUT_TOKENS { fail refuse(400, "max_tokens is too high") }
     let path = if letter.query == "" { letter.path.clone() } else { "${letter.path}?${letter.query}" }
-    Order { path, version: letter.version.clone(), betas: letter.betas.clone(), body: value.encode(), price, max_tokens, counting }
+    let text = value.encode()
+    let input_tokens = most_input_tokens(value, text.len())
+    Order { path, version: letter.version.clone(), betas: letter.betas.clone(), body: text, price, input_tokens, max_tokens, counting }
 }

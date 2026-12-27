@@ -19,6 +19,12 @@ priv fn letter_with(token: str) -> str {
     "POST /v1/messages HTTP/1.1\r\nanthropic-version: 2023-06-01\r\nAuthorization: Bearer $token\r\nX-Evil: 1\r\nCookie: a=b\r\nContent-Length: ${TEST_BODY.len()}\r\n\r\n$TEST_BODY"
 }
 
+priv fn read_all(socket: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    while std.sys.Net.recv(socket, mut got)? > 0 {}
+    std.text.from_utf8_lossy(got)
+}
+
 /// Sends a request to a broker in front of the service and answers what the program and the service heard.
 priv fn exchange(answer: str) -> (str, str)
     needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Random, std.tasks.Tasks } fails { std.sys.IoError, Problem } {
@@ -34,19 +40,22 @@ priv fn exchange(answer: str) -> (str, str)
     let (client, program) = socket_pair()?
     defer std.sys.Net.close_quiet(move program)
     let sent: Result<(), std.sys.IoError> = try std.sys.Net.send(program, letter_with(token))
-    let heard: Result<str, std.sys.IoError> = scope {
+    let ended: Vec<Result<str, std.sys.IoError>> = scope {
         let service = fork { hear_one(listener, answer)? }
+        let reader = fork { read_all(program)? }
         answer_client(client, broker, passes, till)
         std.sys.Net.close_quiet(move client)
-        std.tasks.Task.join(move service)
+        [std.tasks.Task.join(move reader), std.tasks.Task.join(move service)]
     }
     if sent is .Err(error) { fail error }
-    let got = std.bytes.Bytes.new()
-    while std.sys.Net.recv(program, mut got)? > 0 {}
-    match heard {
-        .Ok(text) => (std.text.from_utf8_lossy(got), text.clone())
-        .Err(error) => fail error
+    let texts: Vec<str> = []
+    for one in ended {
+        match one {
+            .Ok(text) => texts.push(text.clone())
+            .Err(error) => fail error.clone()
+        }
     }
+    (texts[0].clone(), texts[1].clone())
 }
 
 test "the service gets the key and the broker's own words, the program gets the answer" {
@@ -70,6 +79,24 @@ test "an answer that holds the key stops before it" {
         std.sys.Fs.make_dir_all("/bot")?
         let (got, _) = exchange("HTTP/1.1 400 Bad\r\nrequest-id: $TEST_KEY\r\nConnection: close\r\n\r\nyour key $TEST_KEY is odd")?
         assert !got.contains(TEST_KEY)
+    }
+}
+
+test "an answer longer than the socket holds arrives whole and is counted" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let long = "data: ${"a".repeat(3_000_000)}\n\n$STREAM"
+        let (got, _) = exchange("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n$long")?
+        assert got.ends_with(long)
+        assert spent_today("/bot")? == 10 * 4_000 + 5 * 20_000
+    }
+}
+
+test "an answer that breaks off after its input was counted costs all the output it could have" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks } {
+        std.sys.Fs.make_dir_all("/bot")?
+        exchange("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"output_tokens\":1}}}\n")?
+        assert spent_today("/bot")? == 10 * 4_000 + 100 * 20_000
     }
 }
 

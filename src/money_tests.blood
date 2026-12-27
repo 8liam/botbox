@@ -16,12 +16,18 @@ test "a day holds its limit and a new day starts empty" {
         let till = std.sync.Mutex.new(true)
         defer { let _ = std.sync.Mutex.into_inner(move till) }
         std.sys.Fs.write_atomic("/bot/$LIMIT_FILE", "100\n")?
-        assert set_aside("/bot", till, 60)?
-        assert !set_aside("/bot", till, 41)?
-        assert set_aside("/bot", till, 40)?
-        assert !set_aside("/bot", till, 1)?
-        give_back("/bot", till, 30)?
+        let .Some(day) = set_aside("/bot", till, 60)? else { fail Problem { text: "no money" } }
+        assert set_aside("/bot", till, 41)? is .None
+        assert set_aside("/bot", till, 40)? is .Some(_)
+        assert set_aside("/bot", till, 1)? is .None
+        settle("/bot", till, day, 40, 10)?
         assert spent_today("/bot")? == 70
+        settle("/bot", till, "2020-01-01", 40, 10)?
+        assert spent_today("/bot")? == 70
+        // What was spent counts, also past the limit.
+        settle("/bot", till, day, 60, 300)?
+        assert spent_today("/bot")? == 310
+        assert set_aside("/bot", till, 1)? is .None
         std.sys.Fs.write_atomic("/bot/$SPENT_FILE", "2020-01-01 100\n")?
         assert spent_today("/bot")? == 0
     }
@@ -34,7 +40,7 @@ test "money that nobody can count is not spent" {
         defer { let _ = std.sync.Mutex.into_inner(move till) }
         for text in ["", "nonsense", "2020-01-01 x", "2020-01-01"] {
             std.sys.Fs.write_atomic("/bot/$SPENT_FILE", text)?
-            let aside: Result<bool, Problem> = try set_aside("/bot", till, 1)
+            let aside: Result<Option<str>, Problem> = try set_aside("/bot", till, 1)
             assert aside.is_err()
         }
     }

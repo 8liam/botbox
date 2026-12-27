@@ -39,10 +39,9 @@ pub fn price_at(model: str) -> Option<u64> {
     .None
 }
 
-/// Set aside before a request leaves. A token is seldom shorter than two bytes, and an input that is
-/// written to the cache costs a quarter more.
-pub fn most_it_costs(price: u64, body_bytes: u64, max_tokens: u64) -> u64 {
-    body_bytes / 2 * PRICES[price].input * 5 / 4 + max_tokens * PRICES[price].output
+/// Set aside before a request leaves. An input that the service keeps for an hour costs twice as much.
+pub fn most_it_costs(price: u64, input_tokens: u64, max_tokens: u64) -> u64 {
+    input_tokens * PRICES[price].input * 2 + max_tokens * PRICES[price].output
 }
 
 /// What the model's service counted.
@@ -120,22 +119,23 @@ pub fn set_limit(folder: str, text: str) needs { std.sys.Fs } fails { Problem } 
     try { std.sys.Fs.write_atomic("$folder/$LIMIT_FILE", "${whole * DOLLAR}\n")? } catch { error => fail problem_of("the limit", error) }
 }
 
-/// Sets money aside. False when the day's limit does not hold it.
-pub fn set_aside(folder: str, till: std.sync.Mutex<bool>, amount: u64) -> bool needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+/// Sets money aside and answers the day that pays. None when the day's limit does not hold it.
+pub fn set_aside(folder: str, till: std.sync.Mutex<bool>, amount: u64) -> Option<str> needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     let limit = day_limit(folder)?
     std.sync.Mutex.with(till) { mut _ =>
         let spent = spent_today(folder)?
         let fits = amount <= limit && spent <= limit - amount
         if fits { write_spent(folder, spent + amount)? }
-        fits
+        if fits { .Some(today()) } else { .None }
     }
 }
 
-/// Gives back what a request did not use. When this fails the day has less money and never more.
-pub fn give_back(folder: str, till: std.sync.Mutex<bool>, amount: u64) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+/// Puts what a request did cost in the place of what was set aside for it, also when that passes the
+/// limit. A day that is over is not touched, and the new one gets nothing back.
+pub fn settle(folder: str, till: std.sync.Mutex<bool>, day: str, aside: u64, cost: u64) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     std.sync.Mutex.with(till) { mut _ =>
         let spent = spent_today(folder)?
-        write_spent(folder, if spent > amount { spent - amount } else { 0 })?
+        if today() == day { write_spent(folder, (if spent > aside { spent - aside } else { 0 }) + cost)? }
     }
 }
 

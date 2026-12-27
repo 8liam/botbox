@@ -2,6 +2,8 @@
 namespace botbox
 
 pub const PROGRAM_NAME: str = "botbox"
+/// How the program ends when a check found nothing broken and could not try everything.
+pub const EXIT_UNTESTED: u8 = 3
 pub const HOME_VARIABLE: str = "HOME"
 /// Below the home folder. A link to a bigger disk is fine.
 pub const BOT_FOLDER: str = ".botbox"
@@ -41,6 +43,11 @@ pub const SILENT_ANSWER: str = "HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/p
 /// Inside the machine. These hold no character that means something to a shell.
 pub const GUEST_WORK: str = "/home/tester/.local/share/t3os-guest/work"
 pub const GUEST_RUNNER: str = "/home/tester/.local/share/t3os-guest/current/bin/t3os-guest"
+/// Where Claude Code in the machine looks for rules of the system, and where it keeps its own state.
+pub const GUEST_CLAUDE_RULES: str = "/etc/claude-code"
+pub const GUEST_CLAUDE_STATE: str = "/home/tester/.local/share/t3os-guest/state/claude/.claude.json"
+/// The name that the agent knows its browser by.
+pub const BROWSER_NAME: str = "browser"
 pub const MAX_NAME_BYTES: u64 = 40
 /// Enough of the hash to keep two folders with the same name apart.
 pub const FOLDER_MARK_BYTES: u64 = 4
@@ -80,6 +87,8 @@ pub const PLANTED_FILE: str = "planted-secret.txt"
 pub const LISTEN_PROGRAM: str = "/usr/bin/nc"
 pub const CHECK_LIMIT_NS: u64 = 120 * SECOND_NS
 pub const SEARCH_LIMIT_NS: u64 = 300 * SECOND_NS
+pub const PING_PROGRAM: str = "/sbin/ping"
+pub const LOOKUP_PROGRAM: str = "/usr/bin/dig"
 pub const CONTROL_LIMIT_SEC: i64 = 3
 pub const CONTROL_TRIES: u64 = 10
 pub const CONTROL_PAUSE_MS: i64 = 200
@@ -117,7 +126,14 @@ pub const MAX_ANSWER_LINE_BYTES: u64 = 16_000_000
 pub const MAX_HEADER_BYTES: u64 = 2000
 pub const MAX_DEPTH: u64 = 64
 pub const MAX_OUTPUT_TOKENS: u64 = 128_000
+/// What Claude Code in the machine asks for at most. All of it is set aside before each request, so
+/// a high number lets few requests into a day.
+pub const GUEST_OUTPUT_TOKENS: u64 = 32_000
+/// The model's service makes a bigger picture smaller first, so none costs more.
+pub const MOST_IMAGE_TOKENS: u64 = 4784
 pub const BODY_LIMIT_NS: u64 = 60 * SECOND_NS
+/// How long a program in the machine may take nothing of its answer.
+pub const STALL_LIMIT_NS: u64 = 60 * SECOND_NS
 pub const REQUEST_LIMIT_SEC: u64 = 1800
 
 /// Billionths, so that the price of one token is a whole number.
@@ -136,6 +152,8 @@ pub const PASS_BYTES: u64 = 32
 pub const PASS_NAME_BYTES: u64 = 8
 /// How soon the end of a stand-in is noticed, and how often a stand-in looks after its run.
 pub const DESK_PAUSE_MS: i64 = 200
+/// Longer than any sequence that a terminal needs.
+pub const MAX_SEQUENCE_BYTES: u64 = 128
 pub const STAND_IN_LOOK_NS: u64 = SECOND_NS / 20
 
 pub const KEYCHAIN_PROGRAM: str = "/usr/bin/security"
