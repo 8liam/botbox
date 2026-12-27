@@ -117,7 +117,7 @@ test "the agent gets no screenshots" {
 
 test "a step that went wrong stays wrong when the page behind it opens" {
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
-        let said = agent_hears(step("browser_click"), [page_words(403, 0, "[]"), page_words(200, 9000, "[]")], [])?
+        let said = agent_hears(click(), [button_words("Next page", "[]"), page_words(403, 0, "[]"), page_words(200, 9000, "[]")], [])?
         assert said.contains("the tree")
         assert said.contains("\"isError\":true")
     }
@@ -141,5 +141,32 @@ test "the desk leaves names like its own to the agent" {
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let said = agent_hears("{\"jsonrpc\":\"2.0\",\"id\":\"botbox-1\",\"method\":\"ping\"}", [""], [])?
         assert said.contains("botbox-1")
+    }
+}
+
+priv fn click() -> str { step("browser_click").replace("\"arguments\":{}", "\"arguments\":{\"target\":\"e5\"}") }
+
+/// What the page says about a button in a form.
+priv fn button_words(act: str, fields: str) -> str {
+    "{\"site\":\"shop.example\",\"to\":\"shop.example\",\"act\":\"$act\",\"fields\":$fields,\"hidden\":0,\"link\":false,\"submits\":true,\"method\":\"post\",\"password\":false,\"search\":false}"
+}
+
+test "a filled form does not go out before a person says so" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let words = button_words("Show prices", "[[\"Delivery code\",\"1234\"]]")
+        let sending = sending_of(std.json.Value.parse(words) ?? std.json.Value.Null)
+        assert sending is .Some(_)
+        // The person was asked about exactly this before, so nobody is asked here.
+        let id = if sending is .Some(known) { hex(digest_of(sending_text(known))) } else { "" }
+        let said = agent_hears(click(), [words, page_words(200, 9000, "[]")], [id])?
+        assert said.contains("Nothing was done")
+        assert !said.contains("the tree")
+    }
+}
+
+test "a step that the desk cannot read is not done" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(click(), ["a dialog"], [])?
+        assert said.contains("Nothing was done")
     }
 }

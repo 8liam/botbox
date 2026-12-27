@@ -1,0 +1,56 @@
+namespace botbox
+
+/// What a page would say about a step.
+priv fn said(act: str, method: str, link: bool, password: bool, search: bool, fields: str) -> bool {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse("{\"site\":\"shop.example\",\"act\":\"$act\",\"fields\":$fields,\"hidden\":0,\"link\":$link,\"submits\":${method != ""},\"method\":\"$method\",\"password\":$password,\"search\":$search}")
+    let sending = sending_of(parsed ?? std.json.Value.Null)
+    assert sending is .Some(_)
+    if sending is .Some(read) { needs_person(read) } else { false }
+}
+
+priv const NOTHING: str = "[]"
+priv const CODE: str = "[[\"Delivery code\",\"1234\"]]"
+
+test "paying, deleting, sending and signing in need a person" {
+    assert said("Pay now", "", false, false, true, NOTHING)
+    assert said("Delete", "", false, false, true, NOTHING)
+    assert said("Post comment", "", false, false, false, CODE)
+    assert said("Continue", "post", false, true, false, "[[\"Password\",\"a password of 8 characters\"]]")
+    // A shop that wants the code before it shows a price.
+    assert said("Show prices", "post", false, false, false, CODE)
+}
+
+test "reading asks nobody" {
+    assert !said("Buy", "", true, false, true, NOTHING)
+    assert !said("Search", "post", false, false, true, "[[\"q\",\"lamp\"]]")
+    assert !said("Submit", "get", false, false, true, "[[\"q\",\"lamp\"]]")
+    assert !said("Postcodes", "", false, false, true, NOTHING)
+    assert !said("Next page", "post", false, false, true, NOTHING)
+    assert !said("Accept all cookies", "", false, false, true, NOTHING)
+}
+
+priv fn words(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+test "only steps that can send are asked about" {
+    assert sending_question("browser_click", words("{\"target\":\"e5\"}")) is .Some(_)
+    assert sending_question("browser_press_key", words("{\"key\":\"Control+Enter\"}")) is .Some(_)
+    assert sending_question("browser_press_key", words("{\"key\":\"ArrowDown\"}")) is .None
+    assert sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a\"}")) is .None
+    let typed = sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a \\\"b\\\"\",\"submit\":true}")) ?? ""
+    assert typed.contains("typed = \\\"a \\\\\\\"b")
+}
+
+test "a yes counts once, for what was shown" {
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    open_window(windows, "w")
+    propose(windows, "w", "one", "{}")
+    assert !answer_proposal(windows, "w", "other", true)
+    assert person_answer(windows, "w") is .None
+    assert answer_proposal(windows, "w", "one", true)
+    assert person_answer(windows, "w") == .Some(true)
+    // Nobody can turn it around later.
+    assert !answer_proposal(windows, "w", "one", false)
+    withdraw(windows, "w")
+    assert person_answer(windows, "w") is .None
+}

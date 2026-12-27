@@ -45,7 +45,10 @@ pub const GUEST_WORK: str = "/home/tester/.local/share/t3os-guest/work"
 pub const GUEST_RUNNER: str = "/home/tester/.local/share/t3os-guest/current/bin/t3os-guest"
 /// Where Claude Code in the machine looks for rules of the system, and where it keeps its own state.
 pub const GUEST_CLAUDE_RULES: str = "/etc/claude-code"
+pub const GUEST_CLAUDE_FOLDER: str = "/home/tester/.local/share/t3os-guest/state/claude"
 pub const GUEST_CLAUDE_STATE: str = "/home/tester/.local/share/t3os-guest/state/claude/.claude.json"
+/// Where the machine keeps the last instructions that were taken away.
+pub const GUEST_CLAUDE_ASIDE: str = "/home/tester/.local/share/t3os-guest/state/botbox-instructions-aside"
 pub const GUEST_BROWSER: str = "/usr/local/bin/botbox-browser"
 /// Width and height of the screen that a browser has for itself, and its pictures in a second.
 pub const SCREEN_WIDTH: u64 = 1440
@@ -147,6 +150,14 @@ pub const REQUEST_LIMIT_SEC: u64 = 1800
 pub const DOLLAR: u64 = 1_000_000_000
 pub const DAY_LIMIT: u64 = 5 * DOLLAR
 pub const MAX_DAY_DOLLARS: u64 = 1000
+/// The agents' standing instructions: the set that a person allowed, the one before it, and the one
+/// that an agent left behind and nobody allowed yet.
+pub const INSTRUCTIONS_FILE: str = "instructions.json"
+pub const INSTRUCTIONS_BEFORE_FILE: str = "instructions.before.json"
+pub const INSTRUCTIONS_ASIDE_FILE: str = "instructions.aside.json"
+/// More than this nobody reads before allowing it.
+pub const MAX_INSTRUCTION_BYTES: u64 = 200_000
+
 pub const LIMIT_FILE: str = "limit.txt"
 pub const SPENT_FILE: str = "spent.txt"
 
@@ -189,6 +200,8 @@ pub const ASK_REST_NS: u64 = 3600 * SECOND_NS
 pub const MOST_ASKS: u64 = 10
 pub const PERSON_LIMIT_NS: u64 = 600 * SECOND_NS
 pub const PROGRESS_NS: u64 = 10 * SECOND_NS
+/// A step that sends more text than this is not done, for no person reads it.
+pub const MAX_SENDING_BYTES: u64 = 20_000
 /// How long the desk waits for the browser before it looks at the agent again.
 pub const DESK_LOOK_NS: u64 = SECOND_NS / 50
 

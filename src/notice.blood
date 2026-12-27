@@ -1,0 +1,13 @@
+// Messages for the person at the Mac.
+namespace botbox
+
+/// Goes to the terminal of `botbox up` and to the screen of the Mac. The text must hold nothing that
+/// the machine could shape beyond a host name that was checked before.
+pub fn notify(text: str) needs { std.sys.Process, std.sys.Stdio } {
+    std.sys.Stdio.eprintln(text)
+    // The text is an argument here and no code.
+    let command = std.sys.argv_command([NOTICE_PROGRAM, "-e", "on run words", "-e", "display notification (item 1 of words) with title \"$PROGRAM_NAME\"", "-e", "end run", text.clone()])
+    std.sys.timeout(mut command, HOME_LIMIT_SEC * SECOND_NS)
+    // The terminal has the text already.
+    let _: Option<std.sys.Output> = try std.sys.Process.run(command)
+}

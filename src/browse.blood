@@ -3,11 +3,12 @@
 namespace botbox
 
 /// Steps that can lead to another page.
-priv const MOVING_TOOLS: [str; 12] = [
+priv const MOVING_TOOLS: [str; 11] = [
     "browser_navigate", "browser_navigate_back", "browser_click", "browser_type", "browser_press_key", "browser_select_option", "browser_fill_form", "browser_tabs",
-    "browser_drag", "browser_handle_dialog", "browser_wait_for", "browser_run_code_unsafe",
+    "browser_drag", "browser_handle_dialog", "browser_wait_for",
 ]
-priv const CLOSED_TOOLS: [str; 1] = ["browser_take_screenshot"]
+/// Pictures, free code past the desk, and files that would go to a site unseen.
+priv const CLOSED_TOOLS: [str; 4] = ["browser_take_screenshot", "browser_run_code_unsafe", "browser_file_upload", "browser_drop"]
 priv const PERSON_TOOL: str = "browser_ask_person"
 priv const PERSON_TOOL_TEXT: str = "{\"name\":\"browser_ask_person\",\"description\":\"Asks the person at the Mac to answer the check on the current page, and waits until it opens. Only for a page whose state is check, and only when no public interface, feed, shopping search or other shop gives what the task needs. Once for each site.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
 /// Marks the desk's own questions. An answer to one never goes to the agent.
@@ -82,14 +83,15 @@ priv fn went_wrong(message: std.json.Value) -> bool {
 }
 
 /// The value that the page answered, from the words of the browser server around it.
-priv fn page_in(text: str) -> Option<Page> {
+priv fn result_in(text: str) -> Option<std.json.Value> {
     let start = try text.find("### Result\n")
     let .Ok(at) = start else { return .None }
     let rest = text[at + "### Result\n".len()..].clone()
     let stop = try rest.find("\n### ")
-    let value: Option<std.json.Value> = try std.json.Value.parse(if stop is .Ok(end) { rest[0..end].trim().clone() } else { rest.trim().clone() })
-    if value is .Some(answer) { page_of(answer) } else { .None }
+    try std.json.Value.parse(if stop is .Ok(end) { rest[0..end].trim().clone() } else { rest.trim().clone() })
 }
+
+priv fn page_in(text: str) -> Option<Page> { if result_in(text) is .Some(answer) { page_of(answer) } else { .None } }
 
 /// The list of tools without the closed ones, and with the one that asks a person.
 priv fn open_tools(message: std.json.Value) -> str {
@@ -265,15 +267,6 @@ priv fn show_progress(client: std.os.Fd, request: std.json.Value, count: u64) ne
     say_to_client(client, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{\"progressToken\":${token.encode()},\"progress\":$count,\"message\":\"waiting for the person\"}}")?
 }
 
-/// Shows a message on the Mac. The site is a checked host, and goes in as an argument and not as code.
-priv fn call_person(site: str) needs { std.sys.Process, std.sys.Stdio } {
-    std.sys.Stdio.eprintln("$site asks for a person. Open the browser's window with `botbox watch`.")
-    let command = std.sys.argv_command([NOTICE_PROGRAM, "-e", "on run words", "-e", "display notification (item 1 of words) with title \"$PROGRAM_NAME\"", "-e", "end run", "A person is needed for $site: botbox watch"])
-    std.sys.timeout(mut command, HOME_LIMIT_SEC * SECOND_NS)
-    // The line above and the page of `botbox watch` say it too.
-    let _: Option<std.sys.Output> = try std.sys.Process.run(command)
-}
-
 /// Waits until no person has control. False when the agent called the request off meanwhile.
 priv fn await_turn(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, windows: std.sync.Mutex<Vec<Window>>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     while !begin_step(windows, sitting.window, std.sys.Clock.now()) {
@@ -281,6 +274,48 @@ priv fn await_turn(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
         if sitting.cancelled.contains(key) { return false }
     }
     true
+}
+
+/// What the page says that a step would send.
+priv fn read_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, question: str) -> Option<Sending> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(answer) = ask_browser(client, mut child, mut sitting, "browser_evaluate", question)? else { return .None }
+    let .Some(value) = result_in(text_of(answer)) else { return .None }
+    sending_of(value)
+}
+
+/// Stops a step that pays, deletes, signs in or sends, until a person has seen what goes out and said
+/// yes. Answers what the agent hears instead, or none when the step may go on. The agent's step has
+/// begun before, and is still on afterwards.
+priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, question: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(sending) = read_sending(client, mut child, mut sitting, question)? else { return .Some("Nothing was done: the desk could not read what this step sends, or it is too long to show to a person. Take a new snapshot and try once more.") }
+    if !needs_person(sending) { return .None }
+    let text = sending_text(sending)
+    let id = hex(digest_of(text))
+    if !may_ask(asks, id, std.sys.Clock.now()) { return .Some("Nothing was done: the person was asked about exactly this already, or about many things. Do not ask again. Say in your answer what you wanted to send and why.") }
+    note(bot.folder, "person asked to allow a step at ${sending.site}")?
+    propose(windows, sitting.window, id, text)
+    // Meanwhile the person may use the browser.
+    end_step(windows, sitting.window)
+    notify("A person is needed for ${if sending.site == "" { "a page" } else { sending.site }}: $PROGRAM_NAME watch")
+    let started = std.sys.Clock.now()
+    let shown: u64 = 0
+    while person_answer(windows, sitting.window) is .None && !sitting.cancelled.contains(key_of(request)) && std.sys.Clock.now() - started < PERSON_LIMIT_NS {
+        pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
+        if (std.sys.Clock.now() - started) / PROGRESS_NS > shown {
+            shown += 1
+            show_progress(client, request, shown)?
+        }
+    }
+    let answer = person_answer(windows, sitting.window)
+    withdraw(windows, sitting.window)
+    let turn = await_turn(client, mut child, mut sitting, key_of(request), windows)?
+    note(bot.folder, "person ${if answer == .Some(true) { "allowed" } else if answer == .Some(false) { "refused" } else { "did not answer for" }} a step at ${sending.site}")?
+    if !turn { return .Some("") }
+    if answer != .Some(true) { return .Some("Nothing was done: ${if answer is .Some(_) { "the person said no" } else { "nobody answered" }}. Do not ask again. Say in your answer what you wanted to send and why.") }
+    // Exactly what the person saw goes out, or nothing.
+    if read_sending(client, mut child, mut sitting, question)? is .Some(now) && sending_text(now) == text { return .None }
+    .Some("Nothing was done: the page changed after the person had said yes. Take a new snapshot.")
 }
 
 /// Asks the person and waits until the page opens, the person says no, or nobody comes.
@@ -297,7 +332,7 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     if !may_ask(asks, site, std.sys.Clock.now()) { return "The person was asked about $site already, or about many sites, and is not asked again now. Take another route, or leave this site out and say so." }
     note(bot.folder, "person asked about $site")?
     set_asked(windows, sitting.window, .Some(site.clone()))
-    call_person(site)
+    notify("A person is needed for $site: $PROGRAM_NAME watch")
     let started = std.sys.Clock.now()
     let shown: u64 = 0
     let opened = false
@@ -322,10 +357,15 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
 priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
-    let tool = if request.get_view("params") is .Some(params) { text_at(params, "name") } else { "" }
+    let tool = ""
+    let question: Option<str> = .None
+    if request.get_view("params") is .Some(params) {
+        tool = text_at(params, "name")
+        if params.get_view("arguments") is .Some(arguments) { question = sending_question(tool, arguments) }
+    }
     for closed in CLOSED_TOOLS {
         if tool == closed {
-            say_to_client(client, answer_text(key, "This tool is closed. Use browser_snapshot and browser_find.", true))?
+            say_to_client(client, answer_text(key, "This tool is closed. Use browser_snapshot and browser_find to read a page. Files and free code do not go to sites from here.", true))?
             return
         }
     }
@@ -337,8 +377,13 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
     // A person who has control goes first.
     if !await_turn(client, mut child, mut sitting, key, windows)? { return }
     let served: Result<(), std.sys.IoError> = try {
-        say_to_child(mut child, request.encode())?
-        loop {
+        let held: Option<str> = if question is .Some(words) { hold_sending(client, mut child, mut sitting, request, words, bot, windows, asks)? } else { .None }
+        if held is .Some(why) {
+            if !sitting.cancelled.contains(key) { say_to_client(client, answer_text(key, why, true))? }
+        } else {
+            say_to_child(mut child, request.encode())?
+        }
+        while held is .None {
             if std.tasks.scope_cancelled() { fail std.sys.io(.Denied, "the desk") }
             let .Some(answer) = pass_messages(client, mut child, mut sitting, key)? else {
                 // The browser says nothing more about a step that was called off.

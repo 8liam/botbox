@@ -8,10 +8,20 @@ pub enum Hand {
     Key { code: u32, down: bool }
 }
 
+/// A step that waits for the person's yes or no.
+pub struct Proposal {
+    /// Names exactly this step with exactly this content.
+    pub id: str
+    /// What the person sees, as JSON.
+    pub text: str
+    answer: Option<bool>
+}
+
 pub struct Window {
     pub name: str
     /// The site that waits for a person, or none.
     pub asked: Option<str>
+    pub proposal: Option<Proposal>
     /// The agent is in the middle of a step.
     pub busy: bool
     /// Names the viewer that has control, or is empty.
@@ -46,7 +56,7 @@ pub fn may_ask(asks: std.sync.Mutex<Vec<Ask>>, site: str, now: u64) -> bool {
 priv fn Window.is_held(window: Window, now: u64) -> bool { window.holder != "" && now - window.renewed < LEASE_NS }
 
 pub fn open_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
-    std.sync.Mutex.with(windows) { mut all => all.push(Window { name: name.clone(), asked: .None, busy: false, holder: "", renewed: 0, hands: [] }) }
+    std.sync.Mutex.with(windows) { mut all => all.push(Window { name: name.clone(), asked: .None, proposal: .None, busy: false, holder: "", renewed: 0, hands: [] }) }
 }
 
 pub fn close_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
@@ -85,6 +95,37 @@ pub fn is_asked(windows: std.sync.Mutex<Vec<Window>>, name: str) -> bool {
         let asked = false
         for window in all { if window.name == name && window.asked is .Some(_) { asked = true } }
         asked
+    }
+}
+
+pub fn propose(windows: std.sync.Mutex<Vec<Window>>, name: str, id: str, text: str) {
+    std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name { all[at].proposal = .Some(Proposal { id: id.clone(), text: text.clone(), answer: .None }) } } }
+}
+
+pub fn withdraw(windows: std.sync.Mutex<Vec<Window>>, name: str) {
+    std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name { all[at].proposal = .None } } }
+}
+
+/// Keeps the person's answer. The first one counts, and only for the step that the person saw.
+pub fn answer_proposal(windows: std.sync.Mutex<Vec<Window>>, name: str, id: str, allow: bool) -> bool {
+    std.sync.Mutex.with(windows) { mut all =>
+        let kept = false
+        for at in 0..all.len() {
+            if all[at].name != name { continue }
+            if all[at].proposal is .Some(shown) && shown.id == id && shown.answer is .None {
+                all[at].proposal = .Some(Proposal { id: shown.id.clone(), text: shown.text.clone(), answer: .Some(allow) })
+                kept = true
+            }
+        }
+        kept
+    }
+}
+
+pub fn person_answer(windows: std.sync.Mutex<Vec<Window>>, name: str) -> Option<bool> {
+    std.sync.Mutex.with(windows) { mut all =>
+        let answer: Option<bool> = .None
+        for window in all { if window.name == name && window.proposal is .Some(shown) { answer = shown.answer } }
+        answer
     }
 }
 

@@ -20,6 +20,13 @@ pub const WATCH_PAGE: str = """
     <button id="hand" hidden>Take over</button>
     </header>
     <p id="warning" hidden>What you type goes into the machine, and the agent can read it. Type no password.</p>
+    <section id="proposal" hidden aria-live="assertive">
+    <h1 id="what"></h1>
+    <dl id="fields"></dl>
+    <p id="hidden"></p>
+    <button id="allow">Let exactly this through</button>
+    <button id="refuse">Do not</button>
+    </section>
     <main><canvas id="screen" width="1440" height="1000" tabindex="0" aria-label="The browser's screen"></canvas></main>
     </body>
     </html>
@@ -38,6 +45,13 @@ pub const WATCH_STYLE: str = """
     button[aria-pressed="true"], #hand { background: CanvasText; color: Canvas; }
     [hidden] { display: none !important; }
     #warning { margin: 0; padding: 8px 16px; background: #ffe08a; color: #221a00; }
+    #proposal { padding: 14px 16px; border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, Canvas); }
+    #proposal h1 { font-size: 17px; margin: 0 0 8px; overflow-wrap: anywhere; }
+    #proposal p { margin: 0 0 10px; }
+    dl { display: grid; grid-template-columns: minmax(8ch, max-content) 1fr; gap: 4px 14px; margin: 0 0 10px; max-height: 40vh; overflow: auto; }
+    dt { font-weight: 600; overflow-wrap: anywhere; }
+    dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+    button:disabled { opacity: 0.5; cursor: default; }
     main { flex: 1; min-height: 0; padding: 12px 16px; display: grid; place-items: start center; }
     canvas { max-width: 100%; max-height: calc(100vh - 110px); background: #888; border-radius: 4px; }
     body.mine canvas { box-shadow: 0 0 0 3px #d98e00; }
@@ -112,6 +126,37 @@ pub const WATCH_SCRIPT: str = """
       }
     }
 
+    // Characters that hide or turn text are shown by their numbers.
+    const plain = (text) => text.replace(/[\\u0000-\\u0009\\u000b-\\u001f\\u007f-\\u009f\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5\\u180e\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u3164\\ufe00-\\ufe0f\\ufeff\\uffa0]|[\\u{e0000}-\\u{e0fff}]/gu, (one) => "[U+" + one.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "]");
+
+    let proposed = "";
+    function showProposal(proposal) {
+      const id = proposal ? proposal.id : "";
+      if (id === proposed) return;
+      proposed = id;
+      at("proposal").hidden = !id;
+      if (!id) return;
+      const { site, to, act, fields, hidden } = proposal.shown;
+      at("what").textContent = "The agent wants to press \\u201c" + plain(act.trim() || "a button without words") + "\\u201d at " + (site || "a page without an address") + (to === site ? "" : ", which sends it to " + (to || "an unknown address"));
+      at("fields").replaceChildren(...fields.flatMap(([name, value]) => {
+        const term = document.createElement("dt");
+        const text = document.createElement("dd");
+        term.textContent = plain(name);
+        text.textContent = plain(value);
+        return [term, text];
+      }));
+      at("hidden").textContent = hidden ? "Fields that the page sends and does not show: " + hidden + "." : "";
+      // A click that was meant for something else does not count.
+      at("allow").disabled = true;
+      setTimeout(() => { at("allow").disabled = false; }, 1500);
+    }
+    const decide = (act) => async () => {
+      const id = proposed;
+      at("allow").disabled = true;
+      if (!await tell(act, id)) notice = "That was not taken: the step is gone or has changed.";
+      look();
+    };
+
     async function look() {
       let windows = [];
       try {
@@ -120,10 +165,11 @@ pub const WATCH_SCRIPT: str = """
         windows = await answer.json();
       } catch {
         at("state").textContent = "botbox does not answer. Open this page again with: botbox watch";
-        at("hand").hidden = at("skip").hidden = true;
+        at("hand").hidden = at("skip").hidden = at("proposal").hidden = true;
+        proposed = "";
         return;
       }
-      const asking = windows.find((window) => window.asked);
+      const asking = windows.find((window) => window.asked || window.proposal);
       if (!windows.some((window) => window.name === shown)) {
         if (stream) stream.abort();
         stream = null;
@@ -136,10 +182,11 @@ pub const WATCH_SCRIPT: str = """
       if (now && wanted) { mine = await tell(mine ? "renew" : "take"); if (!mine) notice = "Somebody else has the control."; wanted = mine; }
       // A press during the agent's last step would hit another page than the person saw.
       ready = mine && now && now.mine && !now.busy;
+      showProposal(now && now.proposal);
       const tabs = at("tabs");
       tabs.replaceChildren(...(windows.length > 1 ? windows : []).map((window, index) => {
         const tab = document.createElement("button");
-        tab.textContent = "Browser " + (index + 1) + (window.asked ? " (asks)" : "");
+        tab.textContent = "Browser " + (index + 1) + (window.asked || window.proposal ? " (asks)" : "");
         tab.setAttribute("aria-pressed", String(window.name === shown));
         tab.onclick = async () => { if (window.name !== shown) { await giveBack(); show(window.name); look(); } };
         return tab;
@@ -153,6 +200,7 @@ pub const WATCH_SCRIPT: str = """
       at("state").textContent = !now ? "No browser runs."
         : mine && !ready ? "Yours in a moment: the agent ends its step."
         : mine ? (site ? site + ": answer the check. The agent goes on by itself when the page opens." : "You have the control. The agent waits.")
+        : now.proposal ? "The agent waits for your answer."
         : site ? site + " asks for a person."
         : notice || "You are watching. The agent has the control.";
     }
@@ -251,6 +299,8 @@ pub const WATCH_SCRIPT: str = """
       if (mine) await giveBack(); else { wanted = true; canvas.focus(); }
       look();
     };
+    at("allow").onclick = decide("allow");
+    at("refuse").onclick = decide("refuse");
     at("skip").onclick = async () => { await tell("skip"); await giveBack(); look(); };
     (async () => { for (;;) { await look(); await new Promise((done) => setTimeout(done, 1000)); } })();
     """

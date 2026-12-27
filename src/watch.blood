@@ -79,8 +79,9 @@ priv fn short_answer(status: str) -> str { "HTTP/1.1 $status\r\nContent-Length: 
 priv fn window_list(windows: std.sync.Mutex<Vec<Window>>, viewer: str, now: u64) -> str {
     let list: Vec<str> = []
     for window in all_windows(windows) {
+        let proposal = if window.proposal is .Some(shown) { "{\"id\":${quote(shown.id)},\"shown\":${shown.text}}" } else { "null" }
         let asked = if window.asked is .Some(site) { quote(site) } else { "null" }
-        list.push("{\"name\":${quote(window.name)},\"asked\":$asked,\"busy\":${window.busy},\"mine\":${holds_window(windows, window.name, viewer, now)}}")
+        list.push("{\"name\":${quote(window.name)},\"asked\":$asked,\"proposal\":$proposal,\"busy\":${window.busy},\"mine\":${holds_window(windows, window.name, viewer, now)}}")
     }
     "[${std.text.join(list, ",")}]"
 }
@@ -106,6 +107,8 @@ priv fn act_on(call: Call, body: str, bot: Bot, windows: std.sync.Mutex<Vec<Wind
             set_asked(windows, call.window, .None)
             true
         }
+        "allow" => answer_proposal(windows, call.window, body, true)
+        "refuse" => answer_proposal(windows, call.window, body, false)
         "hand" => if read_hands(body) is .Some(hands) { move_hand(windows, call.window, call.viewer, hands, now) } else { false }
         _ => false
     }

@@ -1,0 +1,134 @@
+// What a step of the browser would send, and whether a person has to see it first.
+namespace botbox
+
+/// A step as the page describes it, for a person to read.
+pub struct Sending {
+    pub site: str
+    /// The site that a form goes to, which can be another one.
+    pub to: str
+    /// The words on the button, or the key.
+    pub act: str
+    /// Name and value of each field that a person can see.
+    pub fields: Vec<(str, str)>
+    /// How many fields the page has filled in and does not show.
+    pub hidden: u64
+    /// The element is a link, so the step opens a page.
+    link: bool
+    submits: bool
+    method: str
+    password: bool
+    /// Every filled field is one to search with.
+    search: bool
+}
+
+/// Runs in the page with the element that the step is about, or with the one that has the focus.
+/// `TYPED` is the text that the step types first, or null.
+priv const SENDING_QUESTION: str = r#"(given) => {
+  const typed = TYPED, key = KEY;
+  let el = given instanceof Element ? given : document.activeElement;
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  if (!el) return null;
+  const own = el.closest('button,a[href],input,select,textarea,[role=button],[role=link],[contenteditable]') || el;
+  const form = own.form || own.closest('form');
+  const button = own.matches('button,input[type=submit],input[type=image],input[type=button],[role=button]');
+  const free = own.matches('textarea,[contenteditable]');
+  // The space bar presses a button and is a letter everywhere else.
+  const submits = key === ' ' ? button : key ? !!form && own.matches('input') || button || free : !!form && own.matches('button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]');
+  const value = e => e === el && typed !== null ? typed : 'value' in e ? e.value : e.innerText;
+  const all = form ? [...form.elements] : free || own.matches('input') ? [own] : [];
+  if (form && free && !all.includes(own)) all.push(own);
+  const used = all.filter(e => !e.matches('button,fieldset,output,object,input[type=submit],input[type=image],input[type=button],input[type=reset]') && (!e.matches('input[type=checkbox],input[type=radio]') || e.checked) && value(e));
+  const seen = used.filter(e => e.type !== 'hidden');
+  const name = e => e.getAttribute('aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.placeholder || e.name || e.id || e.type || 'text';
+  const words = e => e.matches('input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),textarea,[contenteditable]');
+  const finds = e => e.type === 'search' || /^(q|s|query|keywords?|search.*)$/i.test(e.name || '');
+  const said = (name) => own.getAttribute('form' + name) || (form && form.getAttribute(name)) || '';
+  let to = location.host;
+  try { if (form) to = new URL(said('action') || location.href, document.baseURI).host; } catch { to = 'unknown'; }
+  return {
+    site: location.host, to, act: key && !button ? key : (own.getAttribute('aria-label') || own.innerText || own.value || own.title || ''),
+    fields: seen.map(e => [name(e), e.type === 'password' ? 'a password of ' + value(e).length + ' characters' : value(e)]),
+    hidden: used.length - seen.length, link: !button && !!own.closest('a[href]'), submits,
+    method: free && key ? 'post' : form ? said('method') || 'get' : '', password: seen.some(e => e.type === 'password'),
+    search: seen.filter(words).every(finds),
+  };
+}"#
+
+/// A button that begins with these does what cannot be taken back, or speaks to other people.
+priv const ACTS: [str; 32] = [
+    "pay", "buy", "place order", "place your order", "order now", "complete order", "complete purchase", "confirm order", "confirm purchase", "confirm payment", "confirm and pay", "purchase", "donate",
+    "bid", "place bid", "subscribe", "transfer", "book now", "delete", "erase", "send", "post", "publish", "reply", "comment", "sign up", "sign in", "log in", "register", "create account", "checkout now",
+    "submit",
+]
+priv const SENDING_KEYS: [str; 3] = ["Enter", "NumpadEnter", " "]
+
+priv fn begins_with_act(act: str) -> bool {
+    let words = std.text.ascii_lower_str(act).trim().clone()
+    for one in ACTS { if words == one || words.starts_with("$one ") { return true } }
+    false
+}
+
+/// Reading never asks: a link, and a form that only searches.
+pub fn needs_person(sending: Sending) -> bool {
+    if sending.password && sending.submits { return true }
+    if sending.link { return false }
+    if sending.submits && sending.method == "post" && !sending.fields.is_empty() && !sending.search { return true }
+    // Such a form asks for a page, and the page's address says what for.
+    let asks_only = sending.submits && sending.method == "get" && sending.search
+    begins_with_act(sending.act) && !asks_only
+}
+
+/// The question about a step, or none when the step sends nothing. `target` names an element.
+pub fn sending_question(tool: str, arguments: std.json.Value) -> Option<str> {
+    let typed = "null"
+    let key = "null"
+    match tool {
+        "browser_click" => {}
+        "browser_type" => {
+            let submits = if arguments.get_view("submit") is .Some(value) { value.as_bool() ?? true } else { false }
+            if !submits { return .None }
+            typed = quote(text_at(arguments, "text"))
+            key = quote(SENDING_KEYS[0])
+        }
+        "browser_press_key" => {
+            let pressed = text_at(arguments, "key")
+            let sends = false
+            for one in SENDING_KEYS { sends = sends || pressed == one || pressed.ends_with("+$one") }
+            if !sends { return .None }
+            key = quote(pressed)
+        }
+        _ => return .None
+    }
+    let script = quote(SENDING_QUESTION.replace("KEY;", "$key;").replace("TYPED,", "$typed,"))
+    let target = text_at(arguments, "target")
+    .Some(if target == "" { "{\"function\":$script}" } else { "{\"function\":$script,\"element\":\"the element\",\"target\":${quote(target)}}" })
+}
+
+priv fn flag_at(value: std.json.Value, key: str) -> bool { if value.get_view(key) is .Some(found) { found.as_bool() ?? false } else { false } }
+
+/// Reads what the page answered. None when it is not such an answer, or too long for a person.
+pub fn sending_of(answer: std.json.Value) -> Option<Sending> {
+    let .Some(list) = answer.get_view("fields") else { return .None }
+    let fields: Vec<(str, str)> = []
+    let size: u64 = 0
+    for at in 0..list.len() {
+        let .Some(field) = list.at_view(at) else { return .None }
+        let (.Some(name), .Some(value)) = (field.at_view(0), field.at_view(1)) else { return .None }
+        let pair = ((name.as_str() ?? "").clone(), (value.as_str() ?? "").clone())
+        size += pair.0.len() + pair.1.len()
+        fields.push(pair)
+    }
+    let act = text_at(answer, "act")
+    if size + act.len() > MAX_SENDING_BYTES { return .None }
+    .Some(Sending {
+        site: host_of("https://${text_at(answer, "site")}/"), to: host_of("https://${text_at(answer, "to")}/"), act, fields, hidden: number_at(answer, "hidden"), link: flag_at(answer, "link"), submits: flag_at(answer, "submits"),
+        method: std.text.ascii_lower_str(text_at(answer, "method")), password: flag_at(answer, "password"), search: flag_at(answer, "search"),
+    })
+}
+
+/// All that a person sees of it, as the page of `botbox watch` gets it.
+pub fn sending_text(sending: Sending) -> str {
+    let fields: Vec<str> = []
+    for (name, value) in sending.fields { fields.push("[${quote(name)},${quote(value)}]") }
+    "{\"site\":${quote(sending.site)},\"to\":${quote(sending.to)},\"act\":${quote(sending.act)},\"fields\":[${std.text.join(fields, ",")}],\"hidden\":${sending.hidden}}"
+}
