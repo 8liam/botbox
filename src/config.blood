@@ -46,6 +46,9 @@ pub const GUEST_RUNNER: str = "/home/tester/.local/share/t3os-guest/current/bin/
 /// Where Claude Code in the machine looks for rules of the system, and where it keeps its own state.
 pub const GUEST_CLAUDE_RULES: str = "/etc/claude-code"
 pub const GUEST_CLAUDE_STATE: str = "/home/tester/.local/share/t3os-guest/state/claude/.claude.json"
+pub const GUEST_BROWSER: str = "/usr/local/bin/botbox-browser"
+/// Width, height and colours of the screen that the browser has for itself.
+pub const GUEST_SCREEN: str = "1440x1000x24"
 /// The name that the agent knows its browser by.
 pub const BROWSER_NAME: str = "browser"
 pub const MAX_NAME_BYTES: u64 = 40

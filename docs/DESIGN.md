@@ -40,10 +40,11 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 
 ## The browser
 
-- The agent reads the accessibility tree and clicks what the tree names. That is the MCP server of the Playwright that the machine has already, with the real Chrome in its own sandbox and a profile that ends with the run.
+- The agent reads the accessibility tree and clicks what the tree names. That is the MCP server of the Playwright that the machine has already, with the real Chrome in its own sandbox.
+- Chrome runs with a window on a screen that nobody sees, and its profile stays between runs. Without a window it calls itself headless, and five of six sites that were tried refused it. With one, two did. It is an ordinary Chrome: botbox does not disguise it and solves no bot checks.
 - The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the tree.
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
-- A bot check is an answer. The agent leaves the site and says so.
+- A bot check that does not open by itself is an answer. The agent leaves the site and says so.
 
 ## Answered
 
