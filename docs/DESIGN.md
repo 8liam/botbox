@@ -45,6 +45,7 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 - The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the tree.
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
 - A bot check that does not open by itself is an answer. The agent leaves the site and says so.
+- Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.
 
 ## Answered
 

@@ -36,6 +36,10 @@ priv const BROWSER_ADVICE: str = """
     - Go at the pace of a person: one page after the other, and no loops that fetch dozens of pages.
     - A page that checks the browser often opens by itself, so wait ten seconds and look again. When it
       does not, or the site refuses, leave it and say so. Never solve or trick a check.
+    - A shop that refuses still lists its prices elsewhere. Search https://www.bing.com/shop?cc=au&q=
+      with the shop's name and the item: one page has the prices of many shops side by side, which
+      also finds a price that stands out. Price Hipster and the shop's page on OzBargain help too. Say
+      where you saw such a price, and that the shop's own page did not confirm it.
     - Do not sign in, buy, post or send anything unless the person asked for exactly that.
 
     """
