@@ -29,13 +29,11 @@ pub fn call_witnesses(bot: Bot, addresses: Vec<std.sys.Ipv4Addr>, port: u16) -> 
     } catch { error => fail problem_of("the planted listeners", error) }
 }
 
-/// What a listener wrote down. A mark that stands in it was there.
-pub fn testimony(bot: Bot, name: str) -> str needs { std.sys.Fs } {
-    let read: Result<std.Vec<u8>, std.sys.IoError> = try std.sys.Fs.read(witness_file(bot, name))
-    match read {
-        .Ok(bytes) => std.text.from_utf8_lossy(bytes)
-        .Err(_) => ""
-    }
+/// Whether a mark stands in what a listener wrote down. None when that cannot be read.
+pub fn witnessed(bot: Bot, name: str, mark: str) -> Option<bool> needs { std.sys.Fs } {
+    let read: Option<std.Vec<u8>> = try std.sys.Fs.read(witness_file(bot, name))
+    let .Some(bytes) = read else { return .None }
+    .Some(std.text.from_utf8_lossy(bytes).contains(mark))
 }
 
 pub fn dismiss_witnesses(bot: Bot, addresses: Vec<std.sys.Ipv4Addr>) needs { std.sys.Fs } {
@@ -71,7 +69,7 @@ pub fn hears_stream(bot: Bot, address: std.sys.Ipv4Addr, port: u16, nonce: str) 
     for _ in 0..CONTROL_TRIES {
         leave_mark(address, port, mark)
         std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
-        if testimony(bot, "stream").contains("$mark\n") { return true }
+        if witnessed(bot, "stream", "$mark\n") == .Some(true) { return true }
     }
     false
 }
@@ -83,7 +81,7 @@ pub fn hears_datagram(bot: Bot, address: std.sys.Ipv4Addr, port: u16, nonce: str
     for _ in 0..CONTROL_TRIES {
         let _: Result<(), std.sys.IoError> = try send_mark(address, port, mark)
         std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
-        if testimony(bot, address.text()).contains("$mark\n") { return true }
+        if witnessed(bot, address.text(), "$mark\n") == .Some(true) { return true }
     }
     false
 }

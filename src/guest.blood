@@ -86,6 +86,12 @@ priv fn proxy_script() -> str {
     """
 }
 
+/// Gives every Claude Code in the machine the browser that reads trees.
+pub fn give_browser(bot: Bot) needs { std.sys.Process } fails { Problem } {
+    let output = run_in_guest(bot, browser_script(), QUICK_LIMIT_NS)?
+    if output.status != .Code(0) { fail Problem { text: "the machine did not take its browser settings: ${tame(output.stderr)}" } }
+}
+
 /// The words that run one line in the machine with the caller's own input and output.
 pub fn attached_command(bot: Bot, line: str, terminal: bool) -> std.sys.Command {
     let words = ssh_words(bot, false)

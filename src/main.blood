@@ -77,7 +77,11 @@ priv fn obey(words: Vec<str>) -> u8
             show_status(bot)?
             0
         }
-        "check" => if prove(bot, places_of(rest)?)? { 0 } else { 1 }
+        "check" => match prove(bot, places_of(rest)?)? {
+            .Held => 0
+            .Broken => 1
+            .Untested => EXIT_UNTESTED
+        }
         "selftest" => {
             no_more(rest)?
             if test_the_check(bot)? { 0 } else { 1 }

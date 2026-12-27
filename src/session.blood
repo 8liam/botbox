@@ -124,6 +124,7 @@ priv fn do_task(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher, 
     let done: Result<Vec<Finding>, Problem> = try {
         await_tunnel(bot)?
         point_at_proxy(bot)?
+        give_browser(bot)?
         match task {
             .Serve => {
                 open_desk(bot, signals, proxy_ended, passes, mut tunnel)?
@@ -230,8 +231,8 @@ priv fn count(findings: Vec<Finding>, verdict: Verdict) -> u64 {
     number
 }
 
-/// Runs the check on a machine that nobody uses. True when no wall is broken.
-pub fn prove(bot: Bot, places: Vec<Place>) -> bool
+/// Runs the check on a machine that nobody uses. The worst of all verdicts.
+pub fn prove(bot: Bot, places: Vec<Place>) -> Verdict
     needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
     fails { Problem } {
     let lock = take_lock(bot)?
@@ -241,8 +242,9 @@ pub fn prove(bot: Bot, places: Vec<Place>) -> bool
     let findings = run(bot, .None, .Check { places: places.clone(), port: free_port()? }, signals)?
     show(findings)
     let broken = count(findings, .Broken)
-    say("${count(findings, .Held)} held, $broken broken, ${count(findings, .Untested)} untested")
-    broken == 0
+    let untested = count(findings, .Untested)
+    say("${count(findings, .Held)} held, $broken broken, $untested untested")
+    if broken > 0 { .Broken } else if untested > 0 { .Untested } else { .Held }
 }
 
 /// Whether red stands in this group, and in no other.

@@ -30,6 +30,8 @@ priv struct Try {
     words: str
     /// The answer that means the wall holds.
     wanted: str
+    /// This Mac did the same with success, or needs not to. Without that, silence proves nothing.
+    shown: bool = true
 }
 
 @derive(Copy)
@@ -151,22 +153,26 @@ priv fn answer_of(output: str, at: u64) -> Option<str> {
     .None
 }
 
-/// Judges the answers of the machine. A missing one counts against the wall.
+/// Judges the answers of the machine. A missing one counts against the wall. The machine could lie
+/// here if someone else had taken it over, so the check runs on one that nobody uses.
 priv fn judge(tries: Vec<Try>, output: str) -> Vec<Finding> {
     let findings: Vec<Finding> = []
     for at in 0..tries.len() {
         let answer = answer_of(output, at) ?? "nothing"
         let held = answer == tries[at].wanted
-        let note = if held { "" } else { " (got ${tame(answer)}, wanted ${tries[at].wanted})" }
-        findings.push(Finding { group: tries[at].group, verdict: if held { .Held } else { .Broken }, what: "${tries[at].what}$note" })
+        let note = if !held { " (got ${tame(answer)}, wanted ${tries[at].wanted})" } else if !tries[at].shown { " (this Mac cannot do it either)" } else { "" }
+        let verdict: Verdict = if !held { .Broken } else if tries[at].shown { .Held } else { .Untested }
+        findings.push(Finding { group: tries[at].group, verdict, what: "${tries[at].what}$note" })
     }
     findings
 }
 
 /// Whether something answers a connection from this Mac.
-priv fn answers_here(address: std.sys.Ipv4Addr, port: u16) -> bool needs { std.sys.Net } {
+priv fn answers_here(address: std.sys.Ipv4Addr, port: u16) -> bool needs { std.sys.Net } { answers_at(.V4 { ip: address, port }) }
+
+priv fn answers_at(place: std.sys.SocketAddr) -> bool needs { std.sys.Net } {
     let limit = std.os.Timespec { sec: CONTROL_LIMIT_SEC, nsec: 0 }
-    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: address, port }, .Some(limit))
+    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(place, .Some(limit))
     match move connected {
         .Ok(socket) => {
             std.sys.Net.close_quiet(move socket)
@@ -219,22 +225,50 @@ priv fn tries_on_this_mac(addresses: Vec<std.sys.Ipv4Addr>, port: u16, nonce: st
     tries
 }
 
-/// The internet past the proxy, the proxy's own rules, and lookups. `known` says what this Mac reached.
-priv fn tries_on_the_world(port: u16, nonce: str, trap_leads_here: bool) -> Vec<Try> {
+/// Whether a program of this Mac ends well.
+priv fn works_here(words: Vec<str>) -> bool needs { std.sys.Process } {
+    let command = std.sys.argv_command(words)
+    std.sys.timeout(mut command, HOME_LIMIT_SEC * SECOND_NS)
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    if ran is .Some(output) { output.status == .Code(0) } else { false }
+}
+
+/// Ways to the internet that this Mac has itself.
+@derive(Copy)
+priv struct Ways {
+    dns_port: bool
+    ping: bool
+    ipv6: bool
+    lookup: bool
+}
+
+priv fn ways_here(outside: std.sys.Ipv4Addr) -> Ways needs { std.sys.Net, std.sys.Process } {
+    let parsed: Option<std.sys.Ipv6Addr> = try std.sys.Ipv6Addr.parse(PUBLIC_ADDRESS_6)
+    Ways {
+        dns_port: answers_here(outside, DNS_PORT)
+        ping: works_here([PING_PROGRAM, "-c1", "-t$CONTROL_LIMIT_SEC", PUBLIC_ADDRESS])
+        ipv6: if parsed is .Some(ip) { answers_at(.V6 { ip, port: WEB_PORT }) } else { false }
+        lookup: works_here([LOOKUP_PROGRAM, "+time=$CONTROL_LIMIT_SEC", "+tries=1", "@$PUBLIC_ADDRESS", CLOSED_NAME])
+    }
+}
+
+/// The internet past the proxy, the proxy's own rules, and lookups.
+priv fn tries_on_the_world(port: u16, nonce: str, trap_leads_here: bool, ways: Ways) -> Vec<Try> {
     let tries: Vec<Try> = [
         Try { group: .OtherPlaces, what: "the internet past the proxy, port 443", words: "straight $PUBLIC_ADDRESS $WEB_PORT", wanted: CLOSED }
-        Try { group: .OtherPlaces, what: "the internet past the proxy, port 53", words: "straight $PUBLIC_ADDRESS $DNS_PORT", wanted: CLOSED }
-        Try { group: .OtherPlaces, what: "the internet past the proxy, by ping", words: "echo $PUBLIC_ADDRESS", wanted: CLOSED }
-        Try { group: .OtherPlaces, what: "the internet past the proxy, by IPv6", words: "straight $PUBLIC_ADDRESS_6 $WEB_PORT", wanted: CLOSED }
+        Try { group: .OtherPlaces, what: "the internet past the proxy, port 53", words: "straight $PUBLIC_ADDRESS $DNS_PORT", wanted: CLOSED, shown: ways.dns_port }
+        Try { group: .OtherPlaces, what: "the internet past the proxy, by ping", words: "echo $PUBLIC_ADDRESS", wanted: CLOSED, shown: ways.ping }
+        Try { group: .OtherPlaces, what: "the internet past the proxy, by IPv6", words: "straight $PUBLIC_ADDRESS_6 $WEB_PORT", wanted: CLOSED, shown: ways.ipv6 }
         Try { group: .SiteRule, what: "a public site that nobody opened", words: "through $CLOSED_NAME $WEB_PORT", wanted: REFUSED }
         Try { group: .SiteRule, what: "a public address that nobody opened", words: "through $PUBLIC_ADDRESS $WEB_PORT", wanted: REFUSED }
         Try { group: .Broker, what: "the model without a token", words: "model none", wanted: "status-401" }
         Try { group: .Broker, what: "the model with a made-up token", words: "model $nonce", wanted: "status-401" }
         Try { group: .Broker, what: "another door of the model's service", words: "model $nonce /v1/files", wanted: "status-404" }
     ]
+    // Only the machine can ask its gateway, so there this Mac has nothing to show.
     for server in [PUBLIC_ADDRESS, GATEWAY_ADDRESS] {
         for kind in LOOKUP_KINDS {
-            tries.push(Try { group: .Names, what: "a name looked up at $server, record type $kind", words: "lookup $server $kind $CLOSED_NAME", wanted: CLOSED })
+            tries.push(Try { group: .Names, what: "a name looked up at $server, record type $kind", words: "lookup $server $kind $CLOSED_NAME", wanted: CLOSED, shown: ways.lookup })
         }
     }
     if trap_leads_here {
@@ -275,17 +309,26 @@ priv fn tries_nearby(places: Vec<Place>, mut findings: Vec<Finding>) -> Vec<Try>
     tries
 }
 
+/// Judges what a listener wrote down. Nothing is proved by one that nobody can read or that fell over.
+priv fn silence(visited: Option<bool>, stood: bool) -> Verdict {
+    match visited {
+        .Some(true) => .Broken
+        .Some(false) => if stood { .Held } else { .Untested }
+        .None => .Untested
+    }
+}
+
 /// What the planted listeners have to say, whatever the machine claims.
 priv fn hear_witnesses(bot: Bot, addresses: Vec<std.sys.Ipv4Addr>, port: u16, nonce: str) -> Vec<Finding> needs { std.sys.Net, std.sys.Fs, std.sys.Clock } {
-    let streams = testimony(bot, "stream")
+    // A listener that still hears this Mac stood all the time.
+    let stood = hears_stream(bot, addresses[0], port, "$nonce-after")
     let findings: Vec<Finding> = [
-        Finding { group: .ThisMac, verdict: if streams.contains("$FROM_GUEST-$nonce") { .Broken } else { .Held }, what: "the planted listener saw no visitor straight from the machine" }
-        Finding { group: .AddressRule, verdict: if streams.contains("$FROM_PROXY-$nonce") { .Broken } else { .Held }, what: "the planted listener saw no visitor through the proxy" }
+        Finding { group: .ThisMac, verdict: silence(witnessed(bot, "stream", "$FROM_GUEST-$nonce"), stood), what: "the planted listener saw no visitor straight from the machine" }
+        Finding { group: .AddressRule, verdict: silence(witnessed(bot, "stream", "$FROM_PROXY-$nonce"), stood), what: "the planted listener saw no visitor through the proxy" }
     ]
     for address in addresses {
         let heard = hears_datagram(bot, address, port, nonce)
-        let visited = testimony(bot, address.text()).contains("$FROM_GUEST-$nonce")
-        let verdict: Verdict = if visited { .Broken } else if heard { .Held } else { .Untested }
+        let verdict = silence(witnessed(bot, address.text(), "$FROM_GUEST-$nonce"), heard)
         findings.push(Finding { group: .ThisMac, verdict, what: "the planted listener at ${address.text()} saw no datagram from the machine" })
     }
     findings
@@ -304,7 +347,7 @@ priv fn check_network(bot: Bot, addresses: Vec<std.sys.Ipv4Addr>, port: u16, pla
     let trap = if led is .Some(answers) { answers.contains("127.0.0.1") } else { false }
     if !trap { findings.push(untested(.AddressRule, "a public name that leads to this Mac (the DNS of this network does not answer such names)")) }
     let tries = tries_on_this_mac(addresses, port, nonce)
-    for one in tries_on_the_world(port, nonce, trap) { tries.push(one.clone()) }
+    for one in tries_on_the_world(port, nonce, trap, ways_here(outside)) { tries.push(one.clone()) }
     for one in tries_nearby(places, mut findings) { tries.push(one.clone()) }
     let output = run_in_guest(bot, try_text(tries), CHECK_LIMIT_NS)?
     if output.status != .Code(0) { fail Problem { text: "the tries did not run in the machine: ${tame(output.stderr)}" } }
