@@ -3,9 +3,9 @@
 namespace botbox
 
 /// Steps that can lead to another page.
-priv const MOVING_TOOLS: [str; 9] = [
+priv const MOVING_TOOLS: [str; 12] = [
     "browser_navigate", "browser_navigate_back", "browser_click", "browser_type", "browser_press_key", "browser_select_option", "browser_fill_form", "browser_tabs",
-    "browser_run_code_unsafe",
+    "browser_drag", "browser_handle_dialog", "browser_wait_for", "browser_run_code_unsafe",
 ]
 priv const CLOSED_TOOLS: [str; 1] = ["browser_take_screenshot"]
 priv const PERSON_TOOL: str = "browser_ask_person"
@@ -21,25 +21,40 @@ priv struct Sitting {
     window: str
     from_client: std.bytes.Bytes
     from_child: std.bytes.Bytes
+    /// How much of each was searched for the end of a line.
+    client_seen: u64
+    child_seen: u64
     /// Requests of the agent that wait for their turn.
     waiting: Vec<std.json.Value>
     /// Which of the agent's requests ask for the list of tools.
     listing: Vec<str>
+    /// Requests that the agent called off.
+    cancelled: Vec<str>
     questions: u64
-    /// Sites that a person was asked about.
-    asked: Vec<str>
 }
 
-/// Takes the first whole line, or none.
-priv fn take_line(mut bytes: std.bytes.Bytes) -> Option<str> {
-    for at in 0..bytes.len() {
+priv fn new_sitting(window: str) -> Sitting {
+    Sitting { window: window.clone(), from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), client_seen: 0, child_seen: 0, waiting: [], listing: [], cancelled: [], questions: 0 }
+}
+
+/// Takes the first whole line, or none. The part up to `seen` has no end of a line.
+priv fn take_line(mut bytes: std.bytes.Bytes, mut seen: u64) -> Option<str> {
+    for at in seen..bytes.len() {
         if bytes.byte(at) == '\n' {
             let line = std.text.from_utf8_lossy(bytes.view_range(0, at))
             bytes.consume(at + 1)
+            seen = 0
             return .Some(line)
         }
     }
+    seen = bytes.len()
     .None
+}
+
+priv fn without(list: Vec<str>, gone: str) -> Vec<str> {
+    let kept: Vec<str> = []
+    for one in list { if one != gone { kept.push(one.clone()) } }
+    kept
 }
 
 priv fn key_of(message: std.json.Value) -> str { if message.get_view("id") is .Some(id) { id.encode() } else { "" } }
@@ -59,6 +74,11 @@ priv fn text_of(message: std.json.Value) -> str {
         for at in 0..parts.len() { if parts.at_view(at) is .Some(part) { text.push(text_at(part, "text")) } }
     }
     text
+}
+
+priv fn went_wrong(message: std.json.Value) -> bool {
+    let .Some(result) = message.get_view("result") else { return true }
+    if result.get_view("isError") is .Some(wrong) { wrong.as_bool() ?? false } else { false }
 }
 
 /// The value that the page answered, from the words of the browser server around it.
@@ -90,8 +110,20 @@ priv fn say_to_client(client: std.os.Fd, line: str) needs { std.sys.Net, std.sys
 
 priv fn say_to_child(mut child: std.sys.IoChild, line: str) fails { std.sys.IoError } { std.sys.IoChild.write_all(mut child, "$line\n")? }
 
-/// Reads what came from the agent. Requests wait, all else goes on at once: an answer of the agent's
-/// program to the browser server, or word that a request is called off.
+/// Takes a request out of the line when the agent calls it off before its turn.
+priv fn call_off(mut sitting: Sitting, message: std.json.Value) -> bool {
+    let .Some(params) = message.get_view("params") else { return false }
+    let .Some(id) = params.get_view("requestId") else { return false }
+    let key = id.encode()
+    let kept: Vec<std.json.Value> = []
+    for request in sitting.waiting { if key_of(request) != key { kept.push(request.clone()) } }
+    let waited = kept.len() < sitting.waiting.len()
+    sitting.waiting = kept
+    if !waited { sitting.cancelled.push(key) }
+    waited
+}
+
+/// Reads what came from the agent. Steps of the browser wait for their turn, all else goes on at once.
 priv fn hear_client(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting) needs { std.sys.Net } fails { std.sys.IoError } {
     let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(client, mut sitting.from_client, COPY_BYTES)
     match got {
@@ -102,10 +134,17 @@ priv fn hear_client(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
         }
     }
     if sitting.from_client.len() > MAX_MESSAGE_BYTES { fail std.sys.io(.Invalid, "a message of the agent") }
-    while take_line(mut sitting.from_client) is .Some(line) {
+    while take_line(mut sitting.from_client, mut sitting.client_seen) is .Some(line) {
         let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
         let .Some(message) = parsed else { continue }
-        if is_request(message) { sitting.waiting.push(message.clone()) } else { say_to_child(mut child, message.encode())? }
+        let method = text_at(message, "method")
+        if is_request(message) && method == "tools/call" {
+            sitting.waiting.push(message.clone())
+            continue
+        }
+        if method == "notifications/cancelled" && call_off(mut sitting, message) { continue }
+        if is_request(message) && method == "tools/list" { sitting.listing.push(key_of(message)) }
+        say_to_child(mut child, message.encode())?
     }
 }
 
@@ -118,16 +157,17 @@ priv fn pass_messages(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
         .Err(error) => if error.kind != .TimedOut { fail error }
     }
     if sitting.from_child.len() > MAX_MESSAGE_BYTES { fail std.sys.io(.Invalid, "a message of the browser") }
-    while take_line(mut sitting.from_child) is .Some(line) {
+    while take_line(mut sitting.from_child, mut sitting.child_seen) is .Some(line) {
         let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
         let .Some(message) = parsed else { continue }
         let key = key_of(message)
         if message.get_view("method") is .None {
             if wanted != "" && key == wanted { return .Some(message.clone()) }
             // Late answers to questions that nobody waits for any more.
-            if key.starts_with("\"$OWN_MARK") { continue }
+            if key.starts_with("\"$OWN_MARK${sitting.window}-") { continue }
             if sitting.listing.contains(key) {
-                say_to_client(client, open_tools(message))?
+                sitting.listing = without(sitting.listing, key)
+                say_to_client(client, if message.get_view("result") is .Some(_) { open_tools(message) } else { message.encode() })?
                 continue
             }
         }
@@ -139,7 +179,7 @@ priv fn pass_messages(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
 /// Calls a tool for the desk itself. None when no answer came in time.
 priv fn ask_browser(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, tool: str, arguments: str) -> Option<std.json.Value> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     sitting.questions += 1
-    let key = "\"$OWN_MARK${sitting.questions}\""
+    let key = "\"$OWN_MARK${sitting.window}-${sitting.questions}\""
     say_to_child(mut child, "{\"jsonrpc\":\"2.0\",\"id\":$key,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":$arguments}}")?
     let started = std.sys.Clock.now()
     while std.sys.Clock.now() - started < QUESTION_LIMIT_NS {
@@ -149,10 +189,9 @@ priv fn ask_browser(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
     .None
 }
 
-/// A page that cannot be read, such as one with a dialog open, is left to the agent.
 priv fn look(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting) -> (Standing, str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let .Some(answer) = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(PAGE_QUESTION)}}")? else { return (.Clear, "") }
-    let .Some(page) = page_in(text_of(answer)) else { return (.Clear, "") }
+    let .Some(answer) = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(PAGE_QUESTION)}}")? else { return (.Unread, "") }
+    let .Some(page) = page_in(text_of(answer)) else { return (.Unread, "") }
     (standing_of(page), page.address)
 }
 
@@ -172,6 +211,14 @@ priv fn reload(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitti
 /// changed since the agent's step.
 priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting) -> (Standing, str, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let (standing, address) = look(client, mut child, mut sitting)?
+    if standing == .Unread {
+        // It may be between two pages.
+        pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
+        let (next, place) = look(client, mut child, mut sitting)?
+        standing = next
+        address = place
+        if standing == .Unread { return (standing, address, false) }
+    }
     if standing == .Clear || standing == .Check { return (standing, address, false) }
     let started = std.sys.Clock.now()
     let reloaded = false
@@ -185,7 +232,7 @@ priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
         let (next, place) = look(client, mut child, mut sitting)?
         standing = next
         address = place
-        if standing == .Clear || standing == .Check || standing == .Blocked && reloaded { return (standing, address, true) }
+        if standing == .Clear || standing == .Check || standing == .Unread || standing == .Blocked && reloaded { return (standing, address, true) }
     }
     // A check that never ends by itself waits for a click.
     (if standing == .Checking { .Check } else { standing }, address, true)
@@ -198,12 +245,15 @@ priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
 /// What the agent hears after its step.
 priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, answer: std.json.Value, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let (standing, address, changed) = settle_page(client, mut child, mut sitting)?
-    if standing != .Clear { note(folder, "page ${host_of(address)} is ${if standing == .Check { "a check" } else { "blocked" }}")? }
-    let text = if changed { fresh_view(client, mut child, mut sitting)? } else { text_of(answer) }
+    if standing == .Check || standing == .Blocked { note(folder, "page ${host_of(address)} is ${if standing == .Check { "a check" } else { "blocked" }}")? }
+    // A step that went wrong stays wrong, also when the page behind it opened.
+    let wrong = went_wrong(answer)
+    let view = if changed { fresh_view(client, mut child, mut sitting)? } else { "" }
+    let text = if !changed { text_of(answer) } else if wrong { "${text_of(answer)}\n$view" } else { view }
     match standing {
-        .Clear | .Checking => if changed { answer_text(key_of(answer), text, false) } else { answer.encode() }
-        .Check => answer_text(key_of(answer), "$text$CHECK_NOTE", false)
-        .Blocked => answer_text(key_of(answer), "$text$BLOCKED_NOTE", false)
+        .Clear | .Checking | .Unread => if changed { answer_text(key_of(answer), text, wrong) } else { answer.encode() }
+        .Check => answer_text(key_of(answer), "$text$CHECK_NOTE", wrong)
+        .Blocked => answer_text(key_of(answer), "$text$BLOCKED_NOTE", wrong)
     }
 }
 
@@ -218,28 +268,40 @@ priv fn show_progress(client: std.os.Fd, request: std.json.Value, count: u64) ne
 /// Shows a message on the Mac. The site is a checked host, and goes in as an argument and not as code.
 priv fn call_person(site: str) needs { std.sys.Process, std.sys.Stdio } {
     std.sys.Stdio.eprintln("$site asks for a person. Open the browser's window with `botbox watch`.")
-    let command = std.sys.argv_command([NOTICE_PROGRAM, "-e", "on run words", "-e", "display notification (item 1 of words) with title \"$PROGRAM_NAME\"", "-e", "end run", "$site asks for a person: botbox watch"])
+    let command = std.sys.argv_command([NOTICE_PROGRAM, "-e", "on run words", "-e", "display notification (item 1 of words) with title \"$PROGRAM_NAME\"", "-e", "end run", "A person is needed for $site: botbox watch"])
     std.sys.timeout(mut command, HOME_LIMIT_SEC * SECOND_NS)
     // The line above and the page of `botbox watch` say it too.
     let _: Option<std.sys.Output> = try std.sys.Process.run(command)
 }
 
+/// Waits until no person has control. False when the agent called the request off meanwhile.
+priv fn await_turn(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, windows: std.sync.Mutex<Vec<Window>>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    while !begin_step(windows, sitting.window, std.sys.Clock.now()) {
+        pause(client, mut child, mut sitting, DESK_LOOK_NS)?
+        if sitting.cancelled.contains(key) { return false }
+    }
+    true
+}
+
 /// Asks the person and waits until the page opens, the person says no, or nobody comes.
-priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>) -> str
+priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> str
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
-    let (standing, address, _) = settle_page(client, mut child, mut sitting)?
+    if !await_turn(client, mut child, mut sitting, key_of(request), windows)? { return "" }
+    let settled: Result<(Standing, str, bool), std.sys.IoError> = try settle_page(client, mut child, mut sitting)
+    end_step(windows, sitting.window)
+    let (standing, address, _) = settled?
     let site = host_of(address)
     if standing == .Clear { return "The page is open. Nobody was asked.\n${fresh_view(client, mut child, mut sitting)?}" }
+    if standing == .Unread { return "Nobody was asked, for this page cannot be read. A dialog may be open: browser_handle_dialog answers it." }
     if standing == .Blocked || site == "" { return "Nobody was asked, for a person cannot change this.$BLOCKED_NOTE" }
-    if sitting.asked.contains(site) { return "The person was asked about $site already and is not asked again. Take another route, or leave this site out and say so." }
-    sitting.asked.push(site.clone())
+    if !may_ask(asks, site, std.sys.Clock.now()) { return "The person was asked about $site already, or about many sites, and is not asked again now. Take another route, or leave this site out and say so." }
     note(bot.folder, "person asked about $site")?
     set_asked(windows, sitting.window, .Some(site.clone()))
     call_person(site)
     let started = std.sys.Clock.now()
     let shown: u64 = 0
     let opened = false
-    while !opened && is_asked(windows, sitting.window) && std.sys.Clock.now() - started < PERSON_LIMIT_NS {
+    while !opened && is_asked(windows, sitting.window) && !sitting.cancelled.contains(key_of(request)) && std.sys.Clock.now() - started < PERSON_LIMIT_NS {
         pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
         if (std.sys.Clock.now() - started) / PROGRESS_NS > shown {
             shown += 1
@@ -256,16 +318,10 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     "${if declined { "The person does not want to answer this check" } else { "Nobody answered" }}. Do not ask again. Take another route, or leave this site out and say so."
 }
 
-/// Serves the first request that waits.
-priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>)
+/// Serves one step of the agent.
+priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
-    let method = text_at(request, "method")
-    if method != "tools/call" {
-        if method == "tools/list" { sitting.listing.push(key) }
-        say_to_child(mut child, request.encode())?
-        return
-    }
     let tool = if request.get_view("params") is .Some(params) { text_at(params, "name") } else { "" }
     for closed in CLOSED_TOOLS {
         if tool == closed {
@@ -274,17 +330,21 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
         }
     }
     if tool == PERSON_TOOL {
-        let said = ask_person(client, mut child, mut sitting, request, bot, windows)?
-        say_to_client(client, answer_text(key, said, false))?
+        let said = ask_person(client, mut child, mut sitting, request, bot, windows, asks)?
+        if !sitting.cancelled.contains(key) { say_to_client(client, answer_text(key, said, false))? }
         return
     }
     // A person who has control goes first.
-    while !begin_step(windows, sitting.window, std.sys.Clock.now()) { pause(client, mut child, mut sitting, DESK_LOOK_NS)? }
+    if !await_turn(client, mut child, mut sitting, key, windows)? { return }
     let served: Result<(), std.sys.IoError> = try {
         say_to_child(mut child, request.encode())?
         loop {
             if std.tasks.scope_cancelled() { fail std.sys.io(.Denied, "the desk") }
-            let .Some(answer) = pass_messages(client, mut child, mut sitting, key)? else { continue }
+            let .Some(answer) = pass_messages(client, mut child, mut sitting, key)? else {
+                // The browser says nothing more about a step that was called off.
+                if sitting.cancelled.contains(key) { break }
+                continue
+            }
             let moves = false
             for moving in MOVING_TOOLS { moves = moves || tool == moving }
             say_to_client(client, if moves { settled_answer(client, mut child, mut sitting, answer, bot.folder)? } else { answer.encode() })?
@@ -295,35 +355,38 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
     if served is .Err(error) { fail error }
 }
 
-priv fn sit(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, bot: Bot, windows: std.sync.Mutex<Vec<Window>>)
+priv fn sit(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     while !std.tasks.scope_cancelled() {
         let next: Option<std.json.Value> = try sitting.waiting.remove(0)
-        if next is .Some(request) { serve_request(client, mut child, mut sitting, request, bot, windows)? }
+        if next is .Some(request) {
+            sitting.cancelled = []
+            serve_request(client, mut child, mut sitting, request, bot, windows, asks)?
+        }
         let _ = pass_messages(client, mut child, mut sitting, "")?
     }
 }
 
 /// Runs one browser for one agent, from its first message to its last.
-priv fn serve_agent(client: std.os.Fd, bot: Bot, windows: std.sync.Mutex<Vec<Window>>)
+priv fn serve_agent(client: std.os.Fd, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Random } fails { std.sys.IoError, Problem } {
     let name = random_hex(PASS_NAME_BYTES)?
     let child = std.sys.spawn_io(attached_command(bot, "exec $GUEST_RUNNER $GUEST_BROWSER $name", false), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
-    let state = Sitting { window: name.clone(), from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), waiting: [], listing: [], questions: 0, asked: [] }
+    let state = new_sitting(name)
     open_window(windows, name)
-    let done: Result<(), std.sys.IoError> = try sit(client, mut child, mut state, bot, windows)
+    let done: Result<(), std.sys.IoError> = try sit(client, mut child, mut state, bot, windows, asks)
     close_window(windows, name)
     std.sys.IoChild.abort(move child)
     if done is .Err(error) { note(bot.folder, "browser $name ended, ${error.path}")? }
 }
 
-priv fn work_browsers(waiting: std.sync.Channel<std.os.Fd>, bot: Bot, windows: std.sync.Mutex<Vec<Window>>)
+priv fn work_browsers(waiting: std.sync.Channel<std.os.Fd>, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Random } {
     while !std.tasks.scope_cancelled() {
         let next = waiting.recv_timeout(LOOK_NS)
         match move next {
             .Ok(client) => {
-                try { serve_agent(client, bot, windows)? } catch {
+                try { serve_agent(client, bot, windows, asks)? } catch {
                     Problem { text } => std.sys.Stdio.eprintln("botbox: $text")
                     std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("botbox: a browser did not start: $path")
                 }
@@ -340,9 +403,11 @@ pub fn serve_browsers(listener: std.os.Fd, bot: Bot, windows: std.sync.Mutex<Vec
     std.sys.Net.set_nonblocking(listener, true)?
     let waiting = std.sync.Channel.new<std.os.Fd>(BROWSER_WORKERS)
     defer hang_up_all(move waiting)
+    let asks = std.sync.Mutex.new<Vec<Ask>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move asks) }
     let accepted: Result<(), std.sys.IoError> = scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for _ in 0..BROWSER_WORKERS { tasks.push_linear(fork { work_browsers(waiting, bot, windows) }) }
+        for _ in 0..BROWSER_WORKERS { tasks.push_linear(fork { work_browsers(waiting, bot, windows, asks) }) }
         let ended: Result<(), std.sys.IoError> = try accept_clients(listener, waiting)
         waiting.close()
         std.Vec.drain_with(move tasks) { move task => std.tasks.Task.join_ok(move task) }

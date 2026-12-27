@@ -74,16 +74,16 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 
 ## When a site refuses
 
-The agent talks to its browser through a desk on the Mac. After each step the desk looks at the page and puts it in one of four states. The agent sees the result only when the page has settled, so waiting costs no tokens.
+The agent talks to its browser through a desk on the Mac. After each step that can lead to another page the desk looks at the page and puts it in one of four states. The agent sees the result only when the page has settled, so waiting costs no tokens.
 
 | State | What it means | What happens |
 |---|---|---|
 | clear | an ordinary page | the agent goes on |
-| checking | the page checks the browser by itself | the desk waits up to 45 seconds, with one reload on the way |
+| checking | the page checks the browser by itself | the desk waits for about 45 seconds, and longer when the browser itself hangs, with one reload on the way |
 | check | a person has to answer | other routes first, then the person is asked once |
 | blocked | a flat refusal | one reload, then other routes. The person is never asked, for there is nothing to do |
 
-Other routes are a public interface or feed of the site, a shopping search, and another shop. The desk allows one request to the person for each site in a run. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
+Other routes are a public interface or feed of the site, a shopping search, and another shop. The desk asks the person about the same site once an hour, and about ten sites an hour at most. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
 
 The states are told apart by the status, the length of the text, and the addresses and words of known guards. A guard that is not known looks like an ordinary page.
 

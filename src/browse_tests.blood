@@ -7,12 +7,13 @@ priv const FAKE_BROWSER: str = """
     pages = sys.argv[1:]
     for line in sys.stdin:
         asked = json.loads(line)
+        if "id" not in asked: continue
         name = asked.get("params", {}).get("name", "")
         if name == "browser_evaluate":
             said = "### Result\\n" + (pages.pop(0) if len(pages) > 1 else pages[0]) + "\\n### Page\\n"
         else:
             said = {"browser_navigate": "went there", "browser_snapshot": "the tree"}.get(name, "")
-        result = {"content": [{"type": "text", "text": said}]}
+        result = {"content": [{"type": "text", "text": said}], "isError": name == "browser_click"}
         if asked["method"] == "tools/list":
             result = {"tools": [{"name": "browser_click"}, {"name": "browser_take_screenshot"}]}
         print(json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": result}), flush=True)
@@ -23,34 +24,42 @@ priv fn page_words(status: u64, length: u64, sources: str) -> str {
     "{\"address\":\"https://shop.example/a\",\"title\":\"\",\"status\":$status,\"text\":\"\",\"length\":$length,\"inner\":$sources,\"sources\":$sources}"
 }
 
-priv fn serve_one(client: std.os.Fd, request: str, pages: Vec<str>, asked: Vec<str>)
+priv fn serve_one(client: std.os.Fd, pages: Vec<str>, asked: Vec<str>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(client, true)?
     let words: Vec<str> = ["/usr/bin/python3", "-I", "-c", FAKE_BROWSER]
     for page in pages { words.push(page.clone()) }
-    let state = Sitting { window: "w", from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), waiting: [], listing: [], questions: 0, asked: asked.clone() }
+    let state = new_sitting("w")
     let windows = std.sync.Mutex.new<Vec<Window>>([])
     defer { let _ = std.sync.Mutex.into_inner(move windows) }
     open_window(windows, "w")
     std.sys.Fs.make_dir_all("/bot")?
     let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "" }
-    let parsed: Option<std.json.Value> = try std.json.Value.parse(request)
+    let asks = std.sync.Mutex.new<Vec<Ask>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move asks) }
+    for site in asked { let _ = may_ask(asks, site, std.sys.Clock.now()) }
     let child = std.sys.spawn_io(std.sys.argv_command(words), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
     let served: Result<(), std.sys.IoError> = try {
-        serve_request(client, mut child, mut state, parsed ?? std.json.Value.Null, bot, windows)?
-        // The answer to a question about the tools passes by itself.
-        if request.contains("tools/list") { pause(client, mut child, mut state, SECOND_NS)? }
+        // Everything that the agent said is here at once.
+        pause(client, mut child, mut state, SECOND_NS)?
+        while !state.waiting.is_empty() {
+            let request = state.waiting.remove(0) ?? std.json.Value.Null
+            serve_request(client, mut child, mut state, request, bot, windows, asks)?
+        }
     }
     std.sys.IoChild.abort(move child)
     if served is .Err(error) { fail error }
 }
 
-/// Gives the desk one request of an agent and answers what the agent hears.
+/// Gives the desk what an agent says and answers what the agent hears.
 priv fn agent_hears(request: str, pages: Vec<str>, asked: Vec<str>) -> str
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let (client, program) = socket_pair()?
     defer std.sys.Net.close_quiet(move program)
-    let served: Result<(), std.sys.IoError> = try serve_one(client, request, pages, asked)
+    let served: Result<(), std.sys.IoError> = try {
+        std.sys.Net.send(program, "$request\n")?
+        serve_one(client, pages, asked)?
+    }
     std.sys.Net.close_quiet(move client)
     if served is .Err(error) { fail error }
     read_all(program)?
@@ -103,5 +112,34 @@ test "the agent gets no screenshots" {
         assert !list.contains("browser_take_screenshot")
         let said = agent_hears(step("browser_take_screenshot"), [""], [])?
         assert said.contains("This tool is closed")
+    }
+}
+
+test "a step that went wrong stays wrong when the page behind it opens" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(step("browser_click"), [page_words(403, 0, "[]"), page_words(200, 9000, "[]")], [])?
+        assert said.contains("the tree")
+        assert said.contains("\"isError\":true")
+    }
+}
+
+test "a page that cannot be read is no open page" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(step("browser_ask_person"), ["a dialog"], [])?
+        assert said.contains("cannot be read")
+    }
+}
+
+test "a step that was called off before its turn is not done" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears("${step("browser_navigate")}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":7}}", [page_words(200, 9000, "[]")], [])?
+        assert said == ""
+    }
+}
+
+test "the desk leaves names like its own to the agent" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears("{\"jsonrpc\":\"2.0\",\"id\":\"botbox-1\",\"method\":\"ping\"}", [""], [])?
+        assert said.contains("botbox-1")
     }
 }

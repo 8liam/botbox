@@ -58,12 +58,14 @@ pub const WATCH_SCRIPT: str = """
     let stream = null;
     let notice = "";
     let queue = [];
-    let sending = false;
+    let sending = null;
+    let ready = false;
     let buttons = 0;
+    let last = "0 0";
     const held = new Map();
 
     const call = (method, path, body, signal) => fetch(path, { method, body, signal, headers: { "X-Botbox-Token": token, "X-Botbox-Viewer": viewer } });
-    const tell = async (act, body) => { try { return (await call("POST", "/" + act + "/" + shown, body)).ok; } catch { return false; } };
+    const tell = async (act, body, name = shown) => { try { return (await call("POST", "/" + act + "/" + name, body)).ok; } catch { return false; } };
 
     async function show(name) {
       if (stream) stream.abort();
@@ -71,6 +73,7 @@ pub const WATCH_SCRIPT: str = """
       const own = stream = new AbortController();
       try {
         const answer = await call("GET", "/pixels/" + name, undefined, own.signal);
+        if (!answer.ok) throw new Error("refused");
         const reader = answer.body.getReader();
         let rest = new Uint8Array(0);
         const take = async (count) => {
@@ -129,8 +132,10 @@ pub const WATCH_SCRIPT: str = """
         if (windows.length) show((asking || windows[0]).name);
       }
       const now = windows.find((window) => window.name === shown);
-      if (mine && now && !now.mine) { mine = wanted = false; letGo(); notice = "The control went back to the agent."; }
+      if (mine && now && !now.mine) { mine = wanted = false; queue = []; held.clear(); buttons = 0; notice = "The control went back to the agent."; }
       if (now && wanted) { mine = await tell(mine ? "renew" : "take"); if (!mine) notice = "Somebody else has the control."; wanted = mine; }
+      // A press during the agent's last step would hit another page than the person saw.
+      ready = mine && now && now.mine && !now.busy;
       const tabs = at("tabs");
       tabs.replaceChildren(...(windows.length > 1 ? windows : []).map((window, index) => {
         const tab = document.createElement("button");
@@ -146,7 +151,7 @@ pub const WATCH_SCRIPT: str = """
       document.body.classList.toggle("mine", mine);
       const site = now && now.asked;
       at("state").textContent = !now ? "No browser runs."
-        : mine && now.busy ? "Yours in a moment: the agent ends its step."
+        : mine && !ready ? "Yours in a moment: the agent ends its step."
         : mine ? (site ? site + ": answer the check. The agent goes on by itself when the page opens." : "You have the control. The agent waits.")
         : site ? site + " asks for a person."
         : notice || "You are watching. The agent has the control.";
@@ -154,21 +159,33 @@ pub const WATCH_SCRIPT: str = """
 
     async function giveBack() {
       if (!mine) return;
+      const name = shown;
       letGo();
       await flush();
-      mine = wanted = false;
-      await tell("give");
+      mine = wanted = ready = false;
+      await tell("give", undefined, name);
     }
 
-    async function flush() {
-      if (sending) return;
-      sending = true;
-      while (queue.length) await tell("hand", queue.splice(0, 200).join("\\n"));
-      sending = false;
+    // One batch after the other, all to the browser they were meant for.
+    function flush() {
+      const name = shown;
+      sending = sending || (async () => {
+        while (queue.length) {
+          if (await tell("hand", queue.splice(0, 200).join("\\n"), name)) continue;
+          // The Mac lets go of everything when the control ends, so nothing stays pressed.
+          queue = [];
+          held.clear();
+          mine = wanted = ready = false;
+          notice = "The control went back to the agent.";
+          await tell("give", undefined, name);
+        }
+        sending = null;
+      })();
+      return sending;
     }
 
     function move(line) {
-      if (!mine) return;
+      if (!ready) return;
       // Only the last of several moves without a press counts.
       if (line[0] === "p" && queue.length && queue.at(-1).startsWith("p " + buttons + " ") && line.startsWith("p " + buttons + " ")) queue.pop();
       queue.push(line);
@@ -176,6 +193,7 @@ pub const WATCH_SCRIPT: str = """
     }
 
     function letGo() {
+      if (buttons) queue.push("p 0 " + last);
       for (const key of held.values()) queue.push("u " + key);
       held.clear();
       buttons = 0;
@@ -189,6 +207,8 @@ pub const WATCH_SCRIPT: str = """
     }
 
     const pointer = (event) => {
+      if (!ready) return;
+      last = place(event);
       // The page counts right before middle, the screen middle before right.
       const pressed = (event.buttons & 1) | (event.buttons & 2) << 1 | (event.buttons & 4) >> 1;
       const changed = pressed !== buttons;
@@ -201,7 +221,7 @@ pub const WATCH_SCRIPT: str = """
     canvas.addEventListener("pointerup", pointer);
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     canvas.addEventListener("wheel", (event) => {
-      if (!mine) return;
+      if (!ready) return;
       event.preventDefault();
       const wheel = event.deltaY < 0 ? 8 : 16;
       queue.push("p " + (buttons | wheel) + " " + place(event));
@@ -209,7 +229,7 @@ pub const WATCH_SCRIPT: str = """
       flush();
     }, { passive: false });
     canvas.addEventListener("keydown", (event) => {
-      if (!mine || event.metaKey) return;
+      if (!ready || event.metaKey) return;
       const code = event.key.length === 1 ? event.key.codePointAt(0) : 0;
       const key = KEYS[event.key] || (code && (code < 256 ? code : 0x1000000 + code));
       if (!key) return;

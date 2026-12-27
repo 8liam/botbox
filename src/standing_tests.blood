@@ -29,6 +29,7 @@ test "a question for a person is a check" {
 }
 
 test "a flat refusal is blocked" {
+    assert standing("Access Denied", 200, "Access Denied. You don't have permission to access this server.", "", []) == .Blocked
     assert standing("ERROR: The request could not be satisfied", 403, "403 ERROR The request could not be satisfied. Request blocked.", "", []) == .Blocked
     assert standing("", 403, "", "Access denied Error 15 This request was blocked by our security service", ["https://shop.example/_Incapsula_Resource?SWJIYLWA=1"]) == .Blocked
     assert standing("shop.example", 403, "", "", ["https://geo.captcha-delivery.com/captcha/?cid=1&t=bv"]) == .Blocked

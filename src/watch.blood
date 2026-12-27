@@ -111,7 +111,7 @@ priv fn act_on(call: Call, body: str, bot: Bot, windows: std.sync.Mutex<Vec<Wind
     }
 }
 
-priv fn serve_viewer(client: std.os.Fd, bot: Bot, digest: std.Vec<u8>, windows: std.sync.Mutex<Vec<Window>>)
+priv fn serve_viewer(client: std.os.Fd, bot: Bot, digest: std.Vec<u8>, windows: std.sync.Mutex<Vec<Window>>, streams: std.sync.Mutex<u64>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     let bytes = std.bytes.Bytes.new()
     let .Some(length) = head_of(client, mut bytes)? else { return }
@@ -137,8 +137,21 @@ priv fn serve_viewer(client: std.os.Fd, bot: Bot, digest: std.Vec<u8>, windows: 
     if call.method == "GET" && call.act == "windows" {
         send_page(client, "application/json", window_list(windows, call.viewer, std.sys.Clock.now()))?
     } else if call.method == "GET" && call.act == "pixels" && call.window != "" {
-        send_whole(client, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n$PAGE_RULES\r\n")?
-        stream_screen(client, bot, call.window, call.viewer, windows)?
+        let room = std.sync.Mutex.with(streams) { mut count =>
+            let free = count < MOST_STREAMS
+            if free { count += 1 }
+            free
+        }
+        if !room {
+            send_whole(client, short_answer("503 Service Unavailable"))?
+            return
+        }
+        let shown: Result<(), std.sys.IoError> = try {
+            send_whole(client, "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n$PAGE_RULES\r\n")?
+            stream_screen(client, bot, call.window, call.viewer, windows)?
+        }
+        std.sync.Mutex.with(streams) { mut count => count -= 1 }
+        if shown is .Err(error) { fail error }
     } else if call.method == "POST" && call.window != "" && call.length <= MAX_WATCH_BODY_BYTES {
         let whole = length + call.length
         read_body(client, mut bytes, whole)?
@@ -149,7 +162,7 @@ priv fn serve_viewer(client: std.os.Fd, bot: Bot, digest: std.Vec<u8>, windows: 
     }
 }
 
-priv fn work_viewers(waiting: std.sync.Channel<std.os.Fd>, bot: Bot, digest: std.Vec<u8>, windows: std.sync.Mutex<Vec<Window>>)
+priv fn work_viewers(waiting: std.sync.Channel<std.os.Fd>, bot: Bot, digest: std.Vec<u8>, windows: std.sync.Mutex<Vec<Window>>, streams: std.sync.Mutex<u64>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     while !std.tasks.scope_cancelled() {
         let next = waiting.recv_timeout(LOOK_NS)
@@ -158,7 +171,7 @@ priv fn work_viewers(waiting: std.sync.Channel<std.os.Fd>, bot: Bot, digest: std
                 // A page that was closed is no fault.
                 let _: Result<(), std.sys.IoError> = try {
                     std.sys.Net.set_nonblocking(client, true)?
-                    serve_viewer(client, bot, digest, windows)?
+                    serve_viewer(client, bot, digest, windows, streams)?
                 }
                 std.sys.Net.close_quiet(move client)
             }
@@ -178,9 +191,11 @@ pub fn serve_viewers(listener: std.os.Fd, bot: Bot, token: str, windows: std.syn
     let digest = digest_of(token)
     let waiting = std.sync.Channel.new<std.os.Fd>(WATCH_WORKERS)
     defer hang_up_all(move waiting)
+    let streams = std.sync.Mutex.new<u64>(0)
+    defer { let _ = std.sync.Mutex.into_inner(move streams) }
     let accepted: Result<(), std.sys.IoError> = scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for _ in 0..WATCH_WORKERS { tasks.push_linear(fork { work_viewers(waiting, bot, digest, windows) }) }
+        for _ in 0..WATCH_WORKERS { tasks.push_linear(fork { work_viewers(waiting, bot, digest, windows, streams) }) }
         let ended: Result<(), std.sys.IoError> = try accept_clients(listener, waiting)
         waiting.close()
         std.Vec.drain_with(move tasks) { move task => std.tasks.Task.join_ok(move task) }

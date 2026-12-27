@@ -183,6 +183,10 @@ pub const PAGE_RELOAD_NS: u64 = 15 * SECOND_NS
 pub const PAGE_LIMIT_NS: u64 = 45 * SECOND_NS
 /// How long the browser may take to answer the desk's own question.
 pub const QUESTION_LIMIT_NS: u64 = 60 * SECOND_NS
+/// How long the same site does not ask again, and how many sites may ask in that time. The machine
+/// cannot flood the person.
+pub const ASK_REST_NS: u64 = 3600 * SECOND_NS
+pub const MOST_ASKS: u64 = 10
 pub const PERSON_LIMIT_NS: u64 = 600 * SECOND_NS
 pub const PROGRESS_NS: u64 = 10 * SECOND_NS
 /// How long the desk waits for the browser before it looks at the agent again.
@@ -192,6 +196,8 @@ pub const DESK_LOOK_NS: u64 = SECOND_NS / 50
 pub const WATCH_PORT: u16 = 60630
 pub const WATCH_FILE: str = "watch.txt"
 pub const WATCH_WORKERS: u64 = 8
+/// Pictures at one time. The other workers stay free for the hand and the lease.
+pub const MOST_STREAMS: u64 = 4
 pub const OPEN_PROGRAM: str = "/usr/bin/open"
 pub const MAX_WATCH_BODY_BYTES: u64 = 65536
 /// A screen larger than this in one direction is not believed.

@@ -9,6 +9,8 @@ pub enum Standing {
     /// Only a person can answer what it asks.
     Check
     Blocked
+    /// The browser cannot say. A dialog may stand in front of the page.
+    Unread
 }
 
 /// What the browser says about a page. All of it is the site's word: a page can feign any state, and
@@ -79,7 +81,7 @@ pub fn standing_of(page: Page) -> Standing {
     if is_final(page) { return .Blocked }
     let bare = page.length == 0 || refused
     if holds_any(words, PERSON_WORDS) || holds_any(inner, PERSON_WORDS) && bare || bare && any_source(page, PERSON_SOURCES) { return .Check }
-    if holds_any(inner, BLOCKED_WORDS) && bare { return .Blocked }
+    if holds_any(words, BLOCKED_WORDS) || holds_any(inner, BLOCKED_WORDS) && bare { return .Blocked }
     if holds_any(words, CHECKING_WORDS) && (refused || any_source(page, CHECKING_SOURCES)) || bare && any_source(page, CHECKING_SOURCES) { return .Checking }
     if refused { return .Blocked }
     // Nothing to see yet.

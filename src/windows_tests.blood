@@ -29,6 +29,16 @@ test "a hand moves nothing before the agent's step has ended" {
     assert !begin_step(windows, "s", T)
 }
 
+test "a person is asked about a site once an hour, and not about many" {
+    let asks = std.sync.Mutex.new<Vec<Ask>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move asks) }
+    assert may_ask(asks, "a.example", T)
+    assert !may_ask(asks, "a.example", T + ASK_REST_NS - 1)
+    for number in 1..MOST_ASKS { assert may_ask(asks, "$number.example", T) }
+    assert !may_ask(asks, "one-more.example", T)
+    assert may_ask(asks, "a.example", T + ASK_REST_NS)
+}
+
 test "only the holder's hand moves, and nothing is left over for the next one" {
     let windows = std.sync.Mutex.new<Vec<Window>>([])
     defer { let _ = std.sync.Mutex.into_inner(move windows) }

@@ -20,6 +20,29 @@ pub struct Window {
     hands: Vec<Hand>
 }
 
+/// A site that a person was asked about.
+pub struct Ask {
+    site: str
+    at: u64
+}
+
+/// Whether a person may be asked about the site now, and if so, keeps it in mind.
+pub fn may_ask(asks: std.sync.Mutex<Vec<Ask>>, site: str, now: u64) -> bool {
+    std.sync.Mutex.with(asks) { mut all =>
+        let recent: Vec<Ask> = []
+        let known = false
+        for ask in all {
+            if now - ask.at >= ASK_REST_NS { continue }
+            known = known || ask.site == site
+            recent.push(ask.clone())
+        }
+        let open = !known && recent.len() < MOST_ASKS
+        if open { recent.push(Ask { site: site.clone(), at: now }) }
+        all = recent
+        open
+    }
+}
+
 priv fn Window.is_held(window: Window, now: u64) -> bool { window.holder != "" && now - window.renewed < LEASE_NS }
 
 pub fn open_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
