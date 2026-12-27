@@ -2,7 +2,7 @@
 
 ## The first version
 
-It is done when an agent in the machine can finish a coding task and use its browser, and `botbox check` proves that it cannot reach the Mac, other machines at home, the tailnet or a file on the Mac. Until then no real account goes in. The agent uses an API key of its own with a low spending limit.
+It is done when an agent in the machine can finish a coding task and use its browser, and `botbox check` proves that it cannot reach the Mac, other machines at home, the tailnet or a file on the Mac. The API key never enters the machine. No real account goes in before a round of attacks with made-up secrets has passed.
 
 ## Why the network needs its own wall
 
@@ -12,30 +12,38 @@ The machine runs under [Lima](https://github.com/lima-vm/lima) with user-mode ne
 
 The guest has sudo, so a firewall inside it is no wall. The wall has to stand on the Mac:
 
-1. `botbox up` starts `limactl` with `sandbox-exec` and a profile that denies outgoing connections. Allowed are Lima's own Unix sockets and one fixed loopback port, the machine's SSH. A sandbox is inherited by every child, so it also covers the process that Lima leaves running. No admin rights are needed.
+1. `botbox up` starts `limactl` with `sandbox-exec` and a profile that denies outgoing connections. Allowed are Lima's own Unix sockets and one fixed port of the Mac, the machine's SSH. A sandbox is inherited by every child, so it also covers the process that Lima leaves running. No admin rights are needed.
 2. An SSH reverse tunnel gives the guest `127.0.0.1:3128`, which leads to the proxy on the Mac.
-3. The proxy looks the name up itself, refuses the name when any IPv4 answer is not public, and connects to exactly the address it checked. A name that changes its answer later gains nothing.
+3. The proxy serves only sites on a list that a person keeps, and asks no DNS server about any other name: the owner of a domain reads the names that are looked up. For a site on the list it looks the name up itself, refuses the name when any IPv4 answer is not public, and connects to exactly the address it checked. A name that changes its answer later gains nothing.
 
 IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells them apart from the internet.
 
 ## Rules
 
 - **Fail closed.** Without `botbox up` the agent does not start.
-- **Prove it, with a control.** `botbox check` opens a listener on every address of the Mac and first connects to it from the Mac. Only then does a failed attempt from the guest mean anything.
+- **Prove it, with a control.** `botbox check` opens a listener on every address of the Mac and first connects to it from the Mac. Only then does a failed attempt from the guest mean anything. The listener is Apple's `nc`, because the firewall of macOS finishes the handshake for other programs and then holds the connection back, so they would see nothing.
+- **Prove that the proof can fail.** `botbox selftest` takes one protection away at a time, towards listeners it planted itself, and no agent can start meanwhile.
+- **What cannot be logged does not happen.** A full disk closes the proxy.
 - **Treat what comes out of the machine as hostile.**
 - **Blood's checker still accepts some unsafe programs**, by its own notes. So the sandbox of macOS is the wall, and Blood code decides only what the proxy lets through.
 
-## Open questions
+## Answered
 
-- Does the machine start under the sandbox profile at all? Nothing has been tried yet.
-- Does the sandbox also stop DNS lookups that `limactl` makes for the guest? They would be a way to leak data.
-- Which guest settings give the proxy to every program: login shells, services of the user, `apt` under sudo and Chrome?
-- A router may answer on its public address from inside the home. The proxy cannot know that address.
+- The machine starts under the sandbox profile, in about five seconds. Lima needs a temporary folder of its own, because the profile closes the shared ones.
+- The sandbox also stops the DNS lookups that Lima makes for the guest. Without the seal six kinds of lookup were tried and five were answered. With it none was.
+- The proxy setting has to go to `/etc/environment`, `environment.d`, `apt.conf.d` and a Chrome policy. Each of them misses some programs.
+- A specific rule in a sandbox profile, such as `file-read-data`, beats a wildcard such as `file-read*`, whatever their order. `localhost` in a rule means every address of the Mac.
+- The process that runs the virtual hardware is started by the system and not by Lima, so it is outside the sandbox. It passes network frames to Lima through a file handle and opens no connections for the guest.
+
+## Open
+
+- A router may answer on its public address from inside the home. The proxy cannot know that address. The list of sites covers this as long as nobody opens a name that leads there.
+- Several sites share the servers of one content network. A program can name an open site to the proxy and another one inside the encrypted connection, where the proxy cannot look.
 
 ## Order of work
 
-1. The proxy, the sealed start and the isolation check.
+1. The proxy with its list of sites, the sealed start, the isolation check and its self-test. Done.
 2. A program that agent clients run in place of `claude`, which starts Claude Code inside the machine.
-3. A gate: the API key stays on the Mac, sites are allowed one by one, every request is logged, and one switch stops everything.
+3. The broker: the API key stays on the Mac. The guest gets a loopback port and a random token that dies with the process it was made for. The broker drops every credential it receives, writes the request anew, adds the real key and sends it to one fixed address. Money and time have limits.
 4. Planted fake secrets, and attempts to make the agent leak them. No real account before this passes.
-5. A second machine for the browser with signed-in sites, a vault that fills passwords the agent never sees, and approval on the phone.
+5. A second machine for the browser with signed-in sites, a vault that fills passwords the agent never sees, and approval on the phone. Watching the screen is view only. Control is a lease with a heartbeat: a viewer that crashes gives it back, and the agent waits meanwhile. A secret that a person types becomes a reference for one use by one agent, and its value is masked in chat and logs.
