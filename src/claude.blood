@@ -2,23 +2,6 @@
 // in the machine.
 namespace botbox.claude
 
-/// The name of the run, once the supervisor has made its token.
-priv fn ask_for_pass(bot: botbox.Bot) -> (std.os.Fd, str) needs { std.sys.Unix, std.sys.Net } fails { botbox.Problem } {
-    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Unix.connect("${bot.folder}/${botbox.PASS_SOCKET}")
-    let desk = match move connected {
-        .Ok(socket) => socket
-        .Err(_) => fail botbox.Problem { text: "the machine is not ready. Start it with `botbox up`." }
-    }
-    let heard = std.bytes.Bytes.new()
-    let read: Result<(), std.sys.IoError> = try { while std.sys.Net.recv(desk, mut heard)? > 0 && !std.text.from_utf8_lossy(heard).ends_with("\n") {} }
-    let name = std.text.from_utf8_lossy(heard).trim().clone()
-    if read.is_err() || !botbox.is_pass_name(name) {
-        std.sys.Net.close_quiet(move desk)
-        fail botbox.Problem { text: "the machine gave no token. `botbox up` says why." }
-    }
-    (desk, name)
-}
-
 /// What the run prints, on its way to a person's terminal.
 priv struct Views {
     out: botbox.Screen
@@ -82,7 +65,7 @@ priv fn run() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Net, 
     let bot = botbox.find_bot()?
     if !botbox.is_sealed(bot) { fail botbox.Problem { text: "the machine is not running under its seal. Start it with `botbox up`." } }
     let folder = try { std.sys.Fs.resolve(".")? } catch { error => fail botbox.problem_of("this folder", error) }
-    let (desk, name) = ask_for_pass(bot)?
+    let (desk, name) = botbox.ask_for_pass(bot)?
     defer std.sys.Net.close_quiet(move desk)
     let views = Views { out: botbox.new_screen(), err: botbox.new_screen(), out_is_terminal: std.sys.Stdio.is_tty(1), err_is_terminal: std.sys.Stdio.is_tty(2), out_open: true, err_open: true }
     let terminal = std.sys.Stdio.is_tty(0) && views.out_is_terminal

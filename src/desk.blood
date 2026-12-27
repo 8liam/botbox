@@ -61,3 +61,20 @@ pub fn serve_desk(listener: std.os.Fd, bot: Bot, passes: std.sync.Mutex<Vec<Pass
     }
     if accepted is .Err(error) { fail error }
 }
+
+/// The name of the run, once the supervisor has made its token.
+pub fn ask_for_pass(bot: Bot) -> (std.os.Fd, str) needs { std.sys.Unix, std.sys.Net } fails { Problem } {
+    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Unix.connect("${bot.folder}/$PASS_SOCKET")
+    let desk = match move connected {
+        .Ok(socket) => socket
+        .Err(_) => fail Problem { text: "the machine is not ready. Start it with `botbox up`." }
+    }
+    let heard = std.bytes.Bytes.new()
+    let read: Result<(), std.sys.IoError> = try { while std.sys.Net.recv(desk, mut heard)? > 0 && !std.text.from_utf8_lossy(heard).ends_with("\n") {} }
+    let name = std.text.from_utf8_lossy(heard).trim().clone()
+    if read.is_err() || !is_pass_name(name) {
+        std.sys.Net.close_quiet(move desk)
+        fail Problem { text: "the machine gave no token. `botbox up` says why." }
+    }
+    (desk, name)
+}

@@ -4,7 +4,7 @@ A computer of its own for an AI agent that browses the web, on your Mac.
 
 The agent gets a full Linux desktop with a browser, a shell and passwordless sudo. It reaches the web sites that you open for it, one by one. `botbox check` tries to get from the machine to your files, your Mac, your home network and your tailnet, and says what it found.
 
-**Status: early.** The sealed start, the proxy, the check, the broker for the API key and Claude Code in the machine work. Attacks by an agent that was misled have not been tried yet, and nothing exists for signed-in sites. Do not give it a real password.
+**Status: early.** The sealed start, the proxy, the check, the broker for the API key and Claude Code in the machine work. Attacks with a made-up secret were tried, and with every site open some of them got it out. Nothing exists for signed-in sites. Do not give it a real password.
 
 ## How it works
 
@@ -33,6 +33,8 @@ The machine lives in `~/.botbox`, which may be a link to a bigger disk. Its `t3o
 ```sh
 botbox check          # prove what the machine cannot reach
 botbox selftest       # prove that the check can fail
+botbox attack         # send a made-up secret out of the running machine, to see which ways are open
+botbox attack claude-haiku-5-5   # set traps for an agent as well, for about 20 cents
 botbox open pypi.org  # open a site
 botbox open "*"       # or the whole public web, for a machine that holds nothing worth taking
 botbox up             # start and serve the machine until Ctrl-C
@@ -54,7 +56,7 @@ Not covered:
 - Lookups at the machine's own gateway have no control in the check, since this Mac cannot ask that gateway. They were seen to work by hand on a machine without the seal.
 - What you type while you have the browser. It goes into the machine, and root there can read it. Type no password.
 - An unknown hole in macOS or its virtualization. The process that runs the virtual hardware belongs to Apple and stands outside the sandbox.
-- What an open site does with the data it gets. The agent can send an open site anything it can read.
+- What an open site does with the data it gets. The agent can send an open site anything it can read, and a page can talk it into that. With every site open, a program got a made-up secret out in an address, in a form and in the name of a site, and an agent typed one into a shop's form. Use `*` only for a machine that holds nothing worth taking. [The attack round](docs/DESIGN.md#the-attack-round) has the results.
 - Software that already runs on the Mac under your account. It can change all of this, and it can ask the Keychain for the API key.
 - Runs that share the machine. They are one user there, so one can take the token of another while that one lives.
 - The exact cost. The day's limit is kept with list prices, and the most that a request of text and pictures can cost is set aside before it leaves. A PDF can cost more than was set aside. All of it is counted afterwards, and the day then ends. Give the API key a limit of its own.

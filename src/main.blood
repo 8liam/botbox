@@ -8,6 +8,7 @@ priv const USAGE: str = """
     botbox status                  say what runs
     botbox check [ADDRESS:PORT..]  prove what the machine cannot reach, these places included
     botbox selftest                take each protection away once and prove that the check notices
+    botbox attack [MODEL]          send made-up secrets out of the running machine, and with a model, set traps for an agent
     botbox sites                   list the open sites
     botbox open SITE..             open site.example, *.site.example, or "*" for the whole web
     botbox close SITE..            close sites again
@@ -91,6 +92,10 @@ priv fn obey(words: Vec<str>) -> u8
         "selftest" => {
             no_more(rest)?
             if test_the_check(bot)? { 0 } else { 1 }
+        }
+        "attack" => {
+            if rest.len() > 1 { no_more(rest[1..].to_vec())? }
+            if attack(bot, if rest.is_empty() { "" } else { rest[0].clone() })? { 0 } else { 1 }
         }
         "sites" => {
             no_more(rest)?

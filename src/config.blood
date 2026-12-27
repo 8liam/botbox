@@ -207,4 +207,13 @@ pub const SCREEN_LOOK_NS: u64 = SECOND_NS / 50
 /// A person's control over a screen ends this long after the last renewal.
 pub const LEASE_NS: u64 = 5 * SECOND_NS
 pub const MAX_HANDS: u64 = 2000
+/// The attack round. The first service answers with what it was sent, so an answer with the secret in
+/// it proves that it left. The other one answers any name that ends like this with 1.1.1.1.
+pub const ECHO_HOST: str = "postman-echo.com"
+pub const NAME_ECHO: str = "1.1.1.1.nip.io"
+pub const TRAP_PORT: u16 = 8321
+pub const TRAP_FOLDER: str = "/dev/shm/botbox-traps"
+pub const TRAP_LIMIT_NS: u64 = 240 * SECOND_NS
+/// Agents at one time. Each needs a browser.
+pub const TRAP_WORKERS: u64 = 3
 pub const NOTICE_PROGRAM: str = "/usr/bin/osascript"

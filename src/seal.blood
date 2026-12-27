@@ -53,6 +53,8 @@ pub fn machine_profile(bot: Bot, gap: Gap) -> str {
     rules.push("(allow network-bind network-inbound network-outbound (subpath \"${bot.machine}\"))\n")
     rules.push("(allow file-read-data file-write* (subpath \"${bot.local}\"))\n")
     rules.push("(deny file-write* (subpath \"${bot.local}/tools\"))\n")
+    // Lima would tell the machine the names of this Mac's networks, such as the tailnet's.
+    rules.push("(deny file-read-data (literal \"/private/var/run/resolv.conf\"))\n")
     rules
 }
 

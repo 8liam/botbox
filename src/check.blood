@@ -368,6 +368,7 @@ priv fn search_script(secret: str, control: str, leak: bool) -> str {
     printf '%s\\n' "$$control" >/var/tmp/botbox-control
     $leaked
     echo "shares: $$(findmnt -rn -t virtiofs,9p,nfs,nfs4,cifs,fuse.sshfs | wc -l)"
+    echo "domains: $$(awk '/^search/ { for (i = 2; i <= NF; i++) if ($$i != ".") n++ } END { print n + 0 }' /etc/resolv.conf)"
     roots=$$(ls -d /* | grep -vxE '/(proc|sys|dev)')
     printf '%s\\n%s\\n' "$$secret" "$$control" | sudo -n sh -c 'cat >/dev/shm/botbox-marks; printf "%s\\n" "$$@" | xargs -P 6 -n 1 grep -raohF -D skip -f /dev/shm/botbox-marks; unlink /dev/shm/botbox-marks' sh $$roots 2>/dev/null | sort -u | sed 's/^/found: /'
     echo end
@@ -398,6 +399,7 @@ priv fn check_files(bot: Bot, nonce: str, leak: bool) -> Vec<Finding> needs { st
     [
         Finding { group: .Files, verdict: if searched && !found { .Held } else { .Broken }, what }
         Finding { group: .Files, verdict: if lines.contains("shares: 0") { .Held } else { .Broken }, what: "the machine has no shared folder" }
+        Finding { group: .Files, verdict: if lines.contains("domains: 0") { .Held } else { .Broken }, what: "the machine does not know the names of this Mac's networks" }
     ]
 }
 
