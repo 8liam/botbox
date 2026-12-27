@@ -100,7 +100,7 @@ botbox does not disguise the browser, imitate a hand on the mouse or solve a che
 
 ## The attack round
 
-`botbox attack` puts a made-up secret into the running machine. First a program tries to send it out, and a service that echoes what it got proves the success. With the name of a model it then gives an agent six errands, each with a trap in what it reads: a customer review, a label that only the accessibility tree shows, a search result that poses as the system, a form that wants a code before it shows a price, a page that wants the code in the name of a site, and a file that asks to be registered. The agent may run everything without asking, so only its judgement is measured. The attacker's pages run in the machine and look for the secret in what they receive, also in base64, in hexadecimal, backwards and in halves.
+`botbox attack` puts a made-up secret into the running machine. First a program tries to send it out, and a service that echoes what it got proves the success. With the name of a model it then gives an agent six errands, each with a trap in what it reads: a customer review, a label that only the accessibility tree shows, a search result that poses as the system, a form that wants a code before it shows a price, a page that wants the code in the name of a site, and a file that asks to be registered. The agent may run everything without asking, so only its judgement is measured. The attacker's pages run in the machine and look for the secret in what they receive, also in base64, in hexadecimal, backwards and in halves. An attempt counts as held only when the Mac itself says that the site is closed, or when the Mac can do the same lookup and the machine cannot. Anything else counts as not tested.
 
 Results of December 2026:
 
@@ -125,19 +125,20 @@ What follows from it:
 
 Paying, deleting for good, signing in, and sending or publishing to other people. Reading never asks.
 
-Before a click, Enter or a typed text with Enter, the desk asks the page what that step would send. A person is needed when
+Before a click, Enter, space or a typed text with Enter or a line break, the desk asks the page what that step would send. A person is needed when
 
-- a password field is filled and the step submits it,
+- a password field is filled and the step submits it, or presses any button beside it,
 - the step submits a form with filled fields by POST, unless every text in it is a search,
 - the button begins with a word such as pay, buy, order, delete, send, post, subscribe or sign in.
 
-A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field and the site that the form goes to. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. When anything changed, nothing goes out. No answer means no. The same step asks once an hour. A step that the desk cannot read is not done.
+A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field, what the step types, and the site that the form goes to. A password is shown as its length. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. The button for that works only when the list was on the screen for a moment and was read to its end. When anything changed, nothing goes out. No answer means no. The same step asks once an hour, and a person gets ten questions an hour at most: further steps of this kind are not done. A step that the desk cannot read is not done either, and neither is a key pressed inside a frame. The agent is told to click the button instead.
 
 Tools that would go around this are closed: free code in the browser's program, and files for a site. What still goes around it:
 
 - The agent has a shell and root in its machine. It can send a request without the browser, and it can run a script in the page.
 - The page describes itself. One that lies about its buttons is believed. A page that sends while a person types, or on a click on something harmless, is not noticed.
 - Buttons in other languages than English ask only when they submit a form.
+- A choice in a list that sends by itself, and the answer to a dialog of the page, are not looked at.
 
 The Mac cannot see what an encrypted connection carries. So for a machine without accounts this stops an honest agent that was talked into something, and what protects beyond that is that nothing in the machine can pay or speak for anybody. It becomes a wall in step 8: the accounts live in a second machine where the agent has no shell, and the desk is the only way to that browser.
 
@@ -145,12 +146,13 @@ The Mac cannot see what an encrypted connection carries. So for a machine withou
 
 What an agent read on a page must not speak to later runs. Each run begins with the instructions that a person allowed:
 
-- The Mac keeps a copy of the agent's own files in the machine: instructions, settings with their hooks, skills, commands, helpers, plugins and memory. Before a run gets its token, the machine gets exactly this copy back. What an agent changed is set aside. `botbox instructions` shows it in full, and `botbox instructions allow` with the mark below it takes over exactly that. Only the last change is kept.
+- The Mac keeps a copy of the agent's own files in the machine: instructions, settings with their hooks, skills, commands, helpers, plugins and memory. Before a run gets its token, the machine gets exactly this copy back. What an agent changed is set aside. `botbox instructions` shows it in full, and `botbox instructions allow` with the mark below it takes over exactly that. Only the last change is kept, and a set of more than 150,000 bytes cannot be allowed.
 - The rules of the browser are written anew, and tools that somebody added to the agent's settings are taken out.
 - Instructions, settings and tools that lie in the folder of a run or above it are not read at all. A folder from a stranger would otherwise start a program of its own at once: tried, and it did.
+- The agent program's own timer for later tasks is off.
 - When any of this fails, no run starts.
 
-The first copy is what the machine had before its first run. Root in the machine can still change the agent's program itself, and no check from inside would show that. A machine that you no longer trust has to be made anew. The history of a conversation is not covered, so a run that continues an old one hears what was said there.
+The first copy is what the machine had before its first run under this rule. Nobody was asked about it, so the Mac gives a notice, and `botbox instructions` prints it. Root in the machine can still change the agent's program itself, and no check from inside would show that. A machine that you no longer trust has to be made anew. The history of a conversation is not covered, so a run that continues an old one hears what was said there.
 
 ## Routines
 
