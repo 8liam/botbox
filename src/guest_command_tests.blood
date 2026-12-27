@@ -13,7 +13,13 @@ priv fn heard(arguments: Vec<str>) -> str needs { std.sys.Process } fails { std.
 test "arguments arrive as they were given" {
     provide { std.sys.Host } {
         let hard: Vec<str> = ["-p", "it's; echo out $$HOME `id` $$(id)", "", "two\nlines", "\"q\"", "\\", "--x={\"a\": 1}"]
-        assert heard(hard)? == "${std.text.join(hard, "\n")}\n"
+        assert heard(hard)? == "--setting-sources=user\n${std.text.join(hard, "\n")}\n"
+    }
+}
+
+test "a run reads no settings of its folder, whatever the client asks for" {
+    provide { std.sys.Host } {
+        assert heard(["-p", "--setting-sources", "user,project", "hello", "--setting-sources=local"])? == "--setting-sources=user\n-p\nhello\n"
     }
 }
 

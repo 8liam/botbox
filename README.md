@@ -14,6 +14,8 @@ The agent gets a full Linux desktop with a browser, a shell and passwordless sud
 - The API key stays on the Mac, in the Keychain. The machine gets a random token that a broker on the Mac exchanges for answers of the model, and that dies with the run it was made for. The broker writes every request anew and has a limit for the day.
 - The agent browses with a real Chrome through its accessibility tree: names, roles and links as text. Screenshots are turned off. The tree of a page goes to a file that the agent searches, so a big page costs little.
 - When a page checks the browser, botbox waits before the agent sees it. When a site refuses, it loads the page once more and then sends the agent another way. When only a person can answer, it asks you, once an hour for each site. `botbox watch` shows the browser on a page of this Mac, and there you can take it over for a while. botbox does not disguise the browser and solves no checks.
+- A step in the browser that pays, deletes, signs in or sends a filled form waits until you have seen on that page what goes out, and allowed exactly that. An agent with a shell can go around this, so it is a brake and no wall.
+- Each run begins with the standing instructions that you allowed. What an agent changed in them is set aside, and `botbox instructions` shows it.
 - Clipboard writes, window titles and other commands to your terminal are dropped from what the machine prints there.
 - No folders are shared.
 
@@ -21,7 +23,7 @@ The agent gets a full Linux desktop with a browser, a shell and passwordless sud
 
 ## Use
 
-`botbox-claude` takes the arguments of `claude` and runs Claude Code in the machine while `botbox up` runs. Each folder on the Mac has an empty folder of its own in the machine. Nothing is copied between them.
+`botbox-claude` takes the arguments of `claude` and runs Claude Code in the machine while `botbox up` runs. Each folder on the Mac has an empty folder of its own in the machine. Nothing is copied between them. Settings and instructions that lie in such a folder are not read.
 
 ```sh
 botbox open "*"
@@ -39,6 +41,7 @@ botbox open pypi.org  # open a site
 botbox open "*"       # or the whole public web, for a machine that holds nothing worth taking
 botbox up             # start and serve the machine until Ctrl-C
 botbox watch          # see the browsers, and take one over
+botbox instructions   # see what an agent changed in its standing instructions
 botbox down           # stop everything
 botbox key <file      # keep the API key in the Keychain
 botbox limit 5        # let the model cost five dollars a day

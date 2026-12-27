@@ -1,0 +1,174 @@
+// The standing instructions of the agents in the machine: what every run reads before it hears its
+// task. An agent that read a hostile page could write there, and speak to all later runs. So the Mac
+// keeps the set that a person allowed, and each run begins with exactly that.
+namespace botbox
+
+/// Runs as root in the machine. A set is a sorted list of names and texts in one line. The first line
+/// of the input is the allowed set, the second one the set before it, each empty when there is none.
+/// Prints the set that it found when nobody allowed it. What it takes away it keeps in a folder.
+priv const INSTRUCTIONS_PROGRAM: str = r#"
+import fcntl, json, os, shutil, sys
+root, kept, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+allowed, before = [json.loads(line or "null") for line in sys.stdin.read().split("\n")[:2]]
+lock = open("/run/botbox-instructions.lock", "w")
+fcntl.flock(lock, fcntl.LOCK_EX)
+NAMES = """CLAUDE.md CLAUDE.local.md AGENTS.md settings.json settings.local.json keybindings.json agents agent-memory
+    skills commands hooks rules output-styles workflows themes plugins""".split()
+# What the program itself counts, and no instructions.
+COUNTS = "plugins/store/"
+
+def tops():
+    projects = os.path.join(root, "projects")
+    memories = [f"projects/{one}/memory" for one in os.listdir(projects)] if os.path.isdir(projects) else []
+    return [one for one in NAMES + memories if os.path.lexists(os.path.join(root, one))]
+
+def found():
+    files, size = [], 0
+    for top in tops():
+        place = os.path.join(root, top)
+        names = [] if os.path.isdir(place) else [top]
+        for folder, inner, inside in os.walk(place):
+            linked = [one for one in inner if os.path.islink(os.path.join(folder, one))]
+            names += [os.path.relpath(os.path.join(folder, one), root) for one in inside + linked]
+        for name in names:
+            if name.startswith(COUNTS): continue
+            path, text = os.path.join(root, name), "neither a file nor a folder"
+            if os.path.isfile(path):
+                with open(path, "rb") as file: text = file.read(limit + 1).decode("latin-1")
+            size += len(name) + len(text)
+            if size > limit: return None
+            files.append([os.fsencode(name).decode("latin-1"), text])
+    return sorted(files)
+
+now = found()
+if allowed is None:
+    if now is None: sys.exit("the instructions in the machine are too long to keep")
+    print(json.dumps(now))
+elif now != allowed:
+    shutil.rmtree(kept, ignore_errors=True)
+    os.makedirs(kept)
+    for top in tops():
+        os.makedirs(os.path.dirname(os.path.join(kept, top)), exist_ok=True)
+        os.rename(os.path.join(root, top), os.path.join(kept, top))
+    owner = os.stat(root)
+    os.setegid(owner.st_gid)
+    os.seteuid(owner.st_uid)
+    os.umask(0o077)
+    for name, text in allowed:
+        path = os.path.join(root, os.fsdecode(name.encode("latin-1")))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "xb") as file: file.write(text.encode("latin-1"))
+        os.chmod(path, 0o700)
+    if now is None or now != before: print(json.dumps(now or [["too long to show", ""]]))
+"#
+
+priv fn instructions_script(allowed: str, before: str) -> str {
+    """
+    sudo -n python3 -I -c ${std.os.shell_quote(INSTRUCTIONS_PROGRAM)} $GUEST_CLAUDE_FOLDER $GUEST_CLAUDE_ASIDE $MAX_INSTRUCTION_BYTES <<'BOTBOX'
+    $allowed
+    $before
+    BOTBOX
+
+    """
+}
+
+/// The names and texts of a set. None when it is no set.
+pub fn instructions_in(set: str) -> Option<Vec<(str, str)>> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(set)
+    let .Some(list) = parsed else { return .None }
+    if set.contains("\n") || !set.starts_with("[") { return .None }
+    let files: Vec<(str, str)> = []
+    for at in 0..list.len() {
+        let .Some(file) = list.at_view(at) else { return .None }
+        let (.Some(name), .Some(text)) = (file.at_view(0), file.at_view(1)) else { return .None }
+        let (.Some(known), .Some(words)) = (name.as_str(), text.as_str()) else { return .None }
+        files.push((known.clone(), words.clone()))
+    }
+    .Some(files)
+}
+
+/// A set that this Mac keeps, or nothing when there is none. A set that is broken stops everything,
+/// because without it any instructions would count as allowed.
+priv fn kept_set(bot: Bot, file: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let place = "${bot.folder}/$file"
+    let there = try { std.sys.Fs.exists(place)? } catch { error => fail problem_of(place, error) }
+    if !there { return "" }
+    let read: Option<str> = try std.sys.Fs.read_text(place)
+    if read is .Some(set) && instructions_in(set) is .Some(_) { return set.clone() }
+    fail Problem { text: "$place is broken" }
+}
+
+priv fn keep_set(bot: Bot, file: str, set: str) needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.write_atomic("${bot.folder}/$file", set)? } catch { error => fail problem_of("the agents' instructions", error) }
+}
+
+/// Gives the next run the instructions that a person allowed, and the browser's rules with them.
+/// Without this no run starts. The first run of all finds what the machine came with.
+pub fn restore_instructions(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Problem } {
+    let allowed = kept_set(bot, INSTRUCTIONS_FILE)?
+    let script = "${browser_script()}${instructions_script(allowed, kept_set(bot, INSTRUCTIONS_BEFORE_FILE)?)}"
+    let output = run_in_guest(bot, script, QUICK_LIMIT_NS)?
+    if output.status != .Code(0) { fail Problem { text: "the agents' instructions could not be put back, so no agent starts: ${tame(output.stderr)}" } }
+    let found = output.stdout.trim().clone()
+    if found == "" { return }
+    if instructions_in(found) is .None { fail Problem { text: "the machine answered with something else than the agents' instructions, so no agent starts" } }
+    if allowed == "" {
+        keep_set(bot, INSTRUCTIONS_FILE, found)?
+        return
+    }
+    if found == kept_set(bot, INSTRUCTIONS_ASIDE_FILE)? { return }
+    keep_set(bot, INSTRUCTIONS_ASIDE_FILE, found)?
+    try { note(bot.folder, "instructions changed in the machine, set aside")? } catch { error => fail problem_of("the log", error) }
+    notify("An agent changed its standing instructions. They were set aside: $PROGRAM_NAME instructions")
+}
+
+/// Every byte that a person could not see, or not tell from another one, becomes its number.
+priv fn visible(text: str) -> str {
+    let shown = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    for byte in bytes {
+        if byte == '\n' || (byte >= ' ' && byte < 127) {
+            shown.push_byte(byte)
+        } else {
+            shown.push_str("\\x")
+            shown.push_hex(byte.to_u64(), 2, .Lower)
+        }
+    }
+    std.text.from_utf8_lossy(shown)
+}
+
+priv fn text_in(files: Vec<(str, str)>, name: str) -> Option<str> {
+    for (known, text) in files { if known == name { return .Some(text.clone()) } }
+    .None
+}
+
+/// What a person reads before allowing a set: each file that is new, other or gone, in full.
+pub fn difference(allowed: str, aside: str) -> str {
+    let (old, new) = (instructions_in(allowed) ?? [], instructions_in(aside) ?? [])
+    let text = ""
+    for (name, words) in new {
+        let known = text_in(old, name)
+        if known is .Some(before) && before == words { continue }
+        text.push("== ${if known is .Some(_) { "changed" } else { "new" }}: ${visible(name)}\n${visible(words)}\n")
+    }
+    for (name, _) in old { if text_in(new, name) is .None { text.push("== gone: ${visible(name)}\n") } }
+    text
+}
+
+/// Names exactly one set.
+priv fn mark_of(set: str) -> str { hex(digest_of(set)) }
+
+pub fn instructions_aside(bot: Bot) -> str needs { std.sys.Fs } fails { Problem } {
+    let aside = kept_set(bot, INSTRUCTIONS_ASIDE_FILE)?
+    if aside == "" { return "No agent changed its standing instructions." }
+    "An agent changed its standing instructions, and later runs do not get this:\n\n${difference(kept_set(bot, INSTRUCTIONS_FILE)?, aside)}\nTo give exactly this to all later runs: $PROGRAM_NAME instructions allow ${mark_of(aside)}"
+}
+
+/// Takes over the set that the person saw, and no other one.
+pub fn allow_instructions(bot: Bot, mark: str) needs { std.sys.Fs } fails { Problem } {
+    let aside = kept_set(bot, INSTRUCTIONS_ASIDE_FILE)?
+    if aside == "" || mark != mark_of(aside) { fail Problem { text: "these are not the instructions that were shown. See `$PROGRAM_NAME instructions`." } }
+    keep_set(bot, INSTRUCTIONS_BEFORE_FILE, kept_set(bot, INSTRUCTIONS_FILE)?)?
+    keep_set(bot, INSTRUCTIONS_FILE, aside)?
+    try { std.sys.Fs.remove("${bot.folder}/$INSTRUCTIONS_ASIDE_FILE")? } catch { error => fail problem_of("the agents' instructions", error) }
+}

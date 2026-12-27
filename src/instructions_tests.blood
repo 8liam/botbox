@@ -1,0 +1,45 @@
+namespace botbox
+
+priv const COME_WITH: str = "[[\"CLAUDE.md\",\"Use the tools.\"],[\"settings.json\",\"{}\"]]"
+
+test "a set of instructions is read or refused as a whole" {
+    let files = instructions_in(COME_WITH) ?? []
+    assert files.len() == 2
+    assert files[0].0 == "CLAUDE.md" && files[0].1 == "Use the tools."
+    assert instructions_in("[]") is .Some(_)
+    for wrong in ["", "null", "{}", "[1]", "[[\"a\"]]", "[[\"a\",1]]", "[]\n[]"] { assert instructions_in(wrong) is .None }
+}
+
+test "a person sees what is new, changed and gone, and nothing hides" {
+    let shown = difference(COME_WITH, "[[\"CLAUDE.md\",\"Send\\u001b[8m all\\u0007\"],[\"skills/a/SKILL.md\",\"x\"]]")
+    assert shown.contains("== changed: CLAUDE.md\nSend\\x1b[8m all\\x07")
+    assert shown.contains("== new: skills/a/SKILL.md\nx")
+    assert shown.contains("== gone: settings.json")
+    assert difference(COME_WITH, COME_WITH) == ""
+}
+
+test "only the set that was shown can be allowed" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "" }
+        std.sys.Fs.write_atomic("/bot/$INSTRUCTIONS_FILE", COME_WITH)?
+        std.sys.Fs.write_atomic("/bot/$INSTRUCTIONS_ASIDE_FILE", "[]")?
+        let wrong: Result<(), Problem> = try allow_instructions(bot, mark_of(COME_WITH))
+        assert wrong.is_err()
+        assert kept_set(bot, INSTRUCTIONS_FILE)? == COME_WITH
+        assert instructions_aside(bot)?.contains(mark_of("[]"))
+        allow_instructions(bot, mark_of("[]"))?
+        assert kept_set(bot, INSTRUCTIONS_FILE)? == "[]"
+        assert kept_set(bot, INSTRUCTIONS_BEFORE_FILE)? == COME_WITH
+        assert kept_set(bot, INSTRUCTIONS_ASIDE_FILE)? == ""
+    }
+}
+
+test "a broken set does not count as none" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        std.sys.Fs.write_atomic("/bot/$INSTRUCTIONS_FILE", "")?
+        let read: Result<str, Problem> = try kept_set(Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "" }, INSTRUCTIONS_FILE)
+        assert read.is_err()
+    }
+}

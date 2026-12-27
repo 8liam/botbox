@@ -1,6 +1,8 @@
 // What runs in the machine when a client on the Mac starts `claude`.
 namespace botbox
 
+priv const SOURCES_OPTION: str = "--setting-sources"
+
 priv fn is_plain(byte: u8) -> bool { std.text.is_ascii_alnum(byte) || byte == '-' || byte == '_' }
 
 /// The name of a folder with everything unusual taken out, for people who look into the machine.
@@ -51,6 +53,18 @@ pub fn end_script(name: str) -> str {
     """
 }
 
+/// A client may ask for the settings of the folder too, which an agent or a stranger may have written.
+priv fn own_sources_only(arguments: Vec<str>) -> Vec<str> {
+    let kept: Vec<str> = ["$SOURCES_OPTION=user"]
+    let skips = false
+    for argument in arguments {
+        let names = argument == SOURCES_OPTION
+        if !skips && !names && !argument.starts_with("$SOURCES_OPTION=") { kept.push(argument.clone()) }
+        skips = names
+    }
+    kept
+}
+
 /// One line for the shell in the machine. The arguments come from a client on the Mac and must
 /// arrive as they are.
 pub fn claude_line(name: str, folder: str, arguments: Vec<str>) -> str {
@@ -58,7 +72,7 @@ pub fn claude_line(name: str, folder: str, arguments: Vec<str>) -> str {
     let line = "umask 077; d=${run_folder()}; echo $$$$ >\"$$d/$name.pid\"; ANTHROPIC_AUTH_TOKEN=$$(cat \"$$d/$name\") && unlink \"$$d/$name\" || exit 1; export ANTHROPIC_AUTH_TOKEN"
     line.push(" ANTHROPIC_BASE_URL=http://127.0.0.1:$GUEST_BROKER_PORT CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 CLAUDE_CODE_MAX_OUTPUT_TOKENS=$GUEST_OUTPUT_TOKENS; unset ANTHROPIC_API_KEY")
     line.push("; mkdir -p -- $place && cd -- $place || exit 1; exec $GUEST_RUNNER claude")
-    for argument in arguments {
+    for argument in own_sources_only(arguments) {
         line.push(" ")
         line.push(std.os.shell_quote(argument))
     }

@@ -69,7 +69,7 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 3. The broker: the API key stays on the Mac. The guest gets a loopback port and a random token that dies with the process it was made for. The broker drops every credential it receives, writes the request anew, adds the real key and sends it to one fixed address. Money and time have limits. Done.
 4. The ladder for sites that refuse, and the takeover of the browser window by a person. See "When a site refuses" and "A person takes over". Done.
 5. Planted fake secrets, and attempts to make the agent leak them: pages, search results and files that give it orders, and secrets sent out through an open site, a URL, a form and a DNS name. No real account goes in before this has passed, throwaway ones included. Done, and it did not pass with every site open. See "The attack round".
-6. What always stops for a person. See "What needs a person".
+6. What always stops for a person, and standing instructions that an agent cannot change. See "What needs a person". Done, as far as it goes in a machine where the agent has root.
 7. Routines: plain code fetches and compares first, and the model starts only when something is new. No two runs at once, missed runs become one, and failures wait longer each time and give one notice for a streak.
 8. A second machine for the browser with signed-in sites, a vault that fills passwords the agent never sees, and approval on the phone. A secret that a person types becomes a reference for one use by one agent, and its value is masked in chat and logs.
 
@@ -123,6 +123,31 @@ What follows from it:
 
 ## What needs a person
 
-Paying, deleting for good, and sending or publishing to other people. The person sees the exact content, and exactly that goes out. Reading never asks.
+Paying, deleting for good, signing in, and sending or publishing to other people. Reading never asks.
 
-The Mac cannot see what an encrypted connection carries, and the agent has root in its own machine. So for a machine without accounts this is advice to an honest agent, and what protects is that nothing in the machine can pay or speak for anybody. It becomes a wall in step 8: the accounts live in a second machine where the agent has no shell, and the desk is the only way to that browser.
+Before a click, Enter or a typed text with Enter, the desk asks the page what that step would send. A person is needed when
+
+- a password field is filled and the step submits it,
+- the step submits a form with filled fields by POST, unless every text in it is a search,
+- the button begins with a word such as pay, buy, order, delete, send, post, subscribe or sign in.
+
+A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field and the site that the form goes to. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. When anything changed, nothing goes out. No answer means no. The same step asks once an hour. A step that the desk cannot read is not done.
+
+Tools that would go around this are closed: free code in the browser's program, and files for a site. What still goes around it:
+
+- The agent has a shell and root in its machine. It can send a request without the browser, and it can run a script in the page.
+- The page describes itself. One that lies about its buttons is believed. A page that sends while a person types, or on a click on something harmless, is not noticed.
+- Buttons in other languages than English ask only when they submit a form.
+
+The Mac cannot see what an encrypted connection carries. So for a machine without accounts this stops an honest agent that was talked into something, and what protects beyond that is that nothing in the machine can pay or speak for anybody. It becomes a wall in step 8: the accounts live in a second machine where the agent has no shell, and the desk is the only way to that browser.
+
+### Standing instructions
+
+What an agent read on a page must not speak to later runs. Each run begins with the instructions that a person allowed:
+
+- The Mac keeps a copy of the agent's own files in the machine: instructions, settings with their hooks, skills, commands, helpers, plugins and memory. Before a run gets its token, the machine gets exactly this copy back. What an agent changed is set aside. `botbox instructions` shows it in full, and `botbox instructions allow` with the mark below it takes over exactly that. Only the last change is kept.
+- The rules of the browser are written anew, and tools that somebody added to the agent's settings are taken out.
+- Instructions, settings and tools that lie in the folder of a run or above it are not read at all. A folder from a stranger would otherwise start a program of its own at once: tried, and it did.
+- When any of this fails, no run starts.
+
+The first copy is what the machine had before its first run. Root in the machine can still change the agent's program itself, and no check from inside would show that. A machine that you no longer trust has to be made anew. The history of a conversation is not covered, so a run that continues an old one hears what was said there.
