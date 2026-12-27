@@ -60,20 +60,28 @@ pub fn browser_script() -> str {
     """
     set -eu
     # A run that is on already never sees half a file.
-    put() { cat | sudo -n tee "$$2.new" >/dev/null; sudo -n chmod "$$1" "$$2.new"; sudo -n mv -T "$$2.new" "$$2"; }
+    put() { n=$$(sudo -n mktemp /etc/$PROGRAM_NAME.XXXXXX); sudo -n tee "$$n" >/dev/null; sudo -n chmod "$$1" "$$n"; sudo -n mv -T "$$n" "$$2"; }
+    # Anything else in the folder of the rules, or a link in its place, would add rules of its own.
+    odd=$$(sudo -n find $GUEST_CLAUDE_RULES -mindepth 1 ! '(' -type f '(' -name managed-settings.json -o -name CLAUDE.md ')' ')' 2>/dev/null || true)
+    if [ -L $GUEST_CLAUDE_RULES ] || [ -n "$$odd" ]; then sudo -n rm -rf $GUEST_CLAUDE_RULES; fi
     sudo -n mkdir -p $GUEST_CLAUDE_RULES
-    sudo -n find $GUEST_CLAUDE_RULES -mindepth 1 ! -name managed-settings.json ! -name CLAUDE.md -delete
     printf %s ${std.os.shell_quote(BROWSER_PROGRAM)} | put 755 $GUEST_BROWSER
     printf %s ${std.os.shell_quote(BROWSER_SETTINGS)} | put 644 $GUEST_CLAUDE_RULES/managed-settings.json
     printf %s ${std.os.shell_quote(BROWSER_ADVICE)} | put 644 $GUEST_CLAUDE_RULES/CLAUDE.md
     python3 -I - ${std.os.shell_quote(server)} <<'BOTBOX'
     import json, os, sys
     place = "$GUEST_CLAUDE_STATE"
-    state = json.load(open(place)) if os.path.exists(place) else {}
+    try: state = json.load(open(place)) if os.path.lexists(place) else {}
+    except (OSError, ValueError, RecursionError): state = None
+    if not isinstance(state, dict) or not isinstance(state.get("projects", {}), dict):
+        # An agent that breaks this file must not stop all later runs.
+        os.replace(place, place + ".broken")
+        state = {}
     before = json.dumps(state)
     # Tools that somebody added here would come to every later run.
     state["mcpServers"] = {"$BROWSER_NAME": json.loads(sys.argv[1])}
     for project in state.get("projects", {}).values():
+        if not isinstance(project, dict): continue
         for name in "mcpServers", "enabledMcpjsonServers", "enableAllProjectMcpServers": project.pop(name, None)
     if json.dumps(state) != before:
         with open(place + ".new", "w") as new: json.dump(state, new, indent=2)

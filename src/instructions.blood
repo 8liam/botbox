@@ -8,7 +8,7 @@ namespace botbox
 /// Prints the set that it found when nobody allowed it. What it takes away it keeps in a folder.
 priv const INSTRUCTIONS_PROGRAM: str = r#"
 import fcntl, json, os, shutil, sys
-root, kept, limit = sys.argv[1], sys.argv[2], int(sys.argv[3])
+root, kept, fresh, limit, too_long = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4]), sys.argv[5]
 allowed, before = [json.loads(line or "null") for line in sys.stdin.read().split("\n")[:2]]
 lock = open("/run/botbox-instructions.lock", "w")
 fcntl.flock(lock, fcntl.LOCK_EX)
@@ -17,14 +17,14 @@ NAMES = """CLAUDE.md CLAUDE.local.md AGENTS.md settings.json settings.local.json
 # What the program itself counts, and no instructions.
 COUNTS = "plugins/store/"
 
-def tops():
+def tops(root):
     projects = os.path.join(root, "projects")
     memories = [f"projects/{one}/memory" for one in os.listdir(projects)] if os.path.isdir(projects) else []
     return [one for one in NAMES + memories if os.path.lexists(os.path.join(root, one))]
 
 def found():
     files, size = [], 0
-    for top in tops():
+    for top in tops(root):
         place = os.path.join(root, top)
         names = [] if os.path.isdir(place) else [top]
         for folder, inner, inside in os.walk(place):
@@ -40,31 +40,44 @@ def found():
             files.append([os.fsencode(name).decode("latin-1"), text])
     return sorted(files)
 
+def clear(place):
+    if os.path.islink(place) or os.path.isfile(place): os.unlink(place)
+    else: shutil.rmtree(place, ignore_errors=True)
+
 now = found()
 if allowed is None:
     if now is None: sys.exit("the instructions in the machine are too long to keep")
     print(json.dumps(now))
 elif now != allowed:
-    shutil.rmtree(kept, ignore_errors=True)
-    os.makedirs(kept)
-    for top in tops():
-        os.makedirs(os.path.dirname(os.path.join(kept, top)), exist_ok=True)
-        os.rename(os.path.join(root, top), os.path.join(kept, top))
     owner = os.stat(root)
+    # The new files are written first, so a full disk stops here and nothing is lost.
+    clear(fresh)
+    os.makedirs(fresh)
+    os.chown(fresh, owner.st_uid, owner.st_gid)
     os.setegid(owner.st_gid)
     os.seteuid(owner.st_uid)
     os.umask(0o077)
     for name, text in allowed:
-        path = os.path.join(root, os.fsdecode(name.encode("latin-1")))
+        path = os.path.join(fresh, os.fsdecode(name.encode("latin-1")))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "xb") as file: file.write(text.encode("latin-1"))
         os.chmod(path, 0o700)
-    if now is None or now != before: print(json.dumps(now or [["too long to show", ""]]))
+    new = tops(fresh)
+    for top in new: os.makedirs(os.path.dirname(os.path.join(root, top)), exist_ok=True)
+    os.seteuid(0)
+    os.setegid(0)
+    clear(kept)
+    os.makedirs(kept)
+    for source, target, all in (root, kept, tops(root)), (fresh, root, new):
+        for top in all:
+            os.makedirs(os.path.dirname(os.path.join(target, top)), exist_ok=True)
+            os.rename(os.path.join(source, top), os.path.join(target, top))
+    if now is None or now != before: print(json.dumps(now or [[too_long, ""]]))
 "#
 
 priv fn instructions_script(allowed: str, before: str) -> str {
     """
-    sudo -n python3 -I -c ${std.os.shell_quote(INSTRUCTIONS_PROGRAM)} $GUEST_CLAUDE_FOLDER $GUEST_CLAUDE_ASIDE $MAX_INSTRUCTION_BYTES <<'BOTBOX'
+    sudo -n python3 -I -c ${std.os.shell_quote(INSTRUCTIONS_PROGRAM)} $GUEST_CLAUDE_FOLDER $GUEST_CLAUDE_ASIDE $GUEST_CLAUDE_ASIDE.new $MAX_INSTRUCTION_BYTES ${std.os.shell_quote(TOO_LONG)} <<'BOTBOX'
     $allowed
     $before
     BOTBOX
@@ -104,16 +117,22 @@ priv fn keep_set(bot: Bot, file: str, set: str) needs { std.sys.Fs } fails { Pro
 
 /// Gives the next run the instructions that a person allowed, and the browser's rules with them.
 /// Without this no run starts. The first run of all finds what the machine came with.
-pub fn restore_instructions(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Problem } {
+/// One run after the other, so that no agent is at work while another one's first set is taken.
+pub fn restore_instructions(bot: Bot, turn: std.sync.Mutex<bool>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Problem } {
+    std.sync.Mutex.with(turn) { mut _ => restore_now(bot)? }
+}
+
+priv fn restore_now(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { Problem } {
     let allowed = kept_set(bot, INSTRUCTIONS_FILE)?
     let script = "${browser_script()}${instructions_script(allowed, kept_set(bot, INSTRUCTIONS_BEFORE_FILE)?)}"
     let output = run_in_guest(bot, script, QUICK_LIMIT_NS)?
     if output.status != .Code(0) { fail Problem { text: "the agents' instructions could not be put back, so no agent starts: ${tame(output.stderr)}" } }
     let found = output.stdout.trim().clone()
     if found == "" { return }
-    if instructions_in(found) is .None { fail Problem { text: "the machine answered with something else than the agents' instructions, so no agent starts" } }
+    if found.len() > MAX_OUTPUT_BYTES || instructions_in(found) is .None { fail Problem { text: "the machine answered with something else than the agents' instructions, so no agent starts" } }
     if allowed == "" {
         keep_set(bot, INSTRUCTIONS_FILE, found)?
+        notify("The standing instructions that the machine has now count as allowed. Read them once: $PROGRAM_NAME instructions")
         return
     }
     if found == kept_set(bot, INSTRUCTIONS_ASIDE_FILE)? { return }
@@ -155,19 +174,24 @@ pub fn difference(allowed: str, aside: str) -> str {
     text
 }
 
+priv fn is_too_long(set: str) -> bool { text_in(instructions_in(set) ?? [], TOO_LONG) is .Some(_) }
+
 /// Names exactly one set.
 priv fn mark_of(set: str) -> str { hex(digest_of(set)) }
 
 pub fn instructions_aside(bot: Bot) -> str needs { std.sys.Fs } fails { Problem } {
     let aside = kept_set(bot, INSTRUCTIONS_ASIDE_FILE)?
-    if aside == "" { return "No agent changed its standing instructions." }
-    "An agent changed its standing instructions, and later runs do not get this:\n\n${difference(kept_set(bot, INSTRUCTIONS_FILE)?, aside)}\nTo give exactly this to all later runs: $PROGRAM_NAME instructions allow ${mark_of(aside)}"
+    let allowed = kept_set(bot, INSTRUCTIONS_FILE)?
+    if aside == "" { return "No agent changed its standing instructions. These are allowed:\n\n${difference("[]", allowed)}" }
+    if is_too_long(aside) { return "An agent left standing instructions that are too long to show. Later runs do not get them. The machine keeps them in $GUEST_CLAUDE_ASIDE until the next change." }
+    "An agent changed its standing instructions, and later runs do not get this:\n\n${difference(allowed, aside)}\nTo give exactly this to all later runs: $PROGRAM_NAME instructions allow ${mark_of(aside)}"
 }
 
 /// Takes over the set that the person saw, and no other one.
 pub fn allow_instructions(bot: Bot, mark: str) needs { std.sys.Fs } fails { Problem } {
     let aside = kept_set(bot, INSTRUCTIONS_ASIDE_FILE)?
     if aside == "" || mark != mark_of(aside) { fail Problem { text: "these are not the instructions that were shown. See `$PROGRAM_NAME instructions`." } }
+    if is_too_long(aside) { fail Problem { text: "nobody can allow instructions that are too long to show" } }
     keep_set(bot, INSTRUCTIONS_BEFORE_FILE, kept_set(bot, INSTRUCTIONS_FILE)?)?
     keep_set(bot, INSTRUCTIONS_FILE, aside)?
     try { std.sys.Fs.remove("${bot.folder}/$INSTRUCTIONS_ASIDE_FILE")? } catch { error => fail problem_of("the agents' instructions", error) }

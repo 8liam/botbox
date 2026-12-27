@@ -43,3 +43,17 @@ test "a broken set does not count as none" {
         assert read.is_err()
     }
 }
+
+test "nobody can allow what cannot be shown" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "" }
+        let long = "[[\"$TOO_LONG\",\"\"]]"
+        std.sys.Fs.write_atomic("/bot/$INSTRUCTIONS_FILE", COME_WITH)?
+        std.sys.Fs.write_atomic("/bot/$INSTRUCTIONS_ASIDE_FILE", long)?
+        assert !instructions_aside(bot)?.contains(mark_of(long))
+        let allowed: Result<(), Problem> = try allow_instructions(bot, mark_of(long))
+        assert allowed.is_err()
+        assert kept_set(bot, INSTRUCTIONS_FILE)? == COME_WITH
+    }
+}

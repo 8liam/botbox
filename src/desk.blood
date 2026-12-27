@@ -13,8 +13,8 @@ priv fn is_there(client: std.os.Fd, mut scratch: std.bytes.Bytes) -> bool needs 
 
 /// Gives a pass and keeps it for as long as the stand-in lives. The system closes the connection
 /// however the stand-in ends, and then the token and the run in the machine end too.
-priv fn keep_pass(client: std.os.Fd, bot: Bot, passes: std.sync.Mutex<Vec<Pass>>) needs { std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Problem } {
-    restore_instructions(bot)?
+priv fn keep_pass(client: std.os.Fd, bot: Bot, passes: std.sync.Mutex<Vec<Pass>>, turn: std.sync.Mutex<bool>) needs { std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    restore_instructions(bot, turn)?
     let (name, token) = open_pass(passes)?
     let kept: Result<(), Problem> = try {
         let handed = run_in_guest(bot, hand_over_script(name, token), QUICK_LIMIT_NS)?
@@ -32,12 +32,12 @@ priv fn keep_pass(client: std.os.Fd, bot: Bot, passes: std.sync.Mutex<Vec<Pass>>
     try { note(bot.folder, "run $name ended")? } catch { error => fail problem_of("the log", error) }
 }
 
-priv fn work_desk(waiting: std.sync.Channel<std.os.Fd>, bot: Bot, passes: std.sync.Mutex<Vec<Pass>>) needs { std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+priv fn work_desk(waiting: std.sync.Channel<std.os.Fd>, bot: Bot, passes: std.sync.Mutex<Vec<Pass>>, turn: std.sync.Mutex<bool>) needs { std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
     while !std.tasks.scope_cancelled() {
         let next = waiting.recv_timeout(LOOK_NS)
         match move next {
             .Ok(client) => {
-                let kept: Result<(), Problem> = try keep_pass(client, bot, passes)
+                let kept: Result<(), Problem> = try keep_pass(client, bot, passes, turn)
                 if kept is .Err(problem) { std.sys.Stdio.eprintln("botbox: ${problem.text}") }
                 std.sys.Net.close_quiet(move client)
             }
@@ -52,9 +52,11 @@ pub fn serve_desk(listener: std.os.Fd, bot: Bot, passes: std.sync.Mutex<Vec<Pass
     std.sys.Net.set_nonblocking(listener, true)?
     let waiting = std.sync.Channel.new<std.os.Fd>(PASS_WORKERS)
     defer hang_up_all(move waiting)
+    let turn = std.sync.Mutex.new(false)
+    defer { let _ = std.sync.Mutex.into_inner(move turn) }
     let accepted: Result<(), std.sys.IoError> = scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for _ in 0..PASS_WORKERS { tasks.push_linear(fork { work_desk(waiting, bot, passes) }) }
+        for _ in 0..PASS_WORKERS { tasks.push_linear(fork { work_desk(waiting, bot, passes, turn) }) }
         let ended: Result<(), std.sys.IoError> = try accept_clients(listener, waiting)
         waiting.close()
         std.Vec.drain_with(move tasks) { move task => std.tasks.Task.join_ok(move task) }
