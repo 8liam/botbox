@@ -1,0 +1,99 @@
+// Draws the window into a file instead of on the screen.
+namespace botbox
+
+fn save_picture(request: PictureRequest)
+    needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks }
+    fails { WindowFailed } {
+    let home = try { botbox.bots.find_home()? } catch { trouble => fail WindowFailed { reason: trouble.text.clone() } }
+    let viewer = new_viewer()?
+    let wish = std.sync.Mutex.new(botbox.bots.Wish {})
+    defer { let _ = std.sync.Mutex.into_inner(move wish) }
+    let newest = std.sync.Mutex.new<Option<botbox.bots.Picture>>(.None)
+    defer { let _ = std.sync.Mutex.into_inner(move newest) }
+    let orders: std.sync.Channel<botbox.bots.Order> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move orders)
+    let seen: std.sync.Channel<botbox.bots.Seen> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move seen)
+    let window = ui.Window.open(request.width, request.height, TITLE, if request.light { .Light } else { .Dark }, .Headless {})
+    if !window.is_open() { fail WindowFailed { reason: "there is no graphics card to draw with" } }
+    defer window.close()
+    scope {
+        let helping = fork { help(home, viewer, .None, wish, orders, seen, newest) }
+        act_out(mut window, request, wish, orders, seen, newest)
+        std.sync.Channel.close(orders)
+        std.tasks.Task.join_ok(move helping)
+    }
+    if !window.screenshot(request.file) { fail WindowFailed { reason: "could not write ${request.file}" } }
+}
+
+priv fn act_out(mut window: ui.Window, request: PictureRequest, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+    seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
+) needs { ui.WindowHost, std.sys.Clock } {
+    let host = window.host_handle()
+    botbox.prose.load_faces(host)
+    let kit = kit_for(host, if request.light { .Light } else { .Dark })
+    provide { botbox.input.Glyphs.Window(host, kit.theme.font(.Body)), botbox.input.Clipboard.Memory, botbox.prose.Letters.Window(host) } {
+        let app = App.new(kit, Room { w: request.width, h: request.height })
+        app.draws_buttons = true
+        let scene = ui.Scene.open_in<Msg>(WINDOW_ID, NODES, request.width, request.height)
+        defer scene.close()
+        show_for(mut scene, mut app, mut window, wish, orders, seen, newest, SECOND_NS)
+        for step in request.steps {
+            match step {
+                .Open(id) => app.inbox.push(.Open { id: id.clone() })
+                .New => app.inbox.push(.New)
+                _ => {}
+            }
+            for input in inputs_of(step) {
+                scene.input_with(mut app, input, draw, hear)
+                show(mut scene, mut app, mut window, wish, orders, seen, newest)
+            }
+            show_for(mut scene, mut app, mut window, wish, orders, seen, newest, if step is .Wait(seconds) { seconds * SECOND_NS } else { SECOND_NS / 2 })
+        }
+    }
+}
+
+priv fn inputs_of(step: Doing) -> Vec<ui.Input> {
+    match step {
+        .Click { x, y } => [.Move { x, y }, .Down { x, y }, .Up { x, y }]
+        .Wheel { x, y, down } => [.Move { x, y }, .Wheel { x, y, dy: down }]
+        .Type(text) => [.Commit { text: text.clone() }]
+        .Press(key) => [.Key { key, mods: ui.Mods {} }]
+        .Open(_) | .New | .Wait(_) => []
+    }
+}
+
+priv fn hear(mut app: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    app.inbox.push(msg)
+    cmds
+}
+
+priv fn show_for(mut scene: ui.Scene<Msg>, mut app: App, mut window: ui.Window, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+    seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
+    time_ns: u64,
+)
+    needs { ui.WindowHost, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Clock } {
+    let end = std.sys.Clock.now() + time_ns
+    while std.sys.Clock.now() < end {
+        show(mut scene, mut app, mut window, wish, orders, seen, newest)
+        std.sys.Clock.sleep(std.time.millis(FRAME_MS))
+    }
+}
+
+/// Works through what was heard and draws one frame.
+priv fn show(mut scene: ui.Scene<Msg>, mut app: App, mut window: ui.Window, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+    seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
+)
+    needs { ui.WindowHost, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Clock } {
+    let _ = exchange(mut app, wish, orders, seen, newest, std.sys.Clock.now(), window.host_handle())
+    // The scene cannot know that the app has changed.
+    scene.invalidate()
+    let kind = scene.step_host_with(app, mut window, draw)
+    if app.take_focus() is .Some(id) {
+        scene.input_with(mut app, .Focus(id), draw, hear)
+        scene.invalidate()
+        kind = kind.join(scene.step_host_with(app, mut window, draw))
+    }
+    let active = scene.wants_frame()
+    let _ = window.present_offscreen(mut scene, kind, active)
+}

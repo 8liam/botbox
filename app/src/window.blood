@@ -1,0 +1,143 @@
+// The window and its loop. Each turn takes what the person did and what the helpers found, brings
+// the app up to date and draws. In between the program sleeps.
+namespace botbox
+
+@derive(Eq, Show)
+struct WindowFailed { reason: str }
+
+priv const NO_WINDOW: str = "the window could not be opened"
+priv const CLOCK: str = "clock"
+
+/// What `Runner` hands to the functions that draw and listen.
+priv struct Session {
+    app: App
+    /// When to look again without an event, on the clock of the window.
+    due_ns: u64 = 0
+    doorbell: i32
+}
+
+priv fn declare(session: Session, mut shell: ui.app.Shell<ui.app.Main, Msg>) {
+    shell.window_with(ui.app.MAIN, TITLE, window_spec(if session.app.kit.theme.appearance == .Dark { .Dark } else { .Light }))
+    shell.on_change({ info => .Window { info } })
+    shell.fd(session.doorbell, .Wake)
+    shell.at(CLOCK, session.due_ns, .Wake)
+}
+
+priv fn window_spec(theme: ui.tokens.Theme) -> ui.app.WindowSpec {
+    ui.app.WindowSpec {
+        kind: .Standard {
+            initial_size: ui.app.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.app.Size { w: MIN_WIDTH, h: MIN_HEIGHT })
+            toolbar: .Unified { sidebar_w: 0.0 }
+        }
+        theme, capacity: NODES
+    }
+}
+
+priv fn draw_session(_id: ui.app.Main, session: Session, mut v: ui.View<Msg>) { draw(session.app, mut v) }
+
+priv fn hear_session(mut session: Session, move msg: Msg, mut _cmds: ui.Cmds<Msg>) { session.app.inbox.push(msg) }
+
+fn kit_for(host: u64, appearance: botbox.look.Appearance) -> botbox.widgets.Kit needs { ui.WindowHost } {
+    let theme = botbox.theme.Theme.new(botbox.theme.builtin_palettes().of(appearance), appearance, .Medium)
+    botbox.widgets.Kit { theme, marks: botbox.icons.Marks.upload(host, theme.colors.claude, theme.colors.dim) }
+}
+
+/// Opens the window and stays until it closes.
+fn run_window()
+    needs {
+        ui.WindowHost, ui.desktop.Host, native.WindowSys, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock,
+        std.sys.Process, std.sys.Random, std.tasks.Tasks
+    } fails { WindowFailed } {
+    let home = try { botbox.bots.find_home()? } catch { trouble => fail WindowFailed { reason: trouble.text.clone() } }
+    let doorbell = open_doorbell()?
+    defer std.sys.Net.close_quiet(move doorbell)
+    let port = std.sys.Net.local_port(doorbell) ?? fail WindowFailed { reason: NO_WINDOW }
+    let viewer = new_viewer()?
+    let wish = std.sync.Mutex.new(botbox.bots.Wish {})
+    defer { let _ = std.sync.Mutex.into_inner(move wish) }
+    let newest = std.sync.Mutex.new<Option<botbox.bots.Picture>>(.None)
+    defer { let _ = std.sync.Mutex.into_inner(move newest) }
+    let orders: std.sync.Channel<botbox.bots.Order> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move orders)
+    let seen: std.sync.Channel<botbox.bots.Seen> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move seen)
+    let ended: Result<(), WindowFailed> = scope {
+        let helping = fork { help(home, viewer, .Some(port), wish, orders, seen, newest) }
+        let result = try open_and_run(wish, orders, seen, newest, doorbell)
+        std.sync.Channel.close(orders)
+        std.tasks.Task.join_ok(move helping)
+        result
+    }
+    ended?
+}
+
+priv fn open_doorbell() -> std.os.Fd needs { std.sys.Net } fails { WindowFailed } {
+    let doorbell = std.sys.bind_udp(std.sys.SocketAddr.localhost(0)) ?? fail WindowFailed { reason: NO_WINDOW }
+    let quiet = try std.sys.Net.set_nonblocking(doorbell, true)
+    if quiet is .Err(_) {
+        std.sys.Net.close_quiet(move doorbell)
+        fail WindowFailed { reason: NO_WINDOW }
+    }
+    doorbell
+}
+
+priv fn open_and_run(
+    wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+    seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
+    doorbell: std.os.Fd,
+)
+    needs { ui.WindowHost, ui.desktop.Host, native.WindowSys, std.sys.Net, std.sys.Clock, std.sys.Process } fails { WindowFailed } {
+    let appearance = system_look()
+    let runner = ui.app.Runner.open<ui.app.Main, Msg>()
+    defer runner.close()
+    // The window has to be there before the app: the app draws its marks and measures text with it.
+    runner.sh.clear()
+    runner.sh.window_with(ui.app.MAIN, TITLE, window_spec(if appearance == .Dark { .Dark } else { .Light }))
+    runner.reconcile_windows()
+    if !runner.is_open(ui.app.MAIN) { fail WindowFailed { reason: NO_WINDOW } }
+    let size = if native.keep_window(TITLE) is .Some((w, h)) { Room { w, h } } else { Room { w: WIDTH, h: HEIGHT } }
+    let host = runner.window_handle(ui.app.MAIN)
+    botbox.prose.load_faces(host)
+    let kit = kit_for(host, appearance)
+    provide { botbox.input.Glyphs.Window(host, kit.theme.font(.Body)), botbox.input.Clipboard.Window(host), botbox.prose.Letters.Window(host) } {
+        let app = App.new(kit, size)
+        let _ = exchange(mut app, wish, orders, seen, newest, runner.now_ns(), host)
+        let session = Session { app: move app, doorbell: doorbell.borrow().raw_fd() }
+        run_loop(mut runner, mut session, wish, orders, seen, newest, doorbell)
+    }
+}
+
+priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Session, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+    seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
+    doorbell: std.os.Fd,
+)
+    needs { ui.WindowHost, ui.desktop.Host, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Net, std.sys.Clock } {
+    let host = runner.window_handle(ui.app.MAIN)
+    // Something the window drew only now, and that gets the keyboard next.
+    let focus: Option<ui.Id> = .None
+    while runner.next(mut session, declare, draw_session, hear_session) {
+        silence(doorbell)
+        if focus.take() is .Some(id) { let _ = runner.send(mut session, ui.app.MAIN, .Wake, { mut _session, move _msg, mut cmds => cmds.focus(id) }) }
+        let clock = runner.now_ns()
+        let is_due = clock >= session.app.now_ns + session.app.quiet_ns()
+        if exchange(mut session.app, wish, orders, seen, newest, clock, host) || is_due { runner.invalidate(ui.app.MAIN) }
+        for link in std.mem.take(mut session.app.links) { open_link(mut session.app, link) }
+        focus = session.app.take_focus()
+        // What was drawn anew has to be on the screen before it can get the keyboard.
+        if focus.is_some() { runner.wake_now() }
+        let tended = session.app.tend(host)
+        if tended.changed { runner.invalidate(ui.app.MAIN) }
+        let quiet = session.app.quiet_ns()
+        session.due_ns = clock + if tended.focused { std.num.min(quiet, CARET_NS) } else { quiet }
+    }
+}
+
+/// Pages name the links that a bot repeats, so only web addresses are opened, and only on a click.
+priv fn open_link(mut app: App, link: str) needs { ui.desktop.Host } {
+    if !link.starts_with("https://") && !link.starts_with("http://") {
+        app.say("Only web addresses are opened.")
+        return
+    }
+    let opened = try ui.desktop.open_url(link)
+    if opened is .Err(_) { app.say("The link could not be opened.") }
+}

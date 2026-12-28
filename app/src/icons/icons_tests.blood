@@ -1,0 +1,22 @@
+namespace botbox.icons
+
+test "every outline draws something and starts with a place" {
+    for icon in all_icons() {
+        let outline = icon.outline()
+        assert outline.starts_with("M")
+        let path = svg.path_buf_new(PATH_COMMANDS)
+        let bytes = std.bytes.of_str(outline)
+        svg.parse_path_d(bytes.view_of(), svg.Span { start: 0, end: outline.len() }, mut path)
+        assert path.cmds.len() >= 2
+        let box = svg.path_bbox(path)
+        assert box.min_x >= -1.0 && box.min_y >= -1.0 && box.max_x <= 25.0 && box.max_y <= 25.0
+    }
+}
+
+test "every mark becomes a picture in its colour" {
+    for mark in ALL_MARKS {
+        let pixels = mark_pixels(mark, ui.Color.from_rgb(0xd97757, 1.0))
+        assert pixels is .Some(found) && found.len() == MARK_PIXELS * MARK_PIXELS * 4
+    }
+    assert hex(ui.Color.from_rgb(0xd97757, 1.0)) == "#d97757"
+}

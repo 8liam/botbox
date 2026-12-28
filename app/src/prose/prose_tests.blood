@@ -1,0 +1,112 @@
+namespace botbox.prose
+
+/// Every letter is this wide in these tests.
+priv const LETTER: f32 = 10.0
+
+priv fn dark() -> botbox.theme.Theme { botbox.theme.Theme.new(botbox.theme.builtin_palettes().dark, .Dark, .Medium) }
+
+priv fn plain(text: str) -> Words { Words { text: text.clone() } }
+
+priv fn run(text: str) -> Run { Run { text: text.clone(), font: dark().font(.Body), ink: .Plain } }
+
+priv fn lines_of(runs: Vec<Run>, letters: f32) -> Vec<str> needs { Letters } {
+    [std.text.join([piece.text.clone() for piece in line.pieces], "|") for line in break_lines(runs, letters * LETTER)]
+}
+
+test "words carry their style and links their target" {
+    assert blocks_of("Use **two** `files` and [docs](https://a.dev).") == [.Paragraph { tight: false, words: [
+        plain("Use "), Words { text: "two", strong: true }, plain(" "), Words { text: "files", code: true }, plain(" and ")
+        Words { text: "docs", link: .Some("https://a.dev") }, plain(".")
+    ] }]
+}
+
+test "a list keeps its numbers and says where it ends" {
+    let blocks = blocks_of("3. three\n4. four\n")
+    let markers = [marker for block in blocks if block is .Item { marker, .. }]
+    assert markers == [.Number(3), .Number(4)]
+    assert blocks[blocks.len() - 1] == .ListEnd
+}
+
+test "tasks show whether they are done" {
+    let markers = [marker for block in blocks_of("- [x] a\n- [ ] b\n- c\n") if block is .Item { marker, .. }]
+    assert markers == [.Task { done: true }, .Task { done: false }, .Bullet]
+}
+
+test "code keeps its lines and the name of its language" {
+    assert blocks_of("```ts title=a\nlet a\n\n  b\n```") == [.Code { language: "ts", text: "let a\n\n  b" }]
+}
+
+test "a row of a table has a cell for every column" {
+    let .Table { sides, rows } = blocks_of("| a | b |\n|:--|--:|\n| 1 |\n")[0] else { assert false }
+    assert sides == [.Left, .Right]
+    assert rows == [[[plain("a")], [plain("b")]], [[plain("1")], []]]
+}
+
+test "lines break at spaces and spaces hang over" {
+    provide { Letters.Columns(LETTER) } {
+        assert lines_of([run("one two three")], 7.0) == ["one two", "three"]
+        assert lines_of([run("one two three")], 8.0) == ["one two", "three"]
+        assert lines_of([run("unbreakable")], 4.0) == ["unbr", "eaka", "ble"]
+        assert lines_of([], 4.0) == [""]
+    }
+}
+
+test "a word of two styles stays together" {
+    provide { Letters.Columns(LETTER) } {
+        assert lines_of([run("a semi"), run("bold")], 9.0) == ["a", "semi|bold"]
+        assert lines_of([run("a"), run(LINE_BREAK), run("b")], 9.0) == ["a", "b"]
+    }
+}
+
+test "a page is as high as its lines and as wide as its longest" {
+    provide { Letters.Columns(LETTER) } {
+        let theme = dark()
+        let page = plain_page("abc\nabcdef", theme, .Body, 100.0)
+        assert page.height == 2.0 * theme.line_height(.Body)
+        assert page.width >= 6.0 * LETTER && page.width <= 100.0
+        assert page_of("", theme, 100.0).height == 0.0
+    }
+}
+
+test "nothing leaves the width of a page" {
+    provide { Letters.Columns(7.0) } {
+        let source = "# A long heading here\n\n> quoted words that go on\n\n1. an item with words\n   - inner item text\n\n| a column | another column |\n|--|--|\n| words in here | and in here too |\n\n```\nsome_code_that_is_long()\n```"
+        let page = page_of(source, dark(), 160.0)
+        for text in page.texts { assert text.at.x >= 0.0 && text.at.x + text.at.w <= 164.0 }
+        for text in page.texts { assert text.at.y + text.at.h <= page.height }
+        assert page.codes.len() == 1
+    }
+}
+
+test "a link that breaks can be clicked on both lines" {
+    provide { Letters.Columns(LETTER) } {
+        let page = page_of("[first second](https://a.dev)", dark(), 80.0)
+        assert [link.target.clone() for link in page.links] == ["https://a.dev", "https://a.dev"]
+        assert page.links[0].at.y < page.links[1].at.y
+    }
+}
+
+test "a table fills the width it has" {
+    provide { Letters.Columns(LETTER) } {
+        let page = page_of("| a | bbbb |\n|---|---|\n| 1 | 2 |\n", dark(), 500.0)
+        let rules = [shape.at.w for shape in page.shapes if shape.kind == .Rule]
+        assert rules == [500.0, 500.0]
+    }
+}
+
+test "a comment that goes on colours the next line until the reader skips" {
+    let inks = Inks {}
+    let reader = Reader.new("src/a.ts")
+    for line in ["let a = 1 /* one", "two */", ""] { reader.read(line, mut inks) }
+    assert inks.lines() == 3 && inks.starts[3] == inks.starts[2]
+    assert inks.spans[inks.starts[1]].tone == .Comment
+    reader.read("/* open", mut inks)
+    reader.skip()
+    reader.read("let b", mut inks)
+    assert inks.spans[inks.starts[4]].tone != .Comment
+}
+
+test "the language comes from the end of the name and wide letters take two columns" {
+    assert language_of("src/App.TSX") == "tsx" && language_of("a.b/Makefile") == "makefile"
+    assert columns_of("abc") == 3 && columns_of("日本") == 4
+}

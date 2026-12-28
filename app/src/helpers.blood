@@ -1,0 +1,75 @@
+// The tasks beside the window, and what they and the window hand to each other.
+namespace botbox
+
+priv const VIEWER_BYTES: u64 = 8
+priv const HEX: str = "0123456789abcdef"
+
+/// The name of this window for the engine: only one viewer at a time has the control of a browser.
+/// It has to be sixteen hexadecimal digits.
+fn new_viewer() -> str needs { std.sys.Random } fails { WindowFailed } {
+    let viewer = ""
+    let bytes = std.sys.Random.bytes(VIEWER_BYTES) ?? fail WindowFailed { reason: "the system gives no random numbers" }
+    for byte in bytes {
+        let number = byte.to_u64()
+        for digit in [number / 16, number % 16] { viewer.push(HEX[digit..digit + 1]) }
+    }
+    viewer
+}
+
+/// Without a window on the screen nothing has to be woken.
+priv layer Silent: botbox.bots.Bell {
+    fn ring() {}
+}
+
+/// Runs until the channel of the orders is closed, and rings at the port, if there is one.
+fn help(
+    home: botbox.bots.Home, viewer: str, bell: Option<u16>, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+    seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
+) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    match bell {
+        .Some(port) => provide { botbox.bots.Bell = Doorbell(port) } { help_with(home, viewer, wish, orders, seen, newest) }
+        .None => provide { botbox.bots.Bell = Silent } { help_with(home, viewer, wish, orders, seen, newest) }
+    }
+}
+
+priv fn help_with(
+    home: botbox.bots.Home, viewer: str, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+    seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
+) needs { botbox.bots.Bell, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    scope {
+        let holding = fork { botbox.bots.hold_control(home, viewer, wish) }
+        let streaming = fork { botbox.bots.stream_pictures(home, viewer, wish, newest) }
+        botbox.bots.attend(home, viewer, wish, orders, seen)
+        std.tasks.Task.cancel(move streaming)
+        std.tasks.Task.cancel(move holding)
+    }
+}
+
+/// Takes in what the helpers found, does what the person did, and tells the helpers. True when
+/// something may look different.
+fn exchange(
+    mut app: App, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+    seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
+    now_ns: u64, host: u64,
+) -> bool
+    needs { ui.WindowHost, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Clock } {
+    let changed = !app.inbox.is_empty()
+    while seen.try_recv() is .Ok(look) {
+        app.see(look)
+        changed = true
+    }
+    app.turn(now_ns, std.sys.Clock.wall().ns)
+    for order in std.mem.take(mut app.orders) { let _ = orders.try_send(order.clone()) }
+    let wished = app.wish()
+    std.sync.Mutex.with(wish) { mut wanted => if wanted != wished { wanted = wished.clone() } }
+    let newest = std.sync.Mutex.with(newest) { mut place => place.take() }
+    if newest is .Some(picture) && picture.bot == wished.bot && picture.browser == wished.browser {
+        let id = ui.WindowHost.image(host, app.image, picture.pixels.view_of(), picture.width, picture.height)
+        if id != 0 {
+            app.image = id
+            app.screen = .Some(Shown { image: id, width: picture.width.to_f32(), height: picture.height.to_f32(), browser: picture.browser.clone() })
+        }
+        changed = true
+    }
+    changed
+}

@@ -1,0 +1,147 @@
+// Texts and sizes of the window.
+namespace botbox
+
+const TITLE: str = "Botbox"
+const PROGRAM_NAME: str = "botbox-app"
+const WIDTH: f32 = 1284.0
+const HEIGHT: f32 = 903.0
+const MIN_WIDTH: f32 = 760.0
+const MIN_HEIGHT: f32 = 480.0
+const WINDOW_ID: u64 = 1
+/// Nodes a frame starts with room for.
+const NODES: u64 = 8_192
+
+const USAGE: str = """
+    Usage: botbox-app            opens the window
+           botbox-app keeper     looks after the bots without a window
+           botbox-app picture FILE [--size WxH] [--light] [steps]
+                                 draws the window into a file
+
+      steps, done in order: --open ID, --new, --click XxY, --wheel XxYxDOWN, --type TEXT, --press KEY, --wait SECONDS
+    """
+
+const TOPBAR: f32 = 52.0
+/// Taken by the window buttons at the left end of the window.
+const WINDOW_BUTTONS: f32 = 84.0
+const SIDEBAR: f32 = 256.0
+const SIDE: f32 = 320.0
+/// The column at the right while a browser is on the screen, as a share of what is beside the list.
+const SIDE_LIVE_SHARE: f32 = 0.46
+const SIDE_GAP: f32 = 12.0
+/// Between the conversation and the column at the right.
+const CLEARANCE: f32 = 24.0
+const CHAT_MIN: f32 = 360.0
+const CHAT_MAX: f32 = 736.0
+const CHAT_MARGIN: f32 = 48.0
+
+// The list of bots.
+const EDGE_PAD: f32 = 8.0
+const CARD_PAD: f32 = 10.0
+const CARD_PAD_Y: f32 = 8.0
+const CARD_GAP: f32 = 2.0
+const LINE_NAME: f32 = 24.0
+const LINE_LAST: f32 = 20.0
+const LIST_TOP: f32 = 47.0
+const LIST_FOOT: f32 = 44.0
+const MONOGRAM: f32 = 14.0
+
+// The conversation.
+const INSET: f32 = 4.0
+const PART_GAP: f32 = 16.0
+const CHAT_TOP: f32 = 24.0
+const CHAT_BOTTOM: f32 = 24.0
+const BUBBLE_SHARE: f32 = 0.8
+const BUBBLE_PAD: f32 = 12.0
+const DEED: f32 = 28.0
+const DEED_SIGNS: f32 = 56.0
+/// Things done that show without a click: the last ones.
+const DEEDS_SHOWN: u64 = 3
+const NOTE_ROW: f32 = 20.0
+const ANSWER_PAD: f32 = 10.0
+const ANSWER_MAX: f32 = 220.0
+const FORGOT_ROW: f32 = 20.0
+const STEP_PAD: f32 = 12.0
+const STEP_GAP: f32 = 10.0
+const STEP_FOOTER: f32 = 28.0
+const FIELD_NAME: f32 = 150.0
+const FIELD_GAP: f32 = 12.0
+const FIELD_ROOM: f32 = 4.0
+
+// The message box.
+const BOX_FOOT: f32 = 20.0
+const BOX_PAD_X: f32 = 16.0
+const BOX_PAD_TOP: f32 = 16.0
+const BOX_GAP: f32 = 8.0
+const BOX_BAR: f32 = 32.0
+const BOX_BAR_PAD: f32 = 8.0
+const BOX_ROWS_MIN: u64 = 2
+const BOX_ROWS_MAX: u64 = 10
+
+// The column at the right.
+const DETAIL: f32 = 32.0
+const DETAIL_PAD: f32 = 8.0
+const DETAIL_GAP: f32 = 10.0
+const JOB_LINES: f32 = 6.0
+
+const FORM: f32 = 520.0
+const DIALOG: f32 = 420.0
+
+/// A new bot has this long to appear in the list.
+const MAKING_GRACE_NS: i64 = 5_000_000_000
+/// A click on a step that waits only counts after the person could have seen it.
+const SETTLE_NS: u64 = 1_500_000_000
+const TOAST_NS: u64 = 6_000_000_000
+const TOAST_MARGIN: f32 = 16.0
+/// How long the caret stays in one state, at most.
+const CARET_NS: u64 = 250_000_000
+/// Between two looks at the clock while something counts seconds.
+const TICK_NS: u64 = 1_000_000_000
+const SECOND_NS: u64 = 1_000_000_000
+
+const FRAME_MS: i64 = 8
+
+const NEW_BOT: str = "New bot"
+const NO_BOTS: str = "No bots yet"
+const NEW_TITLE: str = "What should this bot do?"
+const NEW_DETAIL: str = "It gets a sealed computer of its own with a browser. It cannot reach this Mac, your network, your other bots or your accounts."
+const NAME_LABEL: str = "Name"
+const NAME_HINT: str = "Lamp hunter"
+const JOB_LABEL: str = "Job"
+const JOB_HINT: str = "Look for price errors on desk lamps and tell me which are real."
+const JOB_HELP: str = "Its standing instructions. Only you can change them."
+const SITES_LABEL: str = "Sites"
+const SITES_HINT: str = "shop.example *.shop.example"
+const SITES_HELP: str = "What its browser may open. A * is every public site. Closing a site works at once."
+const ALL_SITES: str = "Every public site"
+const NO_SITES: str = "None"
+const CREATE: str = "Create bot"
+const CANCEL: str = "Cancel"
+const SAVE: str = "Save"
+const EDIT: str = "Edit bot"
+const PLACEHOLDER: str = "Tell the bot what to look for..."
+const SEND: str = "Send"
+const STOP: str = "Stop"
+const MAKING: str = "Making a sealed computer for this bot. That takes about ten seconds."
+const STARTING: str = "Starting its computer"
+const WORKING: str = "Working"
+const QUEUED: str = "Waits for the bot"
+const NO_ROOM: str = "Two bots run already. This one starts as soon as one of them is done."
+const EMPTY_TITLE: str = "Ready when you are"
+const EMPTY_DETAIL: str = "Say what the bot should do. Its computer starts with your first message and rests when it is done."
+const TAKE_OVER: str = "Take over"
+const GIVE_BACK: str = "Give back"
+const SKIP: str = "Go on without me"
+const ASKS_HERE: str = "This site wants a person. Take over, answer it, then give back."
+const DENY: str = "Deny"
+const ALLOW: str = "Allow once"
+const FORGOT: str = "Fresh start. The bot does not remember what is above."
+const REST_NOW: str = "Rest now"
+const FRESH: str = "Fresh start"
+const DELETE: str = "Delete bot"
+const DELETE_HELP: str = "Its computer, its files and this conversation are removed for good."
+const REMOVE: str = "Remove"
+const NO_JOB: str = "No standing instructions yet"
+const OWN_MODEL: str = "Claude Sonnet 5.6"
+const LOST_CONTROL: str = "The control went back to the bot."
+/// Without a word from the engine for this long, the person does not have the control.
+const CONTROL_LIMIT_NS: u64 = 3_000_000_000

@@ -1,0 +1,48 @@
+// The mouse: a click puts the caret, two select a word, three a line, and dragging goes on from
+// there.
+namespace botbox.input
+
+priv fn place_at(field: Field, x: f32, y: f32) -> Place needs { Glyphs } {
+    let row = std.num.max(((y + field.scrolled) / field.shape.row_height).floor(), 0.0).to_u64()
+    place_at_x(field.rows, field.content.text, std.num.min(row, field.rows.list.len() - 1), x)
+}
+
+priv fn press(mut field: Field, x: f32, y: f32, clicks: u32, extend: bool) -> Outcome needs { Glyphs } {
+    let place = place_at(field, x, y)
+    if extend {
+        let anchor = field.content.selection.anchor
+        field.grip = .Some(Grip { unit: .Character, start: anchor, end: anchor })
+        return arrive(mut field, place, true)
+    }
+    let unit: GripUnit = if clicks >= 3 { .Line } else if clicks == 2 { .Word } else { .Character }
+    let (start, end) = unit_around(field, unit, place.offset)
+    field.grip = .Some(Grip { unit, start, end })
+    if unit is .Character { return arrive(mut field, place, false) }
+    span(mut field, start, end)
+}
+
+priv fn drag(mut field: Field, x: f32, y: f32) -> Outcome needs { Glyphs } {
+    let .Some(grip) = field.grip else { return .Nothing }
+    let place = place_at(field, x, y)
+    if grip.unit is .Character {
+        if place == caret_place(field) { return .Nothing }
+        return arrive(mut field, place, true)
+    }
+    let (start, end) = unit_around(field, grip.unit, place.offset)
+    // The caret is on the side the pointer is, and what was pressed stays selected.
+    if start < grip.start { span(mut field, grip.end, start) } else { span(mut field, grip.start, std.num.max(end, grip.end)) }
+}
+
+priv fn span(mut field: Field, anchor: u64, caret: u64) -> Outcome needs { Glyphs } {
+    field.content.selection = Selection.at(anchor)
+    arrive(mut field, Place { offset: caret }, true)
+}
+
+/// The word or line `offset` is in. A line comes without its line break.
+priv fn unit_around(field: Field, unit: GripUnit, offset: u64) -> (u64, u64) {
+    if unit is .Character { return (offset, offset) }
+    let (start, end) = line_around(field.content.text, offset)
+    if unit is .Line { return (start, end) }
+    let (from, to) = ui.edit_run(field.content.text, start, end - start, offset - start)
+    (start + from, start + to)
+}

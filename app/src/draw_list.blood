@@ -1,0 +1,98 @@
+// The list of bots at the left.
+namespace botbox
+
+fn draw_list(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let ground = v.style(ui.Style { bg: .Some(colors.sidebar) })
+    v.row("list-place", ui.Box { w: .Fixed(SIDEBAR), h: .Fixed(app.size.h) }) { mut v =>
+        v.col("list", ui.Box { style: ground, w: .Fixed(SIDEBAR - 1.0), h: .Fill }) { mut v =>
+            v.row("top", ui.Box { h: .Fixed(TOPBAR), align: .Center, pad: ui.Insets { left: WINDOW_BUTTONS, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                botbox.widgets.line(mut v, kit, "name", TITLE, botbox.widgets.Line { weight: .Semibold, color: colors.ink })
+            }
+            v.row("head", ui.Box { h: .Fixed(LIST_TOP), align: .Center, pad: ui.Insets { left: EDGE_PAD + CARD_PAD, top: 0.0, right: EDGE_PAD, bottom: 0.0 } }) { mut v =>
+                botbox.widgets.line(mut v, kit, "words", "Bots", botbox.widgets.Line { color: colors.soft })
+                v.spacer("space", .Fill, .Fixed(0.0))
+                botbox.widgets.icon_button(mut v, kit, "new", botbox.widgets.IconButton { icon: .Plus, tip: .BelowEnd }, NEW_BOT, .New)
+            }
+            if app.seen.bots.is_empty() {
+                v.row("none", ui.Box { h: .Fixed(LIST_TOP), align: .Center, justify: .Center }) { mut v =>
+                    botbox.widgets.line(mut v, kit, "words", NO_BOTS, botbox.widgets.Line { text: .Small, color: colors.dim })
+                }
+            }
+            v.scroll("bots", ui.Box { h: .Fill }) { mut v =>
+                for bot in app.seen.bots { draw_bot(app, bot, mut v) }
+            }
+            draw_awake(app, mut v)
+        }
+        botbox.widgets.upright_divider(mut v, kit, "line")
+    }
+}
+
+/// How many computers run, of those that may.
+priv fn draw_awake(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let awake: u64 = 0
+    for bot in app.seen.bots { if bot.now.phase.is_awake() || bot.now.phase == .Making { awake += 1 } }
+    v.row("foot", ui.Box { h: .Fixed(LIST_FOOT), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets.xy(EDGE_PAD + CARD_PAD, 0.0) }) { mut v =>
+        botbox.icons.icon(mut v, "icon", .Server, botbox.theme.ICON_SMALL, kit.colors().icon)
+        botbox.widgets.line(mut v, kit, "words", "$awake of ${botbox.bots.MOST_AWAKE} computers on", botbox.widgets.Line { text: .Small, color: kit.colors().dim })
+    }
+}
+
+/// The word for what a bot does, its colour and its sign.
+fn sign_of(bot: botbox.bots.Bot) -> (str, botbox.widgets.Tone, Option<botbox.icons.Icon>) {
+    for browser in bot.now.browsers {
+        if browser.step is .Some(_) { return ("Approval", .Warning, .Some(.ShieldQuestion)) }
+        if browser.asked is .Some(_) { return ("Needs you", .Warning, .Some(.User)) }
+    }
+    match bot.now.phase {
+        .Making => ("Making", .Info, .Some(.Loader))
+        .Resting => ("", .Quiet, .None)
+        .Waiting => ("In line", .Quiet, .Some(.Clock))
+        .Starting => ("Starting", .Info, .Some(.Loader))
+        .Ready => ("Ready", .Success, .Some(.Circle))
+        .Working => ("Working", .Info, .Some(.Loader))
+        .Failed => ("Failed", .Danger, .Some(.CircleAlert))
+    }
+}
+
+priv fn draw_bot(app: App, bot: botbox.bots.Bot, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let open = bot.id == app.open && app.page != .New
+    let strong = open || bot.asks()
+    let inner = SIDEBAR - 1.0 - 2.0 * (EDGE_PAD + CARD_PAD)
+    let style = v.style(ui.Style {
+        radius: botbox.theme.RADIUS_ROW, pad: ui.Insets.xy(CARD_PAD, CARD_PAD_Y)
+        bg: .Some(if open { colors.row_open } else { ui.Color.clear() }), hover_bg: .Some(if open { colors.row_open } else { colors.row_hover }), pressed_bg: .Some(colors.row_open)
+    })
+    let (word, tone, icon) = sign_of(bot)
+    v.col("bot-${bot.id}", ui.Box { h: .Hug, pad: ui.Insets { left: EDGE_PAD, top: CARD_GAP, right: EDGE_PAD, bottom: CARD_GAP } }) { mut v =>
+        v.col("card", ui.Box { style, h: .Hug }) { mut v =>
+            v.on_click(.Open { id: bot.id.clone() })
+            v.row("name", ui.Box { h: .Fixed(LINE_NAME), align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
+                botbox.widgets.monogram(mut v, kit, "sign", bot.name, MONOGRAM)
+                let shown = if word == "" { age(bot.last_at, app.wall_ns) } else { word }
+                let taken = v.measure_text(shown, kit.theme.font(.Small, .Medium)) + MONOGRAM + 3.0 * botbox.theme.GAP_2 + if icon is .Some(_) { 19.0 } else { 0.0 }
+                botbox.widgets.line(mut v, kit, "title", bot.name, botbox.widgets.Line { weight: if strong { .Medium } else { .Regular }, color: if strong { colors.ink } else { colors.soft }, max_w: inner - taken })
+                v.spacer("space", .Fill, .Fixed(0.0))
+                draw_sign(kit, "state", shown, tone, icon, mut v)
+            }
+            v.row("last", ui.Box { h: .Fixed(LINE_LAST), align: .Center }) { mut v =>
+                botbox.widgets.line(mut v, kit, "words", if bot.last == "" { bot.job } else { bot.last }, botbox.widgets.Line { text: .Small, color: colors.dim, max_w: inner })
+            }
+        }
+        v.describe(if open { ui.SELECTED } else { 0 }, "${bot.name}, $word")
+    }
+}
+
+fn draw_sign(kit: botbox.widgets.Kit, key: str, word: str, tone: botbox.widgets.Tone, icon: Option<botbox.icons.Icon>, mut v: ui.View<Msg>) {
+    let (ink, _) = tone.colors(kit.colors())
+    v.row(key, ui.Box { w: .Hug, gap: 5.0, align: .Center }) { mut v =>
+        if icon is .Some(sign) {
+            if sign == .Loader { botbox.icons.spinning_icon(mut v, "icon", sign, botbox.theme.ICON_SMALL, ink) } else { botbox.icons.icon(mut v, "icon", sign, botbox.theme.ICON_SMALL, ink) }
+        }
+        botbox.widgets.line(mut v, kit, "word", word, botbox.widgets.Line { text: .Small, weight: if icon is .Some(_) { .Medium } else { .Regular }, color: ink })
+    }
+}

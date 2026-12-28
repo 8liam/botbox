@@ -1,0 +1,53 @@
+// The bar beside long content. The caller knows how long the content is and where it stands.
+namespace botbox.widgets
+
+@derive(Copy, Eq)
+pub struct Scrolled {
+    /// The visible part, and all of it.
+    pub shown: f32
+    pub total: f32
+    /// How much is above the visible part.
+    pub offset: f32
+}
+
+/// Where the thumb is and how long. `None` when everything fits.
+pub fn thumb(scrolled: Scrolled) -> Option<(f32, f32)> {
+    if scrolled.total <= scrolled.shown || scrolled.shown <= 0.0 { return .None }
+    let long = std.num.max(scrolled.shown * scrolled.shown / scrolled.total, SCROLLBAR_MIN)
+    let share = ui.clamp01(scrolled.offset / (scrolled.total - scrolled.shown))
+    .Some((share * (scrolled.shown - long), long))
+}
+
+/// What the user does with the thumb.
+@derive(Copy, Eq, Show)
+pub enum ThumbDrag {
+    /// Remember the offset of now.
+    Start
+    /// The offset is the remembered one and this much more.
+    By { distance: f32 }
+}
+
+/// Draw it in a stack over the content, which is `width` points wide.
+@inline
+pub fn scrollbar<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, width: f32, scrolled: Scrolled, send: |ThumbDrag| -> Msg) {
+    v.scope(key, |move drag: ThumbDrag| -> Msg { send(drag) }) { mut v => draw_thumb(mut v, kit, width, scrolled) }
+}
+
+priv fn draw_thumb(mut v: ui.View<ThumbDrag>, kit: Kit, width: f32, scrolled: Scrolled) {
+    let .Some((top, long)) = thumb(scrolled) else { return }
+    let colors = kit.colors()
+    let style = v.style(ui.Style {
+        corners: .Capsule, bg: .Some(colors.scrollbar), hover_bg: .Some(colors.scrollbar_hover), pressed_bg: .Some(colors.scrollbar_hover)
+    })
+    let pad = ui.Insets { left: width - SCROLLBAR_WIDTH - SCROLLBAR_INSET, top, right: 0.0, bottom: 0.0 }
+    let per_point = (scrolled.total - scrolled.shown) / std.num.max<f32>(scrolled.shown - long, 1.0)
+    v.col("place", ui.Box { w: .Fixed(width), h: .Fixed(top + long), pad }) { mut v =>
+        v.rect("thumb", ui.Box { style, w: .Fixed(SCROLLBAR_WIDTH), h: .Fixed(long) })
+        v.on_drag({ drag => match drag.kind {
+            .Start => .Some(.Start)
+            .Move => .Some(.By(drag.dy * per_point))
+            .End | .Cancel => .None
+        } })
+        v.decorative()
+    }
+}

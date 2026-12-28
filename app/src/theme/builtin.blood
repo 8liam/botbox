@@ -1,0 +1,53 @@
+// The two built-in themes, as the 17 named colours a theme file has.
+namespace botbox.theme
+
+pub fn builtin_palettes() -> botbox.look.BuiltInPalettes {
+    botbox.look.BuiltInPalettes {
+        light: botbox.look.Palette.of({ name => botbox.look.Rgb { value: light_value(name) } })
+        dark: botbox.look.Palette.of({ name => botbox.look.Rgb { value: dark_value(name) } })
+    }
+}
+
+priv fn dark_value(name: botbox.look.ColorName) -> u32 {
+    match name {
+        .Base => 0x000000
+        .Panel => 0x030303
+        .Raised => 0x0e0e0e
+        .Edge => 0x141414
+        .Ink => 0xf5f5f5
+        .Dim => 0xa3a3a3
+        .Blue => 0x51a2ff
+        .Active => 0x1d1d1d
+        .Green => 0x00d492
+        .Red => 0xff6467
+        .Add => 0x06241a
+        .Del => 0x2b1012
+        .Gold => 0xffb900
+        .Orange => 0xd97757
+        .Primary => 0x346bf1
+        .PrimaryHover => 0x2f60d9
+        .OnPrimary => 0xffffff
+    }
+}
+
+priv fn light_value(name: botbox.look.ColorName) -> u32 {
+    match name {
+        .Base => 0xfcfcfc
+        .Panel => 0xfafafa
+        .Raised => 0xffffff
+        .Edge => 0xe4e4e7
+        .Ink => 0x18181b
+        .Dim => 0x71717a
+        .Blue => 0x1447e6
+        .Active => 0xffffff
+        .Green => 0x007a55
+        .Red => 0xc10007
+        .Add => 0xe3f6ee
+        .Del => 0xfde8e8
+        .Gold => 0xbb4d00
+        .Orange => 0xd97757
+        .Primary => 0x1b4ed8
+        .PrimaryHover => 0x3160dc
+        .OnPrimary => 0xffffff
+    }
+}

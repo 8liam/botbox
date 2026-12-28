@@ -1,0 +1,226 @@
+// The rows of the conversation, laid out before they are drawn: the list only draws what is in
+// sight, so it has to know every height.
+namespace botbox
+
+/// What a row shows.
+@derive(Eq)
+enum Row {
+    Said { part: botbox.bots.Part, index: u64 }
+    Unsent { text: str }
+    /// A step that waits for a yes or no, and in which browser.
+    Step { browser: str, step: botbox.bots.Step }
+    /// What the bot is doing now.
+    Doing { phase: botbox.bots.Phase, note: str, since: i64 }
+}
+
+struct Laid {
+    row: Row
+    width: f32
+    /// What is unfolded in it.
+    unfolded: Vec<str>
+    pages: Vec<botbox.prose.Page>
+    height: f32
+}
+
+fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters } {
+    if app.toast is .Some((_, since)) && app.now_ns >= since + TOAST_NS { app.toast = .None }
+    let layout = app.layout()
+    app.text.set_shape(box_shape(app.kit, layout.chat_w - 2.0 * BOX_PAD_X))
+    let wanted = app.wanted_rows()
+    let before = std.mem.take(mut app.rows)
+    let rows: Vec<Laid> = []
+    for row in wanted {
+        let unfolded = app.unfolded_in(row)
+        let known = before.find({ one => one.row == row && one.width == layout.chat_w && one.unfolded == unfolded })
+        rows.push(if known is .Some(one) { one.clone() } else { lay(row, unfolded, app.kit.theme, layout.chat_w) })
+    }
+    app.rows = rows
+    let heights: Vec<f32> = [CHAT_TOP]
+    for row in app.rows { heights.push(row.height) }
+    heights.push(CHAT_BOTTOM)
+    app.lane.set(heights, layout.chat_h, .None)
+    app.look_at_steps()
+}
+
+/// A new step comes into sight, from its top when it is longer than the window: the buttons are
+/// under all of it, and they stay off until all of it was on the screen.
+priv fn App.look_at_steps(mut app: App) {
+    let before = std.mem.take(mut app.looked)
+    if app.page != .Talk || app.deleting {
+        app.looked = before
+        return
+    }
+    for at in 0..app.rows.len() {
+        let .Step { step, .. } = app.rows[at].row else { continue }
+        // The first part of the lane is the room above the talk.
+        let (top, end) = (app.lane.top_of(at + 1), app.lane.top_of(at + 2) - PART_GAP)
+        let known = before.find({ one => one.step == step.id })
+        let looked = if known is .Some(one) { one.clone() } else {
+            app.lane.scroll_to(app.lane.limit())
+            app.lane.follows = top >= app.lane.offset
+            if !app.lane.follows { app.lane.scroll_to(top) }
+            Looked { step: step.id.clone() }
+        }
+        if top >= app.lane.offset - 1.0 { looked.top = true }
+        if end <= app.lane.offset + app.lane.shown + 1.0 { looked.end = true }
+        if looked.top && looked.end && looked.whole_ns is .None { looked.whole_ns = .Some(app.now_ns) }
+        app.looked.push(looked)
+    }
+}
+
+priv fn App.wanted_rows(app: App) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let .Some(bot) = app.bot() else { return rows }
+    if app.seen.talk_of == app.open { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index }) } }
+    for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
+    for browser in bot.now.browsers { if browser.step is .Some(step) { rows.push(.Step { browser: browser.name.clone(), step: step.clone() }) } }
+    // While the person is asked, the bot does nothing.
+    let doing = bot.now.phase is .Making | .Starting | .Waiting | .Failed || bot.now.phase == .Working && !bot.asks()
+    if doing { rows.push(.Doing { phase: bot.now.phase, note: bot.now.note.clone(), since: app.since(bot) }) }
+    rows
+}
+
+/// When the bot began with what it does now.
+priv fn App.since(app: App, bot: botbox.bots.Bot) -> i64 {
+    if bot.now.phase is .Working {
+        let at = app.seen.parts.len()
+        while at > 0 {
+            at -= 1
+            if app.seen.parts[at].piece is .Person { .. } { return app.seen.parts[at].at }
+        }
+    }
+    0
+}
+
+/// The key under which a part of the talk is unfolded.
+fn deeds_key(index: u64) -> str { "$index" }
+
+fn deed_key(index: u64, id: str) -> str { "$index:$id" }
+
+priv fn App.unfolded_in(app: App, row: Row) -> Vec<str> {
+    let .Said { index, .. } = row else { return [] }
+    let own = deeds_key(index)
+    app.unfolded.filter({ key => key == own || key.starts_with("$own:") })
+}
+
+priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32) -> Laid needs { botbox.prose.Letters } {
+    let (pages, height) = match row {
+        .Said { part, index } => lay_part(part, index, unfolded, theme, width)
+        .Unsent(text) => lay_person(text, theme, width)
+        .Step { step, .. } => lay_step(step, theme, width)
+        .Doing { phase, note, .. } => {
+            let page = botbox.prose.plain_page(if phase == .Failed { botbox.bots.plain(note) } else { "" }, theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
+            let height = page.height
+            let pages: Vec<botbox.prose.Page> = [page]
+            (pages, DEED + if phase == .Failed { height } else { 0.0 } + PART_GAP)
+        }
+    }
+    Laid { row: row.clone(), width, unfolded: unfolded.clone(), pages, height }
+}
+
+priv fn lay_person(text: str, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
+    let page = botbox.prose.page_of(text, theme, std.f32.floor(width * BUBBLE_SHARE) - 2.0 * BUBBLE_PAD)
+    let height = page.height + 2.0 * BUBBLE_PAD + PART_GAP + 8.0
+    ([page], height)
+}
+
+priv fn lay_part(part: botbox.bots.Part, index: u64, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
+    match part.piece {
+        .Person(text) => lay_person(text, theme, width)
+        .Bot(text) => {
+            let page = botbox.prose.page_of(botbox.bots.plain(text), theme, width - 2.0 * INSET)
+            let height = page.height + PART_GAP
+            ([page], height)
+        }
+        .Deeds(deeds) => {
+            let pages: Vec<botbox.prose.Page> = []
+            let height = if deeds.len() > DEEDS_SHOWN { DEED } else { 0.0 }
+            for at in first_deed(deeds.len(), index, unfolded)..deeds.len() {
+                height += DEED
+                // Empty for one that is folded, so that the pages stand in the order of the deeds.
+                let page = if unfolded.contains(deed_key(index, deeds[at].id)) {
+                    let text = short(botbox.bots.plain(deeds[at].answer ?? ""), 4_000)
+                    botbox.prose.code_page(if text.trim() == "" { "Nothing came back." } else { text }, "", theme, .CodeSmall, width - 24.0 - 2.0 * ANSWER_PAD)
+                } else { botbox.prose.Page {} }
+                height += if page.height > 0.0 { answer_height(page) + 8.0 } else { 0.0 }
+                pages.push(page)
+            }
+            (pages, height + PART_GAP)
+        }
+        .Ended { why, text } => {
+            let words = if text != "" { botbox.bots.plain(text) } else if why == "stopped" { "Stopped." } else { why.clone() }
+            let page = botbox.prose.plain_page(words, theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
+            let height = page.height + PART_GAP
+            ([page], height)
+        }
+        .Fresh => ([], FORGOT_ROW + PART_GAP)
+    }
+}
+
+fn answer_height(page: botbox.prose.Page) -> f32 { std.num.min(page.height, ANSWER_MAX) + 2.0 * ANSWER_PAD }
+
+/// The first of the things done that shows. The ones before it are behind a click.
+fn first_deed(count: u64, index: u64, unfolded: Vec<str>) -> u64 { if count <= DEEDS_SHOWN || unfolded.contains(deeds_key(index)) { 0 } else { count - DEEDS_SHOWN } }
+
+/// Everything that the step sends, in full.
+priv fn lay_step(step: botbox.bots.Step, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
+    let inner = width - 2.0 * STEP_PAD
+    let pages: Vec<botbox.prose.Page> = [botbox.prose.plain_page(step_words(step), theme, .Body, inner)]
+    for (name, value) in step.fields {
+        // Both in full: whoever says yes has to have seen all of it.
+        pages.push(botbox.prose.plain_page(botbox.bots.plain(name), theme, .Body, FIELD_NAME - FIELD_GAP, .Dim))
+        pages.push(botbox.prose.plain_page(if value == "" { "empty" } else { botbox.bots.plain(value) }, theme, .Body, inner - FIELD_NAME - 2.0 * ANSWER_PAD, if value == "" { .Faint } else { .Strong }))
+    }
+    let height = 2.0 * STEP_PAD + theme.line_height(.Body) + STEP_GAP + pages[0].height + STEP_GAP + fields_height(pages, step) + STEP_FOOTER + 2.0
+    (pages, height + PART_GAP)
+}
+
+/// Of one field: its name and what stands in it lie beside each other, behind the page of the words.
+fn field_height(pages: Vec<botbox.prose.Page>, at: u64) -> f32 { std.num.max(pages[2 * at + 1].height, pages[2 * at + 2].height) + FIELD_ROOM }
+
+/// Of the box with the fields and the room under it.
+fn fields_height(pages: Vec<botbox.prose.Page>, step: botbox.bots.Step) -> f32 {
+    let height: f32 = 0.0
+    for at in 0..step.fields.len() { height += field_height(pages, at) }
+    if height > 0.0 { height += 2.0 * ANSWER_PAD + STEP_GAP }
+    if step.hidden > 0 { height += NOTE_ROW + STEP_GAP }
+    height
+}
+
+fn step_words(step: botbox.bots.Step) -> str {
+    let act = if step.act.trim() == "" { "a button without words" } else { "\"${botbox.bots.plain(step.act.trim())}\"" }
+    let site = if step.site == "" { "a page without an address" } else { step.site.clone() }
+    let to = if step.to == step.site { "" } else if step.to == "" { ", which sends it to an unknown address" } else { ", which sends it to ${step.to}" }
+    "The bot wants to press $act at $site$to."
+}
+
+/// Where the parts of the window are.
+@derive(Copy, Eq)
+struct Layout {
+    main_x: f32
+    main_w: f32
+    chat_x: f32
+    chat_w: f32
+    chat_h: f32
+    box_h: f32
+    side_x: f32
+    side_w: f32
+}
+
+fn App.layout(app: App) -> Layout {
+    let main_x = SIDEBAR
+    let main_w = std.num.max<f32>(app.size.w - main_x, 0.0)
+    let live = app.browser() is .Some(_)
+    let wished = if live { std.f32.floor(main_w * SIDE_LIVE_SHARE) } else { SIDE }
+    let fits = main_w - wished - SIDE_GAP - CLEARANCE - CLEARANCE >= CHAT_MIN
+    let side_w = if app.page == .Talk && app.bot() is .Some(_) && fits { wished } else { 0.0 }
+    let margin = if side_w > 0.0 && live || main_w < 640.0 { CLEARANCE } else { CHAT_MARGIN }
+    let end = if side_w > 0.0 { main_w - side_w - SIDE_GAP - CLEARANCE } else { main_w - margin }
+    let room = std.num.max<f32>(end - margin, 0.0)
+    let chat_w = std.num.min(room, CHAT_MAX)
+    let box_h = BOX_PAD_TOP + app.text.height() + BOX_GAP + BOX_BAR + BOX_BAR_PAD + 2.0
+    Layout {
+        main_x, main_w, chat_x: std.f32.floor(margin + (room - chat_w) / 2.0), chat_w, chat_h: std.num.max<f32>(app.size.h - TOPBAR - box_h - BOX_FOOT, 0.0), box_h
+        side_x: main_w - side_w - SIDE_GAP, side_w
+    }
+}

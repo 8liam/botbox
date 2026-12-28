@@ -1,0 +1,110 @@
+// Command line options.
+namespace botbox
+
+@derive(Eq, Show)
+enum Mode {
+    Window
+    /// Looks after the bots without a window.
+    Keeper
+    Picture(PictureRequest)
+    Help
+}
+
+@derive(Eq, Show)
+struct PictureRequest {
+    file: str
+    width: f32 = WIDTH
+    height: f32 = HEIGHT
+    light: bool = false
+    steps: Vec<Doing> = []
+}
+
+/// Something the person does before the picture is taken.
+@derive(Eq, Show)
+enum Doing {
+    Open { id: str }
+    New
+    Click { x: f32, y: f32 }
+    Wheel { x: f32, y: f32, down: f32 }
+    Type { text: str }
+    Press { key: ui.KeyIn }
+    /// Lets the bots work for this many seconds.
+    Wait { seconds: u64 }
+}
+
+@derive(Eq, Show)
+struct BadArguments { text: str }
+
+fn parse_arguments(arguments: Vec<str>) -> Mode fails { BadArguments } {
+    if arguments.is_empty() { return .Window }
+    match arguments[0] {
+        "keeper" => if arguments.len() == 1 { return .Keeper }
+        "picture" => return .Picture(parse_picture(arguments)?)
+        "help" | "--help" | "-h" => return .Help
+        _ => {}
+    }
+    fail BadArguments { text: "unknown option \"${arguments[arguments.len() - 1]}\"" }
+}
+
+priv fn parse_picture(arguments: Vec<str>) -> PictureRequest fails { BadArguments } {
+    let request = PictureRequest { file: value_at(arguments, 1)? }
+    let at: u64 = 2
+    while at < arguments.len() {
+        let option = arguments[at]
+        // The ones without a value.
+        match option {
+            "--light" => request.light = true
+            "--new" => request.steps.push(.New)
+            _ => {
+                let value = value_at(arguments, at + 1)?
+                match option {
+                    "--open" => request.steps.push(.Open { id: value })
+                    "--type" => request.steps.push(.Type { text: value })
+                    "--press" => request.steps.push(.Press { key: key_of(value)? })
+                    "--wait" => request.steps.push(.Wait { seconds: std.num.parse_u64(value) ?? fail BadArguments { text: "\"$value\" is no number" } })
+                    "--size" => {
+                        let numbers = numbers_of(value, 2)?
+                        request.width = numbers[0]
+                        request.height = numbers[1]
+                    }
+                    "--click" => {
+                        let numbers = numbers_of(value, 2)?
+                        request.steps.push(.Click { x: numbers[0], y: numbers[1] })
+                    }
+                    "--wheel" => {
+                        let numbers = numbers_of(value, 3)?
+                        request.steps.push(.Wheel { x: numbers[0], y: numbers[1], down: numbers[2] })
+                    }
+                    _ => fail BadArguments { text: "unknown option \"$option\"" }
+                }
+                at += 1
+            }
+        }
+        at += 1
+    }
+    request
+}
+
+priv fn value_at(arguments: Vec<str>, at: u64) -> str fails { BadArguments } {
+    arguments.get_cloned(at) ?? fail BadArguments { text: "\"${arguments[at - 1]}\" needs a value" }
+}
+
+/// Numbers with an `x` between them.
+priv fn numbers_of(value: str, count: u64) -> Vec<f32> fails { BadArguments } {
+    let numbers: Vec<f32> = []
+    for part in value.split("x") { numbers.push(std.num.parse_f32(part) ?? fail BadArguments { text: "\"$value\" is not made of numbers" }) }
+    if numbers.len() != count { fail BadArguments { text: "\"$value\" needs $count numbers with an x between them" } }
+    numbers
+}
+
+priv fn key_of(name: str) -> ui.KeyIn fails { BadArguments } {
+    match name {
+        "enter" => .Enter
+        "escape" => .Escape
+        "tab" => .Tab
+        "backspace" => .Backspace
+        "up" => .Up
+        "down" => .Down
+        _ => fail BadArguments { text: "\"$name\" is no key" }
+    }
+}

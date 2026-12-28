@@ -1,0 +1,37 @@
+// Distances within long text.
+namespace botbox.prose
+
+/// Between paragraphs, lists, tables and code.
+priv const BLOCK_GAP: f32 = 10.0
+priv const HEADING_BEFORE: f32 = 20.0
+priv const HEADING_AFTER: f32 = 8.0
+priv const ITEM_GAP: f32 = 4.0
+priv const RULE_GAP: f32 = 16.0
+/// How far text in a list stands in.
+priv const LIST_INDENT: f32 = 22.0
+/// Between the number or the dot and the text.
+priv const MARKER_GAP: f32 = 8.0
+priv const TASK_SIZE: f32 = 13.0
+priv const BULLET_SIZE: f32 = 4.0
+priv const QUOTE_INDENT: f32 = 14.0
+priv const QUOTE_BAR: f32 = 2.0
+/// Code within a sentence.
+priv const CODE_PAD: f32 = 4.0
+priv const CODE_EDGE_Y: f32 = 3.0
+/// Code on its own.
+priv const BLOCK_PAD: f32 = 14.0
+priv const BLOCK_HEAD: f32 = 30.0
+priv const BLOCK_BOTTOM: f32 = 12.0
+priv const CELL_PAD_X: f32 = 12.0
+priv const CELL_PAD_Y: f32 = 7.0
+/// In the first row, which names the columns.
+priv const HEAD_PAD_Y: f32 = 9.0
+priv const CELL_MIN: f32 = 48.0
+/// Letters may reach over the edge by this much before a line breaks.
+priv const LINE_SLACK: f32 = 0.5
+
+priv const PLAIN_LANGUAGE: str = "text"
+priv const COPY_CODE: str = "Copy code"
+
+/// A longer line of code stays without colours.
+const COLOURED_BYTES: u64 = 4_000

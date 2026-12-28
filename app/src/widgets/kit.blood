@@ -1,0 +1,12 @@
+// What every part needs to draw: the theme, and the marks on the graphics card. Screens get it from
+// the window and pass it on.
+namespace botbox.widgets
+
+@derive(Copy)
+pub struct Kit {
+    pub theme: botbox.theme.Theme
+    pub marks: botbox.icons.Marks = botbox.icons.Marks {}
+}
+
+pub fn Kit.colors(kit: Kit) -> botbox.theme.Colors { kit.theme.colors }
+

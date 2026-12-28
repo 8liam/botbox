@@ -1,0 +1,201 @@
+// Markdown as a flat list of blocks, without fonts and places.
+namespace botbox.prose
+
+/// Text in one style.
+@derive(Eq, Show)
+pub struct Words {
+    pub text: str
+    pub strong: bool = false
+    pub slanted: bool = false
+    pub struck: bool = false
+    pub code: bool = false
+    /// Where a click leads.
+    pub link: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Marker {
+    Bullet
+    Number(u64)
+    Task { done: bool }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Side {
+    Left
+    Middle
+    Right
+}
+
+@derive(Eq, Show)
+pub enum Block {
+    Heading { level: u64, words: Vec<Words> }
+    /// `tight` stands close to its neighbours, in a list without empty lines.
+    Paragraph { words: Vec<Words>, tight: bool }
+    Rule
+    Code { language: str, text: str }
+    Table { sides: Vec<Side>, rows: Vec<Vec<Vec<Words>>> }
+    /// What follows stands in a quote, until its end.
+    Quote
+    QuoteEnd
+    /// `first` begins a list.
+    Item { marker: Marker, first: bool }
+    ItemEnd
+    ListEnd
+}
+
+pub fn blocks_of(markdown: str) -> Vec<Block> {
+    let blocks: Vec<Block> = []
+    // The next number in each open list. `None` is a list of bullets.
+    let numbers: Vec<Option<u64>> = []
+    md.parse_events(markdown, .Gfm, |batch, mut inlines| {
+        for at in 0..batch.events.len {
+            match batch.events[at] {
+                .Quote { count } => for _ in 0..count { blocks.push(.Quote) }
+                .EndQuote { count } => for _ in 0..count { blocks.push(.QuoteEnd) }
+                .Item { kind, position, task } => {
+                    let first = position is .First { .. }
+                    if first { numbers.push(match kind { .Ordered { start } => .Some(start), .Bullet => .None }) }
+                    blocks.push(.Item { marker: marker_of(task, mut numbers), first })
+                }
+                .EndItem => blocks.push(.ItemEnd)
+                .EndList { count, .. } => for _ in 0..count {
+                    blocks.push(.ItemEnd)
+                    blocks.push(.ListEnd)
+                    if !numbers.is_empty() { numbers.truncate(numbers.len() - 1) }
+                }
+                .Heading { level, text } => blocks.push(.Heading { level, words: words_of(text.slice(batch.text), mut inlines) })
+                .Para { text, .. } => {
+                    let tight = md.is_tight_para(batch.events, at)
+                    blocks.push(.Paragraph { words: words_of(text.slice(batch.text), mut inlines), tight })
+                }
+                .Rule => blocks.push(.Rule)
+                .Code { info, text } => blocks.push(.Code {
+                    language: first_word(std.text.from_utf8_lossy(info.slice(batch.text)))
+                    text: std.text.from_utf8_lossy(text.slice(batch.text)).trim_end()
+                })
+                // Tags mean nothing here, so they show as they were written.
+                .Raw { text } => blocks.push(.Paragraph {
+                    words: [Words { text: std.text.from_utf8_lossy(text.slice(batch.text)).trim_end() }], tight: false
+                })
+                .Table { text, layout } => blocks.push(table_of(text.slice(batch.text), batch.columns[layout.start..layout.end], layout.body, mut inlines))
+            }
+        }
+    })
+    blocks
+}
+
+priv fn marker_of(task: md.TaskState, mut numbers: Vec<Option<u64>>) -> Marker {
+    if numbers.is_empty() { return .Bullet }
+    let innermost = numbers.len() - 1
+    let number = numbers[innermost]
+    if number is .Some(shown) { numbers[innermost] = .Some(shown + 1) }
+    match task {
+        .Unchecked => .Task { done: false }
+        .Checked => .Task { done: true }
+        .None => match number { .Some(shown) => .Number(shown), .None => .Bullet }
+    }
+}
+
+priv fn first_word(info: str) -> str {
+    let words = std.text.split_whitespace(info)
+    if words.is_empty() { "" } else { words[0].clone() }
+}
+
+priv fn table_of(source: [u8], columns: [md.TableColumn], body: u64, mut inlines: md.Inlines) -> Block {
+    let sides: Vec<Side> = []
+    let head: Vec<Vec<Words>> = []
+    for column in columns {
+        sides.push(match column.align { .Right => .Right, .Center => .Middle, _ => .Left })
+        head.push(cell_of(column.cell.slice(source), mut inlines))
+    }
+    let rows: Vec<Vec<Vec<Words>>> = [head]
+    let cells: Vec<md.Span> = []
+    let at = body
+    while at < source.len {
+        let end = std.bytes.find_byte(source, at, source.len, 10u8)
+        let line = source[at..end]
+        md.split_table_row(line, mut cells)
+        let row: Vec<Vec<Words>> = []
+        for index in 0..sides.len() {
+            row.push(if index < cells.len() { cell_of(cells[index].slice(line), mut inlines) } else { [] })
+        }
+        rows.push(row)
+        at = end + 1
+    }
+    .Table { sides, rows }
+}
+
+priv struct Style {
+    strong: u64 = 0
+    slanted: u64 = 0
+    struck: u64 = 0
+    link: Option<str> = .None
+}
+
+priv fn words_of(source: [u8], mut inlines: md.Inlines) -> Vec<Words> {
+    let words: Vec<Words> = []
+    let style = Style {}
+    inlines.parse(source, { piece => add_piece(mut words, mut style, piece) })
+    words
+}
+
+priv fn cell_of(source: [u8], mut inlines: md.Inlines) -> Vec<Words> {
+    let words: Vec<Words> = []
+    let style = Style {}
+    inlines.parse_cell(source, { piece => add_piece(mut words, mut style, piece) })
+    words
+}
+
+priv fn add_piece(mut words: Vec<Words>, mut style: Style, piece: md.Inline) {
+    match piece {
+        .Text { text } => add_text(mut words, style, std.text.from_utf8_lossy(text), false)
+        .Code { text } => add_text(mut words, style, std.text.from_utf8_lossy(text), true)
+        .Html { text } => {
+            let tag = std.text.from_utf8_lossy(text)
+            add_text(mut words, style, if tag.lower().starts_with("<br") { LINE_BREAK } else { tag }, false)
+        }
+        .Autolink { text, .. } => {
+            let address = std.text.from_utf8_lossy(text)
+            let linked = Style { link: .Some(if address.starts_with("www.") { "https://$address" } else { address.clone() }), ..style }
+            add_text(mut words, linked, address, false)
+        }
+        .Open { tag } => turn(mut style, tag, true)
+        .Close { tag } => turn(mut style, tag, false)
+        .Link { dest, .. } => style.link = .Some(std.text.from_utf8_lossy(dest))
+        // Pictures of a message come from the web, which is not asked without a click.
+        .Image { dest, .. } => style.link = .Some(std.text.from_utf8_lossy(dest))
+        .EndLink | .EndImage => style.link = .None
+        .Break { kind } => add_text(mut words, style, if kind == .Hard { LINE_BREAK } else { " " }, false)
+    }
+}
+
+/// Stands alone in its words.
+priv const LINE_BREAK: str = "\n"
+
+priv fn turn(mut style: Style, tag: md.Tag, on: bool) {
+    match tag {
+        .Em => style.slanted = deeper(style.slanted, on)
+        .Strong => style.strong = deeper(style.strong, on)
+        .Del => style.struck = deeper(style.struck, on)
+    }
+}
+
+priv fn deeper(depth: u64, on: bool) -> u64 { if on { depth + 1 } else { depth.saturating_sub(1) } }
+
+/// Goes on with the words before when they have the same style.
+priv fn add_text(mut words: Vec<Words>, style: Style, text: str, code: bool) {
+    if text.is_empty() { return }
+    let next = Words {
+        text: text.clone(), strong: style.strong > 0, slanted: style.slanted > 0, struck: style.struck > 0, code, link: style.link.clone()
+    }
+    if !words.is_empty() && text != LINE_BREAK && !code {
+        let before = words[words.len() - 1]
+        let same = Words { text: text.clone(), ..before.clone() }
+        if before.text != LINE_BREAK && same == next {
+            words[words.len() - 1].text.push(text)
+            return
+        }
+    }
+    words.push(next)
+}

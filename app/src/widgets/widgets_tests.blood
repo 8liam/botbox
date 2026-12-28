@@ -1,0 +1,54 @@
+namespace botbox.widgets
+
+priv fn item(label: str, disabled: bool = false) -> MenuRow { .Item(MenuItem { label: label.clone(), disabled }) }
+
+test "arrow keys skip headings, lines and disabled rows, and go round" {
+    let rows: Vec<MenuRow> = [.Heading("Model"), item("one"), .Line, item("off", true), item("two")]
+    assert next_row(rows, .None, true) == .Some(1)
+    assert next_row(rows, .Some(1), true) == .Some(4)
+    assert next_row(rows, .Some(4), true) == .Some(1)
+    assert next_row(rows, .None, false) == .Some(4)
+    assert next_row(rows, .Some(1), false) == .Some(4)
+}
+
+test "a menu without rows to choose marks none" {
+    assert next_row([], .None, true) == .None
+    assert next_row([.Heading("Nothing"), item("off", true)], .None, true) == .None
+}
+
+test "a project gets two letters" {
+    assert monogram_letters("harbor") == "HR"
+    assert monogram_letters("harbor-api") == "HA"
+    assert monogram_letters("x") == "X"
+    assert monogram_letters("élan vital") == "ÉV"
+    assert monogram_letters(" -- ") == "?"
+}
+
+test "the scrollbar follows the content" {
+    assert thumb(Scrolled { shown: 100.0, total: 80.0, offset: 0.0 }) == .None
+    assert thumb(Scrolled { shown: 100.0, total: 200.0, offset: 0.0 }) == .Some((0.0, 50.0))
+    assert thumb(Scrolled { shown: 100.0, total: 200.0, offset: 100.0 }) == .Some((50.0, 50.0))
+    let long = thumb(Scrolled { shown: 100.0, total: 100_000.0, offset: 0.0 })
+    assert long == .Some((0.0, SCROLLBAR_MIN))
+}
+
+test "a picker opens one select, marks its rows and returns the chosen one" {
+    let picker: Picker<str> = Picker {}
+    assert picker.hear("model", .Open { above: true }) == .None
+    assert picker.open == .Some("model") && picker.above
+    // The click that follows the press changes nothing.
+    assert picker.hear("model", .Open { above: false }) == .None
+    assert picker.above
+    assert picker.hear("model", .Menu(.Mark(2))) == .None
+    assert picker.marked == .Some(2)
+    assert picker.hear("model", .Menu(.Choose(2))) == .Some(2)
+    assert picker.open.is_none()
+    assert picker.hear("mode", .Open { above: false }) == .None
+    assert picker.hear("mode", .Menu(.Close)) == .None
+    assert picker.open.is_none()
+}
+
+test "a page keeps a margin in a narrow room and stops growing in a wide one" {
+    assert column_width(500.0) == 452.0
+    assert column_width(2_000.0) == PAGE_WIDTH
+}

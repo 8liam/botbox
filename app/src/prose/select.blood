@@ -1,0 +1,155 @@
+// Selecting text on a page: which letter is under the pointer, what lies between two letters, and
+// what a selection is copied as.
+namespace botbox.prose
+
+/// A place between two letters: a text of the page, and bytes within it.
+@derive(Copy, Eq, Show)
+pub struct Spot {
+    text: u64
+    offset: u64
+}
+
+/// How much one press takes hold of.
+@derive(Copy, Eq, Show)
+pub enum Unit {
+    Letter
+    Word
+    /// Everything between two line breaks.
+    Paragraph
+}
+
+pub fn Spot.precedes(one: Spot, other: Spot) -> bool {
+    if one.text == other.text { one.offset < other.offset } else { one.text < other.text }
+}
+
+/// Before the first letter. `None` when nothing on the page can be selected.
+pub fn Page.first_spot(page: Page) -> Option<Spot> {
+    match page.texts.find_index({ text => !text.quiet }) { .Some(text) => .Some(Spot { text, offset: 0 }), .None => .None }
+}
+
+/// Behind the last letter.
+pub fn Page.last_spot(page: Page) -> Option<Spot> {
+    let at = page.texts.len()
+    while at > 0 {
+        at -= 1
+        if !page.texts[at].quiet { return .Some(Spot { text: at, offset: page.texts[at].text.len() }) }
+    }
+    .None
+}
+
+/// The place nearest to a point. Above the text that is its beginning, and below it its end.
+pub fn Page.spot_at(page: Page, x: f32, y: f32) -> Option<Spot> needs { Letters } {
+    let first = page.first_spot()?
+    let last = page.last_spot()?
+    if y < page.texts[first.text].at.y { return .Some(first) }
+    if y >= page.texts[last.text].at.y + page.texts[last.text].at.h { return .Some(last) }
+    let nearest = first.text
+    let least = away(page.texts[nearest].at, x, y)
+    for at in first.text..last.text + 1 {
+        if page.texts[at].quiet { continue }
+        let (down, across) = away(page.texts[at].at, x, y)
+        if down < least.0 || (down == least.0 && across < least.1) {
+            nearest = at
+            least = (down, across)
+        }
+    }
+    let found = page.texts[nearest]
+    let stops = botbox.input.stops_between(found.text, 0, found.text.len())
+    let places = Letters.offsets(found.text, stops, found.font)
+    let best: u64 = 0
+    for at in 1..stops.len() {
+        if (places[at] - (x - found.at.x)).abs() < (places[best] - (x - found.at.x)).abs() { best = at }
+    }
+    .Some(Spot { text: nearest, offset: stops[best] })
+}
+
+/// How far a point is from a box, down or up and to a side.
+priv fn away(at: ui.Rect, x: f32, y: f32) -> (f32, f32) {
+    (outside(y, at.y, at.h), outside(x, at.x, at.w))
+}
+
+priv fn outside(point: f32, from: f32, length: f32) -> f32 {
+    if point < from { from - point } else { std.num.max(point - from - length, 0.0) }
+}
+
+/// The word or the paragraph a place is in, from its beginning to its end.
+pub fn Page.around(page: Page, spot: Spot, unit: Unit) -> (Spot, Spot) {
+    let here = page.settle(spot)
+    match unit {
+        .Letter => (here, here)
+        .Word => {
+            let text: view str = page.texts[here.text].text
+            let (start, end) = ui.edit_run(text, 0, text.len(), here.offset)
+            (Spot { offset: start, ..here }, Spot { offset: end, ..here })
+        }
+        .Paragraph => {
+            let from = here.text
+            while from > 0 && !page.texts[from].quiet && !page.texts[from].before.contains("\n") { from -= 1 }
+            if page.texts[from].quiet { from += 1 }
+            let to = here.text
+            while to + 1 < page.texts.len() && !page.texts[to + 1].quiet && !page.texts[to + 1].before.contains("\n") { to += 1 }
+            (Spot { text: from, offset: 0 }, Spot { text: to, offset: page.texts[to].text.len() })
+        }
+    }
+}
+
+/// The same place on a page that may have been written anew since.
+priv fn Page.settle(page: Page, spot: Spot) -> Spot {
+    if page.texts.is_empty() { return Spot { text: 0, offset: 0 } }
+    let text = std.num.min(spot.text, page.texts.len() - 1)
+    let words: view str = page.texts[text].text
+    Spot { text, offset: if spot.offset >= words.len() { words.len() } else { ui.snap_utf8_cluster(words, 0, words.len(), spot.offset) } }
+}
+
+/// What is copied, with line breaks, the signs of a list and tabs between the cells of a table.
+pub fn Page.text_between(page: Page, start: Spot, end: Spot) -> str {
+    if page.texts.is_empty() { return "" }
+    let from = page.settle(start)
+    let to = page.settle(end)
+    let copied = ""
+    let begun = false
+    for at in from.text..to.text + 1 {
+        let written = page.texts[at]
+        if written.quiet { continue }
+        let first = if at == from.text { from.offset } else { 0 }
+        let last = if at == to.text { to.offset } else { written.text.len() }
+        if last <= first { continue }
+        // The line break before the first word is not part of what was selected.
+        let before = if begun { written.before.clone() } else if first == 0 { after_breaks(written.before) } else { "" }
+        if begun || !before.trim().is_empty() { copied.push(before) }
+        copied.push(written.text[first..last])
+        begun = true
+    }
+    copied
+}
+
+priv fn after_breaks(text: str) -> str {
+    let at: u64 = 0
+    while at < text.len() && text.byte(at) == '\n' { at += 1 }
+    text[at..text.len()].clone()
+}
+
+/// Marks what lies between two places, for [[draw]].
+pub fn Page.mark(mut page: Page, start: Spot, end: Spot) needs { Letters } {
+    page.marked.clear()
+    if page.texts.is_empty() { return }
+    let from = page.settle(start)
+    let to = page.settle(end)
+    for at in from.text..to.text + 1 {
+        let written = page.texts[at]
+        if written.quiet { continue }
+        let left = if at == from.text { offset_x(written, from.offset) } else { 0.0 }
+        let right = if at == to.text { offset_x(written, to.offset) } else { written.at.w - SPARE }
+        // Between two texts of a line there is no gap.
+        let joined = at < to.text && page.texts[at + 1].at.y == written.at.y && page.texts[at + 1].at.x > written.at.x && !page.texts[at + 1].quiet
+        let until = if joined { page.texts[at + 1].at.x - written.at.x } else { right }
+        if until > left { page.marked.push(ui.Rect.new(written.at.x + left, written.at.y, until - left, written.at.h)) }
+    }
+}
+
+pub fn Page.unmark(mut page: Page) { page.marked.clear() }
+
+priv fn offset_x(written: Written, offset: u64) -> f32 needs { Letters } {
+    if offset == 0 { return 0.0 }
+    Letters.offsets(written.text, [offset], written.font)[0]
+}

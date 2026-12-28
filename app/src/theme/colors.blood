@@ -1,0 +1,158 @@
+// Every colour the screens use, worked out from the 17 of a theme. All are opaque unless the name
+// says otherwise, so parts that lie on each other do not add up.
+namespace botbox.theme
+
+@derive(Copy, Eq)
+pub struct Colors {
+    /// Behind the conversation.
+    pub base: ui.Color
+    pub sidebar: ui.Color
+    /// Cards, menus, dialogs and the composer.
+    pub raised: ui.Color
+    /// A quiet card in the conversation, between `base` and `raised`.
+    pub inset: ui.Color
+    /// The user's messages.
+    pub bubble: ui.Color
+
+    /// Lines on `base` and `sidebar`.
+    pub edge: ui.Color
+    /// Lines on and around `raised`.
+    pub raised_edge: ui.Color
+    /// Around fields and outline buttons.
+    pub field_edge: ui.Color
+    pub field: ui.Color
+
+    pub ink: ui.Color
+    /// Long text.
+    pub prose: ui.Color
+    /// Rows of cards and menus.
+    pub soft: ui.Color
+    /// Second in line, such as a project's name.
+    pub dim: ui.Color
+    /// Third in line, such as a hint.
+    pub faint: ui.Color
+    pub icon: ui.Color
+    pub link: ui.Color
+
+    /// Under the pointer, on `base`.
+    pub hover: ui.Color
+    /// Pressed or chosen, on `base`.
+    pub pressed: ui.Color
+    /// Under the pointer, on `raised`.
+    pub raised_hover: ui.Color
+    pub raised_pressed: ui.Color
+    /// A thread under the pointer, and the open one.
+    pub row_hover: ui.Color
+    pub row_open: ui.Color
+    /// Around the open thread. Clear where the fill alone shows it.
+    pub row_edge: ui.Color
+
+    pub primary: ui.Color
+    pub primary_hover: ui.Color
+    pub on_primary: ui.Color
+    pub danger_fill: ui.Color
+    pub on_danger: ui.Color
+
+    pub info: ui.Color
+    pub success: ui.Color
+    pub warning: ui.Color
+    pub danger: ui.Color
+    /// An agent asks something.
+    pub question: ui.Color
+    pub info_wash: ui.Color
+    pub success_wash: ui.Color
+    pub warning_wash: ui.Color
+    pub danger_wash: ui.Color
+    pub question_wash: ui.Color
+
+    pub added: ui.Color
+    pub removed: ui.Color
+    pub added_wash: ui.Color
+    pub removed_wash: ui.Color
+
+    pub code: ui.Color
+    pub inline_code: ui.Color
+    pub selection: ui.Color
+    pub scrollbar: ui.Color
+    pub scrollbar_hover: ui.Color
+    pub focus: ui.Color
+    pub claude: ui.Color
+    /// Over the window while a dialog is open. Lets the window show through.
+    pub scrim: ui.Color
+}
+
+pub fn Colors.of(palette: botbox.look.Palette, appearance: botbox.look.Appearance) -> Colors {
+    let dark = appearance == .Dark
+    let base = named(palette, .Base)
+    let sidebar = named(palette, .Panel)
+    let raised = named(palette, .Raised)
+    let ink = named(palette, .Ink)
+    let dim = named(palette, .Dim)
+    let edge = named(palette, .Edge)
+    let open = named(palette, .Active)
+    let info = named(palette, .Blue)
+    let success = named(palette, .Green)
+    let warning = named(palette, .Gold)
+    let danger = named(palette, .Red)
+    let question = ui.Color.from_rgb(if dark { QUESTION_DARK } else { QUESTION_LIGHT }, 1.0)
+    let wash: f32 = if dark { 0.16 } else { 0.08 }
+    Colors {
+        base
+        sidebar
+        raised
+        inset: if dark { ui.Color.over_srgb(base, ink, 0.025) } else { raised }
+        bubble: if dark { ui.Color.over_srgb(base, ink, 0.122) } else { ui.Color.over_srgb(base, ink, 0.075) }
+        edge
+        raised_edge: if dark { ui.Color.over_srgb(raised, ink, 0.08) } else { edge }
+        field_edge: if dark { ui.Color.over_srgb(raised, ink, 0.11) } else { ui.Color.over_srgb(base, ink, 0.17) }
+        field: if dark { ui.Color.over_srgb(raised, ink, 0.035) } else { raised }
+        ink
+        prose: ui.Color.over_srgb(base, ink, 0.9)
+        soft: ui.Color.over_srgb(raised, ink, 0.8)
+        dim
+        faint: ui.Color.over_srgb(base, dim, 0.72)
+        icon: ui.Color.over_srgb(sidebar, dim, 0.85)
+        link: info
+        hover: ui.Color.over_srgb(base, ink, if dark { 0.08 } else { 0.05 })
+        pressed: ui.Color.over_srgb(base, ink, if dark { 0.12 } else { 0.08 })
+        raised_hover: ui.Color.over_srgb(raised, ink, if dark { 0.08 } else { 0.045 })
+        raised_pressed: ui.Color.over_srgb(raised, ink, if dark { 0.12 } else { 0.075 })
+        row_hover: if dark { ui.Color.over_srgb(sidebar, ink, 0.07) } else { ui.Color.over_srgb(sidebar, ink, 0.03) }
+        row_open: open
+        row_edge: if dark { open } else { edge }
+        primary: named(palette, .Primary)
+        primary_hover: named(palette, .PrimaryHover)
+        on_primary: named(palette, .OnPrimary)
+        danger_fill: ui.Color.from_rgb(DANGER_FILL, 1.0)
+        on_danger: ui.Color.from_rgb(WHITE, 1.0)
+        info
+        success
+        warning
+        danger
+        question
+        info_wash: ui.Color.over_srgb(raised, info, wash)
+        success_wash: ui.Color.over_srgb(raised, success, wash)
+        warning_wash: ui.Color.over_srgb(raised, warning, wash)
+        danger_wash: ui.Color.over_srgb(raised, danger, wash)
+        question_wash: ui.Color.over_srgb(raised, question, wash)
+        added: success
+        removed: danger
+        added_wash: named(palette, .Add)
+        removed_wash: named(palette, .Del)
+        code: if dark { ui.Color.over_srgb(base, ink, 0.045) } else { ui.Color.over_srgb(base, ink, 0.02) }
+        inline_code: ui.Color.over_srgb(base, ink, 0.1)
+        selection: ui.Color.over_srgb(raised, named(palette, .Primary), if dark { 0.45 } else { 0.22 })
+        scrollbar: ui.Color.over_srgb(base, ink, if dark { 0.36 } else { 0.15 })
+        scrollbar_hover: ui.Color.over_srgb(base, ink, if dark { 0.45 } else { 0.25 })
+        focus: named(palette, .Primary)
+        claude: named(palette, .Orange)
+        scrim: ui.Color.from_rgb(BLACK, if dark { 0.6 } else { 0.32 })
+    }
+}
+
+priv fn named(palette: botbox.look.Palette, name: botbox.look.ColorName) -> ui.Color {
+    ui.Color.from_rgb(palette.get(name).value, 1.0)
+}
+
+/// `color` as faint as a part that cannot be used now, on `under`.
+pub fn disabled(under: ui.Color, color: ui.Color) -> ui.Color { ui.Color.over_srgb(under, color, DISABLED_SHARE) }

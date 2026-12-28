@@ -1,0 +1,11 @@
+/// The small parts every screen is built from. WIDGETS.md in the folder above shows how.
+Package {
+    name: "botbox.widgets"
+    deps: [
+        Dep { name: "image", source: .Blood }
+        Dep { name: "botbox.icons", allow_ffi: true }
+        Dep { name: "botbox.input", allow_ffi: true }
+        Dep { name: "botbox.theme", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

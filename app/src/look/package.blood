@@ -1,0 +1,2 @@
+/// The plain types behind the look: palettes, light or dark, and the size of text.
+Package { name: "botbox.look" }

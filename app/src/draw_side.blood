@@ -1,0 +1,82 @@
+// The column at the right: the browser of the bot, live, and what there is to know about the bot.
+namespace botbox
+
+fn draw_side(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let width = layout.side_w
+    botbox.widgets.at(mut v, "side-place", layout.side_x, TOPBAR + SIDE_GAP, width, app.size.h - TOPBAR - 2.0 * SIDE_GAP) { mut v =>
+        v.col("side", ui.Box { w: .Fixed(width), h: .Fill, gap: SIDE_GAP }) { mut v =>
+            if app.browser() is .Some(browser) { draw_live(app, browser, width, mut v) }
+            let style = v.style(ui.Style {
+                radius: botbox.theme.RADIUS_LARGE, bg: .Some(kit.colors().raised), border_w: botbox.theme.HAIRLINE, border: .Some(kit.colors().raised_edge)
+            })
+            v.col("about", ui.Box { style, w: .Fixed(width), h: .Hug }) { mut v =>
+                v.col("facts", ui.Box { h: .Hug, pad: ui.Insets.all(DETAIL_PAD) }) { mut v =>
+                    let (word, tone, _) = sign_of(bot)
+                    fact(kit, "computer", .Server, "Computer", if word == "" { "Rests" } else { word }, tone, width, mut v)
+                    fact(kit, "model", .Brain, "Model", model_name(bot.model), .Quiet, width, mut v)
+                    fact(kit, "sites", .Globe, SITES_LABEL, site_words(bot.sites), .Quiet, width, mut v)
+                    fact(kit, "talk", .Clock, "Last word", if bot.last == "" { "none yet" } else { age(bot.last_at, app.wall_ns) }, .Quiet, width, mut v)
+                }
+                botbox.widgets.divider(mut v, kit, "line")
+                v.col("job", ui.Box { h: .Hug, gap: botbox.theme.GAP_1, pad: ui.Insets.all(2.0 * DETAIL_PAD) }) { mut v =>
+                    botbox.widgets.line(mut v, kit, "title", JOB_LABEL, botbox.widgets.Line { text: .Small, weight: .Medium, color: kit.colors().dim })
+                    let clip = v.style(ui.Style { clip_children: true })
+                    v.col("words", ui.Box { style: clip, h: .Hug, max_h: JOB_LINES * kit.theme.line_height(.Body) }) { mut v =>
+                        botbox.widgets.paragraph(mut v, kit, "text", if bot.job == "" { NO_JOB } else { bot.job }, botbox.widgets.Line { color: if bot.job == "" { kit.colors().dim } else { kit.colors().soft } })
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn site_words(sites: Vec<str>) -> str {
+    if sites.is_empty() { return NO_SITES }
+    if sites.contains(botbox.bots.EVERY_SITE) { return ALL_SITES }
+    if sites.len() == 1 { sites[0].clone() } else { "${sites[0]} and ${sites.len() - 1} more" }
+}
+
+priv fn fact(kit: botbox.widgets.Kit, key: str, icon: botbox.icons.Icon, name: str, word: str, tone: botbox.widgets.Tone, width: f32, mut v: ui.View<Msg>) {
+    let (ink, _) = tone.colors(kit.colors())
+    v.row(key, ui.Box { h: .Fixed(DETAIL), gap: DETAIL_GAP, align: .Center, pad: ui.Insets.xy(DETAIL_PAD, 0.0) }) { mut v =>
+        botbox.icons.icon(mut v, "icon", icon, botbox.theme.ICON, kit.colors().icon)
+        botbox.widgets.line(mut v, kit, "name", name, botbox.widgets.Line { color: kit.colors().soft })
+        v.spacer("space", .Fill, .Fixed(0.0))
+        botbox.widgets.line(mut v, kit, "word", word, botbox.widgets.Line { text: .Small, color: ink, max_w: width * 0.55 })
+    }
+}
+
+/// The browser as it is now. With the control, the mouse and the keyboard over it go to the machine.
+priv fn draw_live(app: App, browser: botbox.bots.Browser, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let edge = if app.control { colors.warning } else { colors.raised_edge }
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_LARGE, bg: .Some(colors.raised), border_w: botbox.theme.HAIRLINE, border: .Some(edge), clip_children: true })
+    v.col("live", ui.Box { style, w: .Fixed(width), h: .Hug }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(44.0), gap: botbox.theme.GAP_2, align: .Center, pad: ui.Insets { left: 14.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+            botbox.icons.icon(mut v, "icon", .Globe, botbox.theme.ICON, colors.icon)
+            let words = if app.control { if browser.mine && !browser.busy { "You have the mouse and the keyboard" } else { "Yours in a moment" } } else if browser.asked is .Some(site) { "$site asks for you" } else { "Browser" }
+            botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { weight: .Medium, color: if app.control || browser.asked is .Some(_) { colors.warning } else { colors.ink }, max_w: width - if browser.asked is .Some(_) && !app.control { 250.0 } else { 150.0 } })
+            v.spacer("space", .Fill, .Fixed(0.0))
+            if browser.asked is .Some(_) && !app.control { botbox.widgets.button(mut v, kit, "skip", botbox.widgets.Button { label: SKIP, kind: .Ghost, size: .Small }, .Skip { browser: browser.name.clone() }) }
+            if app.control { botbox.widgets.button(mut v, kit, "give", botbox.widgets.Button { label: GIVE_BACK, kind: .Primary, size: .Small }, .GiveBack) }
+            else { botbox.widgets.button(mut v, kit, "take", botbox.widgets.Button { label: TAKE_OVER, size: .Small }, .TakeOver) }
+        }
+        let (w, h): (f32, f32) = if app.screen is .Some(shown) { (shown.width, shown.height) } else { (16.0, 10.0) }
+        let high = std.f32.round((width - 2.0) * h / w)
+        let scale = w / (width - 2.0)
+        let ground = v.style(ui.Style { bg: .Some(colors.code) })
+        v.stack("screen", ui.Box { style: ground, w: .Fixed(width - 2.0), h: .Fixed(high) }) { mut v =>
+            if app.screen is .Some(shown) { v.image("pixels", ui.Size { w: width - 2.0, h: high }, ui.ImageId { raw: shown.image.to_u32() }) }
+            else { v.row("wait", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => botbox.widgets.loading(mut v, kit, "words", "Opening the picture") } }
+        }
+        v.describe(0, "The bot's browser")
+        if app.control { v.on_input({ move event => hand_of(event, scale) }) }
+        if browser.asked is .Some(_) {
+            v.row("asks", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                botbox.widgets.line(mut v, kit, "words", ASKS_HERE, botbox.widgets.Line { text: .Small, color: colors.dim, max_w: width - 28.0 })
+            }
+        }
+    }
+}

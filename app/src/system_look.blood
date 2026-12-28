@@ -1,0 +1,17 @@
+// Whether macOS is dark. The window library cannot tell, so the setting of the system is read, at
+// the start and each time the window comes to the front.
+namespace botbox
+
+priv const SETTINGS_PROGRAM: str = "/usr/bin/defaults"
+priv const LOOK_SETTING: str = "AppleInterfaceStyle"
+priv const DARK_LOOK: str = "Dark"
+priv const LOOK_BYTES: u64 = 64
+
+/// Light when there is no such setting: macOS only writes it down for the dark look.
+priv fn system_look() -> botbox.look.Appearance needs { std.sys.Process } {
+    let command = std.sys.Command { args: ["read", "-g", LOOK_SETTING], ..std.sys.command(SETTINGS_PROGRAM) }
+    let read: Option<std.sys.BytesOutput> = try std.sys.run_bytes(command, LOOK_BYTES)
+    let .Some(output) = read else { return .Light }
+    let said = std.text.from_utf8_lossy(output.stdout.view_of())
+    if said.trim() == DARK_LOOK { .Dark } else { .Light }
+}

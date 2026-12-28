@@ -1,0 +1,101 @@
+// Ways to choose: a switch, tabs and a segmented control. The caller keeps what is chosen.
+namespace botbox.widgets
+
+/// Whether a control can be used now.
+@derive(Copy, Eq)
+pub enum Access {
+    Open
+    Blocked
+}
+
+pub fn blocked_if(blocked: bool) -> Access { if blocked { .Blocked } else { .Open } }
+
+pub fn switch<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, name: str, on: bool, move msg: Msg, access: Access = .Open) {
+    let disabled = access == .Blocked
+    let colors = kit.colors()
+    let curve: ui.Transition = .Curve(ui.motion.SNAP.enter)
+    let off_fill = colors.field_edge
+    let track = v.style(ui.Style {
+        corners: .Capsule, bg: .Some(if on { colors.primary } else { off_fill }), transition: curve
+        hover_bg: .Some(if on { colors.primary_hover } else { off_fill })
+        pressed_bg: .Some(if on { colors.primary_hover } else { off_fill }), opacity: if disabled { DISABLED_OPACITY } else { 1.0 }
+    })
+    let slack = SWITCH_W - SWITCH_THUMB - SWITCH_INSET
+    let pad = ui.Insets { left: if on { slack } else { SWITCH_INSET }, top: SWITCH_INSET, right: 0.0, bottom: 0.0 }
+    v.col(key, ui.Box { style: track, w: .Fixed(SWITCH_W), h: .Fixed(SWITCH_H), pad }) { mut v =>
+        if !disabled { v.on_click(move msg) }
+        let thumb = v.style(ui.Style { corners: .Circle, bg: .Some(colors.on_primary), animate: true, transition: curve })
+        v.rect("thumb", ui.Box { style: thumb, w: .Fixed(SWITCH_THUMB), h: .Fixed(SWITCH_THUMB) })
+        v.decorative()
+    }
+    v.describe((if on { ui.CHECKED } else { 0 }) | if disabled { ui.DISABLED } else { 0 }, name)
+}
+
+/// How much of what it stands for a mark covers.
+@derive(Copy, Eq, Show)
+pub enum Ticked {
+    No
+    /// Some of several.
+    Partly
+    Yes
+}
+
+/// The square of a checkbox. The row it stands in is what is pressed, and says so with `CHECKED`.
+pub fn check_mark<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, ticked: Ticked) {
+    let colors = kit.colors()
+    let style = v.style(ui.Style {
+        radius: botbox.theme.RADIUS_SMALL, border_w: botbox.theme.HAIRLINE
+        bg: .Some(if ticked == .Yes { colors.primary } else { colors.field })
+        border: .Some(if ticked == .Yes { colors.primary } else { colors.field_edge })
+    })
+    v.row(key, ui.Box { style, w: .Fixed(CHECK_SIZE), h: .Fixed(CHECK_SIZE), align: .Center, justify: .Center }) { mut v =>
+        match ticked {
+            .No => {}
+            .Partly => botbox.icons.icon(mut v, "mark", .Minus, CHECK_ICON, colors.ink)
+            .Yes => botbox.icons.icon(mut v, "mark", .Check, CHECK_ICON, colors.on_primary)
+        }
+    }
+}
+
+/// Tabs over a page. `send` gets the place of the one that was pressed.
+@inline
+pub fn tabs<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, names: Vec<str>, chosen: u64, send: |u64| -> Msg) {
+    let colors = kit.colors()
+    v.row(key, ui.Box { w: .Hug, gap: botbox.theme.GAP_1 }) { mut v =>
+        for at in 0..names.len() {
+            let on = at == chosen
+            let style = v.style(ui.Style {
+                radius: botbox.theme.RADIUS_ROW, pad: ui.Insets.xy(SEGMENT_SPACE, 0.0)
+                bg: .Some(if on { colors.hover } else { ui.Color.clear() })
+                hover_bg: .Some(colors.hover), pressed_bg: .Some(colors.pressed)
+            })
+            v.row_ix(at, ui.Box { style, w: .Hug, h: .Fixed(TAB_HEIGHT), align: .Center }) { mut v =>
+                v.on_click(send(at))
+                line(mut v, kit, "name", names[at], Line { weight: .Medium, color: if on { colors.ink } else { colors.dim } })
+            }
+            v.describe(if on { ui.SELECTED } else { 0 }, names[at])
+        }
+    }
+}
+
+/// A few choices side by side in one frame.
+@inline
+pub fn segments<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, names: Vec<str>, chosen: u64, send: |u64| -> Msg) {
+    let colors = kit.colors()
+    let frame = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(colors.hover), pad: ui.Insets.all(SEGMENT_PAD) })
+    v.row(key, ui.Box { style: frame, w: .Hug, h: .Hug, gap: SEGMENT_PAD }) { mut v =>
+        for at in 0..names.len() {
+            let on = at == chosen
+            let resting = if on && kit.theme.is_dark() { colors.pressed } else if on { colors.raised } else { ui.Color.clear() }
+            let style = v.style(ui.Style {
+                radius: botbox.theme.RADIUS_ROW, pad: ui.Insets.xy(SEGMENT_SPACE, 0.0), bg: .Some(resting)
+                hover_bg: .Some(if on { resting } else { colors.hover }), pressed_bg: .Some(colors.pressed)
+            })
+            v.row_ix(at, ui.Box { style, w: .Hug, h: .Fixed(SEGMENT_HEIGHT), align: .Center }) { mut v =>
+                v.on_click(send(at))
+                line(mut v, kit, "name", names[at], Line { text: .Small, weight: .Medium, color: if on { colors.ink } else { colors.dim } })
+            }
+            v.describe(if on { ui.SELECTED } else { 0 }, names[at])
+        }
+    }
+}

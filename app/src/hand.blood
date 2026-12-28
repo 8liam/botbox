@@ -1,0 +1,83 @@
+// Turns the mouse and the keyboard over the live picture into moves for the bot's machine: the names
+// of keys are those of X11, and the buttons are bits.
+namespace botbox
+
+priv const LEFT: u64 = 1
+priv const RIGHT: u64 = 4
+priv const WHEEL_UP: u64 = 8
+priv const WHEEL_DOWN: u64 = 16
+/// One notch of a wheel.
+priv const NOTCH: f32 = 40.0
+priv const MOST_NOTCHES: u64 = 5
+
+priv const KEY_SPACE: u32 = 0x20
+priv const KEY_CONTROL: u32 = 0xffe3
+priv const KEY_SHIFT: u32 = 0xffe1
+/// Letters beyond Latin-1 have their number behind this one.
+priv const KEY_UNICODE: u32 = 0x0100_0000
+
+/// `scale` is how many pixels of the machine one point of the picture has.
+fn hand_of(event: ui.InputEvent, scale: f32) -> ui.Reply<Msg> {
+    let x = std.num.max<f32>(event.x * scale, 0.0).to_u64()
+    let y = std.num.max<f32>(event.y * scale, 0.0).to_u64()
+    let moves: Vec<str> = match event.kind {
+        .Down { button, .. } => ["p 0 $x $y", "p ${bit_of(button)} $x $y"]
+        .Up { .. } | .Cancel => ["p 0 $x $y"]
+        .Move => ["p 0 $x $y"]
+        .Wheel { dy, .. } => {
+            let bit = if dy < 0.0 { WHEEL_UP } else { WHEEL_DOWN }
+            let notches = std.num.clamp((std.f32.abs(dy) / NOTCH).to_u64(), 1, MOST_NOTCHES)
+            let turns: Vec<str> = []
+            for _ in 0..notches {
+                turns.push("p $bit $x $y")
+                turns.push("p 0 $x $y")
+            }
+            turns
+        }
+        .Text(text) => typed(text)
+        .Key { key, .. } => pressed(key, event.mods)
+        _ => return .Pass
+    }
+    if moves.is_empty() { .Pass } else { .Send(.Hand { moves }) }
+}
+
+priv fn bit_of(button: ui.Button) -> u64 { if button == .Right { RIGHT } else { LEFT } }
+
+priv fn tap(code: u32) -> Vec<str> { ["d $code", "u $code"] }
+
+fn typed(text: str) -> Vec<str> {
+    let moves: Vec<str> = []
+    for letter in text.chars() { for move_ in tap(code_of(letter)) { moves.push(move_.clone()) } }
+    moves
+}
+
+priv fn code_of(letter: u32) -> u32 { if letter < 0x100 { letter } else { KEY_UNICODE + letter } }
+
+/// Command stands for Control, which is what the machine's programs want for copying and the like.
+fn pressed(key: ui.KeyIn, mods: ui.Mods) -> Vec<str> {
+    let code: u32 = match key {
+        .Backspace => 0xff08
+        .Tab => 0xff09
+        .Enter => 0xff0d
+        .Escape => 0xff1b
+        .Delete => 0xffff
+        .Home => 0xff50
+        .Left => 0xff51
+        .Up => 0xff52
+        .Right => 0xff53
+        .Down => 0xff54
+        .PageUp => 0xff55
+        .PageDown => 0xff56
+        .End => 0xff57
+        .Space => KEY_SPACE
+        .Char(letter) => code_of(letter)
+        _ => return []
+    }
+    let moves: Vec<str> = []
+    if mods.cmd || mods.ctrl { moves.push("d $KEY_CONTROL") }
+    if mods.shift { moves.push("d $KEY_SHIFT") }
+    for one in tap(code) { moves.push(one.clone()) }
+    if mods.shift { moves.push("u $KEY_SHIFT") }
+    if mods.cmd || mods.ctrl { moves.push("u $KEY_CONTROL") }
+    moves
+}

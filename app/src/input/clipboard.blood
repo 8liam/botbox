@@ -1,0 +1,20 @@
+// Text on the clipboard. Tests and the probe have one of their own.
+namespace botbox.input
+
+pub service Clipboard {
+    /// `None` when there is no text. There may still be files or a picture.
+    fn read() -> Option<str>
+    fn write(text: str)
+}
+
+pub layer Clipboard.Window(host: u64): Clipboard needs { ui.WindowHost } {
+    fn read() -> Option<str> { ui.engine.host_clipboard_read(host) }
+    fn write(text: str) { let _ = ui.engine.host_clipboard_write(host, text) }
+}
+
+/// Never touches the clipboard of the person at the computer.
+pub layer Clipboard.Memory: Clipboard {
+    let held: Shared<Mutex<Option<str>>> = Shared.new_mutex<Option<str>>(.None)
+    fn read() -> Option<str> { held.with_mutex { mut it => it.clone() } }
+    fn write(text: str) { held.with_mutex { mut it => it = .Some(text.clone()) } }
+}

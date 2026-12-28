@@ -1,0 +1,8 @@
+/// The text input of the window: what typing, the mouse and input methods do to a text, and a
+/// thin layer that puts it on the screen. It has no colours or sizes of its own.
+Package {
+    name: "botbox.input"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

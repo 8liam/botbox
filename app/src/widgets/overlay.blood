@@ -1,0 +1,59 @@
+// Things that lie over the rest and hang on the part that opened them: hints and menus.
+namespace botbox.widgets
+
+@derive(Copy, Eq, Show)
+pub enum Side {
+    Below
+    /// Below, with the right edges in line.
+    BelowEnd
+    Above
+    AboveEnd
+}
+
+/// The size of the part something hangs on, and where it hangs.
+@derive(Copy, Eq)
+pub struct Anchor {
+    pub w: f32
+    pub h: f32
+    pub gap: f32 = MENU_OFFSET
+    pub side: Side = .Below
+}
+
+/// Puts `body` beside a part. Call it as a child of a stack of the size of that part.
+@inline
+pub fn beside<Msg>(mut v: ui.View<Msg>, key: str, anchor: Anchor, body: |mut ui.View<Msg>| -> ()) {
+    let above = anchor.side is .Above | .AboveEnd
+    // Only a column lets a child that is too large reach over the edge it is aligned to. So what is
+    // above ends at the bottom of a column without height.
+    let box = ui.Box {
+        style: v.style(ui.Style { overlay: true, blocks_input: false })
+        w: .Fixed(anchor.w), h: .Fixed(if above { 0.0 } else { anchor.h })
+        pad: ui.Insets { left: 0.0, top: if above { 0.0 } else { anchor.h + anchor.gap }, right: 0.0, bottom: 0.0 }
+        align: if anchor.side is .BelowEnd | .AboveEnd { .End } else { .Start }
+        justify: if above { .End } else { .Start }
+    }
+    v.col(key, box) { mut v =>
+        body(mut v)
+        if above { v.spacer("gap", .Fixed(0.0), .Fixed(anchor.gap)) }
+    }
+}
+
+/// A hint. [[icon_button]] shows one by itself.
+pub fn tooltip<Msg>(mut v: ui.View<Msg>, kit: Kit, text: str, w: f32, h: f32, side: Side) {
+    let colors = kit.colors()
+    let width = v.measure_text(text, kit.theme.font(.Small)) + 2.0 * TIP_PAD + 1.0
+    beside(mut v, "tip", Anchor { w, h, gap: TIP_GAP, side }) { mut v =>
+        let style = v.style(ui.Style {
+            overlay: true, blocks_input: false, fade_enter: true
+            transition: .Curve(ui.motion.REFLOW.enter)
+            radius: botbox.theme.RADIUS_ROW, bg: .Some(colors.raised)
+            border_w: botbox.theme.HAIRLINE, border: .Some(colors.raised_edge)
+            shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.3
+            pad: ui.Insets.xy(TIP_PAD, 0.0)
+        })
+        v.row("hint", ui.Box { style, w: .Fixed(width), h: .Fixed(TIP_HEIGHT), align: .Center }) { mut v =>
+            line(mut v, kit, "text", text, Line { text: .Small, color: colors.ink })
+        }
+        v.decorative()
+    }
+}

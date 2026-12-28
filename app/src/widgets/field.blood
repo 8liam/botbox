@@ -1,0 +1,123 @@
+// A field for one line of text, in a frame.
+namespace botbox.widgets
+
+/// The look of typed text at one of our sizes.
+pub fn input_look(kit: Kit, text: botbox.theme.Text) -> botbox.input.Look {
+    let colors = kit.colors()
+    botbox.input.Look {
+        font: kit.theme.font(text), text: colors.ink, placeholder: colors.dim, selection: colors.selection, caret: colors.ink
+    }
+}
+
+/// `icon` stands in front. The caller hands what it hears to `Field.receive`.
+@inline
+pub fn text_field<Msg>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, field: botbox.input.Field, placeholder: str, icon: Option<botbox.icons.Icon>,
+    send: |move botbox.input.Heard| -> Msg,
+) {
+    field_frame(mut v, kit, key, field, input_look(kit, .Body), placeholder, icon, |move heard| send(move heard))
+}
+
+@inline
+priv fn field_frame<Msg>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, field: botbox.input.Field, look: botbox.input.Look, placeholder: str,
+    icon: Option<botbox.icons.Icon>, send: |move botbox.input.Heard| -> Msg,
+) {
+    let colors = kit.colors()
+    let focused = field.is_focused()
+    let style = v.style(ui.Style {
+        radius: botbox.theme.RADIUS, bg: .Some(colors.field), border_w: botbox.theme.HAIRLINE
+        border: .Some(if focused { colors.focus } else { colors.field_edge }), pad: ui.Insets.xy(FIELD_PAD, 0.0)
+    })
+    v.row(key, ui.Box { style, h: .Fixed(FIELD_HEIGHT), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+        if icon is .Some(sign) { botbox.icons.icon(mut v, "icon", sign, botbox.theme.ICON, colors.icon) }
+        v.col("place", ui.Box { w: .Fill }) { mut v =>
+            botbox.input.input_view(mut v, "input", field, look, placeholder, .Submits, |move heard| send(move heard))
+        }
+    }
+}
+
+/// A field for [[text_field]] and [[labelled_field]] that holds `text`.
+pub fn one_line(text: str) -> botbox.input.Field needs { botbox.input.Glyphs } { botbox.input.Field.new(text, ONE_LINE) }
+
+/// An empty field that shows dots. Hand what it hears to [[receive_secret]].
+pub fn one_secret() -> botbox.input.Field { provide { botbox.input.Glyphs.Columns(MASK) } { botbox.input.Field.new("", ONE_LINE) } }
+
+/// Like `Field.receive`, for a field that shows dots. What is in it cannot be copied out of it.
+pub fn receive_secret(mut field: botbox.input.Field, heard: botbox.input.Heard) -> botbox.input.Outcome needs { botbox.input.Clipboard } {
+    if heard.event is .Do(.Copy) | .Do(.Cut) { return .Nothing }
+    provide { botbox.input.Glyphs.Columns(MASK) } { field.receive(heard) }
+}
+
+/// Like [[text_field]], with dots in place of letters.
+@inline
+pub fn secret_field<Msg>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, field: botbox.input.Field, placeholder: str, send: |move botbox.input.Heard| -> Msg,
+) {
+    let look = botbox.input.Look { mask: MASK, ..input_look(kit, .Body) }
+    field_frame(mut v, kit, key, field, look, placeholder, .None, |move heard| send(move heard))
+}
+
+/// What stands around a field of a form.
+@derive(Eq)
+pub struct FieldWords {
+    pub label: str
+    pub placeholder: str = ""
+    /// Under the field. Can be empty.
+    pub help: str = ""
+    /// `help` says what is wrong.
+    pub wrong: bool = false
+}
+
+/// A field with its name above. The id of the input is `key`, `field`, `place`, `input`.
+@inline
+pub fn labelled_field<Msg>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, words: FieldWords, field: botbox.input.Field, send: |move botbox.input.Heard| -> Msg,
+) {
+    v.col(key, ui.Box { gap: botbox.theme.GAP_1 + 2.0 }) { mut v =>
+        field_label(mut v, kit, "label", words.label)
+        text_field(mut v, kit, "field", field, words.placeholder, .None, |move heard| send(move heard))
+        field_help(mut v, kit, words)
+    }
+}
+
+pub fn field_label<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, text: str) {
+    line(mut v, kit, key, text, Line { text: .Small, weight: .Medium, color: kit.colors().ink })
+}
+
+priv fn field_help<Msg>(mut v: ui.View<Msg>, kit: Kit, words: FieldWords) {
+    if words.help.is_empty() { return }
+    paragraph(mut v, kit, "help", words.help, Line { text: .Small, color: if words.wrong { kit.colors().danger } else { kit.colors().dim } })
+}
+
+/// The id of the input inside a part made by [[labelled_field]].
+pub fn labelled_input(part: ui.Id) -> ui.Id { part.child("field").child("place").child("input") }
+
+/// A field for [[text_area]] that holds `text`, in a frame this wide.
+pub fn many_lines(text: str, width: f32) -> botbox.input.Field needs { botbox.input.Glyphs } {
+    let shape = botbox.input.Shape { width: width - 2.0 * FIELD_PAD, row_height: AREA_ROW, min_rows: AREA_ROWS_MIN, max_rows: AREA_ROWS_MAX }
+    botbox.input.Field.new(text, shape)
+}
+
+/// How high [[text_area]] is, for a part that has to know its height before it is drawn.
+pub fn text_area_height(field: botbox.input.Field) -> f32 { field.height() + 2.0 * AREA_PAD }
+
+/// Like [[text_field]], for text of several lines. It grows with its text and then scrolls.
+@inline
+pub fn text_area<Msg>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, field: botbox.input.Field, placeholder: str, send: |move botbox.input.Heard| -> Msg,
+) {
+    let colors = kit.colors()
+    let style = v.style(ui.Style {
+        radius: botbox.theme.RADIUS, bg: .Some(colors.field), border_w: botbox.theme.HAIRLINE
+        border: .Some(if field.is_focused() { colors.focus } else { colors.field_edge }), pad: ui.Insets.xy(FIELD_PAD, AREA_PAD)
+    })
+    v.col(key, ui.Box { style, h: .Fixed(text_area_height(field)) }) { mut v =>
+        botbox.input.input_view(mut v, "input", field, input_look(kit, .Body), placeholder, .BreaksLine, |move heard| send(move heard))
+    }
+}
+
+/// The width follows the window as soon as the field hears something.
+priv const ONE_LINE: botbox.input.Shape = botbox.input.Shape { width: 360.0, row_height: 20.0, max_rows: 1 }
+/// How far the dots of a secret are apart.
+priv const MASK: f32 = 8.0

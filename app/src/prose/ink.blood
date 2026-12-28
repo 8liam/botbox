@@ -1,0 +1,97 @@
+// Coloured lines of code for screens that place the lines themselves, such as a diff.
+namespace botbox.prose
+
+/// The colours of many lines, one behind the other.
+pub struct Inks {
+    spans: Vec<syntax.Span> = []
+    /// Where the spans of each line begin, and behind them all where the last ones end.
+    starts: Vec<u64> = [0]
+    /// Room for the line being read, because the lexer empties what it writes to.
+    line: Vec<syntax.Span> = []
+}
+
+pub fn Inks.lines(inks: Inks) -> u64 { inks.starts.len() - 1 }
+
+/// Reads code line by line, because a comment or a text can go on in the next line.
+@derive(Copy)
+pub struct Reader { lexer: syntax.Lexer }
+
+/// `path` says which language it is.
+pub fn Reader.new(path: str) -> Reader { Reader { lexer: syntax.start(language_of(path)) } }
+
+/// The next line does not follow the one before.
+pub fn Reader.skip(mut reader: Reader) { reader.lexer.reset() }
+
+/// Adds the colours of `line` to `inks`. The line must be as [[plain_line]] gives it.
+pub fn Reader.read(mut reader: Reader, line: str, mut inks: Inks) {
+    // Nobody reads colours in a line like this, and finding them takes long.
+    if line.len() <= COLOURED_BYTES {
+        syntax.lex_line(mut reader.lexer, line, mut inks.line)
+        inks.spans.append_cloned(inks.line)
+    }
+    inks.starts.push(inks.spans.len())
+}
+
+/// The last part of the name, or all of a name without a dot.
+pub fn language_of(path: str) -> str {
+    let name = path[path.rskip_bytes(path.len(), { byte => byte != '/' })..path.len()].clone()
+    let dot = name.rskip_bytes(name.len(), { byte => byte != '.' })
+    name[dot..name.len()].lower()
+}
+
+/// The part of a line that is on the screen.
+@derive(Copy, Eq)
+pub struct Strip {
+    /// Where the letters begin, and how much of the line is out of sight at the left.
+    pub x: f32
+    pub y: f32
+    pub across: f32 = 0.0
+    pub width: f32
+    pub height: f32
+    /// The width of one letter.
+    pub letter: f32
+}
+
+/// Paints one line of code into the open part.
+pub fn paint_code<Msg>(mut v: ui.View<Msg>, kit: botbox.widgets.Kit, font: ui.Font, inks: Inks, index: u64, line: str, strip: Strip) {
+    let (from, to): (u64, u64) = if index < inks.lines() { (inks.starts[index], inks.starts[index + 1]) } else { (0, 0) }
+    if from == to { return paint_run(mut v, line, 0.0, font, kit.colors().prose, strip) }
+    let x: f32 = 0.0
+    let at = from
+    while at < to {
+        let first = inks.spans[at]
+        // Spaces join what is before them, which keeps the runs few.
+        let end = at + 1
+        while end < to && (inks.spans[end].tone == .Space || inks.spans[end].tone == first.tone) { end += 1 }
+        let run = line[first.start..inks.spans[end - 1].end]
+        let long = columns_of(run).to_f32() * strip.letter
+        if x + long > strip.across && first.tone != .Space { paint_run(mut v, run, x, font, tone_color(first.tone, kit), strip) }
+        x += long
+        if x > strip.across + strip.width { return }
+        at = end
+    }
+}
+
+/// `x` is where the run begins in its line.
+priv fn paint_run<Msg>(mut v: ui.View<Msg>, run: str, x: f32, font: ui.Font, color: ui.Color, strip: Strip) {
+    // Only what can be seen, as far as a letter is a column.
+    let plain = is_narrow(run)
+    let skipped = if plain && strip.across > x { ((strip.across - x) / strip.letter).to_u64() } else { 0 }
+    let left = x + skipped.to_f32() * strip.letter - strip.across
+    let shown = ((strip.width - left) / strip.letter).to_u64() + 1
+    let end = if plain { std.num.min(run.len(), skipped + shown) } else { run.len() }
+    if skipped >= end { return }
+    let at = ui.Rect.new(strip.x + left, strip.y, (end - skipped).to_f32() * strip.letter * 2.0, strip.height)
+    let _ = v.paint_text(run[skipped..end], ui.PaintText { at, font, color })
+}
+
+/// Letters of a wide script take two columns.
+pub fn columns_of(text: str) -> u64 {
+    if is_narrow(text) { return text.len() }
+    let columns: u64 = 0
+    for char in text.chars() { columns += std.text.char_width(char) }
+    columns
+}
+
+/// Every byte is a letter of one column.
+priv fn is_narrow(text: str) -> bool { std.text.char_count(text) == text.len() }

@@ -1,0 +1,78 @@
+namespace botbox
+
+priv const LETTER: f32 = 8.0
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn test_app() -> App needs { botbox.input.Glyphs } {
+    let theme = botbox.theme.Theme.new(botbox.theme.builtin_palettes().dark, .Dark, .Medium)
+    App.new(botbox.widgets.Kit { theme, marks: botbox.icons.Marks {} }, Room { w: WIDTH, h: HEIGHT })
+}
+
+priv fn bot_that_asks(wish: str) -> botbox.bots.Seen {
+    let step = botbox.bots.Step { id: "s1", site: "shop.example", to: "shop.example", act: "Send", fields: [("Wish", wish.clone())], hidden: 0 }
+    let browser = botbox.bots.Browser { name: "b1", asked: .None, step: .Some(step), busy: false, mine: false }
+    let now = botbox.bots.Now { phase: .Working, browsers: [browser] }
+    let bot = botbox.bots.Bot { id: "one", name: "One", job: "", model: "", sites: [], now, unsent: [], last: "", last_at: 0 }
+    botbox.bots.Seen { bots: [bot], talk_of: "one" }
+}
+
+/// Puts the pointer on "Allow once" and says whether that had an effect.
+priv fn allows(mut app: App, at: u64) -> bool needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    app.inbox.push(.Decide { browser: "b1", step: "s1", yes: true })
+    app.turn(at, 0)
+    let orders = std.mem.take(mut app.orders)
+    orders == [botbox.bots.Order.Answer { id: "one", browser: "b1", step: "s1", yes: true }]
+}
+
+test "a step can be allowed after it was on the screen for a moment" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.turn(SECOND, 0)
+        assert !allows(mut app, SECOND)
+        assert !allows(mut app, SECOND + SETTLE_NS - 1)
+        assert allows(mut app, SECOND + SETTLE_NS)
+    }
+}
+
+test "a long step can only be allowed after its end was on the screen" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp and ".repeat(1_000)))
+        app.turn(SECOND, 0)
+        assert !allows(mut app, 100 * SECOND)
+        app.inbox.push(.Wheel { down: 1_000_000.0 })
+        app.turn(101 * SECOND, 0)
+        assert !allows(mut app, 101 * SECOND)
+        assert allows(mut app, 101 * SECOND + SETTLE_NS)
+    }
+}
+
+test "a no counts at once" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.inbox.push(.Decide { browser: "b1", step: "s1", yes: false })
+        app.turn(SECOND, 0)
+        assert app.orders.len() == 1
+    }
+}
+
+test "the hand speaks the names of X11" {
+    assert typed("aä€") == ["d 97", "u 97", "d 228", "u 228", "d 16785580", "u 16785580"]
+    assert pressed(.Enter, ui.Mods {}) == ["d 65293", "u 65293"]
+    assert pressed(.Char { ch: 'a' }, ui.Mods { cmd: true }) == ["d 65507", "d 97", "u 97", "u 65507"]
+}
+
+test "options" {
+    assert (try parse_arguments([])) == .Ok(.Window)
+    assert (try parse_arguments(["keeper"])) == .Ok(.Keeper)
+    assert (try parse_arguments(["keeper", "now"])).is_err()
+    assert (try parse_arguments(["picture"])).is_err()
+    assert (try parse_arguments(["picture", "a.png", "--click", "1x2", "--light"])) == .Ok(.Picture(PictureRequest { file: "a.png", light: true, steps: [.Click { x: 1.0, y: 2.0 }] }))
+}
+
+test "a model's name for people" {
+    assert model_name("claude-opus-5-6") == "Claude Opus 5.6"
+    assert model_name("") == OWN_MODEL
+}

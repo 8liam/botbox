@@ -1,0 +1,154 @@
+// Connects the input to the window: events in, rows and marks out. Colours and the font are the
+// caller's.
+//
+// The caller draws with `input_view`, hands each message to `Field.receive`, and calls
+// `Field.guide_input_method` after every turn of the window's loop. Keys the caller wants first,
+// such as the arrows of an open menu, it takes with `View.on_key` or before `Field.receive`.
+namespace botbox.input
+
+@derive(Eq)
+pub struct Look {
+    pub font: ui.Font
+    pub text: ui.Color
+    pub placeholder: ui.Color
+    pub selection: ui.Color
+    /// Also the line under text that an input method composes.
+    pub caret: ui.Color
+    /// For a secret: a dot in place of every letter, this far apart. See [[masked]].
+    pub mask: f32 = 0.0
+}
+
+/// An event with the place of the input in its window.
+@derive(Eq)
+pub struct Heard {
+    pub event: Event
+    pub rect: ui.Rect
+}
+
+/// Draws the input as wide as its container and as high as `Field.height`. `placeholder` shows
+/// while there is no text.
+pub fn input_view<Msg>(
+    mut v: ui.View<Msg>, key: str, field: Field, look: Look, placeholder: str, return_key: ReturnKey,
+    send: |move Heard| -> Msg,
+) {
+    let style = v.style(ui.Style { clip_children: true })
+    v.stack(key, ui.Box { h: .Fixed(field.height()), style }) { mut v => paint(mut v, field, look, placeholder) }
+    if look.mask == 0.0 { v.describe(0, field.text()) }
+    v.on_input(|move event| {
+        match hear(field, event, return_key) {
+            .Some(heard) => .Send(send(move heard))
+            .None => .Pass
+        }
+    })
+}
+
+priv fn paint<Msg>(mut v: ui.View<Msg>, field: Field, look: Look, placeholder: str) {
+    for rect in field.marks.selection { let _ = v.paint_rect(ui.PaintRect { at: rect, fill: look.selection }) }
+    for rect in field.marks.marked { let _ = v.paint_rect(ui.PaintRect { at: rect, fill: look.caret }) }
+    let text: view str = field.content.text
+    if text.is_empty() { paint_row(mut v, field, placeholder, 0, look.font, look.placeholder) }
+    let (first, end) = visible_rows(field)
+    for index in first..end {
+        let row = field.rows.list[index]
+        if row.start == row.end { continue }
+        if look.mask > 0.0 { paint_dots(mut v, field, text[row.start..row.end], index, look) }
+        else { paint_row(mut v, field, text[row.start..row.end], index, look.font, look.text) }
+    }
+    if field.focused && field.blink.visible {
+        let _ = v.paint_rect(ui.PaintRect { at: field.marks.caret, fill: look.caret })
+    }
+}
+
+priv fn paint_row<Msg>(mut v: ui.View<Msg>, field: Field, text: str, index: u64, font: ui.Font, color: ui.Color) {
+    let at = ui.Rect.new(0.0, row_top(field, index), field.shape.width, field.shape.row_height)
+    let _ = v.paint_text(text, ui.PaintText { at, font, color })
+}
+
+priv fn paint_dots<Msg>(mut v: ui.View<Msg>, field: Field, text: str, index: u64, look: Look) {
+    let y = row_top(field, index) + (field.shape.row_height - DOT_SIZE) / 2.0
+    for at in 0..columns(text, text.len()) {
+        let x = at.to_f32() * look.mask + (look.mask - DOT_SIZE) / 2.0
+        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, DOT_SIZE, DOT_SIZE), fill: look.text, radius: DOT_SIZE / 2.0 })
+    }
+}
+
+/// What an event of the window means here. `None` leaves it to the window.
+pub fn hear(field: Field, event: ui.InputEvent, return_key: ReturnKey) -> Option<Heard> {
+    let meaning: Event = match event.kind {
+        // Control with a click is for a menu, as the right button is.
+        .Down { button: .Left, clicks } => {
+            if event.mods.ctrl { return .None }
+            .Press { x: event.x, y: event.y, clicks, extend: event.mods.shift }
+        }
+        .Move => {
+            if field.grip is .None { return .None }
+            .Drag { x: event.x, y: event.y }
+        }
+        .Up { button: .Left } | .Cancel => .Release
+        .Wheel { dy, .. } => {
+            if !field.can_scroll(dy) { return .None }
+            .Scroll { down: dy }
+        }
+        .Key { key: .Space, .. } if !event.mods.cmd && !event.mods.ctrl => .Typed { text: " " }
+        .Key { key, .. } => {
+            let .Some(action) = action_of(key, event.mods, return_key) else { return .None }
+            .Do { action }
+        }
+        .Text { text } => .Typed { text: text.clone() }
+        .Composing { text, caret } => .Composing { text: text.clone(), caret }
+        .Focus => .Focus
+        .Blur => .Blur
+        _ => return .None
+    }
+    .Some(Heard { event: move meaning, rect: event.rect })
+}
+
+/// Carries out what `input_view` sent. Follows the width the window gave the input.
+pub fn Field.receive(mut field: Field, heard: Heard) -> Outcome needs { Glyphs, Clipboard } {
+    field.origin = heard.rect
+    if heard.rect.w > 0.0 && heard.rect.w != field.shape.width {
+        field.set_shape(Shape { width: heard.rect.w, ..field.shape })
+    }
+    field.apply(heard.event)
+}
+
+/// Lets the caret blink. `true` when it has to be drawn again.
+pub fn Field.tick(mut field: Field, now_ns: u64) -> bool { field.focused && field.blink.tick(now_ns) }
+
+/// For every turn of the loop: guides the input method and lets the caret blink. Returns whether
+/// the field has the keyboard, and whether it has to be drawn again.
+pub fn Field.tend(mut field: Field, now_ns: u64, host: u64) -> Tended needs { ui.WindowHost } {
+    if !field.focused { return Tended {} }
+    let _ = field.guide_input_method(host)
+    Tended { focused: true, changed: field.tick(now_ns) }
+}
+
+@derive(Copy, Eq)
+pub struct Tended {
+    pub focused: bool = false
+    pub changed: bool = false
+}
+
+pub fn Tended.with(one: Tended, other: Tended) -> Tended {
+    Tended { focused: one.focused || other.focused, changed: one.changed || other.changed }
+}
+
+/// Where the system shows the candidates of an input method. Without this the keyboard bypasses
+/// input methods, and accents typed with two keys do not work either.
+pub fn Field.ime_cursor(field: Field) -> ui.ImeCursor {
+    if !field.focused { return ui.ImeCursor.inactive() }
+    let caret = field.marks.caret.offset(field.origin.x, field.origin.y)
+    let text: view str = field.content.text
+    // While text is marked the system counts from where it begins.
+    let (start, end) = if field.content.marked is .Some(marked) { (marked.start, marked.start) } else {
+        (field.content.selection.start(), field.content.selection.end())
+    }
+    let from = ui.edit_utf16(text, 0, text.len(), start)
+    ui.ImeCursor.at(caret, from, from + ui.edit_utf16(text, start, text.len() - start, end - start))
+}
+
+/// Tells the window about `ime_cursor`. A click makes the window forget it, so this is for every
+/// turn of the loop.
+pub fn Field.guide_input_method(field: Field, host: u64) -> bool needs { ui.WindowHost } {
+    ui.WindowHost.set_ime_cursor(host, [field.ime_cursor()]) == 1
+}

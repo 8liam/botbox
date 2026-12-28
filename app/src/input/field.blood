@@ -1,0 +1,235 @@
+// The whole input: the text, its rows, the caret between them and how far it is scrolled.
+namespace botbox.input
+
+/// How the input is laid out. The caller's design decides.
+@derive(Copy, Eq)
+pub struct Shape {
+    /// What a row can hold, without padding.
+    pub width: f32
+    pub row_height: f32
+    /// The input grows with its text between these.
+    pub min_rows: u64 = 1
+    pub max_rows: u64 = 10
+}
+
+/// What a press took hold of. Dragging goes on in whole words or lines after two or three clicks.
+@derive(Copy, Eq)
+priv struct Grip {
+    unit: GripUnit
+    start: u64
+    end: u64
+}
+
+@derive(Copy, Eq)
+priv enum GripUnit { Character, Word, Line }
+
+pub struct Field {
+    priv content: Content
+    priv rows: Rows
+    priv shape: Shape
+    /// The caret is at the end of a row, not at the start of the next.
+    priv at_end: bool = false
+    /// Where up and down aim, however short the rows between are.
+    priv aim: Option<f32> = .None
+    priv grip: Option<Grip> = .None
+    priv focused: bool = false
+    /// Points above the first visible one.
+    priv scrolled: f32 = 0.0
+    priv marks: Marks = Marks {}
+    priv blink: ui.FieldBlink = ui.FieldBlink {}
+    /// Where the input is in its window.
+    priv origin: ui.Rect = ui.Rect.zero()
+}
+
+/// An input that holds `text`, with the caret behind it.
+pub fn Field.new(text: str, shape: Shape) -> Field needs { Glyphs } {
+    let held = plain_breaks(text)
+    let field = Field {
+        rows: Rows.new(held, shape.width)
+        content: Content { selection: Selection.at(held.len()), text: move held }
+        shape
+    }
+    reveal(mut field)
+    settle(mut field)
+    field
+}
+
+pub fn Field.text(field: Field) -> view str { field.content.text }
+
+pub fn Field.selection(field: Field) -> Selection { field.content.selection }
+
+pub fn Field.is_focused(field: Field) -> bool { field.focused }
+
+/// An input method is at work. Its text is part of `text` already.
+pub fn Field.is_composing(field: Field) -> bool { field.content.marked is .Some(_) }
+
+/// Whether Up has no row to go to, so that it can bring back an earlier prompt instead.
+pub fn Field.on_first_row(field: Field) -> bool { caret_row(field) == 0 }
+
+pub fn Field.on_last_row(field: Field) -> bool { caret_row(field) + 1 == field.rows.list.len() }
+
+/// How high the input is now, without padding.
+pub fn Field.height(field: Field) -> f32 {
+    shown_rows(field).to_f32() * field.shape.row_height
+}
+
+/// Puts another text in, such as a stored draft. It cannot be undone.
+pub fn Field.set_text(mut field: Field, text: str) needs { Glyphs } {
+    let (focused, origin) = (field.focused, field.origin)
+    field = Field.new(text, field.shape)
+    field.focused = focused
+    field.origin = origin
+}
+
+/// Gives the keyboard up without an event, for a field that is not drawn any more.
+pub fn Field.leave(mut field: Field) {
+    field.focused = false
+    field.grip = .None
+}
+
+/// Another width, font or height. Call it when the window or the design changes.
+pub fn Field.set_shape(mut field: Field, shape: Shape) needs { Glyphs } {
+    if shape.width != field.rows.width { field.rows = Rows.new(field.content.text, shape.width) }
+    field.shape = shape
+    reveal(mut field)
+    settle(mut field)
+}
+
+/// Puts `text` in the place of the bytes from `start` to `end`, as one step to undo. For menus that
+/// complete a word. `false` when the range is not in the text.
+pub fn Field.replace(mut field: Field, start: u64, end: u64, text: str) -> bool needs { Glyphs } {
+    let held: view str = field.content.text
+    if start > end || end > held.len() || !held.is_char_boundary(start) || !held.is_char_boundary(end) { return false }
+    let ended = finish_marked(mut field.content, .None)
+    follow(mut field, ended)
+    let change = edit_content(mut field.content, start, end, plain_breaks(text), .Whole)
+    let _ = edited(mut field, change)
+    true
+}
+
+/// The line up to the caret, for the menus behind `@`, `/` and `$`. `start` is where it begins in
+/// the text. `None` while there is a selection or an input method is at work.
+pub fn Field.line_to_caret(field: Field) -> Option<LineToCaret> {
+    let selection = field.content.selection
+    if !selection.is_empty() || field.is_composing() { return .None }
+    let start = line_start(field.content.text, selection.caret)
+    .Some(LineToCaret { start, text: field.content.text[start..selection.caret].clone() })
+}
+
+@derive(Eq, Show)
+pub struct LineToCaret {
+    pub start: u64
+    pub text: str
+}
+
+/// Carries out one event.
+pub fn Field.apply(mut field: Field, event: Event) -> Outcome needs { Glyphs, Clipboard } {
+    field.blink.wake()
+    // Whatever is not the input method's own ends what it has so far.
+    if !(event is .Composing { .. } | .Typed { .. } | .Release | .Scroll { .. } | .Focus) {
+        let ended = finish_marked(mut field.content, .None)
+        follow(mut field, ended)
+    }
+    match event {
+        .Typed { text } => {
+            let change = type_text(mut field.content, text)
+            edited(mut field, change)
+        }
+        .Composing { text, caret } => {
+            let change = compose(mut field.content, text, caret)
+            edited(mut field, change)
+        }
+        .Do { action } => act(mut field, action)
+        .Press { x, y, clicks, extend } => press(mut field, x, y, clicks, extend)
+        .Drag { x, y } => drag(mut field, x, y)
+        .Release => { field.grip = .None; .Nothing }
+        .Scroll { down } => scroll(mut field, down)
+        .Focus => { field.focused = true; .Nothing }
+        .Blur => { field.focused = false; field.grip = .None; .Nothing }
+    }
+}
+
+priv fn act(mut field: Field, action: Action) -> Outcome needs { Glyphs, Clipboard } {
+    match action {
+        .Move { motion, extend } => move_caret(mut field, motion, extend)
+        .Delete { motion } => delete(mut field, motion)
+        .BreakLine => {
+            let change = insert_text(mut field.content, NEWLINE)
+            edited(mut field, change)
+        }
+        .Submit => .Submitted
+        .SelectAll => {
+            let end = field.content.text.len()
+            select(mut field.content, 0, end)
+            field.at_end = false
+            field.aim = .None
+            // The text stays where it is, as in every text field.
+            settle(mut field)
+            .Moved
+        }
+        .Copy => { copy_selection(field); .Nothing }
+        .Cut => {
+            if !copy_selection(field) { return .Nothing }
+            let change = insert_text(mut field.content, "")
+            edited(mut field, change)
+        }
+        .Paste => {
+            let .Some(text) = Clipboard.read() else { return .NoText }
+            let change = insert_text(mut field.content, text)
+            edited(mut field, change)
+        }
+        .Undo => {
+            let change = undo(mut field.content)
+            edited(mut field, change)
+        }
+        .Redo => {
+            let change = redo(mut field.content)
+            edited(mut field, change)
+        }
+    }
+}
+
+priv fn copy_selection(field: Field) -> bool needs { Clipboard } {
+    let selection = field.content.selection
+    if selection.is_empty() { return false }
+    Clipboard.write(field.content.text[selection.start()..selection.end()].clone())
+    true
+}
+
+priv fn delete(mut field: Field, motion: Motion) -> Outcome needs { Glyphs } {
+    let selection = field.content.selection
+    if !selection.is_empty() {
+        let change = insert_text(mut field.content, "")
+        return edited(mut field, change)
+    }
+    let caret = selection.caret
+    let target = destination(field, motion, caret).offset
+    // At the edge already: take the line break, or the letter on the row before.
+    if target == caret {
+        if motion is .RowStart | .LineStart { target = destination(field, .Left, caret).offset }
+        if motion is .RowEnd | .LineEnd { target = destination(field, .Right, caret).offset }
+    }
+    let intent: Intent = match motion { .Left => .Backspace, .Right => .DeleteForward, _ => .Whole }
+    let change = edit_content(mut field.content, std.num.min(caret, target), std.num.max(caret, target), "", intent)
+    edited(mut field, change)
+}
+
+/// Ends an edit: measures what changed and shows the caret.
+priv fn edited(mut field: Field, change: Option<Change>) -> Outcome needs { Glyphs } {
+    follow(mut field, change)
+    field.at_end = false
+    after_caret(mut field)
+    if change is .Some(_) { .Changed } else { .Moved }
+}
+
+priv fn follow(mut field: Field, change: Option<Change>) needs { Glyphs } {
+    let .Some(made) = change else { return }
+    update_rows(mut field.rows, field.content.text, made)
+    field.at_end = false
+}
+
+priv fn after_caret(mut field: Field) needs { Glyphs } {
+    field.aim = .None
+    reveal(mut field)
+    settle(mut field)
+}

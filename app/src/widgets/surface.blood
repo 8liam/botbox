@@ -1,0 +1,50 @@
+// Lines, cards and rows.
+namespace botbox.widgets
+
+pub fn divider<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str) {
+    let style = v.style(ui.Style { bg: .Some(kit.colors().raised_edge) })
+    v.rect(key, ui.Box { style, h: .Fixed(botbox.theme.HAIRLINE) })
+    v.decorative()
+}
+
+pub fn upright_divider<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str) {
+    let style = v.style(ui.Style { bg: .Some(kit.colors().edge) })
+    v.rect(key, ui.Box { style, w: .Fixed(botbox.theme.HAIRLINE), h: .Fill })
+    v.decorative()
+}
+
+/// A card in the conversation or on a settings page.
+@inline
+pub fn card<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, pad: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
+    let colors = kit.colors()
+    let style = v.style(ui.Style {
+        radius: botbox.theme.RADIUS_CARD, pad: ui.Insets.all(pad), bg: .Some(colors.raised)
+        border_w: botbox.theme.HAIRLINE, border: .Some(colors.raised_edge), clip_children: true
+    })
+    v.col(key, ui.Box { style, gap }) { mut v => body(mut v) }
+}
+
+/// How a row of a list looks.
+@derive(Copy, Eq)
+pub struct Row {
+    pub height: f32 = botbox.theme.CONTROL_LARGE
+    pub pad: f32 = 10.0
+    pub gap: f32 = 10.0
+    pub open: bool = false
+    pub radius: f32 = botbox.theme.RADIUS
+}
+
+/// A row that does something when it is pressed.
+@inline
+pub fn row<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, row: Row, move msg: Msg, body: |mut ui.View<Msg>| -> ()) {
+    let colors = kit.colors()
+    let style = v.style(ui.Style {
+        radius: row.radius, pad: ui.Insets.xy(row.pad, 0.0)
+        bg: .Some(if row.open { colors.raised_pressed } else { ui.Color.clear() })
+        hover_bg: .Some(colors.raised_hover), pressed_bg: .Some(colors.raised_pressed)
+    })
+    v.row(key, ui.Box { style, h: .Fixed(row.height), gap: row.gap, align: .Center }) { mut v =>
+        v.on_click(move msg)
+        body(mut v)
+    }
+}

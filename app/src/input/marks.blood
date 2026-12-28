@@ -1,0 +1,57 @@
+// What is drawn besides letters: the caret, the selection and the line under marked text. Worked
+// out once after each event, so drawing measures nothing.
+namespace botbox.input
+
+/// Rectangles count from the top left corner of the input, scrolling included.
+pub struct Marks {
+    pub caret: ui.Rect = ui.Rect.zero()
+    pub selection: Vec<ui.Rect> = []
+    pub marked: Vec<ui.Rect> = []
+}
+
+/// The rows in view, the last one excluded.
+priv fn visible_rows(field: Field) -> (u64, u64) {
+    let height = field.shape.row_height
+    let first = (field.scrolled / height).floor().to_u64()
+    let end = ((field.scrolled + field.height()) / height).ceil().to_u64()
+    (first, std.num.min(end, field.rows.list.len()))
+}
+
+priv fn row_top(field: Field, index: u64) -> f32 { index.to_f32() * field.shape.row_height - field.scrolled }
+
+priv fn settle(mut field: Field) needs { Glyphs } {
+    let selection = field.content.selection
+    let row = caret_row(field)
+    let x = x_of(field.rows, field.content.text, row, selection.caret)
+    // At the right edge the caret still has to be inside.
+    let left = std.num.max(std.num.min(x, field.shape.width - CARET_WIDTH), 0.0)
+    let caret = ui.Rect.new(left, row_top(field, row), CARET_WIDTH, field.shape.row_height)
+    let selected = rows_between(field, selection.start(), selection.end(), true)
+    let marked: Vec<ui.Rect> = if field.content.marked is .Some(marked) {
+        [underline(rect) for rect in rows_between(field, marked.start, marked.end, false)]
+    } else { [] }
+    field.marks = Marks { caret, selection: move selected, marked: move marked }
+}
+
+priv fn underline(rect: ui.Rect) -> ui.Rect {
+    ui.Rect.new(rect.x, rect.bottom() - MARKED_LINE_HEIGHT, rect.w, MARKED_LINE_HEIGHT)
+}
+
+/// One rectangle for each visible row between two offsets. A selected line break shows a little.
+priv fn rows_between(field: Field, start: u64, end: u64, breaks: bool) -> Vec<ui.Rect> needs { Glyphs } {
+    let rects: Vec<ui.Rect> = []
+    if start == end { return rects }
+    let (first, last) = visible_rows(field)
+    for index in first..last {
+        let row = field.rows.list[index]
+        if row.start > end || row.end < start { continue }
+        let from = if start <= row.start { 0.0 } else { x_of(field.rows, field.content.text, index, start) }
+        let to = if end >= row.end { row.width } else { x_of(field.rows, field.content.text, index, end) }
+        let tail = if breaks && !row.wraps && end > row.end { SELECTED_BREAK_WIDTH } else { 0.0 }
+        // Right to left text runs the other way.
+        let left = std.num.min(from, to)
+        let width = (to - from).abs() + tail
+        if width > 0.0 { rects.push(ui.Rect.new(left, row_top(field, index), width, field.shape.row_height)) }
+    }
+    rects
+}

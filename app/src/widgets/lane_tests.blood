@@ -1,0 +1,50 @@
+namespace botbox.widgets
+
+priv fn four_parts() -> Lane {
+    let lane = Lane {}
+    lane.set([10.0, 20.0, 30.0, 40.0], 35.0, .None)
+    lane
+}
+
+test "only visible parts are drawn" {
+    let lane = four_parts()
+    assert lane.visible() == Visible { first: 0, end: 3, top: 0.0 }
+    lane.scroll_by(15.0)
+    assert lane.visible() == Visible { first: 1, end: 3, top: -5.0 }
+    lane.scroll_by(1000.0)
+    assert lane.offset == 65.0
+    assert lane.visible() == Visible { first: 3, end: 4, top: -5.0 }
+    assert lane.at_end()
+}
+
+test "a part that is held stays where it is" {
+    let lane = four_parts()
+    lane.scroll_to(12.0)
+    // Two parts came above the second one, which is now the fourth.
+    lane.set([10.0, 50.0, 50.0, 20.0, 30.0, 40.0], 35.0, .Some((1, 3)))
+    assert lane.top_of(3) - lane.offset == -2.0
+}
+
+test "a lane at its end goes along with new parts until it is scrolled" {
+    let lane = four_parts()
+    lane.follows = true
+    lane.set([10.0, 20.0, 30.0, 40.0, 50.0], 35.0, .None)
+    assert lane.at_end() && lane.offset == 115.0
+    lane.follows = false
+    lane.set([10.0, 20.0, 30.0, 40.0, 50.0, 60.0], 35.0, .None)
+    assert lane.offset == 115.0
+}
+
+test "a part is revealed with the least movement" {
+    let lane = four_parts()
+    lane.reveal(2)
+    assert lane.offset == 25.0
+    lane.reveal(1)
+    assert lane.offset == 10.0
+}
+
+test "an empty lane has nothing to draw" {
+    let lane = Lane {}
+    lane.set([], 100.0, .None)
+    assert lane.visible() == Visible { first: 0, end: 0, top: 0.0 } && lane.limit() == 0.0
+}

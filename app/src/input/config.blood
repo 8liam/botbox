@@ -1,0 +1,27 @@
+// Limits of the text input.
+namespace botbox.input
+
+/// Undo steps kept at most.
+priv const UNDO_STEPS_MAX: u64 = 1_000
+/// Text all undo steps hold together at most, in bytes. The newest step always stays.
+priv const UNDO_BYTES_MAX: u64 = 16 * 1_024 * 1_024
+
+/// Bytes measured at once to find the end of a row. Most rows are shorter, so one look does.
+priv const ROW_WINDOW_BYTES: u64 = 160
+/// How far text may pass the edge before it moves to the next row. Hides rounding.
+priv const ROW_SLACK: f32 = 0.01
+
+priv const NEWLINE: str = "\n"
+priv const NEWLINE_BYTE: u8 = 10
+/// What may not stand at the start of a row in Chinese and Japanese.
+priv const NO_ROW_START: [u32; 20] = [
+    '、', '。', '，', '．', '・', '：', '；', '？', '！', '）',
+    '］', '｝', '」', '』', '】', '〕', '〉', '》', 'ー', '々',
+]
+/// Thickness of the line under text an input method is still composing.
+priv const MARKED_LINE_HEIGHT: f32 = 1.0
+priv const CARET_WIDTH: f32 = 1.0
+/// Width shown for a selected line break.
+priv const SELECTED_BREAK_WIDTH: f32 = 4.0
+/// Stands for a letter of a secret.
+priv const DOT_SIZE: f32 = 5.0
