@@ -179,7 +179,9 @@ fn App.new(kit: botbox.widgets.Kit, size: Room) -> App needs { botbox.input.Glyp
 }
 
 priv fn box_shape(kit: botbox.widgets.Kit, width: f32) -> botbox.input.Shape {
-    botbox.input.Shape { width, row_height: kit.theme.line_height(.Prose), min_rows: BOX_ROWS_MIN, max_rows: BOX_ROWS_MAX }
+    // The letters are those of the messages. Every other field has those of the rows and buttons.
+    let zoom = kit.theme.font(.Prose).effective_pt() / kit.theme.font(.Body).effective_pt()
+    botbox.input.Shape { width, zoom, row_height: kit.theme.line_height(.Prose), min_rows: BOX_ROWS_MIN, max_rows: BOX_ROWS_MAX }
 }
 
 fn App.bot(app: App) -> Option<botbox.bots.Bot> {

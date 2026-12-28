@@ -7,6 +7,8 @@ pub struct Shape {
     /// What a row can hold, without padding.
     pub width: f32
     pub row_height: f32
+    /// How much larger the letters are than those that `Glyphs` has.
+    pub zoom: f32 = 1.0
     /// The input grows with its text between these.
     pub min_rows: u64 = 1
     pub max_rows: u64 = 10
@@ -45,7 +47,7 @@ pub struct Field {
 pub fn Field.new(text: str, shape: Shape) -> Field needs { Glyphs } {
     let held = plain_breaks(text)
     let field = Field {
-        rows: Rows.new(held, shape.width)
+        rows: Rows.new(held, shape.width, shape.zoom)
         content: Content { selection: Selection.at(held.len()), text: move held }
         shape
     }
@@ -89,7 +91,7 @@ pub fn Field.leave(mut field: Field) {
 
 /// Another width, font or height. Call it when the window or the design changes.
 pub fn Field.set_shape(mut field: Field, shape: Shape) needs { Glyphs } {
-    if shape.width != field.rows.width { field.rows = Rows.new(field.content.text, shape.width) }
+    if shape.width != field.rows.width || shape.zoom != field.rows.zoom { field.rows = Rows.new(field.content.text, shape.width, shape.zoom) }
     field.shape = shape
     reveal(mut field)
     settle(mut field)

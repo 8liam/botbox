@@ -46,7 +46,7 @@ priv fn selected_text(field: Field) -> str {
 
 /// The rows as text, which must be what measuring everything again gives.
 priv fn rows_of(field: Field) -> Vec<str> needs { Glyphs, std.test.Asserts } {
-    let fresh = Rows.new(field.text(), field.rows.width)
+    let fresh = Rows.new(field.text(), field.rows.width, field.rows.zoom)
     if fresh.list != field.rows.list { std.test.fail_msg("rows after an edit differ from fresh ones") }
     [field.text()[row.start..row.end].clone() for row in field.rows.list]
 }

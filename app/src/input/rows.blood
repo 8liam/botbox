@@ -17,6 +17,8 @@ pub struct Rows {
     priv list: Vec<Row>
     /// What a row can hold.
     priv width: f32
+    /// Of the letters, as in `Shape`.
+    priv zoom: f32
 }
 
 /// A place for the caret. Where a line wraps, one offset is the end of a row and the start of the
@@ -27,12 +29,12 @@ pub struct Place {
     pub at_end: bool = false
 }
 
-pub fn Rows.new(text: str, width: f32) -> Rows needs { Glyphs } {
+pub fn Rows.new(text: str, width: f32, zoom: f32 = 1.0) -> Rows needs { Glyphs } {
     let list: Vec<Row> = []
     let at: u64 = 0
     let end = line_end(text, at)
     loop {
-        let row = row_from(text, at, end, width)
+        let row = row_from(text, at, end, width, zoom)
         list.push(row)
         if !row.wraps && row.end == text.len() { break }
         if row.wraps { at = row.end } else {
@@ -40,7 +42,7 @@ pub fn Rows.new(text: str, width: f32) -> Rows needs { Glyphs } {
             end = line_end(text, at)
         }
     }
-    Rows { list: move list, width }
+    Rows { list: move list, width, zoom }
 }
 
 /// Follows an edit. `text` is the text after it.
@@ -59,7 +61,7 @@ priv fn update_rows(mut rows: Rows, text: str, change: Change) needs { Glyphs } 
     let at = rows.list[first].start
     let end = line_end(text, at)
     loop {
-        let row = row_from(text, at, end, rows.width)
+        let row = row_from(text, at, end, rows.width, rows.zoom)
         list.push(row)
         if !row.wraps && row.end == text.len() { kept = count; break }
         if row.wraps { at = row.end } else {
@@ -80,13 +82,13 @@ priv fn update_rows(mut rows: Rows, text: str, change: Change) needs { Glyphs } 
 priv fn moved(offset: u64, change: Change) -> u64 { offset - change.removed + change.added }
 
 /// The row that begins at `start`, in a line that ends at `line_end`.
-priv fn row_from(text: str, start: u64, line_end: u64, width: f32) -> Row needs { Glyphs } {
+priv fn row_from(text: str, start: u64, line_end: u64, width: f32, zoom: f32) -> Row needs { Glyphs } {
     let bytes: [u8] = text
     let window = ROW_WINDOW_BYTES
     while true {
         let end = if line_end - start <= window { line_end } else { ui.snap_utf8_cluster(bytes, start, line_end, start + window) }
         let stops = stops_between(text, start, end)
-        let xs = Glyphs.offsets(text[start..end].clone(), stops)
+        let xs = Glyphs.offsets(text[start..end].clone(), stops, zoom)
         if first_past(text, start, stops, xs, width) is .Some(cluster) {
             let last = row_break(text, start, stops, cluster)
             let row_end = start + stops[last]
@@ -177,7 +179,7 @@ priv fn row_index(rows: Rows, place: Place) -> u64 {
 priv fn x_of(rows: Rows, text: str, index: u64, offset: u64) -> f32 needs { Glyphs } {
     let row = rows.list[index]
     if row.start == row.end { return 0.0 }
-    let xs = Glyphs.offsets(text[row.start..row.end].clone(), [offset - row.start])
+    let xs = Glyphs.offsets(text[row.start..row.end].clone(), [offset - row.start], rows.zoom)
     std.num.clamp(xs[0], 0.0, rows.width)
 }
 
@@ -186,7 +188,7 @@ priv fn place_at_x(rows: Rows, text: str, index: u64, x: f32) -> Place needs { G
     let row = rows.list[index]
     if row.start == row.end { return Place { offset: row.start } }
     let stops = stops_between(text, row.start, row.end)
-    let xs = Glyphs.offsets(text[row.start..row.end].clone(), stops)
+    let xs = Glyphs.offsets(text[row.start..row.end].clone(), stops, rows.zoom)
     let nearest: u64 = 0
     for at in 1..stops.len() {
         if (xs[at] - x).abs() < (xs[nearest] - x).abs() { nearest = at }

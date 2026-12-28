@@ -123,3 +123,11 @@ test "another width wraps the text again and keeps the caret" {
         assert field.on_last_row()
     }
 }
+
+test "larger letters fill a row sooner and move the caret further" {
+    provide { Glyphs.Columns(LETTER) } {
+        let field = Field.new("one two three", Shape { zoom: 2.0, ..TEN_LETTERS })
+        assert rows_of(field) == ["one ", "two ", "three"]
+        assert x_of(field.rows, field.text(), 0, 3) == 6.0 * LETTER
+    }
+}
