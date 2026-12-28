@@ -1,0 +1,22 @@
+/// The window. A plain `blood build` at the repository root makes it as `botbox-app`.
+Package {
+    name: "app"
+    entry: "botbox.main"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "botbox.bots", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "botbox.look" }
+        Dep { name: "botbox.icons", allow_ffi: true }
+        Dep { name: "botbox.input", allow_ffi: true }
+        Dep { name: "botbox.prose", allow_ffi: true }
+        Dep { name: "botbox.theme", allow_ffi: true }
+        Dep { name: "botbox.widgets", allow_ffi: true }
+        Dep { name: "native", allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+        Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
+    ]
+    // Nothing of its own. The field allows `main` to provide the layers of the window.
+    ffi: Ffi { symbols: [] }
+}

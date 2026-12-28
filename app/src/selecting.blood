@@ -1,0 +1,151 @@
+// Selecting text in the talk with the mouse, across messages, and copying it. What the bot did and the
+// steps that wait are left out.
+namespace botbox
+
+/// A place between two letters of the talk.
+@derive(Copy, Eq, Show)
+struct TalkSpot {
+    row: u64
+    spot: botbox.prose.Spot
+}
+
+/// What is selected, from `first` to `last`.
+@derive(Copy, Eq)
+struct Selecting {
+    first: TalkSpot
+    last: TalkSpot
+    /// What the press took hold of. It stays selected wherever the pointer goes.
+    origin: (TalkSpot, TalkSpot)
+    unit: botbox.prose.Unit
+    /// The button is down.
+    held: bool = true
+}
+
+/// What the mouse does over the talk, from the top left corner of its place.
+@derive(Eq)
+enum Pointing {
+    Press { x: f32, y: f32, clicks: u32, extend: bool }
+    Drag { x: f32, y: f32 }
+    Release
+}
+
+priv fn TalkSpot.precedes(one: TalkSpot, other: TalkSpot) -> bool { one.row < other.row || one.row == other.row && one.spot.precedes(other.spot) }
+
+/// Where the text of a row stands in it. None when nothing in the row can be selected.
+fn text_place(laid: Laid) -> Option<(f32, f32)> {
+    let .Said { part, .. } = laid.row else { return .None }
+    match part.piece {
+        .Person(_) => .Some((laid.width - bubble_width(laid.pages[0]) + BUBBLE_PAD, BUBBLE_PAD_Y))
+        .Bot(_) => .Some((INSET, 0.0))
+        _ => .None
+    }
+}
+
+fn bubble_width(page: botbox.prose.Page) -> f32 { std.f32.ceil(page.width) + 2.0 + 2.0 * BUBBLE_PAD }
+
+/// The row at this height, if the talk goes that far.
+fn App.row_at(app: App, y: f32) -> Option<u64> {
+    let part = app.lane.part_at(y + app.lane.offset)
+    if part == 0 || part > app.rows.len() { .None } else { .Some(part - 1) }
+}
+
+/// Whether a press here takes hold of text.
+fn App.has_text_at(app: App, y: f32) -> bool { app.row_at(y) is .Some(row) && text_place(app.rows[row]) is .Some(_) }
+
+/// The place in the text that is nearest to a point. Next to a row without text it is in the one before.
+priv fn App.talk_spot(app: App, x: f32, y: f32) -> Option<TalkSpot> needs { botbox.prose.Letters } {
+    let down = y + app.lane.offset
+    let row = std.num.min(std.num.max(app.lane.part_at(down), 1) - 1, app.rows.len() - 1)
+    if text_place(app.rows[row]) is .Some((left, top)) {
+        let spot = app.rows[row].pages[0].spot_at(x - app.layout().chat_x - left, down - app.lane.top_of(row + 1) - top)?
+        return .Some(TalkSpot { row, spot })
+    }
+    let before = row
+    while before > 0 {
+        before -= 1
+        if text_place(app.rows[before]) is .Some(_) { return .Some(TalkSpot { row: before, spot: app.rows[before].pages[0].last_spot()? }) }
+    }
+    for after in row..app.rows.len() { if text_place(app.rows[after]) is .Some(_) { return .Some(TalkSpot { row: after, spot: app.rows[after].pages[0].first_spot()? }) } }
+    .None
+}
+
+fn App.point(mut app: App, pointing: Pointing) needs { botbox.prose.Letters } {
+    if app.rows.is_empty() { return }
+    match pointing {
+        .Press { x, y, clicks, extend } => {
+            if extend && app.selecting is .Some(_) {
+                app.reach_to(x, y)
+                return
+            }
+            let .Some(at) = app.talk_spot(x, y) else { return }
+            let unit: botbox.prose.Unit = if clicks >= 3 { .Paragraph } else if clicks == 2 { .Word } else { .Letter }
+            let (start, end) = app.rows[at.row].pages[0].around(at.spot, unit)
+            let first = TalkSpot { spot: start, ..at }
+            let last = TalkSpot { spot: end, ..at }
+            app.selecting = .Some(Selecting { first, last, origin: (first, last), unit })
+        }
+        .Drag { x, y } => {
+            // Past an edge the talk moves along.
+            if y < 0.0 { app.scroll(y) } else if y > app.lane.shown { app.scroll(y - app.lane.shown) }
+            app.reach_to(x, y)
+        }
+        .Release => {
+            if app.selecting is .Some(now) { app.selecting = .Some(Selecting { held: false, ..now }) }
+            // A click alone is no wish to leave the message box.
+            if !app.has_selection() {
+                app.selecting = .None
+                if app.old == "" { app.focus = .Some(box_id()) }
+            }
+        }
+    }
+}
+
+/// The selection goes from where it began to this point.
+priv fn App.reach_to(mut app: App, x: f32, y: f32) needs { botbox.prose.Letters } {
+    let .Some(at) = app.talk_spot(x, y) else { return }
+    let .Some(now) = app.selecting else { return }
+    let (start, end) = app.rows[at.row].pages[0].around(at.spot, now.unit)
+    let first = TalkSpot { spot: start, ..at }
+    let last = TalkSpot { spot: end, ..at }
+    let (from, to) = now.origin
+    app.selecting = .Some(Selecting { first: if first.precedes(from) { first } else { from }, last: if to.precedes(last) { last } else { to }, held: true, ..now })
+}
+
+fn App.has_selection(app: App) -> bool { app.selecting is .Some(now) && now.first != now.last }
+
+fn App.is_selecting(app: App) -> bool { app.selecting is .Some(now) && now.held }
+
+/// The part of the selection in this row.
+priv fn Selecting.part_in(now: Selecting, row: u64, page: botbox.prose.Page) -> Option<(botbox.prose.Spot, botbox.prose.Spot)> {
+    if row < now.first.row || row > now.last.row { return .None }
+    let from = if row == now.first.row { now.first.spot } else { page.first_spot()? }
+    let to = if row == now.last.row { now.last.spot } else { page.last_spot()? }
+    .Some((from, to))
+}
+
+/// Shows the selection on the rows as they are now.
+fn App.mark_rows(mut app: App) needs { botbox.prose.Letters } {
+    let .Some(now) = app.selecting else {
+        for at in 0..app.rows.len() { for page in 0..app.rows[at].pages.len() { app.rows[at].pages[page].unmark() } }
+        return
+    }
+    for at in 0..app.rows.len() {
+        if text_place(app.rows[at]) is .None { continue }
+        app.rows[at].pages[0].unmark()
+        if now.part_in(at, app.rows[at].pages[0]) is .Some((from, to)) { app.rows[at].pages[0].mark(from, to) }
+    }
+}
+
+/// The selected words, with an empty line between two messages.
+fn App.selected_text(app: App) -> str {
+    let .Some(now) = app.selecting else { return "" }
+    let texts: Vec<str> = []
+    for at in 0..app.rows.len() {
+        if text_place(app.rows[at]) is .None { continue }
+        if now.part_in(at, app.rows[at].pages[0]) is .Some((from, to)) {
+            let text = app.rows[at].pages[0].text_between(from, to)
+            if text != "" { texts.push(text) }
+        }
+    }
+    std.text.join(texts, "\n\n")
+}

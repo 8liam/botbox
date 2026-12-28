@@ -1,0 +1,86 @@
+// Paints a page.
+namespace botbox.prose
+
+/// What a click on a page means.
+@derive(Eq)
+pub enum Tap {
+    Link { target: str }
+    CopyCode { text: str }
+}
+
+/// The part of a page that is on the screen, from its top.
+@derive(Copy, Eq)
+pub struct Seen {
+    pub top: f32 = 0.0
+    pub bottom: f32 = 1_000_000.0
+}
+
+/// Draws the page in a box of its height. What `seen` leaves out costs nothing.
+pub fn draw<Msg>(mut v: ui.View<Msg>, kit: botbox.widgets.Kit, key: str, page: Page, width: f32, seen: Seen, send: |move Tap| -> Msg) {
+    let colors = kit.colors()
+    v.stack(key, ui.Box { w: .Fixed(width), h: .Fixed(page.height) }) { mut v =>
+        for shape in page.shapes { if seen.has(shape.at) { paint_shape(mut v, kit, shape) } }
+        for rect in page.marked { if seen.has(rect) { let _ = v.paint_rect(ui.PaintRect { at: rect, fill: colors.selection }) } }
+        for text in page.texts {
+            if seen.has(text.at) { let _ = v.paint_text(text.text, ui.PaintText { at: text.at, font: text.font, color: ink_color(text.ink, kit) }) }
+        }
+        // Painted words are none for a screen reader. Nothing can be painted after this one.
+        if page.spoken != "" {
+            v.text_box("spoken", "", .Fixed(width), .Fixed(page.height), ui.StyleId.none())
+            v.describe_label(page.spoken)
+        }
+        for index in 0..page.links.len() {
+            let link = page.links[index]
+            if !seen.has(link.at) { continue }
+            v.row_ix(index, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: link.at.x, top: link.at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let hovered = v.is_hovered(v.scope_id().child("link"))
+                v.stack("link", ui.Box { w: .Fixed(link.at.w), h: .Fixed(link.at.h) }) { mut v =>
+                    if hovered { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, link.at.h - 4.0, link.at.w, 1.0), fill: colors.link }) }
+                    v.on_click(send(.Link(link.target.clone())))
+                }
+                v.describe(0, link.target)
+            }
+        }
+        for index in 0..page.codes.len() {
+            let code = page.codes[index]
+            if !seen.has(code.at) { continue }
+            let button = botbox.widgets.IconButton { icon: .Copy, size: botbox.theme.CONTROL_SMALL, icon_size: botbox.theme.ICON_SMALL, tip: .BelowEnd }
+            let left = code.at.x + code.at.w - botbox.theme.CONTROL_SMALL - 3.0
+            v.row_ix(page.links.len() + index, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top: code.at.y + 3.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                botbox.widgets.icon_button(mut v, kit, "copy", button, COPY_CODE, send(.CopyCode(code.text.clone())))
+            }
+        }
+    }
+}
+
+priv fn Seen.has(seen: Seen, at: ui.Rect) -> bool { at.y + at.h > seen.top && at.y < seen.bottom }
+
+priv fn paint_shape<Msg>(mut v: ui.View<Msg>, kit: botbox.widgets.Kit, shape: Shape) {
+    let colors = kit.colors()
+    let mark = match shape.kind {
+        .CodeWords => ui.PaintRect { at: shape.at, fill: colors.inline_code, radius: botbox.theme.RADIUS_SMALL }
+        .CodeBlock => ui.PaintRect { at: shape.at, fill: colors.code, radius: botbox.theme.RADIUS_ROW }
+        .Rule => ui.PaintRect { at: shape.at, fill: colors.edge }
+        .QuoteBar => ui.PaintRect { at: shape.at, fill: colors.field_edge }
+        .Bullet => ui.PaintRect { at: shape.at, fill: colors.faint, radius: BULLET_SIZE / 2.0 }
+        .Stroke(ink) => ui.PaintRect { at: shape.at, fill: ink_color(ink, kit) }
+        .Task { done } => ui.PaintRect {
+            at: shape.at, fill: if done { colors.primary } else { colors.field }, radius: botbox.theme.RADIUS_SMALL
+        }
+    }
+    let _ = v.paint_rect(mark)
+}
+
+priv fn ink_color(ink: Ink, kit: botbox.widgets.Kit) -> ui.Color {
+    let colors = kit.colors()
+    match ink {
+        .Plain => colors.prose
+        .Strong | .Code => colors.ink
+        .Dim => colors.dim
+        .Faint => colors.faint
+        .Link => colors.link
+        .Added => colors.added
+        .Removed => colors.removed
+        .Tone(tone) => tone_color(tone, kit)
+    }
+}

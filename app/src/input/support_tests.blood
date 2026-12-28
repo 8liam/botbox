@@ -1,0 +1,52 @@
+// What the tests of the input share. Letters are 10 points wide, rows 20 high and 10 letters long.
+namespace botbox.input
+
+priv const LETTER: f32 = 10.0
+priv const TEN_LETTERS: Shape = Shape { width: 100.0, row_height: 20.0, min_rows: 1, max_rows: 3 }
+priv const FAMILY: str = "👨‍👩‍👧"
+/// An e with a combining accent: two scalars, one letter.
+priv const ACCENTED: str = "e\u{301}"
+
+priv const PLAIN: ui.Mods = ui.Mods {}
+priv const SHIFT: ui.Mods = ui.Mods { shift: true }
+priv const COMMAND: ui.Mods = ui.Mods { cmd: true }
+priv const OPTION: ui.Mods = ui.Mods { opt: true }
+priv const CONTROL: ui.Mods = ui.Mods { ctrl: true }
+priv const COMMAND_SHIFT: ui.Mods = ui.Mods { cmd: true, shift: true }
+priv const OPTION_SHIFT: ui.Mods = ui.Mods { opt: true, shift: true }
+
+/// A key as the window sends it, in a composer where Return sends.
+priv fn hit(mut field: Field, key: ui.KeyIn, mods: ui.Mods) -> Outcome needs { Glyphs, Clipboard } {
+    let .Some(action) = action_of(key, mods, .Submits) else { return .Nothing }
+    field.apply(.Do { action })
+}
+
+/// One letter after another, as a person types.
+priv fn type_letters(mut field: Field, text: str) needs { Glyphs, Clipboard, std.test.Asserts } {
+    for char in text.chars() {
+        let letter: str = ""
+        letter.push_char(char)
+        if field.apply(.Typed { text: letter }) != .Changed { std.test.fail_msg("a letter changed nothing") }
+    }
+}
+
+priv fn caret_of(field: Field) -> u64 { field.selection().caret }
+
+/// Puts the caret at `offset` without a selection.
+priv fn put_caret(mut field: Field, offset: u64) {
+    select(mut field.content, offset, offset)
+    field.at_end = false
+    field.aim = .None
+}
+
+priv fn selected_text(field: Field) -> str {
+    let selection = field.selection()
+    field.text()[selection.start()..selection.end()].clone()
+}
+
+/// The rows as text, which must be what measuring everything again gives.
+priv fn rows_of(field: Field) -> Vec<str> needs { Glyphs, std.test.Asserts } {
+    let fresh = Rows.new(field.text(), field.rows.width, field.rows.zoom)
+    if fresh.list != field.rows.list { std.test.fail_msg("rows after an edit differ from fresh ones") }
+    [field.text()[row.start..row.end].clone() for row in field.rows.list]
+}

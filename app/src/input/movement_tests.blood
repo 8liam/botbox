@@ -1,0 +1,187 @@
+namespace botbox.input
+
+test "letters made of several scalars are one step" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("a$FAMILY${ACCENTED}b", TEN_LETTERS)
+        assert hit(mut field, .Left, PLAIN) == .Moved
+        assert hit(mut field, .Left, PLAIN) == .Moved
+        assert caret_of(field) == 1 + FAMILY.len()
+        assert hit(mut field, .Backspace, PLAIN) == .Changed
+        assert field.text() == "a${ACCENTED}b"
+        assert hit(mut field, .Delete, PLAIN) == .Changed
+        assert field.text() == "ab"
+    }
+}
+
+test "arrows leave a selection at its edges" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two", TEN_LETTERS)
+        assert hit(mut field, .Char { ch: 'a' }, COMMAND) == .Moved
+        assert hit(mut field, .Left, PLAIN) == .Moved
+        assert field.selection() == Selection.at(0)
+        assert hit(mut field, .Char { ch: 'a' }, COMMAND) == .Moved
+        assert hit(mut field, .Right, PLAIN) == .Moved
+        assert field.selection() == Selection.at(7)
+    }
+}
+
+test "Option moves and deletes by word" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("don't stop, now", TEN_LETTERS)
+        let stops: Vec<u64> = []
+        for _ in 0..3 {
+            assert hit(mut field, .Left, OPTION) == .Moved
+            stops.push(caret_of(field))
+        }
+        assert stops == [12, 6, 0]
+        assert hit(mut field, .Right, OPTION) == .Moved
+        assert caret_of(field) == 5
+        assert hit(mut field, .Delete, OPTION) == .Changed
+        assert field.text() == "don't, now"
+        assert hit(mut field, .Backspace, OPTION) == .Changed
+        assert field.text() == ", now"
+    }
+}
+
+test "Command goes to the edges of the row, Control to those of the line" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("a\none two three four", TEN_LETTERS)
+        assert hit(mut field, .Left, COMMAND) == .Moved
+        assert caret_of(field) == 10
+        assert hit(mut field, .Char { ch: 'a' }, CONTROL) == .Moved
+        assert caret_of(field) == 2
+        assert hit(mut field, .End, PLAIN) == .Moved
+        // The end of a row that wraps is not the start of the next one.
+        assert caret_place(field) == Place { offset: 10, at_end: true }
+        assert field.marks.caret.y == 20.0
+        assert hit(mut field, .Right, COMMAND) == .Moved
+        assert caret_place(field) == Place { offset: 10, at_end: true }
+        assert hit(mut field, .Char { ch: 'e' }, CONTROL) == .Moved
+        assert caret_of(field) == 20
+        assert hit(mut field, .Up, COMMAND_SHIFT) == .Moved
+        assert field.selection() == Selection { anchor: 20, caret: 0 }
+        assert hit(mut field, .Down, COMMAND) == .Moved
+        assert field.selection() == Selection.at(20)
+    }
+}
+
+test "up and down keep their column over short rows" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("abcdef\nx\nabcdef", TEN_LETTERS)
+        put_caret(mut field, 14)
+        assert hit(mut field, .Up, PLAIN) == .Moved
+        assert caret_of(field) == 8
+        assert hit(mut field, .Up, PLAIN) == .Moved
+        assert caret_of(field) == 5
+        assert field.on_first_row()
+        assert hit(mut field, .Up, PLAIN) == .Moved
+        assert caret_of(field) == 0
+        // The column stays the one it began with.
+        assert hit(mut field, .Down, PLAIN) == .Moved
+        assert hit(mut field, .Down, PLAIN) == .Moved
+        assert caret_of(field) == 14
+        assert field.on_last_row()
+        assert hit(mut field, .Down, PLAIN) == .Moved
+        assert caret_of(field) == 15
+    }
+}
+
+test "up and down go by the rows of a wrapped line" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two three four", TEN_LETTERS)
+        assert !field.on_first_row()
+        assert hit(mut field, .Up, SHIFT) == .Moved
+        // The caret lands at the end of the first row, above where it was.
+        assert field.selection() == Selection { anchor: 18, caret: 8 }
+        assert field.at_end && field.on_first_row()
+    }
+}
+
+test "a page moves by the rows in view" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("0\n1\n2\n3\n4\n5", TEN_LETTERS)
+        assert hit(mut field, .PageUp, PLAIN) == .Moved
+        assert caret_row(field) == 3
+        assert hit(mut field, .PageUp, SHIFT) == .Moved
+        assert caret_row(field) == 1
+        assert selected_text(field) == "\n2\n3"
+        assert hit(mut field, .PageDown, PLAIN) == .Moved
+        assert caret_row(field) == 5
+    }
+}
+
+test "Command deletes to the edges of the row and then the line break" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one\ntwo", TEN_LETTERS)
+        assert hit(mut field, .Backspace, COMMAND) == .Changed
+        assert field.text() == "one\n"
+        assert hit(mut field, .Backspace, COMMAND) == .Changed
+        assert field.text() == "one"
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        put_caret(mut field, 1)
+        assert hit(mut field, .Char { ch: 'k' }, CONTROL) == .Changed
+        assert field.text() == "o\n"
+        assert hit(mut field, .Char { ch: 'k' }, CONTROL) == .Changed
+        assert field.text() == "o"
+        assert hit(mut field, .Delete, COMMAND) == .Moved
+        assert field.text() == "o"
+    }
+}
+
+test "deleting takes the selection whatever the key" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        for (key, mods) in [(ui.KeyIn.Backspace, PLAIN), (ui.KeyIn.Delete, OPTION), (ui.KeyIn.Backspace, COMMAND)] {
+            let field = Field.new("one two three", TEN_LETTERS)
+            select(mut field.content, 4, 8)
+            assert hit(mut field, key, mods) == .Changed
+            assert field.text() == "one three"
+            assert caret_of(field) == 4
+        }
+    }
+}
+
+test "Return sends or breaks the line as the caller says" {
+    assert action_of(.Enter, PLAIN, .Submits) == .Some(.Submit)
+    assert action_of(.Enter, SHIFT, .Submits) == .Some(.BreakLine)
+    assert action_of(.Enter, OPTION, .Submits) == .Some(.BreakLine)
+    assert action_of(.Enter, COMMAND, .Submits) == .Some(.Submit)
+    assert action_of(.Enter, PLAIN, .BreaksLine) == .Some(.BreakLine)
+    assert action_of(.Enter, COMMAND, .BreaksLine) == .Some(.Submit)
+    assert action_of(.Enter, CONTROL, .Submits) is .None
+}
+
+test "keys that are not for text are left to the caller" {
+    for key in [ui.KeyIn.Tab, .Escape, .F { n: 5 }] { assert action_of(key, PLAIN, .Submits) is .None }
+    assert action_of(.Char { ch: 'k' }, COMMAND, .Submits) is .None
+    assert action_of(.Up, CONTROL, .Submits) is .None
+    assert action_of(.PageUp, COMMAND, .Submits) is .None
+}
+
+test "a menu replaces the word before the caret in one step" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one\nsee @re", TEN_LETTERS)
+        let .Some(line) = field.line_to_caret() else { fail std.NotFound {} }
+        assert line == LineToCaret { start: 4, text: "see @re" }
+        assert field.replace(line.start + 4, caret_of(field), "@README.md ")
+        assert field.text() == "one\nsee @README.md "
+        assert caret_of(field) == 19
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        assert field.text() == "one\nsee @re"
+        assert !field.replace(3, 99, "x")
+        let accented = Field.new("ä", TEN_LETTERS)
+        assert !accented.replace(1, 2, "x")
+    }
+}
+
+test "a draft that is put in has its caret at the end and nothing to undo" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        assert field.apply(.Focus) == .Nothing
+        type_letters(mut field, "old")
+        field.set_text("new\ndraft")
+        assert field.is_focused()
+        assert caret_of(field) == 9
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Moved
+        assert field.text() == "new\ndraft"
+    }
+}

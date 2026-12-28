@@ -1,0 +1,35 @@
+// The menu of the icon in the Dock: every bot and group, in the order of the list.
+namespace botbox
+
+struct Dock {
+    /// All that were ever in the menu. The place here is the number of an item, so an old menu that is
+    /// still open cannot name another one.
+    ids: Vec<str> = []
+    shown: Vec<(str, u64)> = []
+}
+
+/// The items as they should be now.
+fn Dock.items(mut dock: Dock, app: App) -> Vec<(str, u64)> {
+    let items: Vec<(str, u64)> = []
+    for id in app.in_line() {
+        let title = if app.seen.bots.find({ bot => bot.id == id }) is .Some(bot) {
+            let call = if place_of_bot(bot, app.read_at(bot)) != .Calls { "" } else if bot.asks() { NEEDS_INPUT } else { FAILED }
+            if call == "" { in_brief(bot.name) } else { "${in_brief(bot.name)} ($call)" }
+        } else if app.seen.groups.find({ group => group.id == id }) is .Some(group) { in_brief(group.name) } else { continue }
+        if !dock.ids.contains(id) { dock.ids.push(id.clone()) }
+        items.push((title, dock.ids.find_index({ one => one == id }) ?? 0))
+    }
+    items
+}
+
+/// Brings the menu up to date and opens what was taken from it. True when the app has to act on that.
+fn tend_dock(mut app: App, mut dock: Dock) -> bool needs { native.MenuSys } {
+    if app.seen.reach != .Open { return false }
+    let items = dock.items(app)
+    if items != dock.shown {
+        native.fill_dock(items)
+        dock.shown = items
+    }
+    let .Some(number) = native.taken_from_dock() else { return false }
+    app.open_from_outside(dock.ids[number])
+}

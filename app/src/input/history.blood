@@ -1,0 +1,117 @@
+// What can be undone. Typing one letter after another is one step, as are deletions in a row.
+namespace botbox.input
+
+/// What an edit was for. Decides whether it joins the step before it.
+@derive(Copy, Eq, Show)
+pub enum Intent {
+    Typing
+    Backspace
+    DeleteForward
+    /// Stands on its own: a paste, a line break, a deleted word, text that replaced a selection.
+    Whole
+}
+
+/// `removed` at `start` became `added`.
+@derive(Eq, Show)
+priv struct Edit {
+    start: u64
+    removed: str
+    added: str
+}
+
+priv struct Step {
+    intent: Intent
+    edit: Edit
+    before: Selection
+    after: Selection
+}
+
+pub struct History {
+    priv undone: Vec<Step> = []
+    priv done: Vec<Step> = []
+    /// Bytes the steps in `done` hold.
+    priv held: u64 = 0
+    /// Whether the next edit may join the last step.
+    priv open: bool = false
+}
+
+/// The next edit starts a step of its own.
+priv fn close_step(mut history: History) { history.open = false }
+
+priv fn record(mut history: History, intent: Intent, move edit: Edit, before: Selection, after: Selection) {
+    history.undone.clear()
+    history.held += size_of_edit(edit)
+    let joined = history.open && !history.done.is_empty() && {
+        let last = history.done.len() - 1
+        history.done[last].intent == intent && join(mut history.done[last].edit, intent, edit)
+    }
+    if joined {
+        history.done[history.done.len() - 1].after = after
+    } else {
+        history.done.push(Step { intent, edit: move edit, before, after })
+    }
+    history.open = intent != .Whole
+    trim(mut history)
+}
+
+/// Adds `next` to `edit` when it continues where that one stopped.
+priv fn join(mut edit: Edit, intent: Intent, next: Edit) -> bool {
+    match intent {
+        .Typing => {
+            if !next.removed.is_empty() || next.start != edit.start + edit.added.len() { return false }
+            edit.added.push(next.added)
+        }
+        .Backspace => {
+            if next.start + next.removed.len() != edit.start { return false }
+            let removed = next.removed.clone()
+            removed.push(edit.removed)
+            edit.removed = move removed
+            edit.start = next.start
+        }
+        .DeleteForward => {
+            if next.start != edit.start { return false }
+            edit.removed.push(next.removed)
+        }
+        .Whole => return false
+    }
+    true
+}
+
+priv fn size_of_edit(edit: Edit) -> u64 { edit.removed.len() + edit.added.len() }
+
+/// Forgets the oldest steps beyond the limits.
+priv fn trim(mut history: History) {
+    let drop: u64 = 0
+    let held = history.held
+    let count = history.done.len()
+    while drop + 1 < count && (count - drop > UNDO_STEPS_MAX || held > UNDO_BYTES_MAX) {
+        held -= size_of_edit(history.done[drop].edit)
+        drop += 1
+    }
+    if drop > 0 {
+        history.done.drop_front(drop)
+        history.held = held
+    }
+}
+
+priv fn take_undo(mut history: History) -> Option<(Edit, Selection)> {
+    history.open = false
+    let last: Option<Step> = try history.done.pop()
+    let .Some(step) = move last else { return .None }
+    history.held -= size_of_edit(step.edit)
+    let edit = Edit { start: step.edit.start, removed: step.edit.added.clone(), added: step.edit.removed.clone() }
+    let selection = step.before
+    history.undone.push(move step)
+    .Some((move edit, selection))
+}
+
+priv fn take_redo(mut history: History) -> Option<(Edit, Selection)> {
+    history.open = false
+    let last: Option<Step> = try history.undone.pop()
+    let .Some(step) = move last else { return .None }
+    history.held += size_of_edit(step.edit)
+    let edit = Edit { start: step.edit.start, removed: step.edit.removed.clone(), added: step.edit.added.clone() }
+    let selection = step.after
+    history.done.push(move step)
+    .Some((move edit, selection))
+}

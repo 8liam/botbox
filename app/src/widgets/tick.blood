@@ -1,0 +1,31 @@
+// A box to tick, and a bar that says how much of something is used.
+namespace botbox.widgets
+
+pub fn tick<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, name: str, on: bool, access: Access, move msg: Msg) {
+    let disabled = access == .Blocked
+    let colors = kit.colors()
+    let fill = if on { colors.primary } else { colors.field }
+    let style = v.style(ui.Style {
+        radius: botbox.theme.RADIUS_SMALL, bg: .Some(fill), border_w: botbox.theme.HAIRLINE
+        border: .Some(if on { colors.primary } else { colors.field_edge }), opacity: if disabled { DISABLED_OPACITY } else { 1.0 }
+        hover_bg: .Some(if disabled { fill } else if on { colors.primary_hover } else { colors.raised_hover })
+        pressed_bg: .Some(if disabled { fill } else if on { colors.primary_hover } else { colors.raised_pressed })
+    })
+    v.row(key, ui.Box { style, w: .Fixed(TICK_SIZE), h: .Fixed(TICK_SIZE), align: .Center, justify: .Center }) { mut v =>
+        if !disabled { v.on_click(move msg) }
+        if on { botbox.icons.icon(mut v, "sign", .Check, TICK_SIGN, colors.on_primary) }
+    }
+    v.describe((if on { ui.CHECKED } else { 0 }) | if disabled { ui.DISABLED } else { 0 }, name)
+}
+
+/// `share` is from 0 to 1. The words beside it say the number.
+pub fn meter<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, share: f32, width: f32, height: f32, fill: ui.Color) {
+    let colors = kit.colors()
+    let ground = v.style(ui.Style { corners: .Capsule, bg: .Some(colors.pressed), clip_children: true })
+    let full = v.style(ui.Style { corners: .Capsule, bg: .Some(fill) })
+    let part = std.num.min(std.num.max<f32>(share, 0.0), 1.0) * width
+    v.row(key, ui.Box { style: ground, w: .Fixed(width), h: .Fixed(height) }) { mut v =>
+        if part > 0.0 { v.rect("part", ui.Box { style: full, w: .Fixed(part), h: .Fixed(height) }) }
+        v.decorative()
+    }
+}

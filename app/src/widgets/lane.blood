@@ -1,0 +1,90 @@
+// A long column of parts with known heights, of which only the visible ones are drawn. The caller
+// works out the heights, keeps the lane and hands it the wheel.
+namespace botbox.widgets
+
+pub struct Lane {
+    /// Where each part begins, and behind them all where the last one ends.
+    tops: Vec<f32> = [0.0]
+    pub offset: f32 = 0.0
+    pub shown: f32 = 0.0
+    /// Stays at the end when parts are added or grow, until the user scrolls up.
+    pub follows: bool = false
+}
+
+/// The parts to draw, and where the first of them begins, seen from the top of the visible part.
+@derive(Copy, Eq, Show)
+pub struct Visible {
+    pub first: u64
+    pub end: u64
+    pub top: f32
+}
+
+pub fn Lane.len(lane: Lane) -> u64 { lane.tops.len() - 1 }
+pub fn Lane.total(lane: Lane) -> f32 { lane.tops[lane.len()] }
+pub fn Lane.top_of(lane: Lane, index: u64) -> f32 { lane.tops[std.num.min(index, lane.len())] }
+pub fn Lane.height_of(lane: Lane, index: u64) -> f32 { lane.top_of(index + 1) - lane.top_of(index) }
+
+/// How far down it can go.
+pub fn Lane.limit(lane: Lane) -> f32 { std.num.max(lane.total() - lane.shown, 0.0) }
+pub fn Lane.at_end(lane: Lane) -> bool { lane.limit() - lane.offset <= END_SLACK }
+
+/// Other heights, or another height of the visible part. `held` is a part that keeps its place on
+/// the screen, with its place among the parts before the change and after it.
+pub fn Lane.set(mut lane: Lane, heights: Vec<f32>, shown: f32, held: Option<(u64, u64)>) {
+    let above = match held { .Some((before, _)) => lane.top_of(before) - lane.offset, .None => 0.0 }
+    let tops: Vec<f32> = [0.0]
+    let sum: f32 = 0.0
+    for height in heights {
+        sum += height
+        tops.push(sum)
+    }
+    lane.tops = tops
+    lane.shown = shown
+    if held is .Some((_, after)) { lane.offset = lane.top_of(after) - above }
+    if lane.follows { lane.offset = lane.limit() }
+    lane.offset = std.num.clamp(lane.offset, 0.0, lane.limit())
+}
+
+pub fn Lane.scroll_to(mut lane: Lane, offset: f32) { lane.offset = std.num.clamp(offset, 0.0, lane.limit()) }
+
+pub fn Lane.scroll_by(mut lane: Lane, down: f32) { lane.scroll_to(lane.offset + down) }
+
+/// Scrolls as little as it takes to show the part.
+pub fn Lane.reveal(mut lane: Lane, index: u64) {
+    if lane.top_of(index) < lane.offset { lane.scroll_to(lane.top_of(index)) }
+    if lane.top_of(index + 1) > lane.offset + lane.shown { lane.scroll_to(lane.top_of(index + 1) - lane.shown) }
+}
+
+/// The part at this distance from the top of the visible part.
+pub fn Lane.part_at(lane: Lane, y: f32) -> u64 {
+    let at = lane.offset + y
+    let low: u64 = 0
+    let high = lane.len()
+    while low + 1 < high {
+        let middle = (low + high) / 2
+        if lane.tops[middle] <= at { low = middle } else { high = middle }
+    }
+    low
+}
+
+pub fn Lane.visible(lane: Lane) -> Visible {
+    if lane.len() == 0 { return Visible { first: 0, end: 0, top: 0.0 } }
+    let first = lane.part_at(0.0)
+    let end = std.num.min(lane.part_at(lane.shown) + 1, lane.len())
+    Visible { first, end, top: lane.tops[first] - lane.offset }
+}
+
+pub fn Lane.scrolled(lane: Lane) -> Scrolled { Scrolled { shown: lane.shown, total: lane.total(), offset: lane.offset } }
+
+/// Draws the visible parts. `part` draws one, in a box of its height.
+@inline
+pub fn lane<Msg>(mut v: ui.View<Msg>, key: str, lane: Lane, part: |u64, mut ui.View<Msg>| -> ()) {
+    let seen = lane.visible()
+    let at = ui.ListAt { first: seen.first, end: seen.end, anchor: seen.first, top: seen.top, sticky: .None, count: lane.len() }
+    let style = v.style(ui.Style { clip_children: true })
+    v.list(key, ui.Box { style, h: .Fixed(lane.shown) }, at) { mut v =>
+        for index in seen.first..seen.end {
+            v.col_ix(index, ui.Box { h: .Fixed(lane.height_of(index)) }) { mut v => part(index, mut v) }
+        }
+    }
+}

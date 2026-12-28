@@ -1,0 +1,73 @@
+// Which key does what. The library's table of editing keys, and what more than one line needs.
+namespace botbox.input
+
+/// What Return does. With Command it always submits, with Shift or Option it never does.
+@derive(Copy, Eq, Show)
+pub enum ReturnKey {
+    Submits
+    BreaksLine
+}
+
+/// What the input does with a key. `None` leaves it to the caller's shortcuts.
+pub fn action_of(key: ui.KeyIn, mods: ui.Mods, return_key: ReturnKey) -> Option<Action> {
+    let extend = mods.shift
+    match key {
+        .Enter => {
+            if mods.ctrl { return .None }
+            if mods.cmd { return .Some(.Submit) }
+            let breaks = return_key is .BreaksLine || mods.shift || mods.opt
+            .Some(if breaks { .BreakLine } else { .Submit })
+        }
+        .Up => vertical(mods, .Up, .TextStart)
+        .Down => vertical(mods, .Down, .TextEnd)
+        .PageUp => if mods.cmd || mods.ctrl || mods.opt { .None } else { .Some(.Move { motion: .PageUp, extend }) }
+        .PageDown => if mods.cmd || mods.ctrl || mods.opt { .None } else { .Some(.Move { motion: .PageDown, extend }) }
+        .Char { ch } => control_key(ch, mods) ?? shared_key(key, mods)
+        _ => shared_key(key, mods)
+    }
+}
+
+priv fn vertical(mods: ui.Mods, motion: Motion, far: Motion) -> Option<Action> {
+    if mods.ctrl || mods.opt { return .None }
+    .Some(.Move { motion: if mods.cmd { far } else { motion }, extend: mods.shift })
+}
+
+/// The Control keys of macOS that mean a whole line or a row up and down. Unlike Command with an
+/// arrow, they go by the line and not by the row.
+priv fn control_key(ch: u32, mods: ui.Mods) -> Option<Option<Action>> {
+    if !mods.ctrl || mods.cmd || mods.opt { return .None }
+    let extend = mods.shift
+    let action: Action = match ch {
+        'a' => .Move { motion: .LineStart, extend }
+        'e' => .Move { motion: .LineEnd, extend }
+        'p' => .Move { motion: .Up, extend }
+        'n' => .Move { motion: .Down, extend }
+        'k' => .Delete { motion: .LineEnd }
+        'u' => .Delete { motion: .LineStart }
+        _ => return .None
+    }
+    .Some(.Some(action))
+}
+
+priv fn shared_key(key: ui.KeyIn, mods: ui.Mods) -> Option<Action> {
+    let action: Action = match ui.edit_key(key, mods) {
+        .Pass => return .None
+        .Move { unit, right, extend } => .Move { motion: motion_of(unit, right), extend }
+        .Delete { unit, right } => .Delete { motion: motion_of(unit, right) }
+        .SelectAll => .SelectAll
+        .Copy => .Copy
+        .Cut => .Cut
+        .Paste => .Paste
+        .Undo => .Undo
+        .Redo => .Redo
+    }
+    .Some(action)
+}
+
+priv fn motion_of(unit: ui.CaretUnit, right: bool) -> Motion {
+    match unit {
+        .Grapheme => if right { .Right } else { .Left }
+        .Word => if right { .WordRight } else { .WordLeft }
+        .Line => if right { .RowEnd } else { .RowStart }
+    }
+}

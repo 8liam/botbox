@@ -1,0 +1,99 @@
+// The page of the first start, in the place of the form for a new bot: every bot is a copy of one
+// machine, and this Mac does not have that machine yet.
+namespace botbox
+
+/// How a part of the setup stands.
+@derive(Copy, Eq, Show)
+priv enum PartState { Done, Now, Later }
+
+fn draw_setup(app: App, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    v.scroll("form", app.form_page(layout)) { mut v =>
+        v.col("fields", app.form_fields()) { mut v =>
+            let (title, detail) = setup_words(app.seen.setup)
+            v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
+                botbox.widgets.line(mut v, kit, "title", title, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })
+                botbox.widgets.paragraph(mut v, kit, "detail", detail, botbox.widgets.Line { color: colors.dim })
+            }
+            match app.seen.setup {
+                .Ready => {}
+                .Needed => draw_offer(kit, mut v)
+                .Working { step, percent } => draw_progress(kit, step, percent, mut v)
+                .Failed { why, log, .. } => draw_reason(kit, why, log, mut v)
+            }
+            v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>
+                if app.open != "" { botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: if app.seen.setup is .Working { .. } { BACK } else { CANCEL } }, .ClosePage) }
+                if setup_action(app.seen.setup) is .Some(label) { botbox.widgets.button(mut v, kit, "go", botbox.widgets.Button { label, kind: .Primary }, .SetUp) }
+            }
+        }
+    }
+}
+
+priv fn setup_words(setup: botbox.bots.Setup) -> (str, str) {
+    match setup {
+        .Ready | .Needed => (SETUP_TITLE, SETUP_DETAIL)
+        .Working { .. } => (SETUP_WORKING, SETUP_WORKING_DETAIL)
+        .Failed { lacks, .. } => if lacks { (SETUP_LACKS, SETUP_LACKS_DETAIL) } else { (SETUP_FAILED, SETUP_FAILED_DETAIL) }
+    }
+}
+
+/// The word on the button, when there is something to do.
+fn setup_action(setup: botbox.bots.Setup) -> Option<str> {
+    match setup {
+        .Ready | .Working { .. } => .None
+        .Needed => .Some(SET_UP)
+        .Failed { .. } => .Some(SET_UP_AGAIN)
+    }
+}
+
+priv fn draw_offer(kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
+    botbox.widgets.group(mut v, kit, "facts") { mut v =>
+        for at in 0..SETUP_FACTS.len() {
+            let (name, words) = SETUP_FACTS[at]
+            botbox.widgets.group_row(mut v, kit, "fact-$at", at == 0) { mut v =>
+                v.row("name", ui.Box { w: .Fixed(SETUP_NAME), h: .Hug }) { mut v => botbox.widgets.line(mut v, kit, "line", name, botbox.widgets.Line { weight: .Medium, color: kit.colors().ink }) }
+                botbox.widgets.paragraph(mut v, kit, "words", words, botbox.widgets.Line { color: kit.colors().soft })
+            }
+        }
+    }
+}
+
+/// The part of the setup that a step of the engine belongs to. An unknown step counts as the first.
+fn part_of_setup(step: str) -> u64 {
+    for at in 0..SETUP_PARTS.len() { if SETUP_PARTS[at].1.contains(" $step ") { return at } }
+    0
+}
+
+priv fn draw_progress(kit: botbox.widgets.Kit, step: str, percent: u64, mut v: ui.View<Msg>) {
+    let colors = kit.colors()
+    v.row("progress", ui.Box { h: .Hug, gap: botbox.theme.GAP_3, align: .Center }) { mut v =>
+        botbox.widgets.meter(mut v, kit, "bar", percent.to_f32() / 100.0, FORM - SETUP_PERCENT, SETUP_BAR, colors.primary)
+        v.spacer("space", .Fill, .Fixed(0.0))
+        botbox.widgets.line(mut v, kit, "percent", "$percent%", botbox.widgets.Line { color: colors.soft })
+    }
+    let now = part_of_setup(step)
+    botbox.widgets.group(mut v, kit, "parts") { mut v =>
+        for at in 0..SETUP_PARTS.len() {
+            let state: PartState = if at < now { .Done } else if at == now { .Now } else { .Later }
+            botbox.widgets.group_row(mut v, kit, "part-$at", at == 0) { mut v =>
+                match state {
+                    .Done => botbox.icons.icon(mut v, "sign", .Check, botbox.theme.ICON, colors.success)
+                    .Now => botbox.icons.spinning_icon(mut v, "sign", .Loader, botbox.theme.ICON, colors.ink)
+                    .Later => botbox.icons.icon(mut v, "sign", .Circle, botbox.theme.ICON, colors.dim)
+                }
+                botbox.widgets.line(mut v, kit, "words", SETUP_PARTS[at].0, botbox.widgets.Line { color: if state == .Now { colors.ink } else { colors.dim } })
+            }
+        }
+    }
+}
+
+priv fn draw_reason(kit: botbox.widgets.Kit, why: str, log: str, mut v: ui.View<Msg>) {
+    botbox.widgets.group(mut v, kit, "reason") { mut v =>
+        botbox.widgets.group_row(mut v, kit, "why", true) { mut v =>
+            botbox.icons.icon(mut v, "sign", .CircleAlert, botbox.theme.ICON, kit.colors().danger)
+            botbox.widgets.paragraph(mut v, kit, "words", if why == "" { SETUP_CUT } else { why }, botbox.widgets.Line { color: kit.colors().ink })
+        }
+        if log != "" { botbox.widgets.group_note(mut v, kit, "log", "$SETUP_DETAILS $log", false) }
+    }
+}

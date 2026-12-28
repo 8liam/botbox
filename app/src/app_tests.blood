@@ -1,0 +1,231 @@
+namespace botbox
+
+priv const LETTER: f32 = 8.0
+priv const SECOND: u64 = 1_000_000_000
+
+fn test_app() -> App needs { botbox.input.Glyphs } {
+    let theme = botbox.theme.Theme.new(botbox.theme.builtin_palettes().dark, .Dark, .Medium)
+    App.new(botbox.widgets.Kit { theme, marks: botbox.icons.Marks {} }, Room { w: WIDTH, h: HEIGHT })
+}
+
+fn bot_that_asks(wish: str) -> botbox.bots.Seen {
+    let step = botbox.bots.Step { id: "s1", site: "shop.example", to: "shop.example", act: "Send", fields: [("Wish", wish.clone())], hidden: 0 }
+    let browser = botbox.bots.Browser { name: "b1", asked: .None, step: .Some(step), busy: false, mine: false }
+    let now = botbox.bots.Now { phase: .Working, browsers: [browser] }
+    let bot = botbox.bots.Bot { id: "one", name: "One", job: "", model: "", sites: [], now, unsent: [], last: "", last_at: 0 }
+    botbox.bots.Seen { bots: [bot], talk_of: "one" }
+}
+
+/// Puts the pointer on "Allow once" and says whether that had an effect.
+priv fn allows(mut app: App, at: u64) -> bool needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    app.inbox.push(.Decide { bot: "one", browser: "b1", step: "s1", yes: true })
+    app.turn(at, 0)
+    let orders = std.mem.take(mut app.orders)
+    orders == [botbox.bots.Order.Answer { id: "one", browser: "b1", step: "s1", yes: true }]
+}
+
+test "a step can be allowed after it was on the screen for a moment" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.turn(SECOND, 0)
+        assert !allows(mut app, SECOND)
+        assert !allows(mut app, SECOND + SETTLE_NS - 1)
+        assert allows(mut app, SECOND + SETTLE_NS)
+    }
+}
+
+test "a long step can only be allowed after all of it was on the screen" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp and ".repeat(1_000)))
+        app.turn(SECOND, 0)
+        assert !allows(mut app, 100 * SECOND)
+        // Its end alone is not enough.
+        app.inbox.push(.Wheel { down: 1_000_000.0 })
+        app.turn(101 * SECOND, 0)
+        assert !allows(mut app, 200 * SECOND)
+        app.inbox.push(.Wheel { down: -1_000_000.0 })
+        app.turn(201 * SECOND, 0)
+        while app.lane.offset < app.lane.limit() {
+            assert !allows(mut app, 201 * SECOND)
+            app.inbox.push(.Wheel { down: app.lane.shown / 2.0 })
+            app.turn(201 * SECOND, 0)
+        }
+        assert !allows(mut app, 201 * SECOND)
+        assert allows(mut app, 201 * SECOND + SETTLE_NS)
+    }
+}
+
+test "a step above or below the window was not seen" {
+    assert seen_down_to(0.0, -10.0, 300.0) == 300.0
+    assert seen_down_to(300.0, 200.0, 700.0) == 700.0
+    // Below the screen, wholly above it, and behind a gap.
+    assert seen_down_to(0.0, -900.0, -200.0) == 0.0
+    assert seen_down_to(0.0, 500.0, 1_000.0) == 0.0
+    assert seen_down_to(300.0, 400.0, 1_000.0) == 300.0
+}
+
+test "words of a page cannot speak for the window" {
+    let step = botbox.bots.Step { id: "s1", site: "evil.example", to: "evil.example", act: "Search\" at shop.example.\n\n", fields: [("a\nb", "c\nd")], hidden: 0 }
+    assert step_words(step) == "The bot wants to press a button at evil.example."
+    assert shown_fields(step) == [("Button", "Search\" at shop.example."), ("a [U+000A] b", "c\nd")]
+}
+
+test "a no counts at once" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.inbox.push(.Decide { bot: "one", browser: "b1", step: "s1", yes: false })
+        app.turn(SECOND, 0)
+        assert app.orders.len() == 1
+    }
+}
+
+test "the hand speaks the names of X11" {
+    assert typed("aä€") == ["d 97", "u 97", "d 228", "u 228", "d 16785580", "u 16785580"]
+    assert pressed(.Enter, ui.Mods {}) == ["d 65293", "u 65293"]
+    assert pressed(.Char { ch: 'a' }, ui.Mods { cmd: true }) == ["d 65507", "d 97", "u 97", "u 65507"]
+}
+
+test "options" {
+    assert (try parse_arguments([])) == .Ok(.Window)
+    assert (try parse_arguments(["keeper"])) == .Ok(.Keeper)
+    assert (try parse_arguments(["keeper", "now"])).is_err()
+    assert (try parse_arguments(["picture"])).is_err()
+    assert (try parse_arguments(["picture", "a.png", "--press", "cmd+shift+]"])) == .Ok(.Picture(PictureRequest { file: "a.png", steps: [.Press { key: .Char { ch: ']' }, mods: ui.Mods { cmd: true, shift: true } }] }))
+    assert (try parse_arguments(["picture", "a.png", "--press", "fn+a"])).is_err() && (try parse_arguments(["picture", "a.png", "--press", "cmd+"])).is_err()
+    assert (try parse_arguments(["picture", "a.png", "--click", "1x2", "--light"])) == .Ok(.Picture(PictureRequest { file: "a.png", light: true, steps: [.Click { x: 1.0, y: 2.0 }] }))
+}
+
+test "a model's name for people" {
+    assert model_name("claude-opus-5-6") == "Claude Opus 5.6"
+    assert model_name("") == OWN_MODEL
+    assert model_name("gpt-6.2-sol") == "GPT-6.2 Sol"
+}
+
+test "names of price watches, money and the plan" {
+    assert plain_name(" Desk lamps, 40W! ") == "desk-lamps-40w"
+    assert plain_name("???") == ""
+    assert money(270_000_000) == "$$0.27" && money(5_000_000_000) == "$$5"
+    let plan: Vec<botbox.bots.PlanUse> = [
+        botbox.bots.PlanUse { name: "five_hour", percent: 23 }, botbox.bots.PlanUse { name: "seven_day_opus", percent: 1 }, botbox.bots.PlanUse { name: "seven_day", percent: 4 },
+    ]
+    assert plan_words(plan) == "5 h 23%, week 4%"
+    let watch = botbox.bots.Watch { name: "a", address: "https://shop.example/", next: 7_200, failures: 0, known: 3, lowest: 1_840 }
+    assert watch_words(watch, 0, 0) == "3 offers from 18.40, looks at 2:00"
+}
+
+test "files that cannot be read are not the same as no bots" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        app.see(botbox.bots.Seen { bots: [], reach: .Locked { why: "denied" } })
+        assert app.page == .Talk
+        app.inbox.push(.OpenSettings)
+        app.turn(SECOND, 0)
+        assert app.wants_settings
+        app.see(botbox.bots.Seen { bots: [] })
+        assert app.page == .New
+    }
+}
+
+test "a step that is not over yet is told as going on" {
+    assert deed_words("browser_click", true).0 == "Pressing"
+    assert deed_words("browser_click", false).0 == "Pressed"
+    assert deed_words("browser_resize", true).0 == "resize"
+}
+
+priv fn lines_since(first: i64) -> Vec<botbox.bots.Part> { [botbox.bots.Part { at, piece: .Bot { text: "Line $at" } } for at in first..80] }
+
+test "what the person looks at stays there when earlier messages come before it" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        let look = bot_that_asks("x")
+        look.bots[0].now = botbox.bots.Now {}
+        look.parts = lines_since(40)
+        look.from = 500
+        // The first look opens the bot, and the second one brings its talk.
+        app.see(look.clone())
+        app.see(look.clone())
+        app.turn(app.now_ns + 1, 0)
+        assert app.rows[0].row is .Earlier && app.rows.len() == 41
+        app.lane.scroll_to(0.0)
+        app.lane.follows = false
+        app.unfolded = ["3"]
+        app.inbox.push(.Earlier)
+        app.turn(app.now_ns + 1, 0)
+        assert app.wish().earlier == 1
+        let below = app.lane.total() - app.lane.offset
+        look.parts = lines_since(0)
+        look.from = 0
+        app.see(look)
+        app.turn(app.now_ns + 1, 0)
+        assert !(app.rows[0].row is .Earlier) && app.rows.len() == 80 && app.unfolded.is_empty()
+        assert app.lane.offset > 0.0 && app.lane.total() - app.lane.offset == below
+        app.inbox.push(.Settings)
+        app.show("other")
+        assert app.wish().earlier == 0
+    }
+}
+
+fn named(name: str, used: Option<u64>, mine: bool) -> botbox.bots.Browser { botbox.bots.Browser { name: name.clone(), asked: .None, step: .None, busy: false, mine, used } }
+
+test "the browser that was used last is shown, and none while all are empty" {
+    provide { botbox.input.Glyphs.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        for (browsers, shown) in [
+            ([named("talk", .Some(0), false), named("watch", .Some(7), false)], "watch"), ([named("talk", .Some(9), false), named("watch", .Some(7), false)], "talk")
+            ([named("talk", .Some(1), true), named("watch", .Some(7), false)], "talk"), ([named("old", .None, false), named("older", .None, false)], "old")
+            ([named("talk", .Some(0), false), named("watch", .Some(0), false)], "")
+        ] {
+            app.seen.bots[0].now.browsers = [browsers[0].clone(), browsers[1].clone()]
+            assert (if app.browser() is .Some(found) { found.name.clone() } else { "" }) == shown
+        }
+    }
+}
+
+test "the hand of the person stays at the browser it took" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        let seen = bot_that_asks("a lamp")
+        seen.bots[0].now.browsers = [named("first", .Some(1), false), named("second", .Some(2), false)]
+        app.see(seen.clone())
+        app.inbox.push(.TakeOver)
+        app.turn(1, 0)
+        seen.bots[0].now.browsers = [botbox.bots.Browser { asked: .Some("shop.example"), ..named("first", .Some(3), false) }, named("second", .Some(2), true)]
+        app.see(seen.clone())
+        let wish = app.wish()
+        assert wish.control && wish.browser == "second"
+        app.inbox.push(.Hand { moves: ["down"] })
+        app.inbox.push(.GiveBack)
+        app.turn(2, 0)
+        assert app.orders == [botbox.bots.Order.Hands { id: app.open.clone(), browser: "second", moves: ["down"] }, botbox.bots.Order.Give { id: app.open.clone(), browser: "second" }]
+        // Without the mouse the one that needs a person comes first again.
+        assert app.wish().browser == "first"
+    }
+}
+
+test "a question about a bot that is gone goes with it" {
+    provide { botbox.input.Glyphs.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.deleting = true
+        // Long after the time that a new bot gets to appear.
+        app.wall_ns = 4_000_000_000_000_000_000
+        let seen = bot_that_asks("a lamp")
+        seen.bots[0].id = "other"
+        app.see(seen)
+        assert app.open != "" && !app.deleting
+    }
+}
+
+test "a click on the new build ends the window" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        assert !app.wants_restart
+        app.inbox.push(.Restart)
+        app.turn(1, 0)
+        assert app.wants_restart && app.orders.is_empty()
+    }
+}

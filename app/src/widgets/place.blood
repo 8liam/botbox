@@ -1,0 +1,38 @@
+// Places with fixed coordinates, for the frame of the window and for what lies over a page.
+namespace botbox.widgets
+
+/// Puts `body` in a box at a point of the stack around it.
+@inline
+pub fn at<Msg>(mut v: ui.View<Msg>, key: str, x: f32, y: f32, w: f32, h: f32, body: |mut ui.View<Msg>| -> ()) {
+    let pad = ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 }
+    v.col(key, ui.Box { w: .Fixed(x + w), h: .Fixed(y + h), pad }) { mut v => body(mut v) }
+}
+
+/// What the user does with a border between two parts.
+@derive(Copy, Eq, Show)
+pub enum EdgeDrag {
+    /// Remember the size of now.
+    Start
+    /// The pointer is this far from where it began.
+    By { x: f32, y: f32 }
+}
+
+/// The place where a border can be grabbed. It lights up under the pointer.
+@inline
+pub fn edge<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, upright: bool, long: f32, send: |EdgeDrag| -> Msg) {
+    v.scope(key, |move drag: EdgeDrag| -> Msg { send(drag) }) { mut v => draw_edge(mut v, kit, upright, long) }
+}
+
+priv fn draw_edge(mut v: ui.View<EdgeDrag>, kit: Kit, upright: bool, long: f32) {
+    let line = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(kit.colors().edge), inherit_hover: true })
+    let thick = (EDGE_GRIP - botbox.theme.HAIRLINE) / 2.0
+    let pad = if upright { ui.Insets.xy(thick, 0.0) } else { ui.Insets.xy(0.0, thick) }
+    let (w, h) = if upright { (EDGE_GRIP, long) } else { (long, EDGE_GRIP) }
+    v.col("grip", ui.Box { w: .Fixed(w), h: .Fixed(h), pad }) { mut v => v.rect("line", ui.Box { style: line, h: .Fill }) }
+    v.on_drag({ drag => match drag.kind {
+        .Start => .Some(.Start)
+        .Move => .Some(.By { x: drag.dx, y: drag.dy })
+        .End | .Cancel => .None
+    } })
+    v.decorative()
+}

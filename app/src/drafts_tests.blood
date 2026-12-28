@@ -1,0 +1,90 @@
+// Tests of what comes back at the next start of the window.
+namespace botbox
+
+priv fn two(ids: Vec<str>) -> botbox.bots.Seen {
+    botbox.bots.Seen { bots: [botbox.bots.Bot { id: id.clone(), name: id.clone(), job: "", model: "", sites: [], now: botbox.bots.Now {}, unsent: [], last: "", last_at: 0 } for id in ids] }
+}
+
+priv fn with_group(move seen: botbox.bots.Seen) -> botbox.bots.Seen {
+    seen.groups = [botbox.bots.Group { id: "g", name: "Trip", members: ["a", "b"] }]
+    seen
+}
+
+priv fn kept(open: str, drafts: Vec<(str, str)>) -> botbox.bots.Memory { botbox.bots.Memory { open: open.clone(), drafts: [botbox.bots.Draft { id: id.clone(), text: text.clone() } for (id, text) in drafts] } }
+
+test "the file says again what was written into it" {
+    let all = kept("g", [("a", "two\nlines, \"quoted\" and ä€"), ("g", "@Ferry")])
+    assert botbox.bots.kept_in(botbox.bots.kept_text(all)) == all
+    for broken in ["", "{", "[]", "{\"open\":3}"] { assert botbox.bots.kept_in(broken) == botbox.bots.Memory.new() }
+}
+
+test "texts and the open one come back at the next start" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(with_group(two(["a", "b"])))
+        app.text.set_text("for a")
+        app.inbox.push(.Open { id: "g" })
+        app.turn(1, 0)
+        app.text.set_text("for all")
+        let file = botbox.bots.kept_text(app.kept())
+
+        let next = test_app()
+        next.recalled = false
+        next.see(with_group(two(["a", "b"])))
+        // The file was not read yet, so nothing opens.
+        assert next.open == ""
+        next.recall(botbox.bots.kept_in(file))
+        assert next.open == "g" && next.text.text() == "for all"
+        next.inbox.push(.Open { id: "a" })
+        next.turn(1, 0)
+        assert next.text.text() == "for a"
+        assert next.kept() == kept("a", [("g", "for all"), ("a", "for a")])
+    }
+}
+
+test "a sent message leaves no draft" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.recalled = false
+        app.recall(kept("a", [("a", "hello")]))
+        app.see(two(["a", "b"]))
+        app.send()
+        assert app.orders == [botbox.bots.Order.Say { id: "a", text: "hello" }]
+        assert app.kept() == kept("a", [])
+    }
+}
+
+test "a deleted bot takes its text along, and one that cannot be seen does not" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.recalled = false
+        app.recall(kept("b", [("a", "one"), ("b", "two")]))
+        // Long after the bots were made.
+        app.turn(1, 1_000_000_000_000)
+        assert app.kept() == kept("b", [("a", "one"), ("b", "two")])
+        app.see(two(["a", "b"]))
+        // macOS closes the drive for a while.
+        app.see(botbox.bots.Seen { bots: [], reach: .Locked { why: "denied" } })
+        assert app.kept() == kept("b", [("a", "one"), ("b", "two")])
+        app.see(two(["a", "b"]))
+        assert app.open == "b" && app.text.text() == "two"
+        app.see(two(["a"]))
+        assert app.open == "a" && app.kept() == kept("a", [("a", "one")])
+    }
+}
+
+test "a message that could not be sent is in the box again" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        let seen = bot_that_asks("a lamp")
+        seen.unsaid = [("one", "Find a boat"), ("two", "And a train")]
+        app.see(bot_that_asks("a lamp"))
+        app.show("one")
+        app.text.set_text("Hello")
+        app.see(seen)
+        assert app.text.text() == "Find a boat\n\nHello" && app.draft_for("two") == "And a train"
+        // Only once.
+        app.see(bot_that_asks("a lamp"))
+        assert app.text.text() == "Find a boat\n\nHello"
+    }
+}

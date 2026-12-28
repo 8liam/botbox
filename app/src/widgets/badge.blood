@@ -1,0 +1,101 @@
+// Small signs: a badge, a key, and the letters that stand for a project.
+namespace botbox.widgets
+
+@derive(Copy, Eq, Show)
+pub enum Tone {
+    Quiet
+    Info
+    Success
+    Warning
+    Danger
+    Question
+}
+
+/// The colour of words in a tone, and the one behind them.
+pub fn Tone.colors(tone: Tone, colors: botbox.theme.Colors) -> (ui.Color, ui.Color) {
+    match tone {
+        .Quiet => (colors.dim, colors.raised_hover)
+        .Info => (colors.info, colors.info_wash)
+        .Success => (colors.success, colors.success_wash)
+        .Warning => (colors.warning, colors.warning_wash)
+        .Danger => (colors.danger, colors.danger_wash)
+        .Question => (colors.question, colors.question_wash)
+    }
+}
+
+pub fn badge<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, text: str, tone: Tone) {
+    let (ink, wash) = tone.colors(kit.colors())
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_SMALL, bg: .Some(wash), pad: ui.Insets.xy(BADGE_PAD, 0.0) })
+    v.row(key, ui.Box { style, w: .Hug, h: .Fixed(BADGE_HEIGHT), align: .Center }) { mut v =>
+        line(mut v, kit, "text", text, Line { text: .Small, weight: .Medium, color: ink })
+    }
+}
+
+/// A key or several, such as `⌘K`.
+pub fn key_cap<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, text: str) {
+    let colors = kit.colors()
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_SMALL, bg: .Some(colors.raised_hover), pad: ui.Insets.xy(BADGE_PAD, 0.0) })
+    v.row(key, ui.Box { style, w: .Hug, h: .Fixed(botbox.theme.CONTROL_TINY), align: .Center }) { mut v =>
+        line(mut v, kit, "text", text, Line { text: .Small, weight: .Medium, color: colors.dim })
+    }
+}
+
+/// Two letters in a colour of their own, the same for a name every time.
+pub fn monogram<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, name: str, size: f32) {
+    let ink = monogram_color(name, kit.theme.is_dark())
+    let style = v.style(ui.Style {
+        radius: size / 4.0, bg: .Some(ui.Color.over_srgb(kit.colors().sidebar, ink, MONOGRAM_WASH))
+    })
+    let font = ui.Font.sized(size * MONOGRAM_FONT_SHARE, ui.FACE_BOLD)
+    let letters = v.style(ui.Style { font, color: .Some(ink) })
+    v.row(key, ui.Box { style, w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center }) { mut v =>
+        v.text("letters", monogram_letters(name), letters)
+    }
+    v.decorative()
+}
+
+/// First letters of the first two words, else the first and the last letter.
+pub fn monogram_letters(name: str) -> str {
+    let words: Vec<str> = []
+    let word = ""
+    for char in name.trim().upper().chars() {
+        if std.text.is_alphanumeric(char) {
+            word.push_char(char)
+        } else if !word.is_empty() {
+            words.push(std.mem.replace(mut word, ""))
+        }
+    }
+    if !word.is_empty() { words.push(word) }
+    if words.is_empty() { return "?" }
+    let first = words[0]
+    if words.len() > 1 { return "${letter(first, 0)}${letter(words[1], 0)}" }
+    let last = std.text.char_count(first) - 1
+    if last == 0 { letter(first, 0) } else { "${letter(first, 0)}${letter(first, last)}" }
+}
+
+priv fn letter(word: str, place: u64) -> str {
+    let found = ""
+    let at: u64 = 0
+    for char in word.chars() {
+        if at == place { found.push_char(char) }
+        at += 1
+    }
+    found
+}
+
+/// Colours that are chosen from the name.
+priv fn monogram_color(name: str, dark: bool) -> ui.Color {
+    let place: u64 = 0
+    for char in name.trim().lower().chars() { place = (place * 31 + char.to_u64()) % MONOGRAM_COLORS.len() }
+    let (light_value, dark_value) = MONOGRAM_COLORS[place]
+    ui.Color.from_rgb(if dark { dark_value } else { light_value }, 1.0)
+}
+
+/// Gray, red, orange, amber, yellow, lime, green, emerald, teal, cyan, sky, blue, indigo, violet,
+/// purple, fuchsia, pink and rose of Tailwind: shade 600 on light, 400 on dark.
+priv const MONOGRAM_COLORS: [(u32, u32); 18] = [
+    (0x4a5565, 0x99a1af), (0xe7000b, 0xff6467), (0xf54900, 0xff8904), (0xe17100, 0xffb900), (0xd08700, 0xfdc700),
+    (0x5ea500, 0x9ae600), (0x00a63e, 0x05df72), (0x009966, 0x00d492), (0x009689, 0x00d5be), (0x0092b8, 0x00d3f2),
+    (0x0084d1, 0x00bcff), (0x155dfc, 0x51a2ff), (0x4f39f6, 0x7c86ff), (0x7f22fe, 0xa684ff), (0x9810fa, 0xc27aff),
+    (0xc800de, 0xed6aff), (0xe60076, 0xfb64b6), (0xec003f, 0xff637e),
+]

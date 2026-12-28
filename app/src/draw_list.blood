@@ -1,0 +1,140 @@
+// The list of bots at the left, as a standup: each bot says a line. What the person has to do stands at
+// the top, then what is new, then what is at work, and the ones that are away share a sentence.
+namespace botbox
+
+fn draw_list(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    v.col("list", ui.Box { w: .Fixed(SIDEBAR), h: .Fixed(app.size.h) }) { mut v =>
+        v.row("top", ui.Box { h: .Fixed(TOPBAR), align: .Center, justify: .End, pad: ui.Insets { left: WINDOW_BUTTONS, top: 0.0, right: EDGE_PAD, bottom: 0.0 } }) { mut v =>
+            botbox.widgets.button(mut v, kit, "new", botbox.widgets.Button { label: NEW_BOT, kind: .Ghost, icon: .Some(.Plus) }, .New)
+        }
+        if app.seen.reach == .Open && app.seen.bots.is_empty() {
+            v.row("none", ui.Box { h: .Hug, pad: ui.Insets.xy(EDGE_PAD + LINE_PAD, LINE_PAD_Y) }) { mut v =>
+                botbox.widgets.line(mut v, kit, "words", NO_BOTS, botbox.widgets.Line { color: colors.dim })
+            }
+        }
+        v.scroll("bots", ui.Box { h: .Fill, gap: PART_SPACE, pad: ui.Insets { left: EDGE_PAD, top: LIST_TOP, right: EDGE_PAD, bottom: EDGE_PAD } }) { mut v =>
+            draw_parts(app, mut v)
+        }
+        draw_plans(app, mut v)
+    }
+}
+
+priv fn draw_parts(app: App, mut v: ui.View<Msg>) {
+    let calls = app.bots_at(.Calls)
+    let news = app.bots_at(.News)
+    let busy = app.bots_at(.Busy)
+    let away = app.bots_at(.Away)
+    calls.append_cloned(news)
+    draw_part(app, "calls", calls, mut v)
+    draw_part(app, "busy", busy, mut v)
+    if !app.seen.groups.is_empty() { v.col("groups", ui.Box { h: .Hug, gap: LINE_SPACE }) { mut v => for group in app.seen.groups { draw_group_line(app, group, mut v) } } }
+    if away.is_empty() { return }
+    v.col("away", ui.Box { h: .Hug, gap: LINE_SPACE }) { mut v =>
+        // The open one has a line of its own below.
+        let others = [bot.clone() for bot in away if !app.is_open(bot.id)]
+        let runs: Vec<Run> = []
+        for part in away_words(others, app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead) {
+            runs.push(match part {
+                .Words(text) => Run { text: text.clone(), color: app.kit.colors().dim }
+                .Name { id, name } => Run { text: name.clone(), strong: true, color: app.hue_of(id), open: .Some(id.clone()) }
+            })
+        }
+        let width = SIDEBAR - 2.0 * (EDGE_PAD + LINE_PAD)
+        if !runs.is_empty() {
+            let flow = flow_of(mut v, app.kit, .Body, runs, width, 0.0)
+            v.col("sentence", ui.Box { h: .Hug, pad: ui.Insets.xy(LINE_PAD, LINE_PAD_Y) }) { mut v => draw_flow(mut v, app.kit, "words", .Body, runs, flow, width) }
+        }
+        for bot in away { if app.is_open(bot.id) { draw_bot(app, bot, mut v) } }
+    }
+}
+
+priv fn draw_part(app: App, key: str, bots: Vec<botbox.bots.Bot>, mut v: ui.View<Msg>) {
+    if bots.is_empty() { return }
+    v.col(key, ui.Box { h: .Hug, gap: LINE_SPACE }) { mut v => for bot in bots { draw_bot(app, bot, mut v) } }
+}
+
+fn App.bots_at(app: App, place: Place) -> Vec<botbox.bots.Bot> { [bot.clone() for bot in app.seen.bots if app.place_of(bot) == place] }
+
+priv fn App.is_open(app: App, id: str) -> bool { id == app.open && !(app.page is .New | .NewGroup | .Settings) }
+
+fn App.hue_of(app: App, id: str) -> ui.Color { botbox.icons.hue(app.look_of(id), app.kit.theme.is_dark()) }
+
+priv fn draw_bot(app: App, bot: botbox.bots.Bot, mut v: ui.View<Msg>) {
+    let place = app.place_of(bot)
+    let sign = if place != .Calls { "" } else if bot.asks() { NEEDS_INPUT } else { FAILED }
+    draw_line(app, ListLine { id: bot.id.clone(), name: bot.name.clone(), hue: app.hue_of(bot.id), words: app.words_about_bot(bot), sign, bright: place is .Calls | .News }, mut v)
+}
+
+/// What the list says about a bot or a group.
+struct ListLine {
+    id: str
+    name: str
+    hue: ui.Color
+    words: str
+    /// What the person has to know at once. Mostly empty.
+    sign: str
+    bright: bool
+}
+
+/// The open one lies on the same paper as its talk.
+fn draw_line(app: App, line: ListLine, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let open = app.is_open(line.id)
+    let width = SIDEBAR - 2.0 * (EDGE_PAD + LINE_PAD)
+    let key = "bot-${line.id}"
+    let bright = open || line.bright || v.hover_within(v.scope_id().child(key))
+    let style = v.style(ui.Style {
+        radius: botbox.theme.RADIUS, border_w: botbox.theme.HAIRLINE, border: .Some(if open { colors.row_edge } else { ui.Color.clear() })
+        bg: .Some(if open { colors.row_open } else { ui.Color.clear() }), hover_bg: .Some(if open { colors.row_open } else { colors.row_hover }), pressed_bg: .Some(colors.row_open)
+    })
+    let ListLine { sign, words, .. } = line
+    let corner = if sign == "" { 0.0 } else { v.measure_text(sign, kit.theme.font(.Small, .Medium)) + DOT + 2.0 * botbox.theme.GAP_1 + botbox.theme.GAP_1 }
+    let runs: Vec<Run> = [Run { text: line.name.clone(), strong: true, color: line.hue }, Run { text: " $words", color: if bright { colors.ink } else { colors.dim } }]
+    let flow = flow_of(mut v, kit, .Script, runs, width, corner)
+    v.stack(key, ui.Box { style, h: .Hug }) { mut v =>
+        v.on_click(.Open { id: line.id.clone() })
+        v.col("words", ui.Box { h: .Hug, pad: ui.Insets.xy(LINE_PAD, LINE_PAD_Y) }) { mut v => draw_flow(mut v, kit, "line", .Script, runs, flow, width) }
+        if sign != "" { draw_corner(kit, sign, if sign == FAILED { colors.danger } else { colors.info }, mut v) }
+    }
+    v.on_right_click(.MenuOf { id: line.id.clone() })
+    v.describe(if open { ui.SELECTED } else { 0 }, if sign == "" { "${line.name} $words" } else { "$sign: ${line.name} $words" })
+}
+
+/// At the top right of a line: a dot, and what the person has to know at once.
+priv fn draw_corner(kit: botbox.widgets.Kit, words: str, color: ui.Color, mut v: ui.View<Msg>) {
+    let dot = v.style(ui.Style { corners: .Circle, bg: .Some(color) })
+    v.row("corner", ui.Box { h: .Fixed(LINE_PAD_Y + kit.theme.line_height(.Script)), gap: botbox.theme.GAP_1, align: .Center, justify: .End, pad: ui.Insets { left: 0.0, top: LINE_PAD_Y, right: LINE_PAD, bottom: 0.0 } }) { mut v =>
+        v.rect("dot", ui.Box { style: dot, w: .Fixed(DOT), h: .Fixed(DOT) })
+        botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { text: .Small, weight: .Medium, color })
+    }
+}
+
+/// How full the plans are that the bots work on.
+priv fn draw_plans(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let look = botbox.widgets.Line { text: .Small, color: kit.colors().dim }
+    v.col("plans", ui.Box { h: .Hug, gap: botbox.theme.GAP_1, pad: ui.Insets { left: EDGE_PAD + LINE_PAD, top: 2.0 * EDGE_PAD, right: EDGE_PAD + LINE_PAD, bottom: 2.0 * EDGE_PAD } }) { mut v =>
+        if app.seen.outdated {
+            v.row("restart", ui.Box { h: .Hug }) { mut v =>
+                v.on_click(.Restart)
+                botbox.widgets.line(mut v, kit, "name", RESTART, botbox.widgets.Line { weight: .Medium, color: kit.colors().info, ..look })
+            }
+        }
+        for at in 0..app.seen.plans.len() {
+            let plan = app.seen.plans[at]
+            v.row_ix(at, ui.Box { h: .Hug, align: .Center }) { mut v =>
+                botbox.widgets.line(mut v, kit, "name", if plan.service == .Claude { CLAUDE_PLAN } else { CHATGPT_PLAN }, look)
+                v.spacer("space", .Fill, .Fixed(0.0))
+                botbox.widgets.line(mut v, kit, "used", "${plan.percent}% used", look)
+            }
+        }
+        let bright = app.page == .Settings || v.hover_within(v.scope_id().child("settings"))
+        v.row("settings", ui.Box { h: .Hug }) { mut v =>
+            v.on_click(.Settings)
+            botbox.widgets.line(mut v, kit, "name", SETTINGS, botbox.widgets.Line { color: if bright { kit.colors().ink } else { kit.colors().dim }, ..look })
+        }
+    }
+}

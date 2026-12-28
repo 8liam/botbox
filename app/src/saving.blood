@@ -1,0 +1,22 @@
+// A file that a bot offers: how the talk shows it, and how it is saved.
+namespace botbox
+
+const SAVE_FILE: str = "Save"
+priv const NOT_SAVED: str = "The file could not be saved. The bot may be deleted, or the place cannot be written."
+priv const KILO: u64 = 1_000
+
+fn file_words(file: botbox.bots.GivenFile) -> str { "${botbox.bots.plain(file.name)}, ${size_words(file.bytes)}" }
+
+fn size_words(bytes: u64) -> str {
+    if bytes < KILO { return if bytes == 1 { "1 byte" } else { "$bytes bytes" } }
+    if bytes < KILO * KILO { "${(bytes + KILO / 2) / KILO} KB" } else { "${bytes / (KILO * KILO)}.${bytes % (KILO * KILO) * 10 / (KILO * KILO)} MB" }
+}
+
+/// Asks the person where the file goes, with the panel of macOS, and waits. True when it went wrong, for
+/// the talk says so then.
+fn save_wanted(mut app: App, home: botbox.bots.Home) -> bool needs { native.PanelSys } {
+    let .Some((bot, file)) = app.saves.take() else { return false }
+    if native.save_copy(home.given(bot, file.place), file.name) != .Failed { return false }
+    app.say(NOT_SAVED)
+    true
+}

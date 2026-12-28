@@ -1,0 +1,23 @@
+/// The panel of macOS that asks where a file goes.
+namespace native
+
+pub shareable extern service PanelSys {
+    priv fn save_copy_of(from: [u8], name: [u8]) -> i32 = "botbox_save_copy"
+}
+
+@derive(Copy, Eq)
+pub enum Saving {
+    Saved
+    /// The person closed the panel.
+    Left
+    Failed
+}
+
+/// Asks where a copy of the file goes, under a name that the person can change, and writes it there.
+pub fn save_copy(from: str, name: str) -> Saving needs { PanelSys } {
+    match PanelSys.save_copy_of(std.bytes.of_str(from), std.bytes.of_str(name)) {
+        1 => .Saved
+        0 => .Left
+        _ => .Failed
+    }
+}

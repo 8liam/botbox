@@ -1,0 +1,235 @@
+// Tests of the plain parts.
+namespace botbox.bots
+
+test "a talk is read in pieces, and things done stand together" {
+    let parts = parts_of("""
+        {"at":"2026-12-28T07:00:00Z","kind":"person","text":"find a lamp"}
+        {"at":"2026-12-28T07:00:01Z","kind":"step","id":"a","tool":"browser_navigate","about":"{\\"url\\":\\"https://shop.example/\\"}"}
+        {"at":"2026-12-28T07:00:02Z","kind":"answer","id":"a","wrong":"","text":"a page"}
+        {"at":"2026-12-28T07:00:03Z","kind":"step","id":"b","tool":"shell","about":"{\\"command\\":\\"ls\\"}"}
+        this is no line
+        {"at":"2026-12-28T07:00:04Z","kind":"bot","text":"Found one.\\nIt costs 9 dollars."}
+        {"at":"2026-12-28T07:00:05Z","kind":"end","why":"done","text":"","worth":"0.01"}
+        """)
+    assert parts.len() == 3
+    assert parts[1].piece is .Deeds(deeds) && deeds.len() == 2 && deeds[0].about == "https://shop.example/" && deeds[0].answer == .Some("a page") && deeds[1].answer is .None
+    assert last_word(parts).0 == "Found one."
+    assert parts[0].at == 1_798_441_200_000_000_000
+}
+
+test "a run that broke off is shown, and forgetting twice counts once" {
+    let parts = parts_of("{\"kind\":\"end\",\"why\":\"limit\",\"text\":\"used up\"}\n{\"kind\":\"fresh\"}\n{\"kind\":\"fresh\"}")
+    assert parts.len() == 2
+    assert parts[0].piece == .Ended { why: "limit", text: "used up" }
+}
+
+test "a pattern is told in its plain words" {
+    assert words_of_pattern("/Master 3S|\\$\\d/i") == "Master 3S"
+    assert words_of_pattern("price|Add to cart") == "price, Add to cart"
+    assert words_of_pattern("/a/b|c d e/") == "a/b, c d e"
+    assert words_of_pattern("/\\$\\d+/") == ""
+}
+
+test "the last word of a bot has no signs of its layout" {
+    assert bare("- [JB Hi-Fi](https://jb.example/a): **A$$144** for the white one") == "JB Hi-Fi: A$$144 for the white one"
+    assert bare("[One](https://a.example) or [two](https://b.example).") == "One or two."
+    assert bare("## Prices [today]") == "Prices [today]"
+    assert bare("a](b [c](d") == "a](b [c](d"
+}
+
+test "notes are plain lines, and a list stays one" {
+    assert plain_notes("## Shops\n\n\n- [JB](https://jb.example/a) has **36** offers\n* Kogan refuses\n") == "Shops\n\n- JB has 36 offers\n- Kogan refuses"
+    assert plain_notes("") == ""
+}
+
+test "that a service does not answer shows until something else is said" {
+    let wait = "{\"kind\":\"person\",\"text\":\"hello\"}\n{\"kind\":\"wait\",\"text\":\"Claude is busy.\"}"
+    let parts = parts_of(wait)
+    assert parts.len() == 2 && parts[1].piece == .Waits { text: "Claude is busy." }
+    assert last_word(parts).0 == "hello"
+    let after = parts_of("$wait\n{\"kind\":\"bot\",\"text\":\"Hi.\"}")
+    assert after.len() == 2 && after[1].piece == .Bot { text: "Hi." }
+}
+
+test "the word on a bot survives its file" {
+    let step = Step { id: "7", site: "shop.example", to: "pay.example", act: "Buy \"now\"", fields: [("card", "none\n")], hidden: 2 }
+    let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3) }] }
+    assert now_in(now_text(now)) == now
+    assert now_in("nonsense") == Now {}
+}
+
+test "text that hides something shows it" {
+    assert plain("a\u{202e}b") == "a[U+202E]b"
+    assert plain("two\nlines, caf\u{e9}") == "two\nlines, caf\u{e9}"
+}
+
+priv const IDLE_NS: u64 = 60_000_000_000
+
+test "bots start while there is room, and then wait" {
+    let due = Facts { awake: false, due: true }
+    assert moves_for([due, due, due], 0, 2) == [.Start, .Start, .Wait]
+    assert moves_for([due, due], 1, 2) == [.Start, .Wait]
+    assert moves_for([Facts { held_back: true, ..due }, Facts { awake: false }], 0, 2) == [.Nothing, .Nothing]
+}
+
+test "an idle bot makes room, and one that works or asks does not" {
+    let due = Facts { awake: false, due: true }
+    let idle = Facts { awake: true, ready: true, idle_ns: IDLE_NS }
+    let busy = Facts { awake: true, ready: true, busy: true }
+    let asks = Facts { awake: true, ready: true, asks: true, idle_ns: 99 * IDLE_NS }
+    assert moves_for([due, idle, busy], 0, 2) == [.Wait, .Rest, .Nothing]
+    assert moves_for([due, asks, busy], 0, 2) == [.Wait, .Nothing, .Nothing]
+    assert moves_for([due, Facts { idle_ns: 1, ..idle }, busy], 0, 2) == [.Wait, .Nothing, .Nothing]
+}
+
+test "a bot rests after a while, or when it is told to" {
+    let idle = Facts { awake: true, ready: true, idle_ns: 21 * IDLE_NS }
+    assert moves_for([idle, Facts { idle_ns: IDLE_NS, ..idle }, Facts { told_to_rest: true, busy: true, ..idle }], 0, 3) == [.Rest, .Nothing, .Rest]
+    assert moves_for([Facts { due: true, ..idle }], 0, 2) == [.Hand]
+}
+
+test "the machine of the next one in a group starts early, but never before one that has work" {
+    let off = Facts { awake: false }
+    let (due, soon) = (Facts { due: true, ..off }, Facts { soon: true, ..off })
+    let idle = Facts { awake: true, ready: true, idle_ns: YIELD_AFTER_NS }
+    let busy = Facts { busy: true, idle_ns: 0, ..idle }
+    assert moves_for([busy, soon], 0, 2) == [.Nothing, .Start]
+    assert moves_for([soon, due, busy], 0, 2) == [.Nothing, .Start, .Nothing]
+    assert moves_for([idle, busy, soon], 0, 2) == [.Rest, .Nothing, .Nothing]
+    assert moves_for([Facts { soon: true, ..idle }, busy, due], 0, 2) == [.Rest, .Nothing, .Wait]
+    assert moves_for([Facts { soon: true, ..idle }, busy, soon], 0, 2) == [.Nothing, .Nothing, .Nothing]
+    assert moves_for([Facts { held_back: true, ..soon }], 0, 2) == [.Nothing]
+}
+
+test "ports are found by their name" {
+    assert port_in("ssh 60800\nwatch 60801\npurse /a", "watch") == .Some(60_801)
+    assert port_in("watch no", "watch") is .None
+}
+
+test "the id of a bot is short and says when it was made" {
+    let made: i64 = 1_798_444_933_887_000_000
+    let id = id_for(made)
+    assert id == "tqqwzp"
+    assert time_of(id) == 1_798_444_933_000_000_000
+    assert time_of("no id") == 0
+    assert time_of("a much longer name") == 0
+    // Too far away for nanoseconds.
+    assert time_of("zzzzzzz") == 0
+}
+
+test "sites are names, or the sign for all of them" {
+    assert sites_of(" Shop.example, *.cdn.example\nshop.example ") == .Ok(["shop.example", "*.cdn.example"])
+    assert sites_of("*") == .Ok(["*"])
+    assert sites_of("") == .Ok([])
+    for bad in ["shop", "https://shop.example", "a.*.example", "shop.example/lamps", "10.0.0.1:80"] { assert sites_of("ok.example $bad") == .Err(bad.clone()) }
+}
+
+test "a long input that was cut still says what it was about" {
+    assert about_deed("browser_type", "{\"target\":\"e3\",\"text\":\"Line one\\nand mo") == "Line one"
+    assert about_deed("browser_type", "{\"target\":\"e3\",\"te") == ""
+}
+
+test "a price watch and what it says" {
+    let watch = watch_in("lamps", "{\"address\":\"https://shop.example/\",\"rest\":3600,\"next\":7,\"failures\":1,\"seen\":[[\"b\",9],[\"a\",5]]}")
+    assert watch == .Some(Watch { name: "lamps", address: "https://shop.example/", next: 7, failures: 1, known: 2, lowest: 5 })
+    let parts = parts_of("""
+        {"kind":"routine","name":"lamps","count":"2"}
+        {"kind":"bot","text":"NOTHING"}
+        {"kind":"person","text":"a"}
+        {"kind":"bot","text":"NOTHING"}
+        """)
+    assert parts[1].piece == .Bot { text: "Nothing stands out." }
+    assert parts[3].piece == .Bot { text: "NOTHING" }
+}
+
+test "the plan and the share of a day" {
+    assert used_on("2026-12-28", "2026-12-28 27500001") == 27_500_001
+    assert used_on("2026-12-29", "2026-12-28 27500001") == 0
+    let talk = "{\"kind\":\"plan\",\"windows\":\"five_hour 20 x\"}\n{\"kind\":\"plan\",\"windows\":\"five_hour 23 x\\nseven_day 4 2026-12-30T03:00:00+00:00\"}"
+    assert plan_in(talk) == [PlanUse { name: "five_hour", percent: 23 }, PlanUse { name: "seven_day", percent: 4, until: 1_798_599_600_000_000_000 }]
+    // Another service begins anew.
+    assert plan_in("$talk\n{\"kind\":\"fresh\"}") == []
+    assert level_of(plan_in(talk), 0) == .Some(23)
+    assert level_of([PlanUse { name: "five_hour", percent: 90, until: 7 }, PlanUse { name: "seven_day", percent: 4 }], 8) == .Some(4)
+    assert level_of([], 0) is .None
+    assert service_of("gpt-6-luna") == .ChatGpt && service_of("") == .Claude
+}
+
+test "what the engine says when it refuses reaches the person" {
+    let home = Home { folder: "/nowhere", engine: "/bin/ls", own: "" }
+    provide { std.sys.SystemProcess } {
+        assert answer_of(home, "/no such file") == "ls: /no such file: No such file or directory"
+        assert answer_of(home, "/") == "taken"
+    }
+}
+
+priv fn answer_of(home: Home, word: str) -> str needs { std.sys.Process } {
+    match try ask_engine(home, "a", [word.clone()]) { .Ok(_) => "taken", .Err(trouble) => trouble.text.clone() }
+}
+
+test "a talk that was put away and its line in the list" {
+    let parts = parts_of("""
+        {"at":"2026-12-27T10:00:00Z","kind":"plan","windows":"five_hour 3"}
+        {"at":"2026-12-27T10:00:00Z","kind":"bot","text":"Hello."}
+        {"at":"2026-12-27T10:00:01Z","kind":"person","text":"Find a lamp\\nplease"}
+        {"at":"2026-12-27T10:00:02Z","kind":"person","text":"And a chair"}
+        """)
+    let .Some(talk) = old_talk("1798365602000000000", parts) else { fail Trouble { text: "no talk" } }
+    assert talk.title == "Find a lamp" && talk.at == 1_798_365_602_000_000_000
+    assert old_talk("1", parts_of("{\"at\":\"2026-12-27T10:00:00Z\",\"kind\":\"plan\",\"windows\":\"\"}")) is .None
+    assert is_old_name("1798365602000000000")
+    for name in ["", "../1", "1.jsonl", "17983656020000000000"] { assert !is_old_name(name) }
+    let hour: i64 = 3_600_000_000_000
+    assert day_words(talk.at, talk.at + hour, 0) == "Today"
+    assert day_words(talk.at, talk.at + 14 * hour, 0) == "Yesterday"
+    // Ten hours ahead of universal time it is already evening there.
+    assert day_words(talk.at, talk.at + 5 * hour, 36_000) == "Yesterday"
+    assert day_words(talk.at, talk.at + 72 * hour, 0) == "27 December"
+}
+
+test "a full disk has plain words" {
+    assert why_not_saved(.Other { code: std.os.ENOSPC }, "/a") == "The disk is full, so nothing was saved."
+    assert why_not_saved(.NotPermitted, "/a") == "macOS does not let Botbox write to /a."
+    assert why_not_saved(.NotFound, "/a") == "That did not work: No such file or directory (/a)."
+}
+
+test "only a clear answer means that nobody is signed in" {
+    assert says_signed_out(.Claude, "{\"loggedIn\": false, \"authMethod\": \"none\"}\n", "")
+    assert says_signed_out(.Claude, "{\"loggedIn\": true, \"authMethod\": \"api_key\"}", "")
+    for printed in ["{\"loggedIn\": true}", "{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}", "{}", "", "Unknown command"] { assert !says_signed_out(.Claude, printed, "") }
+    assert says_signed_out(.ChatGpt, "", "Not logged in\n") && says_signed_out(.ChatGpt, "", "Logged in using an API key - sk-***\n")
+    for errors in ["Logged in using ChatGPT\n", "", "error: unrecognized subcommand"] { assert !says_signed_out(.ChatGpt, "", errors) }
+}
+
+test "a long talk begins at the same place until it has grown a lot" {
+    let room = MOST_TALK_BYTES
+    assert begin_of(room, .None, 0, 0) == 0
+    assert begin_of(3 * room, .None, 0, 0) == 2 * room
+    // It grew by a little, and then by too much.
+    assert begin_of(3 * room + 9, .Some(2 * room), 0, 0) == 2 * room
+    assert begin_of(4 * room + 9, .Some(2 * room), 0, 0) == 3 * room + 9
+    // The person wants more, wants it again, and goes away.
+    assert begin_of(3 * room + 9, .Some(2 * room), 0, 1) == room
+    assert begin_of(3 * room + 9, .Some(room), 1, 2) == 0
+    assert begin_of(3 * room + 9, .Some(0), 2, 0) == 2 * room + 9
+    // The talk was cleared.
+    assert begin_of(100, .Some(2 * room), 0, 0) == 0
+}
+
+test "a letter that is only half written at the end moves no beginning" {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("st\nsecond ")
+    bytes.push_byte(0xE2)
+    let all = bytes.view_of()
+    let (from, text) = whole_lines(3, all)
+    assert from == 6 && text.starts_with("second ")
+    assert whole_lines(3, all[3..]) == (3 + all.len - 3, "")
+    assert whole_lines(0, all[0..2]) == (0, "st")
+}
+
+test "only an app that macOS can open again is offered anew" {
+    let home = Home { folder: "/nowhere", engine: "", own: "/Applications/Botbox.app/Contents/MacOS/botbox-app" }
+    assert home.bundle() == .Some("/Applications/Botbox.app")
+    home.own = "/somewhere/botbox-app"
+    assert home.bundle() is .None
+}

@@ -1,0 +1,198 @@
+// The text broken into the rows that are on the screen. After an edit only the rows around it are
+// measured again.
+namespace botbox.input
+
+/// One row on the screen: the bytes from `start` to `end`, without the line break.
+@derive(Copy, Eq, Show)
+pub struct Row {
+    pub start: u64
+    pub end: u64
+    pub width: f32
+    /// The line goes on in the next row, which starts at `end`.
+    pub wraps: bool
+}
+
+pub struct Rows {
+    /// Never empty: an empty text has one empty row.
+    priv list: Vec<Row>
+    /// What a row can hold.
+    priv width: f32
+    /// Of the letters, as in `Shape`.
+    priv zoom: f32
+}
+
+/// A place for the caret. Where a line wraps, one offset is the end of a row and the start of the
+/// next; `at_end` says it is the first.
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub offset: u64
+    pub at_end: bool = false
+}
+
+pub fn Rows.new(text: str, width: f32, zoom: f32 = 1.0) -> Rows needs { Glyphs } {
+    let list: Vec<Row> = []
+    let at: u64 = 0
+    let end = line_end(text, at)
+    loop {
+        let row = row_from(text, at, end, width, zoom)
+        list.push(row)
+        if !row.wraps && row.end == text.len() { break }
+        if row.wraps { at = row.end } else {
+            at = row.end + 1
+            end = line_end(text, at)
+        }
+    }
+    Rows { list: move list, width, zoom }
+}
+
+/// Follows an edit. `text` is the text after it.
+priv fn update_rows(mut rows: Rows, text: str, change: Change) needs { Glyphs } {
+    let first = row_index(rows, Place { offset: change.start })
+    // A shorter word may now fit at the end of the row before.
+    if first > 0 && rows.list[first - 1].wraps { first -= 1 }
+    let old_end = change.start + change.removed
+    let count = rows.list.len()
+    // The first old row that stays as it is. It begins behind the edit.
+    let kept = first + 1
+    while kept < count && rows.list[kept].start < old_end { kept += 1 }
+
+    let list = std.Vec.with_capacity<Row>(count + 1)
+    for index in 0..first { list.push(rows.list[index]) }
+    let at = rows.list[first].start
+    let end = line_end(text, at)
+    loop {
+        let row = row_from(text, at, end, rows.width, rows.zoom)
+        list.push(row)
+        if !row.wraps && row.end == text.len() { kept = count; break }
+        if row.wraps { at = row.end } else {
+            at = row.end + 1
+            end = line_end(text, at)
+        }
+        while kept < count && moved(rows.list[kept].start, change) < at { kept += 1 }
+        if kept < count && moved(rows.list[kept].start, change) == at { break }
+    }
+    for index in kept..count {
+        let row = rows.list[index]
+        list.push(Row { start: moved(row.start, change), end: moved(row.end, change), ..row })
+    }
+    rows.list = move list
+}
+
+/// Where an offset behind the edit is now.
+priv fn moved(offset: u64, change: Change) -> u64 { offset - change.removed + change.added }
+
+/// The row that begins at `start`, in a line that ends at `line_end`.
+priv fn row_from(text: str, start: u64, line_end: u64, width: f32, zoom: f32) -> Row needs { Glyphs } {
+    let bytes: [u8] = text
+    let window = ROW_WINDOW_BYTES
+    while true {
+        let end = if line_end - start <= window { line_end } else { ui.snap_utf8_cluster(bytes, start, line_end, start + window) }
+        let stops = stops_between(text, start, end)
+        let xs = Glyphs.offsets(text[start..end].clone(), stops, zoom)
+        if first_past(text, start, stops, xs, width) is .Some(cluster) {
+            let last = row_break(text, start, stops, cluster)
+            let row_end = start + stops[last]
+            // A single letter can be wider than the whole input.
+            return Row { start, end: row_end, width: extent(xs, last, width), wraps: row_end < line_end }
+        }
+        if end == line_end { return Row { start, end, width: extent(xs, stops.len() - 1, width), wraps: false } }
+        window *= 2
+    }
+    Row { start, end: line_end, width, wraps: false }
+}
+
+/// Where a caret can stand between `start` and `end`, counted from `start`, both ends included.
+pub fn stops_between(text: str, start: u64, end: u64) -> Vec<u64> {
+    let bytes: [u8] = text
+    let stops: Vec<u64> = [0]
+    let at = start
+    while at < end {
+        at = ui.next_utf8_cluster(bytes, at, end)
+        stops.push(at - start)
+    }
+    stops
+}
+
+/// The first cluster that does not fit. Spaces hang over the edge, as in every text field.
+priv fn first_past(text: str, start: u64, stops: Vec<u64>, xs: Vec<f32>, width: f32) -> Option<u64> {
+    for index in 0..stops.len() - 1 {
+        if (xs[index + 1] - xs[0]).abs() > width + ROW_SLACK && !is_space(scalar_at(text, start + stops[index])) {
+            return .Some(index)
+        }
+    }
+    .None
+}
+
+/// Where the row ends when `cluster` does not fit: before its word, or before the cluster itself
+/// when the word fills the row. A row holds one cluster at least.
+priv fn row_break(text: str, start: u64, stops: Vec<u64>, cluster: u64) -> u64 {
+    let at = cluster
+    while at > 0 {
+        if may_break(scalar_at(text, start + stops[at - 1]), scalar_at(text, start + stops[at])) { return at }
+        at -= 1
+    }
+    std.num.max(cluster, 1)
+}
+
+/// Whether a row can end between two letters.
+pub fn may_break(before: u32, after: u32) -> bool {
+    if is_space(after) { return false }
+    if is_space(before) || before == '-' { return true }
+    for mark in NO_ROW_START { if mark == after { return false } }
+    is_ideograph(before) || is_ideograph(after)
+}
+
+/// Text that is written without spaces: kana, CJK characters and Hangul.
+priv fn is_ideograph(scalar: u32) -> bool {
+    (scalar >= 0x3040 && scalar <= 0x30ff) || (scalar >= 0x3400 && scalar <= 0x9fff)
+        || (scalar >= 0xac00 && scalar <= 0xd7a3) || (scalar >= 0xf900 && scalar <= 0xfaff)
+        || (scalar >= 0x20000 && scalar <= 0x3ffff)
+}
+
+priv fn is_space(scalar: u32) -> bool { scalar == ' ' || scalar == '\t' }
+
+priv fn scalar_at(text: str, at: u64) -> u32 {
+    let (scalar, _) = ui.utf8_scalar(text, at, text.len())
+    scalar
+}
+
+/// Width of the clusters before stop `last`, at most the width of the row.
+priv fn extent(xs: Vec<f32>, last: u64, width: f32) -> f32 {
+    let most: f32 = 0.0
+    for index in 0..last + 1 { most = std.num.max(most, xs[index]) }
+    std.num.min(most, width)
+}
+
+/// Which row a place is in.
+priv fn row_index(rows: Rows, place: Place) -> u64 {
+    let low: u64 = 0
+    let high = rows.list.len()
+    while high - low > 1 {
+        let middle = low + (high - low) / 2
+        if rows.list[middle].start <= place.offset { low = middle } else { high = middle }
+    }
+    let at_wrap = low > 0 && rows.list[low].start == place.offset && rows.list[low - 1].wraps
+    if place.at_end && at_wrap { low - 1 } else { low }
+}
+
+/// How far from the left a caret at `offset` stands in row `index`.
+priv fn x_of(rows: Rows, text: str, index: u64, offset: u64) -> f32 needs { Glyphs } {
+    let row = rows.list[index]
+    if row.start == row.end { return 0.0 }
+    let xs = Glyphs.offsets(text[row.start..row.end].clone(), [offset - row.start], rows.zoom)
+    std.num.clamp(xs[0], 0.0, rows.width)
+}
+
+/// The place in row `index` that is nearest to `x`.
+priv fn place_at_x(rows: Rows, text: str, index: u64, x: f32) -> Place needs { Glyphs } {
+    let row = rows.list[index]
+    if row.start == row.end { return Place { offset: row.start } }
+    let stops = stops_between(text, row.start, row.end)
+    let xs = Glyphs.offsets(text[row.start..row.end].clone(), stops, rows.zoom)
+    let nearest: u64 = 0
+    for at in 1..stops.len() {
+        if (xs[at] - x).abs() < (xs[nearest] - x).abs() { nearest = at }
+    }
+    let offset = row.start + stops[nearest]
+    Place { offset, at_end: row.wraps && offset == row.end }
+}

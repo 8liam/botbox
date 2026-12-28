@@ -1,0 +1,64 @@
+// Type sizes and weights. Text grows with the size the user chose, controls keep theirs.
+namespace botbox.theme
+
+@derive(Copy, Eq, Show)
+pub enum Text {
+    /// Letters in a badge.
+    Micro
+    Tiny
+    /// Names of projects and branches, times and hints.
+    Small
+    /// Rows, buttons and fields.
+    Body
+    /// Rows of cards that stay beside the conversation.
+    Card
+    /// What the bots say in the list.
+    Script
+    /// Messages.
+    Prose
+    Heading3
+    Heading2
+    Title
+    /// The question over an empty composer.
+    Display
+    Code
+    CodeSmall
+}
+
+@derive(Copy, Eq, Show)
+pub enum Weight {
+    Regular
+    Medium
+    Semibold
+    Bold
+}
+
+/// Size and line height.
+pub fn Text.measures(text: Text) -> (f32, f32) {
+    match text {
+        .Micro => (10.0, 14.0)
+        .Tiny => (11.0, 16.0)
+        .Small => (12.0, 16.0)
+        .Body => (13.0, 20.0)
+        .Card => (13.0, 18.0)
+        .Script => (15.0, 22.0)
+        .Prose => (15.0, 24.0)
+        .Heading3 => (16.0, 21.0)
+        .Heading2 => (18.0, 24.0)
+        .Title => (20.0, 26.0)
+        .Display => (26.0, 34.0)
+        .Code => (12.0, 18.0)
+        .CodeSmall => (11.0, 16.0)
+    }
+}
+
+pub fn Text.is_code(text: Text) -> bool { text is .Code | .CodeSmall }
+
+pub fn Weight.face(weight: Weight) -> u8 {
+    match weight {
+        .Regular => ui.FACE_REGULAR
+        .Medium => ui.FACE_MEDIUM
+        .Semibold => ui.FACE_SEMIBOLD
+        .Bold => ui.FACE_BOLD
+    }
+}

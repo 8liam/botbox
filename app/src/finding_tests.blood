@@ -1,0 +1,95 @@
+// Tests of finding words in the open chat.
+namespace botbox
+
+priv fn finds(text: str) -> Msg { .Find { event: .Typed(botbox.input.Heard { event: .Typed { text: text.clone() }, rect: ui.Rect.new(0.0, 0.0, 200.0, 20.0) }) } }
+
+priv fn hear_one(mut app: App, move msg: Msg) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    app.inbox.push(msg)
+    app.turn(app.now_ns + 1, 0)
+}
+
+test "the newest find is marked first, and the steps go round" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_talk(["A lamp?", "One **lam**p and another Lamp.", "Thanks", "No chair."])
+        hear_one(mut app, .OpenFind)
+        assert app.focus == .Some(find_id())
+        hear_one(mut app, finds("lamp"))
+        assert app.finding is .Some(now) && now.places.len() == 3 && now.at == 2
+        assert app.selected_text() == "Lamp"
+        hear_one(mut app, .Find { event: .Next })
+        assert app.selecting is .Some(first) && first.first.row == 0
+        hear_one(mut app, .Find { event: .Previous })
+        hear_one(mut app, .Find { event: .Previous })
+        assert app.selected_text() == "lamp" && app.finding is .Some(middle) && middle.at == 1
+        hear_one(mut app, finds("s"))
+        assert !app.has_selection() && app.finding is .Some(none) && none.places.is_empty()
+        hear_one(mut app, .Find { event: .Close })
+        assert app.finding is .None && app.focus == .Some(box_id())
+    }
+}
+
+test "a find far up is scrolled to, and one in sight moves nothing" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let texts: Vec<str> = ["The needle."]
+        for _ in 0..40 { texts.push("hay") }
+        let app = open_talk(texts)
+        let end = app.lane.offset
+        hear_one(mut app, .OpenFind)
+        hear_one(mut app, finds("hay"))
+        assert end > 0.0 && app.lane.offset == end
+        app.finding = .None
+        hear_one(mut app, .OpenFind)
+        hear_one(mut app, finds("needle"))
+        assert app.lane.offset == 0.0 && !app.lane.follows
+    }
+}
+
+test "words are found over a broken line and not over two paragraphs glued together" {
+    provide { botbox.prose.Letters.Columns(8.0) } {
+        let theme = botbox.theme.Theme.new(botbox.theme.builtin_palettes().dark, .Dark, .Medium)
+        let page = botbox.prose.page_of("one two three four\n\nfive", theme, 90.0)
+        assert page.places_of("two three four five").len() == 1 && page.places_of("fourfive").is_empty()
+        let (first, last) = page.places_of("THREE")[0]
+        assert page.text_between(first, last) == "three"
+        assert page.places_of("").is_empty()
+    }
+}
+
+test "the same find stays marked when earlier messages come before it" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_talk(["A lamp.", "Two lamps."])
+        hear_one(mut app, .OpenFind)
+        hear_one(mut app, finds("lamp"))
+        hear_one(mut app, .Find { event: .Previous })
+        assert app.finding is .Some(before) && before.at == 0 && before.places.len() == 2
+        // One comes before it and one behind it at the same time.
+        let parts: Vec<botbox.bots.Part> = [botbox.bots.Part { at: 0, ..app.seen.parts[0].clone() }]
+        for part in app.seen.parts { parts.push(part.clone()) }
+        parts.push(botbox.bots.Part { at: 9, ..app.seen.parts[1].clone() })
+        app.seen.parts = parts
+        app.grows_up = true
+        app.turn(app.now_ns + 1, 0)
+        assert app.finding is .Some(after) && after.at == 1 && after.places.len() == 4
+        assert app.selecting is .Some(marked) && marked.first.row == 1
+    }
+}
+
+test "a long message is folded, but found and copied whole" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let list = std.text.join([ "lamp $at" for at in 0..60 ], "\n")
+        let app = open_talk([list.clone(), "ok"])
+        let low = app.rows[0].height
+        assert !app.rows[0].pages[0].all_text().contains("lamp 59")
+        app.inbox.push(.Unfold { key: deeds_key(0) })
+        app.turn(app.now_ns + 1, 0)
+        assert app.rows[0].height > low * 3.0 && app.rows[0].pages[0].all_text().contains("lamp 59")
+        hear_one(mut app, .Unfold { key: deeds_key(0) })
+        assert app.rows[0].height == low
+        hear_one(mut app, .OpenFind)
+        hear_one(mut app, finds("lamp 59"))
+        assert app.selected_text() == "lamp 59"
+        hear_one(mut app, .Find { event: .Close })
+        assert app.rows[0].height == low && !app.has_selection()
+        assert folded("short") is .None && folded("x".repeat(3_000)) is .Some(brief) && brief.len() == FOLDED_LETTERS + 3
+    }
+}

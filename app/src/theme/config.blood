@@ -1,0 +1,39 @@
+// Sizes in points at the normal text size, and colours no theme changes.
+namespace botbox.theme
+
+priv const WHITE: u32 = 0xffffff
+priv const BLACK: u32 = 0x000000
+priv const DANGER_FILL: u32 = 0xe7000b
+priv const QUESTION_DARK: u32 = 0xa3b3ff
+priv const QUESTION_LIGHT: u32 = 0x432dd7
+priv const DISABLED_SHARE: f32 = 0.5
+/// The text size all other sizes are given for.
+priv const NORMAL_REM: f32 = 16.0
+
+/// Distances. Use these, so screens built by different people line up.
+pub const GAP_1: f32 = 4.0
+pub const GAP_2: f32 = 8.0
+pub const GAP_3: f32 = 12.0
+pub const GAP_4: f32 = 16.0
+pub const GAP_5: f32 = 20.0
+pub const GAP_6: f32 = 24.0
+
+pub const RADIUS_SMALL: f32 = 4.0
+/// Rows of a list.
+pub const RADIUS_ROW: f32 = 6.0
+/// Buttons, fields and menus.
+pub const RADIUS: f32 = 8.0
+/// Cards in the conversation.
+pub const RADIUS_CARD: f32 = 12.0
+/// The composer, dialogs, messages and the details card.
+pub const RADIUS_LARGE: f32 = 16.0
+
+pub const ICON_SMALL: f32 = 14.0
+pub const ICON: f32 = 16.0
+pub const HAIRLINE: f32 = 1.0
+
+/// Heights of controls.
+pub const CONTROL_TINY: f32 = 20.0
+pub const CONTROL_SMALL: f32 = 24.0
+pub const CONTROL: f32 = 28.0
+pub const CONTROL_LARGE: f32 = 32.0

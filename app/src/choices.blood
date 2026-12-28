@@ -1,0 +1,113 @@
+// The menu under the pointer after a click with the right button.
+namespace botbox
+
+/// An item of it and what it does, one message after the other. Without a title it is a line.
+struct Choice { title: str = "", does: Vec<Msg> = [] }
+
+/// What can be done with the words at this point of the talk.
+fn App.choices_at(app: App, x: f32, y: f32) -> Vec<Choice> {
+    let choices: Vec<Choice> = []
+    if app.has_selection() { choices.push(Choice { title: COPY, does: [.CopySelected] }) }
+    let .Some(row) = app.row_at(y) else { return choices }
+    let laid = app.rows[row]
+    let .Some((left, top)) = text_place(laid) else { return choices }
+    choices.push(Choice { title: COPY_MESSAGE, does: [.Copy { text: whole_text(laid) }] })
+    if laid.pages[0].link_at(x - app.layout().chat_x - left, y + app.lane.offset - app.lane.top_of(row + 1) - top) is .Some(target) {
+        choices.push(Choice {})
+        choices.push(Choice { title: OPEN_LINK, does: [.Tap { tap: .Link { target: target.clone() } }] })
+        choices.push(Choice { title: COPY_LINK, does: [.Copy { text: target }] })
+    }
+    choices
+}
+
+/// What can be done with a bot or a group in the list. It opens first, so that the person sees what is meant.
+fn App.choices_for(app: App, id: str) -> Vec<Choice> {
+    let is_group = app.seen.groups.any({ group => group.id == id })
+    if !is_group && !app.seen.bots.any({ bot => bot.id == id && bot.now.phase != .Making }) { return [] }
+    let open: Msg = .Open { id: id.clone() }
+    [
+        Choice { title: if is_group { EDIT_GROUP } else { EDIT }, does: [open.clone(), .Edit] }
+        Choice { title: CLEAR, does: [open.clone(), .AskClear] }
+        Choice {}
+        Choice { title: if is_group { DELETE_GROUP } else { DELETE }, does: [open, .AskDelete] }
+    ]
+}
+
+/// Takes a click with the right button on a text field, and puts the menu for it there.
+fn App.wants_field_menu(mut app: App, msg: Msg) -> bool needs { botbox.input.Clipboard } {
+    let .Some(heard) = heard_in(msg) else { return false }
+    let .Menu { x, y } = heard.event else { return false }
+    let (some, all) = app.marked_in(msg)
+    let choices: Vec<Choice> = []
+    if some {
+        choices.push(Choice { title: CUT, does: [with_event(msg, .Do { action: .Cut })] })
+        choices.push(Choice { title: COPY, does: [with_event(msg, .Do { action: .Copy })] })
+    }
+    if botbox.input.Clipboard.read() is .Some(_) {
+        // Without marked words it goes where the click was.
+        let click: Vec<Msg> = if some { [] } else { [with_event(msg, .Press { x, y, clicks: 1, extend: false }), with_event(msg, .Release)] }
+        click.push(with_event(msg, .Do { action: .Paste }))
+        choices.push(Choice { title: PASTE, does: click })
+    }
+    if all {
+        if !choices.is_empty() { choices.push(Choice {}) }
+        choices.push(Choice { title: SELECT_ALL, does: [with_event(msg, .Do { action: .SelectAll })] })
+    }
+    app.choices = choices
+    true
+}
+
+/// What a text field heard, when the message comes from one.
+priv fn heard_in(msg: Msg) -> Option<botbox.input.Heard> {
+    match msg {
+        .Text(heard) | .Name(heard) | .Job(heard) | .Sites(heard) | .Share(heard) | .WatchName(heard) | .WatchPage(heard) => .Some(heard.clone())
+        .Find(event) => if event is .Typed(heard) { .Some(heard.clone()) } else { .None }
+        _ => .None
+    }
+}
+
+/// The same message with another event for its field.
+priv fn with_event(msg: Msg, event: botbox.input.Event) -> Msg {
+    let .Some(before) = heard_in(msg) else { return msg.clone() }
+    let heard = botbox.input.Heard { event: event.clone(), rect: before.rect }
+    match msg {
+        .Text(_) => .Text { heard }
+        .Name(_) => .Name { heard }
+        .Job(_) => .Job { heard }
+        .Sites(_) => .Sites { heard }
+        .Share(_) => .Share { heard }
+        .WatchName(_) => .WatchName { heard }
+        .WatchPage(_) => .WatchPage { heard }
+        .Find(_) => .Find { event: .Typed(heard) }
+        _ => msg.clone()
+    }
+}
+
+/// Whether words are marked in the field that this message comes from, and whether there are any.
+priv fn App.marked_in(app: App, msg: Msg) -> (bool, bool) {
+    match msg {
+        .Text(_) => marks_in(app.text)
+        .Name(_) => marks_in(app.name)
+        .Job(_) => marks_in(app.job)
+        .Sites(_) => marks_in(app.sites)
+        .Share(_) => marks_in(app.share)
+        .WatchName(_) => marks_in(app.watch_name)
+        .WatchPage(_) => marks_in(app.watch_page)
+        .Find(_) => if app.finding is .Some(finding) { marks_in(finding.field) } else { (false, false) }
+        _ => (false, false)
+    }
+}
+
+priv fn marks_in(field: botbox.input.Field) -> (bool, bool) { (!field.selection().is_empty(), !field.text().is_empty()) }
+
+/// Shows the menu that was asked for, and waits until it is gone. True when something was taken from it.
+fn show_choices(mut app: App) -> bool needs { native.MenuSys } {
+    let choices = std.mem.take(mut app.choices)
+    if choices.is_empty() { return false }
+    let .Some(at) = native.pop_up([choice.title.clone() for choice in choices]) else { return false }
+    for msg in choices[at].does { app.inbox.push(msg.clone()) }
+    true
+}
+
+/// What the person wrote, also when only its first lines show.
+priv fn whole_text(laid: Laid) -> str { if laid.row is .Said { part, .. } && part.piece is .Person(text) { text.clone() } else { laid.pages[0].all_text() } }

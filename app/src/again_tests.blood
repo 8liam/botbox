@@ -1,0 +1,33 @@
+namespace botbox
+
+priv const ASKED: str = "{\"at\":\"2026-12-28T10:00:00Z\",\"kind\":\"person\",\"text\":\"Find a lamp\"}"
+priv const BROKE: str = "{\"at\":\"2026-12-28T10:00:09Z\",\"kind\":\"end\",\"why\":\"broken\",\"text\":\"The service did not answer.\"}"
+
+priv fn again_after(mut app: App, talk: str) -> str {
+    app.seen.parts = botbox.bots.parts_of(talk)
+    app.words_again(app.seen.parts.len() - 1)
+}
+
+test "a run that broke off can be asked for again, once" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.turn(0, 0)
+        // It works on, so what stands last may be a message that waits.
+        assert again_after(mut app, "$ASKED\n$BROKE") == ""
+        app.seen.bots[0].now.phase = .Ready
+        assert again_after(mut app, "$ASKED\n$BROKE") == "Find a lamp"
+        assert again_after(mut app, "$ASKED\n$ASKED\n$BROKE") == ""
+        assert again_after(mut app, "$ASKED\n$ASKED\n$BROKE\n$BROKE") == "Find a lamp"
+        for why in ["stopped", "turns", "left"] { assert again_after(mut app, "$ASKED\n${BROKE.replace("broken", why)}") == "" }
+        assert again_after(mut app, "$ASKED\n{\"kind\":\"routine\",\"name\":\"lamps\",\"count\":\"3\"}\n$BROKE") == ""
+        assert again_after(mut app, BROKE) == ""
+        app.seen.parts = botbox.bots.parts_of("$ASKED\n$BROKE\n$ASKED")
+        assert app.words_again(1) == ""
+        app.seen.parts = botbox.bots.parts_of("$ASKED\n$BROKE")
+        let at = app.seen.parts[1].at
+        for _ in 0..2 { app.inbox.push(.Again { at, words: "Find a lamp" }) }
+        app.turn(1, 1)
+        assert app.orders == [.Say { id: "one", text: "Find a lamp" }]
+    }
+}

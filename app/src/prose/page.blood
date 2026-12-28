@@ -1,0 +1,394 @@
+// Lays blocks out: every piece of text with its place, and what lies under it.
+namespace botbox.prose
+
+/// Laid out text, ready to be painted. It holds no colours, so another theme can paint it too.
+pub struct Page {
+    /// Of the widest line, at most what there was room for.
+    pub width: f32 = 0.0
+    pub height: f32 = 0.0
+    texts: Vec<Written> = []
+    shapes: Vec<Shape> = []
+    links: Vec<Link> = []
+    codes: Vec<CodeBox> = []
+    /// Behind selected text.
+    marked: Vec<ui.Rect> = []
+    /// All of it, for a screen reader.
+    spoken: str = ""
+    /// What the next text is parted with from the one before when both are copied.
+    before: str = ""
+}
+
+priv struct Written {
+    text: str
+    at: ui.Rect
+    font: ui.Font
+    ink: Ink
+    /// Stands before it in a copy: line breaks, a space where a line was broken, the sign of an item.
+    before: str = ""
+    /// Belongs to the page and not to what was written, so it cannot be selected.
+    quiet: bool = false
+}
+
+@derive(Copy)
+priv struct Shape {
+    at: ui.Rect
+    kind: ShapeKind
+}
+
+@derive(Copy, Eq)
+priv enum ShapeKind {
+    /// Behind code within a sentence.
+    CodeWords
+    /// Behind code on its own.
+    CodeBlock
+    /// A line between two parts.
+    Rule
+    QuoteBar
+    Bullet
+    /// Through or under words, in their colour.
+    Stroke(Ink)
+    Task { done: bool }
+}
+
+priv struct Link {
+    at: ui.Rect
+    target: str
+}
+
+priv struct CodeBox {
+    at: ui.Rect
+    text: str
+}
+
+/// Where the next block goes.
+priv struct Pen {
+    theme: botbox.theme.Theme
+    /// The colour of plain words.
+    ink: Ink
+    left: f32 = 0.0
+    right: f32
+    y: f32 = 0.0
+    /// What the block before wants below it.
+    after: f32 = 0.0
+    /// Nothing stands yet where the next block goes, so it keeps no distance.
+    fresh: bool = true
+    /// Waits for the first line of its item.
+    marker: Option<Marker> = .None
+    quotes: Vec<Quote> = []
+}
+
+@derive(Copy)
+priv struct Quote {
+    x: f32
+    top: f32
+}
+
+pub fn page_of(markdown: str, theme: botbox.theme.Theme, width: f32, ink: Ink = .Plain) -> Page needs { Letters } {
+    let page = Page {}
+    let pen = Pen { theme, ink, right: width }
+    for block in blocks_of(markdown) { page.add(mut pen, block) }
+    page.height = pen.y
+    page.spoken = page.all_text()
+    page
+}
+
+/// What a person or a bot wrote in a chat. A new line stays a new line there, which markdown alone would not do.
+pub fn typed_page(text: str, theme: botbox.theme.Theme, width: f32) -> Page needs { Letters } { page_of(with_breaks(text), theme, width) }
+
+/// Two spaces at the end of a line are a break in markdown. In a block of code they would be part of it.
+fn with_breaks(text: str) -> str {
+    let lines: Vec<str> = []
+    // The signs that the open block of code began with. Only as many of them end it.
+    let fence = ""
+    for line in text.split("\n") {
+        let signs = fence_of(line)
+        let was_in_code = fence != ""
+        if !was_in_code { fence = signs.clone() } else if signs.starts_with(fence) && line.trim() == signs { fence = "" }
+        lines.push(if was_in_code || fence != "" || line.trim() == "" { line.clone() } else { "$line  " })
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Three or more signs that begin or end a block of code, or nothing.
+priv fn fence_of(line: str) -> str {
+    let start = line.trim_start()
+    for sign in ["`", "~"] {
+        let signs = ""
+        while start[signs.len()..].starts_with(sign) { signs.push(sign) }
+        if signs.len() >= LEAST_FENCE { return signs }
+    }
+    ""
+}
+
+priv const LEAST_FENCE: u64 = 3
+
+/// Text as it is, without markdown.
+pub fn plain_page(text: str, theme: botbox.theme.Theme, look: botbox.theme.Text, width: f32, ink: Ink = .Plain) -> Page needs { Letters } {
+    let page = Page {}
+    let height = theme.line_height(look)
+    for line in std.text.lines(text) {
+        page.write([Run { text: plain_line(line), font: theme.font(look), ink }], 0.0, width, height, .Left)
+        page.before.push("\n")
+    }
+    page.spoken = page.all_text()
+    page
+}
+
+/// Code or the output of a tool, without a box around it.
+pub fn code_page(text: str, language: str, theme: botbox.theme.Theme, look: botbox.theme.Text, width: f32) -> Page needs { Letters } {
+    let page = Page {}
+    page.write_code(text, language, theme, look, 0.0, width)
+    page.spoken = page.all_text()
+    page
+}
+
+/// A line as it is drawn: a tab is four spaces.
+pub fn plain_line(line: str) -> str { line.replace("\t", "    ") }
+
+/// Begins a block, this far from the one before at least.
+priv fn Page.begin(mut page: Page, mut pen: Pen, before: f32) {
+    if !pen.fresh {
+        pen.y += std.num.max(pen.after, before)
+        page.before = if before > ITEM_GAP { "\n\n" } else { "\n" }
+    }
+    pen.after = 0.0
+    pen.fresh = false
+}
+
+priv fn Page.add(mut page: Page, mut pen: Pen, block: Block) needs { Letters } {
+    match block {
+        .Heading { level, words } => {
+            let look: botbox.theme.Text = match level { 1 => .Title, 2 => .Heading2, 3 => .Heading3, _ => .Body }
+            page.begin(mut pen, HEADING_BEFORE)
+            page.add_text(mut pen, words, look, .Semibold)
+            pen.after = HEADING_AFTER
+        }
+        .Paragraph { words, tight } => {
+            page.begin(mut pen, if tight { ITEM_GAP } else { BLOCK_GAP })
+            page.add_text(mut pen, words, .Prose, .Regular)
+            pen.after = if tight { 0.0 } else { BLOCK_GAP }
+        }
+        .Rule => {
+            page.begin(mut pen, RULE_GAP)
+            page.shapes.push(Shape { at: ui.Rect.new(pen.left, pen.y, pen.right - pen.left, botbox.theme.HAIRLINE), kind: .Rule })
+            page.width = std.num.max(page.width, pen.right)
+            pen.y += botbox.theme.HAIRLINE
+            pen.after = RULE_GAP
+        }
+        .Code { language, text } => {
+            page.begin(mut pen, BLOCK_GAP)
+            page.place_marker(mut pen, pen.theme.line_height(.Prose))
+            page.add_code(mut pen, language, text)
+            pen.after = BLOCK_GAP
+        }
+        .Table { sides, rows } => {
+            page.begin(mut pen, BLOCK_GAP)
+            page.add_table(mut pen, sides, rows)
+            pen.after = BLOCK_GAP
+        }
+        .Quote => {
+            page.begin(mut pen, BLOCK_GAP)
+            pen.quotes.push(Quote { x: pen.left, top: pen.y })
+            pen.left += QUOTE_INDENT
+            pen.fresh = true
+        }
+        .QuoteEnd => if !pen.quotes.is_empty() {
+            let quote = pen.quotes[pen.quotes.len() - 1]
+            pen.quotes.truncate(pen.quotes.len() - 1)
+            page.shapes.push(Shape { at: ui.Rect.new(quote.x, quote.top, QUOTE_BAR, pen.y - quote.top), kind: .QuoteBar })
+            pen.left = quote.x
+            pen.fresh = false
+            pen.after = BLOCK_GAP
+        }
+        .Item { marker, first } => {
+            // A list within an item stands close to the words of the item.
+            page.begin(mut pen, if first && pen.left == quoted(pen) { BLOCK_GAP } else { ITEM_GAP })
+            if first { pen.left += LIST_INDENT }
+            pen.fresh = true
+            pen.marker = .Some(marker)
+            page.before.push("  ".repeat(depth_of(pen)))
+            page.before.push(match marker { .Bullet => "- ", .Number(number) => "$number. ", .Task { done } => if done { "- [x] " } else { "- [ ] " } })
+        }
+        .ItemEnd => {
+            // An item without words still has its dot.
+            if pen.marker.is_some() {
+                let height = pen.theme.line_height(.Prose)
+                page.place_marker(mut pen, height)
+                pen.y += height
+            }
+            pen.fresh = false
+        }
+        .ListEnd => {
+            pen.left -= LIST_INDENT
+            pen.after = if pen.left == quoted(pen) { BLOCK_GAP } else { ITEM_GAP }
+        }
+    }
+}
+
+/// How many lists the innermost one is within.
+priv fn depth_of(pen: Pen) -> u64 { std.num.max(std.f32.round((pen.left - quoted(pen)) / LIST_INDENT) - 1.0, 0.0).to_u64() }
+
+/// Where text begins that is in no list.
+priv fn quoted(pen: Pen) -> f32 {
+    if pen.quotes.is_empty() { 0.0 } else { pen.quotes[pen.quotes.len() - 1].x + QUOTE_INDENT }
+}
+
+priv fn Page.add_text(mut page: Page, mut pen: Pen, words: Vec<Words>, look: botbox.theme.Text, weight: botbox.theme.Weight) needs { Letters } {
+    let height = pen.theme.line_height(look)
+    page.place_marker(mut pen, height)
+    let runs = [run_of(word, pen.theme, look, weight, pen.ink) for word in words]
+    page.height = pen.y
+    page.write(runs, pen.left, pen.right - pen.left, height, .Left)
+    pen.y = page.height
+}
+
+/// Puts what marks the item beside its first line.
+priv fn Page.place_marker(mut page: Page, mut pen: Pen, height: f32) needs { Letters } {
+    let .Some(marker) = pen.marker.take() else { return }
+    let right = pen.left - MARKER_GAP
+    match marker {
+        .Bullet => page.shapes.push(Shape {
+            at: ui.Rect.new(right - BULLET_SIZE, pen.y + std.f32.round((height - BULLET_SIZE) / 2.0), BULLET_SIZE, BULLET_SIZE), kind: .Bullet
+        })
+        .Task { done } => page.shapes.push(Shape {
+            at: ui.Rect.new(pen.left - LIST_INDENT + 1.0, pen.y + std.f32.round((height - TASK_SIZE) / 2.0), TASK_SIZE, TASK_SIZE), kind: .Task { done }
+        })
+        .Number(number) => {
+            let font = pen.theme.font(.Prose)
+            let text = "$number."
+            let ends = Letters.offsets(text, [text.len()], font)
+            page.texts.push(Written { text, at: ui.Rect.new(right - ends[0], pen.y, ends[0] + 1.0, height), font, ink: .Dim, quiet: true })
+        }
+    }
+}
+
+priv fn run_of(words: Words, theme: botbox.theme.Theme, look: botbox.theme.Text, weight: botbox.theme.Weight, ink: Ink) -> Run {
+    let plain = theme.font(look, if words.strong { .Bold } else { weight })
+    let font = if words.code { ui.Font.sized(plain.effective_pt() * CODE_SCALE, ui.FACE_MONO) }
+        else if words.slanted && !words.strong { ui.Font.sized(plain.effective_pt(), FACE_SLANTED) }
+        else { plain }
+    let color: Ink = if words.link.is_some() { .Link } else if words.code { .Code } else if words.strong { .Strong } else { ink }
+    Run { text: words.text.clone(), font, ink: color, boxed: words.code, struck: words.struck, link: words.link.clone() }
+}
+
+/// Code within a sentence is a little smaller than the words around it.
+priv const CODE_SCALE: f32 = 0.86
+
+/// Writes runs from the lower end of the page, over as many lines as they need.
+priv fn Page.write(mut page: Page, runs: Vec<Run>, left: f32, width: f32, height: f32, side: Side) needs { Letters } {
+    for line in break_lines(runs, width) {
+        page.before.push(line.before)
+        let x = left + match side { .Left => 0.0, .Middle => (width - line.width) / 2.0, .Right => width - line.width }
+        for piece in line.pieces { page.put(runs[piece.run], piece, x, height) }
+        page.width = std.num.max(page.width, x + line.width)
+        page.height += height
+    }
+}
+
+priv fn Page.put(mut page: Page, run: Run, piece: Piece, left: f32, height: f32) {
+    let x = left + piece.x
+    let y = page.height
+    if run.boxed {
+        page.shapes.push(Shape { at: ui.Rect.new(x - CODE_PAD, y + CODE_EDGE_Y, piece.w + 2.0 * CODE_PAD, height - 2.0 * CODE_EDGE_Y), kind: .CodeWords })
+    }
+    if run.struck {
+        page.shapes.push(Shape { at: ui.Rect.new(x, y + std.f32.round(height / 2.0) + 1.0, piece.w, 1.0), kind: .Stroke(run.ink) })
+    }
+    if run.link is .Some(target) { page.links.push(Link { at: ui.Rect.new(x, y, piece.w, height), target: target.clone() }) }
+    let before = std.mem.replace(mut page.before, "")
+    page.texts.push(Written { text: piece.text.clone(), at: ui.Rect.new(x, y, piece.w + SPARE, height), font: run.font, ink: run.ink, before })
+}
+
+/// Text gets a little more room than measured, so that its last letter is never cut.
+priv const SPARE: f32 = 2.0
+
+priv fn Page.add_code(mut page: Page, mut pen: Pen, language: str, text: str) needs { Letters } {
+    let width = pen.right - pen.left
+    let top = pen.y
+    let theme = pen.theme
+    let named = if language.is_empty() { PLAIN_LANGUAGE } else { language.clone() }
+    let ground = page.shapes.len()
+    let high = theme.line_height(.CodeSmall)
+    page.shapes.push(Shape { at: ui.Rect.new(pen.left, top, width, 0.0), kind: .CodeBlock })
+    page.texts.push(Written { text: named, at: ui.Rect.new(pen.left + BLOCK_PAD, top + (BLOCK_HEAD - high) / 2.0, width - 2.0 * BLOCK_PAD, high), font: theme.font(.CodeSmall), ink: .Dim, quiet: true })
+    page.height = top + BLOCK_HEAD
+    page.write_code(text, language, theme, .Code, pen.left + BLOCK_PAD, width - 2.0 * BLOCK_PAD)
+    pen.y = page.height + BLOCK_BOTTOM
+    page.shapes[ground].at.h = pen.y - top
+    page.codes.push(CodeBox { at: page.shapes[ground].at, text: text.clone() })
+    page.width = std.num.max(page.width, pen.right)
+}
+
+priv fn Page.write_code(mut page: Page, text: str, language: str, theme: botbox.theme.Theme, look: botbox.theme.Text, left: f32, width: f32) needs { Letters } {
+    let font = theme.font(look)
+    let height = theme.line_height(look)
+    let lexer = syntax.start(language.lower())
+    let spans: Vec<syntax.Span> = []
+    for source in std.text.lines(text) {
+        let line = plain_line(source)
+        spans.clear()
+        syntax.lex_line(mut lexer, line, mut spans)
+        let runs: Vec<Run> = []
+        for span in spans {
+            // Spaces join what is before them, which keeps the runs few.
+            let joins = !runs.is_empty() && (span.tone == .Space || runs[runs.len() - 1].ink == .Tone(span.tone))
+            if joins { runs[runs.len() - 1].text.push(line[span.start..span.end]) }
+            else { runs.push(Run { text: line[span.start..span.end].clone(), font, ink: .Tone(span.tone) }) }
+        }
+        page.write(runs, left, width, height, .Left)
+        page.before.push("\n")
+    }
+}
+
+priv fn Page.add_table(mut page: Page, mut pen: Pen, sides: Vec<Side>, rows: Vec<Vec<Vec<Words>>>) needs { Letters } {
+    let height = pen.theme.line_height(.Body)
+    let widths = column_widths(rows, sides.len(), pen.theme, pen.right - pen.left)
+    let total: f32 = 0.0
+    for width in widths { total += width }
+    for index in 0..rows.len() {
+        let top = pen.y
+        let pad = if index == 0 { HEAD_PAD_Y } else { CELL_PAD_Y }
+        let bottom = top
+        let x = pen.left
+        for at in 0..sides.len() {
+            // The first column stands at the edge of the text around the table.
+            let before = if at == 0 { 0.0 } else { CELL_PAD_X }
+            let runs = [run_of(words, pen.theme, .Body, if index == 0 { .Semibold } else { .Regular }, pen.ink) for words in rows[index][at]]
+            page.height = top + pad
+            if at > 0 { page.before.push("\t") } else if index > 0 { page.before = "\n" }
+            page.write(runs, x + before, widths[at] - before - CELL_PAD_X, height, sides[at])
+            bottom = std.num.max(bottom, page.height + pad)
+            x += widths[at]
+        }
+        page.shapes.push(Shape { at: ui.Rect.new(pen.left, bottom, total, botbox.theme.HAIRLINE), kind: .Rule })
+        pen.y = bottom + botbox.theme.HAIRLINE
+    }
+    page.width = std.num.max(page.width, pen.left + total)
+}
+
+/// As wide as the longest cell, and what is left of the room is shared in proportion. Without room
+/// for all of them only the wide columns give way.
+priv fn column_widths(rows: Vec<Vec<Vec<Words>>>, columns: u64, theme: botbox.theme.Theme, room: f32) -> Vec<f32> needs { Letters } {
+    let wanted: Vec<f32> = []
+    let total: f32 = 0.0
+    for at in 0..columns {
+        let widest = CELL_MIN
+        for index in 0..rows.len() {
+            let runs = [run_of(words, theme, .Body, if index == 0 { .Semibold } else { .Regular }, .Plain) for words in rows[index][at]]
+            for line in break_lines(runs, UNBROKEN) { widest = std.num.max(widest, line.width) }
+        }
+        let width = std.f32.ceil(widest) + CELL_PAD_X + if at == 0 { 0.0 } else { CELL_PAD_X }
+        wanted.push(width)
+        total += width
+    }
+    if total <= room { return [width * room / total for width in wanted] }
+    // Narrow columns keep their width, the others share what is left.
+    let fair = room / columns.to_f32()
+    let kept: f32 = 0.0
+    let open: f32 = 0.0
+    for width in wanted { if width <= fair { kept += width } else { open += width } }
+    [if width <= fair { width } else { width * (room - kept) / open } for width in wanted]
+}
+
+/// Wider than any line, to learn how wide text is.
+priv const UNBROKEN: f32 = 100_000.0

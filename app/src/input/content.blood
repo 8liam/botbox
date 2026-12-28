@@ -1,0 +1,149 @@
+// The text with its selection, its undo steps and what an input method composes. Knows nothing of
+// rows or fonts.
+namespace botbox.input
+
+/// `removed` bytes at `start` became `added` bytes. Tells the rows what to measure again.
+@derive(Copy, Eq, Show)
+pub struct Change {
+    pub start: u64
+    pub removed: u64
+    pub added: u64
+}
+
+/// Text an input method is still working on. It stands in the text between `start` and `end`.
+priv struct Marked {
+    start: u64
+    end: u64
+    /// What stood there before, for undo.
+    replaced: str
+    before: Selection
+}
+
+pub struct Content {
+    priv text: str = ""
+    priv selection: Selection = Selection {}
+    priv marked: Option<Marked> = .None
+    priv history: History = History {}
+}
+
+/// Line breaks of Windows and of old Macs become plain ones, so a row never ends in a stray byte.
+priv fn plain_breaks(text: str) -> str {
+    if !text.contains("\r") { return text.clone() }
+    text.replace("\r\n", NEWLINE).replace("\r", NEWLINE)
+}
+
+/// Puts `added` in the place of the bytes from `start` to `end`. Nothing is recorded.
+priv fn splice(mut content: Content, start: u64, end: u64, added: str) -> Change {
+    let text = std.text.with_capacity(content.text.len() - (end - start) + added.len())
+    text.push(content.text[0..start])
+    text.push(added)
+    text.push(content.text[end..content.text.len()])
+    content.text = move text
+    Change { start, removed: end - start, added: added.len() }
+}
+
+/// One edit that can be undone. The caret ends behind `added`. `None` when nothing would change.
+priv fn edit_content(mut content: Content, start: u64, end: u64, added: str, intent: Intent) -> Option<Change> {
+    let removed = content.text[start..end].clone()
+    if removed == added {
+        content.selection = Selection.at(end)
+        close_step(mut content.history)
+        return .None
+    }
+    let before = content.selection
+    let change = splice(mut content, start, end, added)
+    content.selection = Selection.at(start + added.len())
+    record(mut content.history, intent, Edit { start, removed: move removed, added: added.clone() }, before, content.selection)
+    .Some(change)
+}
+
+/// Text that was typed, or that an input method finished. It replaces the marked text, else the
+/// selection.
+priv fn type_text(mut content: Content, text: str) -> Option<Change> {
+    let typed = plain_breaks(text)
+    if content.marked is .Some(_) { return finish_marked(mut content, .Some(typed)) }
+    let (start, end) = (content.selection.start(), content.selection.end())
+    let intent: Intent = if start == end && !typed.contains(NEWLINE) { .Typing } else { .Whole }
+    edit_content(mut content, start, end, typed, intent)
+}
+
+/// Text that arrives at once, such as a paste.
+priv fn insert_text(mut content: Content, text: str) -> Option<Change> {
+    let (start, end) = (content.selection.start(), content.selection.end())
+    edit_content(mut content, start, end, plain_breaks(text), .Whole)
+}
+
+/// Shows what an input method has so far. `caret` counts bytes within `text`. An empty text takes
+/// the marked text away.
+priv fn compose(mut content: Content, text: str, caret: u64) -> Option<Change> {
+    if text.is_empty() {
+        if content.marked is .None { return .None }
+        return finish_marked(mut content, .Some(""))
+    }
+    close_step(mut content.history)
+    let before = content.selection
+    let marked = std.mem.replace(mut content.marked, .None) ?? Marked {
+        start: before.start(), end: before.end(), before
+        replaced: content.text[before.start()..before.end()].clone()
+    }
+    let change = splice(mut content, marked.start, marked.end, text)
+    marked.end = marked.start + text.len()
+    let within = ui.edit_snap(text, 0, text.len(), caret)
+    content.selection = Selection.at(marked.start + within)
+    content.marked = .Some(move marked)
+    .Some(change)
+}
+
+/// Ends the composition: with `text`, or with what is marked. The whole composition is one step.
+priv fn finish_marked(mut content: Content, text: Option<str>) -> Option<Change> {
+    let .Some(marked) = std.mem.replace(mut content.marked, .None) else { return .None }
+    let current = content.text[marked.start..marked.end].clone()
+    let final_text = text.clone() ?? current.clone()
+    let change: Option<Change> = if final_text == current { .None } else {
+        .Some(splice(mut content, marked.start, marked.end, final_text))
+    }
+    content.selection = Selection.at(marked.start + final_text.len())
+    if final_text != marked.replaced {
+        let edit = Edit { start: marked.start, removed: marked.replaced.clone(), added: move final_text }
+        record(mut content.history, .Whole, move edit, marked.before, content.selection)
+    }
+    change
+}
+
+priv fn undo(mut content: Content) -> Option<Change> { replay(mut content, take_undo(mut content.history)) }
+
+priv fn redo(mut content: Content) -> Option<Change> { replay(mut content, take_redo(mut content.history)) }
+
+priv fn replay(mut content: Content, move taken: Option<(Edit, Selection)>) -> Option<Change> {
+    let .Some((edit, selection)) = move taken else { return .None }
+    let change = splice(mut content, edit.start, edit.start + edit.removed.len(), edit.added)
+    content.selection = selection
+    .Some(change)
+}
+
+/// Moves the selection to places a caret can stand and ends the undo step.
+priv fn select(mut content: Content, anchor: u64, caret: u64) {
+    let len = content.text.len()
+    content.selection = Selection {
+        anchor: ui.edit_snap(content.text, 0, len, anchor)
+        caret: ui.edit_snap(content.text, 0, len, caret)
+    }
+    close_step(mut content.history)
+}
+
+/// The line around `offset`, without its line break.
+priv fn line_around(text: str, offset: u64) -> (u64, u64) {
+    (line_start(text, offset), line_end(text, offset))
+}
+
+priv fn line_start(bytes: [u8], offset: u64) -> u64 {
+    let at = offset
+    while at > 0 && bytes[at - 1] != NEWLINE_BYTE { at -= 1 }
+    at
+}
+
+priv fn line_end(bytes: [u8], offset: u64) -> u64 {
+    let at = offset
+    while at < bytes.len && bytes[at] != NEWLINE_BYTE { at += 1 }
+    at
+}

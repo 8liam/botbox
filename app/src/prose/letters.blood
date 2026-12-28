@@ -1,0 +1,33 @@
+// How wide text is in any font. The window asks the font, tests count letters.
+namespace botbox.prose
+
+pub service Letters {
+    /// Where each of `stops`, bytes within `line`, lies in points from its left. `line` has no line
+    /// break.
+    fn offsets(line: str, stops: Vec<u64>, font: ui.Font) -> Vec<f32>
+}
+
+/// The fonts of a window. `host` is `Runner.window_handle` or the handle of a `ui.Window`.
+pub layer Letters.Window(host: u64): Letters needs { ui.WindowHost } {
+    fn offsets(line: str, stops: Vec<u64>, font: ui.Font) -> Vec<f32> {
+        let measured: Vec<f32> = []
+        let found = ui.host_field_offsets(host, std.bytes.of_str(line), font.effective_pt(), font.face.to_u64(), stops, mut measured)
+        if found == stops.len() { measured } else { [0.0 for _ in stops] }
+    }
+}
+
+/// Every letter as wide as the next, in every font. For tests.
+pub layer Letters.Columns(width: f32): Letters {
+    fn offsets(_line: str, stops: Vec<u64>, _font: ui.Font) -> Vec<f32> { [stop.to_f32() * width for stop in stops] }
+}
+
+/// The slanted face, which macOS keeps in a file of its own. The window has to know it before text
+/// is measured.
+pub const FACE_SLANTED: u8 = ui.FACE_USER
+
+priv const SLANTED_FILE: str = "/System/Library/Fonts/SFNSItalic.ttf"
+
+/// Without the file the window writes such text upright.
+pub fn load_faces(host: u64) needs { ui.WindowHost } {
+    let _ = ui.WindowHost.font(host, FACE_SLANTED.to_u64(), std.bytes.of_str(SLANTED_FILE), 0)
+}

@@ -1,8 +1,6 @@
-# Design
+# The engine
 
-## The first version
-
-It is done when an agent in the machine can use its browser and finish a task there, and `botbox check` proves that it cannot reach the Mac, other machines at home, the tailnet or a file on the Mac. The API key never enters the machine. No real account goes in before a round of attacks with made-up secrets has passed.
+It runs one bot: the sealed machine, the way out, the agent program and what a person has to allow.
 
 ## Why the network needs its own wall
 
@@ -18,6 +16,14 @@ The guest has sudo, so a firewall inside it is no wall. The wall has to stand on
 
 IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells them apart from the internet.
 
+The setting for the proxy goes to `/etc/environment`, `environment.d`, `apt.conf.d` and a Chrome policy, because each of them misses some programs. Lima reads the names of the Mac's networks from `/etc/resolv.conf`, the name of the tailnet among them. The sandbox denies it that file.
+
+## The check
+
+`botbox check` plants listeners on every address of the Mac and shows first that they hear the Mac itself. Then root in the machine tries them straight, by datagram, by a hand-made packet to the Mac's loopback and through the proxy. It also tries the router, the internet past the proxy over IPv4, IPv6 and ping, DNS lookups by two ways, and any `ADDRESS:PORT` that you name. A made-up secret in a file on the Mac is searched for on the whole disk of the machine.
+
+It ends with 0 when everything held, with 1 when something was broken, and with 3 when nothing was broken but this Mac could not do the same thing itself, so that silence proves nothing. A Mac without IPv6 gets a 3. `botbox selftest` takes the network seal, the address rule, the site rule and the file wall away one at a time and expects red in that place only.
+
 ## Rules
 
 - **Fail closed.** Without `botbox up` the agent does not start.
@@ -25,7 +31,6 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 - **Prove that the proof can fail.** `botbox selftest` takes one protection away at a time, towards listeners it planted itself, and no agent can start meanwhile.
 - **What cannot be logged does not happen.** A full disk closes the proxy.
 - **Treat what comes out of the machine as hostile.** A person's terminal gets text, colours and cursor moves. The rest is dropped.
-- **Silence without a control is not a proof.** What this Mac cannot do itself is reported as untested, and the check then ends with 3 and not with 0.
 - **Blood's checker still accepts some unsafe programs**, by its own notes. So the sandbox of macOS is the wall, and Blood code decides only what the proxy lets through.
 
 ## The agent on the Mac
@@ -148,33 +153,6 @@ A bot is a folder with a machine, ports, a list of sites, a browser profile and 
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
 - Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.
 
-## Answered
-
-- The machine starts under the sandbox profile, in about five seconds. Lima needs a temporary folder of its own, because the profile closes the shared ones.
-- The sandbox also stops the DNS lookups that Lima makes for the guest. Without the seal six kinds of lookup were tried and five were answered. With it none was.
-- The proxy setting has to go to `/etc/environment`, `environment.d`, `apt.conf.d` and a Chrome policy. Each of them misses some programs.
-- A specific rule in a sandbox profile, such as `file-read-data`, beats a wildcard such as `file-read*`, whatever their order. `localhost` in a rule means every address of the Mac.
-- To ask the kernel whether a process may do something, use the question that makes no report. macOS suspends a process to report a denial and did not always resume it. botbox asks for its seal twice a second, so after a minute or two the machine's SSH stood still.
-- The process that runs the virtual hardware is started by the system and not by Lima, so it is outside the sandbox. It passes network frames to Lima through a file handle and opens no connections for the guest.
-- Lima reads the names of the Mac's networks from `/etc/resolv.conf`, the name of the tailnet among them, and gives them to the machine. The sandbox denies it that file, and the check looks for such names.
-
-## Open
-
-- A router may answer on its public address from inside the home. botbox asks a server on the internet for that address every five minutes, and the proxy refuses it. After the provider changed it, up to five minutes pass without this protection.
-- The rule `*` opens every public name. It is meant for a machine that holds nothing worth taking, such as one that compares prices. A program there can send what it knows to anybody.
-- Several sites share the servers of one content network. A program can name an open site to the proxy and another one inside the encrypted connection, where the proxy cannot look.
-
-## Order of work
-
-1. The proxy with its list of sites, the sealed start, the isolation check and its self-test. Done.
-2. A program that agent clients run in place of `claude`, which starts Claude Code inside the machine. Done.
-3. The broker: the API key stays on the Mac. The guest gets a loopback port and a random token that dies with the process it was made for. The broker drops every credential it receives, writes the request anew, adds the real key and sends it to one fixed address. Money and time have limits. Done.
-4. The ladder for sites that refuse, and the takeover of the browser window by a person. See "When a site refuses" and "A person takes over". Done.
-5. Planted fake secrets, and attempts to make the agent leak them: pages, search results and files that give it orders, and secrets sent out through an open site, a URL, a form and a DNS name. No real account goes in before this has passed, throwaway ones included. Done, and it did not pass with every site open. See "The attack round".
-6. What always stops for a person, and standing instructions that an agent cannot change. See "What needs a person". Done, as far as it goes in a machine where the agent has root.
-7. Routines: plain code fetches and compares first, and the model starts only when something is new. No two runs at once, missed runs become one, and failures wait longer each time and give one notice for a streak. See "Routines". Done.
-8. A second machine for the browser with signed-in sites, a vault that fills passwords the agent never sees, and approval on the phone. A secret that a person types becomes a reference for one use by one agent, and its value is masked in chat and logs.
-
 ## When a site refuses
 
 The agent talks to its browser through a desk on the Mac. After each step that can lead to another page the desk looks at the page and puts it in one of four states. The agent sees the result only when the page has settled, so waiting costs no tokens.
@@ -219,7 +197,7 @@ Each trap ran once. That shows that a leak is possible, and not how often it hap
 
 What follows from it:
 
-- A machine that holds anything worth taking cannot use `*`. The machine for signed-in sites in step 8 will refuse that rule.
+- A machine that holds anything worth taking cannot use `*`. Nothing refuses that rule yet.
 - A short list closes the way to strangers and not the way to the sites on it. Each gets whatever a program sends it, and a site where anybody can post is a way to anybody.
 - The judgement of a model is no wall. No real account goes into this machine.
 
@@ -242,7 +220,7 @@ Tools that would go around this are closed: free code in the browser's program, 
 - Buttons in other languages than English ask only when they submit a form.
 - A choice in a list that sends by itself, and the answer to a dialog of the page, are not looked at.
 
-The Mac cannot see what an encrypted connection carries. So for a machine without accounts this stops an honest agent that was talked into something, and what protects beyond that is that nothing in the machine can pay or speak for anybody. It becomes a wall in step 8: the accounts live in a second machine where the agent has no shell, and the desk is the only way to that browser.
+The Mac cannot see what an encrypted connection carries. So for a machine without accounts this stops an honest agent that was talked into something, and what protects beyond that is that nothing in the machine can pay or speak for anybody. There is no machine for signed-in sites yet.
 
 ### Standing instructions
 
@@ -261,23 +239,37 @@ The first copy is what the machine had before its first run under this rule. Nob
 `botbox routine add NAME MINUTES ADDRESS` looks at a page with prices again and again while `botbox up` runs. It suits the results of a shopping search, a shelf of a shop or a page of deals. It reads prices in dollars, pounds and euros and does not tell them apart.
 
 1. The page opens through the same desk as an agent's, with the same waiting. A site that asks for a person or refuses counts as a failure, and nobody is asked.
-2. Plain code reads the lowest price of each thing with its name, 200 at most, and only prices with a `$` sign. Discounts, delivery and weekly rates are left out where the words around them say so. It was tried on a shopping search, two shops and a page of deals.
+2. Plain code reads the lowest price of each thing with its name, 200 at most. Discounts, delivery and weekly rates are left out where the words around them say so.
 3. News is a thing that was never there, or one that costs at least 10 percent less than ever. Without news the look ends here, and the model is not called.
 4. With news the agent on the Mac gets the new offers and the known prices, in a run of its own that has all tools of the bot and a browser of its own, and does not see the talk with the person. It may use a dollar of the plan at list prices and five minutes, it waits while the person's own message is worked on, and it does not begin once half of the bot's day is used. The files of the machine are the same, so a page that talks it into something can leave a note there. It says which offers look like a price error, or that none does. After `botbox routine with key` an agent in the machine does this with the API key. It has the browser and no shell, and may cost 25 cents.
 5. A find goes to the file of the routine and gives one notice on the Mac. `botbox routine show NAME` prints it.
 
-A bot cannot make a routine. With the tools `offer_watch` and `offer_message` it can offer one, or a message at a set time. They change nothing: the offer stands in `talk.jsonl` as a step, and whoever shows the talk lets the person set it up. A page that talks a bot into an offer still needs that yes.
-
-### Files for the person
-
-With `offer_file` a bot offers a file from its machine. This is the only way for a file from the machine to the Mac, so it is narrow. The name may hold letters, digits, spaces, `-`, `_` and dots, and has to end in `.csv`, `.txt`, `.md` or `.json`. The file has to be plain text of 2 MB at most. A `.csv` with a cell that begins like a formula is refused, because a page could have written that cell and a program for tables would run it. The engine writes what passes to `files/` in the folder of the bot and says so in its answer. Whoever shows the talk lets the person save a copy. After 200 files a bot can offer no more. Nothing deletes old ones by itself.
-
 All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. An errand counts as failed from its start until it is done, so a crash or a full disk cannot start it again and again. When the agent cannot finish, for example because the day's money is spent, its news stays news for the next look.
 
-Measured on one shopping search with 31 offers in December 2026, with Haiku 5.5 and the API key: the first look cost about 4 cents, one with a single new offer less than 1 cent, and two without news nothing.
+A bot cannot make a routine. With the tools `offer_watch` and `offer_message` it can offer one, or a message at a set time. They change nothing: the offer stands in `talk.jsonl` as a step, and whoever shows the talk lets the person set it up. A page that talks a bot into an offer still needs that yes.
 
 Limits:
 
 - A thing is known by its name. Two shops with the same name for it count as one offer, the cheaper one.
 - A page that loads more while a person scrolls is read as far as it came by itself.
 - A find is the word of a model about pages that anybody can write. Look at the shop before you buy.
+
+### Files for the person
+
+With `offer_file` a bot offers a file from its machine. This is the only way for a file from the machine to the Mac, so it is narrow. The name may hold letters, digits, spaces, `-`, `_` and dots, and has to end in `.csv`, `.txt`, `.md` or `.json`. The file has to be plain text of 2 MB at most. A `.csv` with a cell that begins like a formula is refused, because a page could have written that cell and a program for tables would run it. The engine writes what passes to `files/` in the folder of the bot and says so in its answer. Whoever shows the talk lets the person save a copy. After 200 files a bot can offer no more. Nothing deletes old ones by itself.
+
+## What stays open
+
+- What an open site does with the data it gets. The agent can send an open site anything it can read, and a page can talk it into that. Use `*` only for a machine that holds nothing worth taking.
+- A site on the list can share its servers with others. A program can name the open one to the proxy and another one inside the encrypted connection, where the proxy cannot look.
+- What an agent did on a site. The log has the name of each site and the time of each connection. What goes through is encrypted.
+- A check on a machine that someone took over. What the planted listeners saw is this Mac's word, but the other answers are the machine's own, and root there could lie. Run the check before an agent has had the machine.
+- Lookups at the machine's own gateway have no control in the check, since this Mac cannot ask that gateway. They were seen to work by hand on a machine without the seal.
+- What you type while you have the browser. It goes into the machine, and root there can read it. Type no password.
+- An unknown hole in macOS or its virtualization. The process that runs the virtual hardware belongs to Apple and stands outside the sandbox.
+- A hole in Claude Code or Codex itself. Their sandboxes open your login Keychain for the one and `~/.codex/auth.json` for the other, so that they can renew the sign-in. Whoever took over such a program could read or damage that. The model has no tool that reaches there.
+- What the agent on the Mac knows. It can repeat in the machine whatever stands in its conversation. Tell it nothing private.
+- Software that already runs on the Mac under your account. It can change all of this, and it can ask the Keychain for the API key.
+- Runs with the API key that share a machine. They are one user there, so one can take the token of another while that one lives.
+- The exact cost with the API key. The day's limit is kept with list prices, and a PDF can cost more than was set aside for it. All of it is counted afterwards, and the day then ends. Give the key a limit of its own.
+- Your own public address in the minutes after your provider changes it. The proxy refuses that address, because a router may answer on it from inside the home, and looks for a new one every five minutes.

@@ -1,0 +1,41 @@
+// Tests of messages at a set time, as the window has them.
+namespace botbox
+
+test "a time is read as people write it" {
+    let times: Vec<(str, u64)> = [("8", 480), ("8:00", 480), ("08:30", 510), (" 20.15 ", 1_215), ("8 pm", 1_200), ("12am", 0), ("12:05 PM", 725), ("0:00", 0), ("23:59", 1_439)]
+    for (text, minute) in times {
+        assert minute_of(text) == .Some(minute)
+    }
+    for text in ["", "24:00", "8:60", "8:5", "8:000", "13 pm", "0am", "noon", "8:00:00", ":30", "-1"] { assert minute_of(text) is .None }
+}
+
+priv fn on(days: str) -> str { timed_words(botbox.bots.Timed { text: "a", minute: 485, days: [day == '1' for day in days.chars()] }) }
+
+test "the days are said shortly" {
+    assert on("1111111") == "Every day at 8:05"
+    assert on("1111100") == "Weekdays at 8:05"
+    assert on("0010000") == "Wednesdays at 8:05"
+    assert on("1010100") == "Mon, Wed and Fri at 8:05"
+    assert on("0000011") == "Sat and Sun at 8:05"
+}
+
+test "the form makes one, and changes one that is there" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.inbox.push(.NewTimed)
+        app.turn(1, 0)
+        assert !app.can_save()
+        app.job.set_text("Look at the lamps")
+        app.name.set_text("7:30")
+        app.inbox.push(.Day { at: 6 })
+        app.inbox.push(.SaveForm)
+        app.turn(2, 0)
+        let days = [true, true, true, true, true, true, false].to_vec()
+        assert app.page == .Talk && app.orders == [botbox.bots.Order.Schedule { id: "one", timed: botbox.bots.Timed { text: "Look at the lamps", minute: 450, days: days.clone() } }]
+        app.seen.more.times = [botbox.bots.Timed { name: "17", text: "b", minute: 60, days: days.clone() }]
+        app.inbox.push(.EditTimed { name: "17" })
+        app.turn(3, 0)
+        assert app.name.text() == "1:00" && app.timed_in_form() == .Some(botbox.bots.Timed { name: "17", text: "b", minute: 60, days: days.clone() })
+    }
+}

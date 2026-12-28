@@ -1,0 +1,81 @@
+// Which machines run. This is the plain part: it looks at what holds and says what to do.
+namespace botbox.bots
+
+/// What holds for one bot.
+@derive(Copy)
+pub struct Facts {
+    /// Its engine runs.
+    pub awake: bool
+    /// The engine takes orders.
+    pub ready: bool = false
+    pub busy: bool = false
+    /// It waits for the person.
+    pub asks: bool = false
+    /// It has something to do: a message, or a routine whose time has come.
+    pub due: bool = false
+    /// It is next in a group. Its machine starts early when nobody else needs the room.
+    pub soon: bool = false
+    /// The person wants it to rest.
+    pub told_to_rest: bool = false
+    /// Nothing happened for this long.
+    pub idle_ns: u64 = 0
+    /// The last start failed, and the time for another one has not come.
+    pub held_back: bool = false
+}
+
+@derive(Copy, Eq, Show)
+pub enum Move {
+    Nothing
+    /// Its messages can go to it.
+    Hand
+    Start
+    /// There is no room for it.
+    Wait
+    Rest
+}
+
+/// One move for each bot, in the same order. Those further up in the list start first. `taken` is
+/// room that something else has, such as a machine that is being made.
+pub fn moves_for(bots: Vec<Facts>, taken: u64, most: u64) -> Vec<Move> {
+    let running = taken
+    for bot in bots { if bot.awake { running += 1 } }
+    let moves: Vec<Move> = []
+    let crowded = false
+    let early = false
+    let leaving = false
+    for bot in bots {
+        let next: Move = if bot.awake {
+            if bot.told_to_rest { .Rest } else if bot.ready && bot.due { .Hand } else if may_rest(bot) && bot.idle_ns >= REST_AFTER_NS { .Rest } else { .Nothing }
+        } else if !bot.due || bot.told_to_rest || bot.held_back { .Nothing } else if running < most {
+            running += 1
+            .Start
+        } else {
+            crowded = true
+            .Wait
+        }
+        leaving = leaving || next == .Rest
+        moves.push(next)
+    }
+    for at in 0..bots.len() {
+        let bot = bots[at]
+        if !bot.soon || bot.awake || moves[at] != .Nothing || bot.told_to_rest || bot.held_back { continue }
+        if running < most {
+            running += 1
+            moves[at] = .Start
+        } else { early = true }
+    }
+    if (crowded || early) && !leaving && longest_idle(bots, !crowded) is .Some(at) { moves[at] = .Rest }
+    moves
+}
+
+priv fn may_rest(bot: Facts) -> bool { bot.ready && !bot.busy && !bot.asks && !bot.due }
+
+/// The one that makes room. One that comes next itself is spared when nobody else has work.
+priv fn longest_idle(bots: Vec<Facts>, spares_soon: bool) -> Option<u64> {
+    let found: Option<u64> = .None
+    for at in 0..bots.len() {
+        if !bots[at].awake || !may_rest(bots[at]) || bots[at].idle_ns < YIELD_AFTER_NS || spares_soon && bots[at].soon { continue }
+        if found is .None || found is .Some(before) && bots[before].idle_ns < bots[at].idle_ns { found = .Some(at) }
+    }
+    found
+}

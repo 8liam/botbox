@@ -1,0 +1,21 @@
+// How large text is drawn.
+namespace botbox.look
+
+@derive(Copy, Eq, Show)
+pub enum TextSize {
+    Small
+    Medium
+    Large
+    ExtraLarge
+}
+
+pub const TEXT_SIZES: [TextSize; 4] = [.Small, .Medium, .Large, .ExtraLarge]
+
+pub fn TextSize.label(size: TextSize) -> str {
+    match size { .Small => "Small", .Medium => "Medium", .Large => "Large", .ExtraLarge => "Extra large" }
+}
+
+/// Size of one rem, which all interface and message text follows.
+pub fn TextSize.rem(size: TextSize) -> f32 {
+    match size { .Small => 15.0, .Medium => 16.0, .Large => 18.0, .ExtraLarge => 20.0 }
+}

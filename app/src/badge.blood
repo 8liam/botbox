@@ -1,0 +1,13 @@
+// The number on the icon in the Dock: how many bots need the person now.
+namespace botbox
+
+/// Bots that wait for the person or could not start. One that asks in a group counts once, as itself.
+fn App.calls(app: App) -> u64 { app.seen.bots.count({ bot => place_of_bot(bot, app.read_at(bot)) == .Calls }) }
+
+/// Brings the icon up to date. `shown` is the number on it. Without an icon nothing happens.
+fn show_calls(app: App, mut shown: u64) needs { ui.desktop.Host } {
+    let calls = app.calls()
+    if calls == shown { return }
+    let set: Option<()> = try ui.desktop.set_dock_badge(if calls == 0 { .None } else { .Some("$calls") })
+    if set is .Some(_) { shown = calls }
+}

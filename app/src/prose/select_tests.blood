@@ -1,0 +1,82 @@
+namespace botbox.prose
+
+/// Room for 20 letters in a line.
+priv const NARROW: f32 = 20.0 * LETTER
+
+priv fn whole(page: Page) -> str {
+    let (.Some(start), .Some(end)) = (page.first_spot(), page.last_spot()) else { return "" }
+    page.text_between(start, end)
+}
+
+test "a copy has no breaks where only the page broke a line" {
+    provide { Letters.Columns(LETTER) } {
+        let page = page_of("first words of a long paragraph\n\nand another", dark(), NARROW)
+        assert page.texts.len() > 2
+        assert whole(page) == "first words of a long paragraph\n\nand another"
+    }
+}
+
+test "words of several styles are copied as one sentence" {
+    provide { Letters.Columns(LETTER) } {
+        assert whole(page_of("Use **two** `files` and [docs](https://a.dev).", dark(), 900.0)) == "Use two files and docs (a.dev)."
+    }
+}
+
+test "lists keep their signs and tables their columns" {
+    provide { Letters.Columns(LETTER) } {
+        assert whole(page_of("Do:\n\n1. one\n   - inner\n2. two\n", dark(), 900.0)) == "Do:\n\n1. one\n  - inner\n2. two"
+        assert whole(page_of("- [x] done\n- [ ] open\n", dark(), 900.0)) == "- [x] done\n- [ ] open"
+        assert whole(page_of("| a | b |\n|---|---|\n| 1 | 2 |\n", dark(), 900.0)) == "a\tb\n1\t2"
+    }
+}
+
+test "code is copied line by line and without the name of its language" {
+    provide { Letters.Columns(LETTER) } {
+        assert whole(page_of("Run:\n\n```ts\nlet a\n\n  b\n```\n\nThen", dark(), 900.0)) == "Run:\n\nlet a\n\n  b\n\nThen"
+        assert whole(plain_page("a\n\nb", dark(), .Body, 900.0)) == "a\n\nb"
+    }
+}
+
+test "a point finds the letter beside it" {
+    provide { Letters.Columns(LETTER) } {
+        let theme = dark()
+        let page = plain_page("abcd\nef", theme, .Body, 900.0)
+        let height = theme.line_height(.Body)
+        assert page.spot_at(2.4 * LETTER, 1.0) == .Some(Spot { text: 0, offset: 2 })
+        assert page.spot_at(500.0, 1.0) == .Some(Spot { text: 0, offset: 4 })
+        assert page.spot_at(0.0, height + 1.0) == .Some(Spot { text: 1, offset: 0 })
+        assert page.spot_at(500.0, -5.0) == .Some(Spot { text: 0, offset: 0 })
+        assert page.spot_at(0.0, 500.0) == .Some(Spot { text: 1, offset: 2 })
+        assert page_of("", theme, 900.0).spot_at(0.0, 0.0) == .None
+    }
+}
+
+test "two clicks take a word and three a paragraph over its lines" {
+    provide { Letters.Columns(LETTER) } {
+        let page = page_of("first words of a long paragraph\n\nand another", dark(), NARROW)
+        let inside = Spot { text: 0, offset: 7 }
+        let (from, to) = page.around(inside, .Word)
+        assert page.text_between(from, to) == "words"
+        let (start, end) = page.around(inside, .Paragraph)
+        assert page.text_between(start, end) == "first words of a long paragraph"
+    }
+}
+
+test "the mark is as wide as the letters it covers" {
+    provide { Letters.Columns(LETTER) } {
+        let page = plain_page("abcd\nef", dark(), .Body, 900.0)
+        page.mark(Spot { text: 0, offset: 1 }, Spot { text: 1, offset: 1 })
+        assert [(rect.x, rect.w) for rect in page.marked] == [(LETTER, 3.0 * LETTER), (0.0, LETTER)]
+        page.unmark()
+        assert page.marked.is_empty()
+    }
+}
+
+test "a place in text that got shorter moves to its end" {
+    provide { Letters.Columns(LETTER) } {
+        let page = plain_page("né", dark(), .Body, 900.0)
+        assert page.text_between(Spot { text: 0, offset: 0 }, Spot { text: 7, offset: 90 }) == "né"
+        // In the middle of a letter of two bytes.
+        assert page.text_between(Spot { text: 0, offset: 0 }, Spot { text: 0, offset: 2 }) == "n"
+    }
+}

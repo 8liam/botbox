@@ -1,0 +1,34 @@
+// The page with the settings: what holds for all bots, and the keys, which stand in no menu.
+namespace botbox
+
+fn draw_settings(app: App, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let side = std.num.max<f32>((layout.paper_w - FORM) / 2.0, 0.0)
+    v.scroll("settings", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.sheet_height()), gap: SETTINGS_SPACE, pad: ui.Insets.xy(side, TOPBAR - PAPER_GAP) }) { mut v =>
+        v.row("head", ui.Box { h: .Hug, align: .Center }) { mut v =>
+            botbox.widgets.line(mut v, kit, "title", SETTINGS, botbox.widgets.Line { text: .Display, color: kit.colors().ink, max_w: FORM })
+            v.spacer("space", .Fill, .Fixed(0.0))
+            botbox.widgets.button(mut v, kit, "done", botbox.widgets.Button { label: DONE }, .ClosePage)
+        }
+        if app.seen.at_login is .Some(on) {
+            botbox.widgets.group(mut v, kit, "general") { mut v =>
+                botbox.widgets.setting(mut v, kit, "login", botbox.widgets.Setting { title: AT_LOGIN, detail: AT_LOGIN_HELP, first: true }) { mut v =>
+                    botbox.widgets.switch(mut v, kit, "switch", AT_LOGIN, on, .AtLogin { on: !on })
+                }
+            }
+        }
+        v.col("keys", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
+            botbox.widgets.field_label(mut v, kit, "label", KEYS)
+            botbox.widgets.group(mut v, kit, "all") { mut v =>
+                for at in 0..KEY_WORDS.len() {
+                    let (key, words) = KEY_WORDS[at]
+                    botbox.widgets.group_row(mut v, kit, "key-$at", at == 0) { mut v =>
+                        botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { color: kit.colors().ink })
+                        v.spacer("space", .Fill, .Fixed(0.0))
+                        botbox.widgets.key_cap(mut v, kit, "cap", key)
+                    }
+                }
+            }
+        }
+    }
+}

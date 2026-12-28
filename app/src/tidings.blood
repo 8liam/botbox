@@ -1,0 +1,156 @@
+// What the person is told while the window is not in front: a bot needs something, a bot is done, or a
+// group has answered. Each thing once. What was already so when the window opened is no news.
+namespace botbox
+
+@derive(Eq, Show)
+struct Tiding {
+    /// Of the bot or the group. A later tiding about the same one takes the place of this one.
+    id: str
+    title: str
+    body: str
+}
+
+/// What the person has been told about a bot or a group, or had in front of them.
+priv struct Told {
+    id: str
+    /// What it asked for last, from `asks_of`.
+    asks: Vec<str>
+    /// The time of the last word that needs no tiding any more.
+    until: i64
+    /// A newer word, and since when nobody is at work after it.
+    fresh: Option<(i64, u64)> = .None
+}
+
+struct Tidings {
+    told: Vec<Told> = []
+    /// Bots and groups whose tiding is on the screen or in the list of macOS.
+    shown: Vec<str> = []
+    /// The one whose tiding was clicked, until the window can open it.
+    clicked: str = ""
+    /// The window came to the front a moment ago, maybe by a click that arrives only now.
+    watch_until: u64 = 0
+    was_in_front: bool = false
+}
+
+/// A bot or a group, as far as it matters here.
+priv struct Stand {
+    id: str
+    title: str
+    body: str
+    asks: Vec<str>
+    /// It is done with everything.
+    rests: bool
+    /// It is on, so without asks it has none.
+    awake: bool
+    /// The last word is its own, and not read yet.
+    news: bool
+    last_at: i64
+}
+
+/// Names each thing that a bot waits for.
+priv fn asks_of(bot: botbox.bots.Bot) -> Vec<str> {
+    let asks: Vec<str> = []
+    for browser in bot.now.browsers {
+        if browser.step is .Some(step) { asks.push("${browser.name}/step/${step.id}") }
+        if browser.asked is .Some(site) { asks.push("${browser.name}/site/$site") }
+    }
+    asks
+}
+
+/// A bot or a page can have written the words, so they stay on one line and end somewhere.
+fn in_brief(text: str) -> str { short(botbox.bots.plain(text).replace("\n", " "), TIDING_LETTERS) }
+
+priv fn stands_in(app: App) -> Vec<Stand> {
+    let stands: Vec<Stand> = []
+    for bot in app.seen.bots {
+        let place = place_of_bot(bot, app.read_at(bot))
+        stands.push(Stand {
+            id: bot.id.clone(), title: in_brief(bot.name), body: in_brief(app.words_about_bot(bot)), asks: asks_of(bot), awake: bot.now.phase.is_awake()
+            rests: place is .News | .Away, news: place == .News && bot.last_by == .Bot, last_at: bot.last_at
+        })
+    }
+    // What a member asks for is told in its own name.
+    for group in app.seen.groups {
+        stands.push(Stand {
+            id: group.id.clone(), title: in_brief(group.name), body: in_brief(app.words_about_group(group)), asks: [], awake: true
+            rests: group.turn is .None && group.unsent.is_empty(), news: app.has_news(group), last_at: group.last_at
+        })
+    }
+    stands
+}
+
+/// What the person has to be told now. Call it after each look, and again after `wait_ns`.
+fn Tidings.hear(mut tidings: Tidings, app: App) -> Vec<Tiding> {
+    let news: Vec<Tiding> = []
+    if app.seen.reach != .Open { return news }
+    for stand in stands_in(app) {
+        let known = tidings.told.find_index({ one => one.id == stand.id })
+        let .Some(at) = known else {
+            tidings.told.push(Told { id: stand.id.clone(), asks: stand.asks.clone(), until: stand.last_at })
+            continue
+        }
+        if tidings.told[at].hear(stand, app.in_front, app.now_ns) { news.push(Tiding { id: stand.id.clone(), title: stand.title.clone(), body: stand.body.clone() }) }
+    }
+    news
+}
+
+/// Whether the person has to be told how this one stands.
+priv fn Told.hear(mut told: Told, stand: Stand, in_front: bool, now_ns: u64) -> bool {
+    let asks_anew = stand.asks.any({ ask => !told.asks.contains(ask) })
+    // While the keeper starts anew, nobody seems to ask, and then the same things come back.
+    if !stand.asks.is_empty() || stand.awake { told.asks = stand.asks.clone() }
+    if !stand.rests {
+        told.fresh = .None
+        return asks_anew && !in_front
+    }
+    if in_front || !stand.news { told.until = std.num.max(told.until, stand.last_at) }
+    if stand.last_at <= told.until {
+        told.fresh = .None
+        return false
+    }
+    let since = if told.fresh is .Some((word, since)) && word == stand.last_at { since } else { now_ns }
+    told.fresh = .Some((stand.last_at, since))
+    // Between two turns of a group, and while the keeper starts anew, all seem to be done for a moment.
+    if now_ns < since + REST_NS { return false }
+    told.until = stand.last_at
+    told.fresh = .None
+    true
+}
+
+/// How long nothing has to be looked at again.
+fn Tidings.wait_ns(tidings: Tidings, now_ns: u64) -> u64 {
+    // A click on a tiding does not wake the window by itself.
+    let wait = if !tidings.shown.is_empty() || now_ns < tidings.watch_until { TICK_NS } else { 60 * TICK_NS }
+    for told in tidings.told { if told.fresh is .Some((_, since)) { wait = std.num.min(wait, std.num.max(since + REST_NS, now_ns) - now_ns) } }
+    wait
+}
+
+/// Tells the person what is new, takes back what they have in front of them, and opens the one whose
+/// tiding they clicked. True when the app has to act on such a click. Without a bundle or without the
+/// permission macOS shows nothing, and that is no trouble for the person.
+fn tell(mut app: App, mut tidings: Tidings) -> bool needs { ui.desktop.Host } {
+    if app.in_front && !tidings.was_in_front { tidings.watch_until = app.now_ns + CLICK_NS }
+    tidings.was_in_front = app.in_front
+    for tiding in tidings.hear(app) {
+        let sent: Option<()> = try ui.desktop.notify(ui.desktop.Notification { title: tiding.title.clone(), body: tiding.body.clone(), identifier: .Some(tiding.id.clone()) })
+        if sent is .Some(_) && !tidings.shown.contains(tiding.id) { tidings.shown.push(tiding.id.clone()) }
+    }
+    if app.in_front && app.page == .Talk && tidings.shown.contains(app.open) {
+        tidings.shown.retain({ id => id != app.open })
+        let _: Option<()> = try ui.desktop.dismiss_notification(app.open)
+    }
+    let click: Option<Option<str>> = try ui.desktop.poll_notification_click()
+    if click is .Some(.Some(id)) { tidings.clicked = id.clone() }
+    if tidings.clicked == "" || app.seen.reach != .Open { return false }
+    let id = std.mem.replace(mut tidings.clicked, "")
+    tidings.shown.retain({ one => one != id })
+    app.open_from_outside(id)
+}
+
+/// Opens a bot or a group that was clicked outside of the window. False when it is deleted by now.
+fn App.open_from_outside(mut app: App, id: str) -> bool {
+    if !app.exists(id) { return false }
+    app.inbox.push(.CloseDialog)
+    app.inbox.push(.Open { id: id.clone() })
+    true
+}

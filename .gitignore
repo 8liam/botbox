@@ -1,5 +1,7 @@
 .DS_Store
 .env
 .blood/
-/botbox
-/botbox-claude
+/build
+/app/botbox-app
+/engine/botbox
+/engine/botbox-claude

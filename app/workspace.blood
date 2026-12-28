@@ -1,0 +1,5 @@
+/// The window. ../docs/APP.md says what is where.
+Workspace {
+    members: ["native", "src", "src/*"]
+    toolchain: "0.0.26"
+}

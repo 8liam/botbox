@@ -1,0 +1,16 @@
+namespace botbox.input
+
+/// Where a selection began and where the caret is, in bytes. The two are equal without a selection.
+@derive(Copy, Eq, Show)
+pub struct Selection {
+    pub anchor: u64 = 0
+    pub caret: u64 = 0
+}
+
+pub fn Selection.at(offset: u64) -> Selection { Selection { anchor: offset, caret: offset } }
+
+pub fn Selection.start(selection: Selection) -> u64 { std.num.min(selection.anchor, selection.caret) }
+
+pub fn Selection.end(selection: Selection) -> u64 { std.num.max(selection.anchor, selection.caret) }
+
+pub fn Selection.is_empty(selection: Selection) -> bool { selection.anchor == selection.caret }

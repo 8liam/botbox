@@ -1,0 +1,13 @@
+/// C for what Blood has no library for. As small as possible.
+Package {
+    name: "native"
+    caps: []
+    ffi: Ffi {
+        symbols: ["botbox_*"]
+        common: Link {
+            c_sources: ["window.c", "menu.c", "panel.c", "given.c"]
+            c_flags: ["-std=gnu11", "-Wall", "-Wextra"]
+            libs: ["objc"]
+        }
+    }
+}

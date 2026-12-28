@@ -1,0 +1,100 @@
+// Tests of what the list says.
+namespace botbox
+
+priv const HOUR: i64 = 3_600
+/// Tuesday, 29 December 2026, 2:00 in universal time.
+priv const TUESDAY: i64 = 1_798_509_600
+
+priv fn bot_named(id: str, said: str, next: Option<i64> = .None) -> botbox.bots.Bot {
+    botbox.bots.Bot { id: id.clone(), name: id.upper(), job: "", model: "", sites: [], now: botbox.bots.Now {}, unsent: [], last: said.clone(), last_by: .Bot, last_at: 5, next }
+}
+
+priv fn text_of(phrases: Vec<Phrase>) -> str {
+    let text = ""
+    for phrase in phrases { match phrase { .Words(words) => text.push(words), .Name { name, .. } => text.push(name) } }
+    text
+}
+
+test "a line leaves out the opener and stops after a short sentence" {
+    assert brief("On it. Two match so far. Harbour Power is next.") == "Two match so far. Harbour Power is next."
+    assert brief("Basil seeds are back at Fennmark, $$2.90 a packet. Sow them indoors from late February.") == "Basil seeds are back at Fennmark, $$2.90 a packet."
+    assert brief("Desk lamp, 40 W: no. Fennmark lists it at $$179, that is $$10 more than your price.") == "Desk lamp, 40 W: no. Fennmark lists it at $$179, that is $$10 more than your price."
+    assert brief("Done.") == "Done."
+    assert brief("") == ""
+    let long = brief("word ".repeat(100))
+    assert long.ends_with("word...") && long.len() <= LONGEST_LINE + 3
+    // Without a single space there is no better place to cut.
+    assert std.text.char_count(brief("ä".repeat(200))) == LONGEST_LINE + 3
+}
+
+test "a bot that is done keeps its line until the person has read it" {
+    let bot = bot_named("a", "Found one.")
+    assert place_of_bot(bot, 0) == .News
+    assert place_of_bot(bot, 5) == .Away
+    bot.unsent = ["more"]
+    assert place_of_bot(bot, 5) == .Busy
+    bot.now.phase = .Failed
+    assert place_of_bot(bot, 5) == .Calls
+}
+
+test "a bot that asks says so in our words, not in those of the page" {
+    let bot = bot_that_asks("a lamp").bots[0].clone()
+    assert place_of_bot(bot, 99) == .Calls
+    assert words_about(bot) == "wants to press a button at shop.example."
+}
+
+test "when a bot is back, on the clock of the wall" {
+    assert back_words(.None, TUESDAY, 0) == ""
+    assert back_words(.Some(TUESDAY - 1), TUESDAY, 0) == "soon"
+    assert back_words(.Some(TUESDAY + 3 * HOUR + 300), TUESDAY, 0) == "at 5:05"
+    // Eleven hours ahead it is one in the afternoon, and midnight comes earlier.
+    assert back_words(.Some(TUESDAY + 3 * HOUR), TUESDAY, 11 * HOUR) == "at 16:00"
+    assert back_words(.Some(TUESDAY + 12 * HOUR), TUESDAY, 11 * HOUR) == "tomorrow"
+    assert back_words(.Some(TUESDAY - 4 * HOUR), TUESDAY - 5 * HOUR, -5 * HOUR) == "at 17:00"
+    assert back_words(.Some(TUESDAY + 48 * HOUR), TUESDAY, 0) == "on Thursday"
+    assert back_words(.Some(TUESDAY + 240 * HOUR), TUESDAY, 0) == "in 10 days"
+}
+
+test "bots that are away share a sentence" {
+    let day = 24 * HOUR
+    let bots: Vec<botbox.bots.Bot> = [bot_named("a", ""), bot_named("b", "", .Some(TUESDAY + 2 * day)), bot_named("c", "", .Some(TUESDAY + HOUR)), bot_named("d", "", .Some(TUESDAY + 2 * day + 1))]
+    assert text_of(away_words(bots, TUESDAY, 0)) == "C is back at 3:00 and B and D on Thursday. A has nothing planned."
+    assert text_of(away_words([bots[0].clone(), bots[0].clone()], TUESDAY, 0)) == "A and A have nothing planned."
+    assert text_of(away_words([], TUESDAY, 0)) == ""
+}
+
+test "eight bots have eight characters, and more share them" {
+    let bots = [bot_named("bot$at", "") for at in 0..11u64]
+    let looks = looks_of(bots)
+    for first in 0..8u64 { for second in 0..first { assert looks[first].1 != looks[second].1 } }
+    // The order in the list does not matter.
+    bots.reverse()
+    assert looks_of(bots) == looks
+}
+
+test "a chosen character stays, and nobody else gets it" {
+    let bots = [bot_named("bot$at", "") for at in 0..8u64]
+    let before = looks_of(bots)
+    bots[5].look = .Some(before[2].1)
+    let looks = looks_of(bots)
+    assert looks[0] == ("bot5", before[2].1)
+    for first in 0..8u64 { for second in 0..first { assert looks[first].1 != looks[second].1 } }
+    assert free_look(looks, 8) == 0 && free_look([("a", 7)], 7) == 0
+}
+
+test "going on from a bot marks its last word as read, once" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(botbox.bots.Seen { bots: [bot_named("a", "Found one."), bot_named("b", "Nothing.")] })
+        assert app.open == "a"
+        app.inbox.push(.Open { id: "b" })
+        app.turn(1, 0)
+        assert app.orders == [botbox.bots.Order.Read { id: "a", at: 5 }]
+        assert place_of_bot(app.seen.bots[0], app.read_at(app.seen.bots[0])) == .Away
+        app.orders = []
+        app.inbox.push(.Open { id: "a" })
+        app.inbox.push(.New)
+        app.turn(2, 0)
+        assert app.orders == [botbox.bots.Order.Read { id: "b", at: 5 }]
+    }
+}

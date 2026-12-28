@@ -1,0 +1,675 @@
+// What the window remembers, and what happens when the person does something. Drawing only reads it.
+namespace botbox
+
+@derive(Copy, Eq)
+struct Room {
+    w: f32
+    h: f32
+}
+
+/// What stands in the middle.
+@derive(Copy, Eq, Show)
+enum Page { Talk, New, Edit, Watch, Timed, NewGroup, EditGroup, Settings }
+
+enum Msg {
+    /// Only wakes the window.
+    Wake
+    Window { info: ui.WindowInfo }
+    Open { id: str }
+    New
+    NewGroup
+    /// The open bot or group.
+    Edit
+    /// A tick beside a bot, in the form of a group.
+    Pick { id: str }
+    /// The names behind an `@`.
+    Menu { event: botbox.widgets.MenuEvent }
+    ClosePage
+    Settings
+    /// Makes the machine that new bots are copies of.
+    SetUp
+    AtLogin { on: bool }
+    Name { heard: botbox.input.Heard }
+    Job { heard: botbox.input.Heard }
+    Sites { heard: botbox.input.Heard }
+    Model { at: u64 }
+    Look { at: u64 }
+    Share { heard: botbox.input.Heard }
+    /// Opens the form of a new price watch.
+    NewWatch
+    /// Opens the form that a bot has filled in.
+    TakeOffer { offer: botbox.bots.Offer }
+    /// Asks where a file of a bot goes, and saves it there.
+    SaveFile { bot: str, file: botbox.bots.GivenFile }
+    /// Ends the app and opens the new build of it.
+    Restart
+    /// Asks for a file whose text goes into the message box.
+    AskFile
+    WatchName { heard: botbox.input.Heard }
+    WatchPage { heard: botbox.input.Heard }
+    Every { at: u64 }
+    LookNow { name: str }
+    Unwatch { name: str }
+    /// Opens the form of a message at a set time.
+    NewTimed
+    EditTimed { name: str }
+    DropTimed { name: str }
+    /// Turns a day of the week on or off, Monday first.
+    Day { at: u64 }
+    ForgetNotes
+    SignIn { service: botbox.bots.Service }
+    /// The same again after a run that ended at this time.
+    Again { at: i64, words: str }
+    SaveForm
+    Text { heard: botbox.input.Heard }
+    Send
+    Stop
+    Wheel { down: f32 }
+    /// The mouse over the words of the talk.
+    Point { pointing: Pointing }
+    CopySelected
+    Copy { text: str }
+    /// Asks for the menu of what lies in the talk at this point.
+    MenuAt { x: f32, y: f32 }
+    /// Asks for the menu of a bot or a group in the list.
+    MenuOf { id: str }
+    OpenFind
+    /// More of the open talk, before what is shown.
+    Earlier
+    Find { event: botbox.widgets.FindEvent }
+    Thumb { drag: botbox.widgets.ThumbDrag }
+    /// Puts the column at the right away, or back.
+    Solo
+    /// Shows all things done in this part, or what one of them gave.
+    Unfold { key: str }
+    Tap { tap: botbox.prose.Tap }
+    Decide { bot: str, browser: str, step: str, yes: bool }
+    Skip { bot: str, browser: str }
+    TakeOver
+    GiveBack
+    Hand { moves: Vec<str> }
+    Rest
+    AskClear
+    Clear
+    /// Opens the menu with the models, or closes it.
+    Models
+    /// Opens a talk that was put away.
+    OpenOld { name: str }
+    /// Goes back to the talk of today.
+    CloseOld
+    DropOld
+    AskDelete
+    Delete
+    CloseDialog
+    Remove { id: str }
+    CloseToast
+    OpenSettings
+}
+
+struct App {
+    kit: botbox.widgets.Kit
+    size: Room
+    /// The window has the keyboard. Else the person is told what happens.
+    in_front: bool = true
+    now_ns: u64 = 0
+    /// The time of day, in nanoseconds since 1970.
+    wall_ns: i64 = 0
+    seen: botbox.bots.Seen = botbox.bots.Seen { bots: [], reach: .Unknown }
+    open: str = ""
+    page: Page = .Talk
+    /// The name of a talk that was put away and is on the screen now, or nothing.
+    old: str = ""
+    text: botbox.input.Field
+    name: botbox.input.Field
+    job: botbox.input.Field
+    sites: botbox.input.Field
+    share: botbox.input.Field
+    /// The place in the lists of `config.blood`.
+    model: u64 = 0
+    look: u64 = 0
+    watch_name: botbox.input.Field
+    watch_page: botbox.input.Field
+    every: u64 = 0
+    /// The message at a set time in the form, empty for a new one. Its text and its time are in `job` and `name`.
+    timed: str = ""
+    days: Vec<bool> = []
+    /// The bots with a tick in the form of a group, in this order.
+    picked: Vec<str> = []
+    /// The row of the names behind an `@`, and the `@` whose names were put away.
+    marked: u64 = 0
+    hushed: Option<u64> = .None
+    /// The menu with the models is open.
+    choosing: bool = false
+    /// Texts that were typed for bots that are not open now.
+    drafts: Vec<(str, str)> = []
+    /// The bot or group that opens as soon as it is there.
+    last_open: str = ""
+    /// False until the file of the last start was read. Then nothing opens yet.
+    recalled: bool = true
+    /// What that file says now, or will in a moment.
+    written: botbox.bots.Memory
+    /// What the person has read since the window opened, and the character of each bot.
+    read: Vec<(str, i64)> = []
+    looks: Vec<(str, u64)> = []
+    /// The column at the right is put away.
+    solo: bool = false
+    lane: botbox.widgets.Lane = botbox.widgets.Lane { follows: true }
+    grabbed: f32 = 0.0
+    rows: Vec<Laid> = []
+    selecting: Option<Selecting> = .None
+    finding: Option<Finding> = .None
+    unfolded: Vec<str> = []
+    deleting: bool = false
+    clearing: bool = false
+    /// The person wants the mouse of the browser on the screen.
+    control: bool = false
+    /// The name of the browser that was on the screen when the person took its mouse. It stays that one.
+    driven: str = ""
+    /// When the engine last said that it has it.
+    held_ns: u64 = 0
+    screen: Option<Shown> = .None
+    /// The place on the graphics card that every picture is put into. 0 before the first.
+    image: u64 = 0
+    /// The steps that wait, and how much of them the person has had on the screen.
+    looked: Vec<Looked> = []
+    toast: Option<(str, u64)> = .None
+    /// When the run ended that the person asked for again last.
+    asked_again: i64 = -1
+    /// How many times the person asked for what was before in the open talk.
+    earlier: u64 = 0
+    /// The next rows have more before the ones of now.
+    grows_up: bool = false
+    orders: Vec<botbox.bots.Order> = []
+    links: Vec<str> = []
+    /// The menu that the window shows next at the pointer.
+    choices: Vec<Choice> = []
+    /// A file that the person wants to save, and the bot that it comes from.
+    saves: Option<(str, botbox.bots.GivenFile)> = .None
+    wants_file: bool = false
+    wants_restart: bool = false
+    /// The page of the system settings with the permissions for drives is wanted.
+    wants_settings: bool = false
+    focus: Option<ui.Id> = .None
+    inbox: Vec<Msg> = []
+    /// Draws something in the place of the window buttons, for pictures.
+    draws_buttons: bool = false
+}
+
+/// What the person has seen of a step that waits. All of it has to have been on the screen before
+/// it can be allowed.
+@derive(Eq)
+struct Looked {
+    /// From `step_key`.
+    step: str
+    /// How far down from its top it was on the screen, without a gap.
+    down_to: f32 = 0.0
+    /// It takes another height when the window changes, and has to be looked at again then.
+    height: f32 = 0.0
+    /// When all of it had been seen.
+    whole_ns: Option<u64> = .None
+}
+
+/// The picture of a browser on the graphics card.
+@derive(Eq)
+struct Shown {
+    browser: str
+    image: u64
+    width: f32
+    height: f32
+}
+
+fn App.new(kit: botbox.widgets.Kit, size: Room) -> App needs { botbox.input.Glyphs } {
+    App {
+        kit, size, text: botbox.input.Field.new("", box_shape(kit, 400.0)), name: botbox.widgets.one_line(""), job: botbox.widgets.many_lines("", FORM), sites: botbox.widgets.one_line("")
+        share: botbox.widgets.one_line(""), watch_name: botbox.widgets.one_line(""), watch_page: botbox.widgets.one_line("")
+        written: botbox.bots.Memory.new()
+    }
+}
+
+priv fn box_shape(kit: botbox.widgets.Kit, width: f32) -> botbox.input.Shape {
+    // The letters are those of the messages. Every other field has those of the rows and buttons.
+    let zoom = kit.theme.font(.Prose).effective_pt() / kit.theme.font(.Body).effective_pt()
+    botbox.input.Shape { width, zoom, row_height: kit.theme.line_height(.Prose), min_rows: BOX_ROWS_MIN, max_rows: BOX_ROWS_MAX }
+}
+
+fn App.bot(app: App) -> Option<botbox.bots.Bot> {
+    for bot in app.seen.bots { if bot.id == app.open { return .Some(bot.clone()) } }
+    .None
+}
+
+/// The browser of the open bot that is on the screen.
+fn App.browser(app: App) -> Option<botbox.bots.Browser> {
+    if app.page != .Talk { return .None }
+    let .Some(bot) = app.bot() else { return .None }
+    // Another browser of the bot that asks for the person must not get their hand.
+    if app.control && app.driven != "" { return if bot.now.browsers.find({ one => one.name == app.driven }) is .Some(browser) { .Some(browser.clone()) } else { .None } }
+    shown_of(bot)
+}
+
+/// The browser on the screen and its bot, which in a group is the one that has the turn.
+fn App.live(app: App) -> Option<(botbox.bots.Bot, botbox.bots.Browser)> {
+    if app.page != .Talk || app.old != "" && app.bot() is .None { return .None }
+    if app.bot() is .Some(bot) { return if app.browser() is .Some(browser) { .Some((bot.clone(), browser)) } else { .None } }
+    let worker: Option<botbox.bots.Bot> = if app.group() is .Some(group) && group.turn is .Some(turn) && app.is_on(turn) { app.bot_named(turn.bot) } else { .None }
+    if worker is .Some(bot) && shown_of(bot) is .Some(browser) { .Some((bot.clone(), browser.clone())) } else { .None }
+}
+
+/// One that needs the person or has their hand, else the one used last.
+priv fn shown_of(bot: botbox.bots.Bot) -> Option<botbox.bots.Browser> {
+    if bot.now.browsers.is_empty() { return .None }
+    for browser in bot.now.browsers { if browser.step is .Some(_) || browser.asked is .Some(_) || browser.mine { return .Some(browser.clone()) } }
+    // A price watch has a browser of its own, and the one of the talk may still be empty then.
+    let best = bot.now.browsers[0].clone()
+    for browser in bot.now.browsers { if (browser.used ?? 0) > (best.used ?? 0) { best = browser.clone() } }
+    if best.used == .Some(0) { .None } else { .Some(best) }
+}
+
+/// What the tasks beside the window have to look after.
+fn App.wish(app: App) -> botbox.bots.Wish {
+    let (viewed, browser) = if app.live() is .Some((bot, found)) { (bot.id.clone(), found.name.clone()) } else { ("", "") }
+    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front }
+}
+
+/// Two bots can have steps with the same name.
+fn step_key(bot: str, step: str) -> str { "$bot/$step" }
+
+/// The step that waits for the person and may be answered now.
+fn App.is_settled(app: App, bot: str, step: str) -> bool {
+    for one in app.looked { if one.step == step_key(bot, step) && one.whole_ns is .Some(since) { return app.now_ns >= since + SETTLE_NS } }
+    false
+}
+
+/// How long nothing changes by itself.
+fn App.quiet_ns(app: App) -> u64 {
+    let due = app.now_ns + if app.is_counting() { TICK_NS } else { 60 * TICK_NS }
+    for one in app.looked { if one.whole_ns is .Some(since) && since + SETTLE_NS > app.now_ns { due = std.num.min(due, since + SETTLE_NS) } }
+    if app.toast is .Some((_, since)) { due = std.num.min(due, since + TOAST_NS) }
+    std.num.max(due, app.now_ns) - app.now_ns
+}
+
+fn App.is_counting(app: App) -> bool { app.bot() is .Some(bot) && bot.now.phase is .Working | .Starting | .Making }
+
+/// What gets the keyboard next. A new bot is not in the list at once, and its box is only drawn then.
+fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .New && app.seen.setup != .Ready || app.page == .Talk && app.bot() is .None && app.group() is .None { .None } else { app.focus.take() } }
+
+fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
+    let tended = app.text.tend(app.now_ns, host).with(app.name.tend(app.now_ns, host)).with(app.job.tend(app.now_ns, host)).with(app.sites.tend(app.now_ns, host))
+        .with(app.share.tend(app.now_ns, host)).with(app.watch_name.tend(app.now_ns, host)).with(app.watch_page.tend(app.now_ns, host))
+    if !tended.focused { let _ = ui.WindowHost.set_ime_cursor(host, [ui.ImeCursor.inactive()]) }
+    tended
+}
+
+/// Does what was heard since the last turn and works out what is drawn.
+fn App.turn(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    app.hear_inbox(now_ns, wall_ns)
+    app.refresh()
+}
+
+/// What the person did belongs to what was on the screen then, so it comes before anything new is seen.
+fn App.hear_inbox(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    app.now_ns = now_ns
+    app.wall_ns = wall_ns
+    for msg in std.mem.take(mut app.inbox) { app.hear(msg) }
+}
+
+fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyphs } {
+    if seen.trouble != "" { app.say(seen.trouble) }
+    let ours = seen.talk_of == app.open && seen.old == app.old
+    let parts = std.mem.take(mut app.seen.parts)
+    let more = app.seen.more.clone()
+    let from = app.seen.from
+    // The numbers of the parts are other ones now.
+    if ours && app.seen.talk_of == app.open && app.seen.old == app.old && seen.from != from {
+        app.grows_up = true
+        app.unfolded = []
+        app.selecting = .None
+    }
+    app.seen = seen
+    app.looks = looks_of(app.seen.bots)
+    // The look began before another bot was opened.
+    if !ours {
+        let known = app.seen.talk_of == app.open && app.seen.old == app.old
+        app.seen.parts = if known { parts } else { [] }
+        app.seen.from = if known { from } else { 0 }
+        app.seen.more = if known { more } else { botbox.bots.More {} }
+    }
+    if app.open != "" && !app.exists(app.open) && !app.was_just_made() {
+        app.put_draft_away()
+        app.text.set_text("")
+        app.last_open = app.open.clone()
+        app.open = ""
+        // A question was about the one that is gone.
+        app.deleting = false
+        app.clearing = false
+    }
+    app.give_back()
+    app.open_first()
+    if app.control {
+        if app.browser() is .Some(browser) && browser.mine { app.held_ns = app.now_ns }
+        if app.now_ns > app.held_ns + CONTROL_LIMIT_NS {
+            app.control = false
+            app.say(LOST_CONTROL)
+        }
+    }
+}
+
+/// The files of a new bot or group are there a moment after its button was pressed.
+priv fn App.was_just_made(app: App) -> bool {
+    app.wall_ns - botbox.bots.time_of(app.open) < MAKING_GRACE_NS
+}
+
+fn App.say(mut app: App, text: str) { app.toast = .Some((text.clone(), app.now_ns)) }
+
+fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
+    if id == app.open {
+        app.page = .Talk
+        app.read_talk("")
+        return
+    }
+    app.leave_bot()
+    app.choosing = false
+    app.put_draft_away()
+    app.text.set_text(app.draft_for(id))
+    app.open = id.clone()
+    app.page = .Talk
+    app.control = false
+    app.old = ""
+    app.earlier = 0
+    app.seen.from = 0
+    app.seen.parts = []
+    app.seen.more = botbox.bots.More {}
+    app.seen.talk_of = ""
+    app.rows = []
+    app.unfolded = []
+    app.selecting = .None
+    app.finding = .None
+    app.lane = botbox.widgets.Lane { follows: true }
+    app.screen = .None
+    app.marked = 0
+    app.hushed = .None
+    app.focus = .Some(box_id())
+}
+
+/// Puts another talk of the open bot on the screen: one that was put away, or without a name the one of
+/// today.
+priv fn App.read_talk(mut app: App, name: str) {
+    if name == app.old { return }
+    app.old = name.clone()
+    app.earlier = 0
+    app.control = false
+    app.seen.from = 0
+    app.seen.parts = []
+    app.seen.talk_of = ""
+    app.rows = []
+    app.selecting = .None
+    app.finding = .None
+    app.unfolded = []
+    app.lane = botbox.widgets.Lane { follows: name == "" }
+    if name == "" { app.focus = .Some(box_id()) }
+}
+
+priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    if app.wants_field_menu(msg) { return }
+    match msg {
+        .Wake => {}
+        .Window(info) => {
+            app.size = Room { w: info.w, h: info.h }
+            app.in_front = info.focused
+        }
+        .Open(id) => app.show(id)
+        .New => {
+            app.leave_bot()
+            app.page = .New
+            app.name.set_text("")
+            app.job.set_text("")
+            app.model = first_model(app.seen.services)
+            app.look = free_look(app.looks, app.looks.len())
+            app.focus = .Some(name_id())
+        }
+        .NewGroup => {
+            app.leave_bot()
+            app.page = .NewGroup
+            app.name.set_text("")
+            app.picked = []
+            app.focus = .Some(name_id())
+        }
+        .Pick(id) => app.pick(id)
+        .Menu(event) => app.hear_menu(event)
+        .Models => app.open_models()
+        .OpenFind => app.open_find()
+        .Earlier => app.earlier += 1
+        .Find(event) => app.hear_find(event)
+        .Edit => if app.group() is .Some(group) {
+            app.page = .EditGroup
+            app.name.set_text(group.name)
+            app.picked = group.members.clone()
+            app.focus = .Some(name_id())
+        } else if app.bot() is .Some(bot) {
+            app.page = .Edit
+            app.name.set_text(bot.name)
+            app.job.set_text(bot.job)
+            app.sites.set_text(std.text.join(bot.sites, " "))
+            app.model = place_of(bot.model)
+            app.look = app.look_of(bot.id)
+            app.share.set_text("${app.seen.more.share / botbox.bots.DOLLAR}")
+            app.focus = .Some(name_id())
+        }
+        .ClosePage => app.leave_form()
+        .Settings => {
+            app.leave_bot()
+            app.page = .Settings
+        }
+        .SetUp => app.orders.push(.SetUp)
+        .AtLogin(on) => app.orders.push(.AtLogin { on })
+        .Name(heard) => if app.name.receive(heard) == .Submitted { app.save_form() }
+        .Job(heard) => if app.job.receive(heard) == .Submitted { app.save_form() }
+        .Sites(heard) => if app.sites.receive(heard) == .Submitted { app.save_form() }
+        .Share(heard) => if app.share.receive(heard) == .Submitted { app.save_form() }
+        .Model(at) => app.model = at
+        .Look(at) => app.look = at
+        .NewWatch => app.open_watch("", "")
+        .TakeOffer(offer) => app.take_offer(offer)
+        .Restart => app.wants_restart = true
+        .AskFile => app.wants_file = true
+        .SaveFile { bot, file } => app.saves = .Some((bot.clone(), file.clone()))
+        .WatchName(heard) => if app.watch_name.receive(heard) == .Submitted { app.save_form() }
+        .WatchPage(heard) => if app.watch_page.receive(heard) == .Submitted { app.save_form() }
+        .Every(at) => app.every = at
+        .LookNow(name) => app.orders.push(.LookNow { id: app.open.clone(), name: name.clone() })
+        .Unwatch(name) => app.orders.push(.Unwatch { id: app.open.clone(), name: name.clone() })
+        .NewTimed => app.open_timed(.None)
+        .EditTimed(name) => if app.seen.more.times.find({ timed => timed.name == name }) is .Some(timed) { app.open_timed(.Some(timed.clone())) }
+        .DropTimed(name) => app.orders.push(.Unschedule { id: app.open.clone(), name: name.clone() })
+        .Day(at) => app.days[at] = !app.days[at]
+        .ForgetNotes => app.orders.push(.ForgetNotes { id: app.open.clone() })
+        .Again { at, words } => app.ask_again(at, words)
+        .SignIn(service) => app.orders.push(.SignIn { service })
+        .SaveForm => app.save_form()
+        .Text(heard) => app.hear_text(heard)
+        .Send => app.send()
+        .Stop => app.orders.push(.Stop { id: app.open.clone() })
+        .Wheel(down) => app.scroll(down)
+        .Point(pointing) => app.point(pointing)
+        .CopySelected => {
+            botbox.input.Clipboard.write(app.selected_text())
+            if app.old == "" { app.focus = .Some(box_id()) }
+        }
+        .Copy(text) => botbox.input.Clipboard.write(text)
+        .MenuAt { x, y } => app.choices = app.choices_at(x, y)
+        .MenuOf(id) => app.choices = app.choices_for(id)
+        .Thumb(drag) => match drag {
+            .Start => app.grabbed = app.lane.offset
+            .By(down) => {
+                app.lane.scroll_to(app.grabbed + down)
+                app.lane.follows = app.lane.at_end()
+            }
+        }
+        .Solo => app.solo = !app.solo
+        .Unfold(key) => {
+            app.lane.follows = false
+            // The selected letters of a message may not be there any more.
+            if app.finding is .None { app.selecting = .None }
+            if app.unfolded.contains(key) { app.unfolded.retain({ one => one != key }) } else { app.unfolded.push(key.clone()) }
+        }
+        .Tap(tap) => match tap {
+            .Link(target) => app.links.push(target.clone())
+            .CopyCode(text) => botbox.input.Clipboard.write(text)
+        }
+        .Decide { bot, browser, step, yes } => if !yes || app.is_settled(bot, step) {
+            app.orders.push(.Answer { id: bot.clone(), browser: browser.clone(), step: step.clone(), yes })
+        }
+        .Skip { bot, browser } => app.orders.push(.Skip { id: bot.clone(), browser: browser.clone() })
+        .TakeOver => {
+            app.driven = if app.browser() is .Some(browser) { browser.name.clone() } else { "" }
+            app.control = true
+            app.held_ns = app.now_ns
+            app.focus = .Some(screen_id())
+        }
+        .GiveBack => {
+            let browser = app.browser()
+            app.control = false
+            if browser is .Some(browser) { app.orders.push(.Give { id: app.open.clone(), browser: browser.name.clone() }) }
+        }
+        .Hand(moves) => if app.browser() is .Some(browser) && browser.mine && !browser.busy {
+            app.orders.push(.Hands { id: app.open.clone(), browser: browser.name.clone(), moves: moves.clone() })
+        }
+        .Rest => app.orders.push(.Rest { id: app.open.clone() })
+        .AskClear => app.clearing = true
+        .Clear => {
+            app.clearing = false
+            app.orders.push(.Clear { id: app.open.clone() })
+        }
+        .OpenOld(name) => app.read_talk(name)
+        .CloseOld => app.read_talk("")
+        .DropOld => {
+            app.orders.push(.DropTalk { id: app.open.clone(), name: app.old.clone() })
+            app.read_talk("")
+        }
+        .AskDelete => app.deleting = true
+        .Delete => {
+            app.deleting = false
+            app.orders.push(.Delete { id: app.open.clone() })
+        }
+        .CloseDialog => {
+            app.deleting = false
+            app.clearing = false
+            if app.old == "" { app.focus = .Some(box_id()) }
+        }
+        .Remove(id) => app.orders.push(.Forget { id: id.clone() })
+        .CloseToast => app.toast = .None
+        .OpenSettings => app.wants_settings = true
+    }
+}
+
+fn App.scroll(mut app: App, down: f32) {
+    app.lane.scroll_by(down)
+    app.lane.follows = app.lane.at_end()
+}
+
+fn App.send(mut app: App) needs { botbox.input.Glyphs } {
+    let text = app.text.text().trim()
+    if text == "" || app.bot() is .None && app.group() is .None { return }
+    app.orders.push(.Say { id: app.open.clone(), text })
+    app.text.set_text("")
+    app.lane.follows = true
+}
+
+fn App.can_save(app: App) -> bool {
+    match app.page {
+        .Watch => plain_name(app.watch_name.text().to_owned()) != "" && app.watch_page.text().trim() != ""
+        .Timed => app.timed_in_form() is .Some(_)
+        .NewGroup | .EditGroup => app.name.text().trim() != "" && app.picked.len() >= LEAST_MEMBERS
+        _ => app.name.text().trim() != ""
+    }
+}
+
+priv fn App.leave_form(mut app: App) {
+    app.page = .Talk
+    app.focus = .Some(box_id())
+}
+
+priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
+    if !app.can_save() || app.page == .New && app.seen.setup != .Ready { return }
+    if app.page == .Watch {
+        app.orders.push(.Watch { id: app.open.clone(), name: plain_name(app.watch_name.text().to_owned()), address: app.watch_page.text().trim(), minutes: EVERY[app.every].0 })
+        app.leave_form()
+        return
+    }
+    if app.page == .Timed {
+        if app.timed_in_form() is .Some(timed) { app.orders.push(.Schedule { id: app.open.clone(), timed: timed.clone() }) }
+        app.leave_form()
+        return
+    }
+    let name = short(app.name.text().trim(), botbox.bots.MOST_NAME_LETTERS)
+    if app.page == .EditGroup {
+        if app.group() is .Some(group) { app.orders.push(.Gather { id: group.id.clone(), name, members: app.picked.clone() }) }
+        app.leave_form()
+        return
+    }
+    // In a group they could not be told apart.
+    if app.page != .NewGroup && app.seen.bots.any({ bot => bot.name.trim().lower() == name.lower() && !(app.page == .Edit && bot.id == app.open) }) {
+        app.say("There is a bot with this name already.")
+        return
+    }
+    let job = app.job.text().to_owned()
+    if app.page == .Edit {
+        let sites = match botbox.bots.sites_of(app.sites.text().to_owned()) {
+            .Ok(all) => all.clone()
+            .Err(word) => {
+                app.say("\"$word\" is not the name of a site.")
+                return
+            }
+        }
+        let dollars: Option<u64> = try std.text.parse_u64(app.share.text().trim())
+        let .Some(share) = dollars else {
+            app.say("The share of a day is a whole number of dollars.")
+            return
+        }
+        if app.bot() is .Some(bot) { app.orders.push(.Describe { id: bot.id.clone(), name, job, look: app.look, model: MODELS[app.model].clone(), sites, share }) }
+        app.leave_form()
+        return
+    }
+    let id = botbox.bots.id_for(app.wall_ns)
+    // Two of them cannot have the same second.
+    if app.seen.bots.any({ bot => bot.id == id }) || app.seen.groups.any({ group => group.id == id }) { return }
+    app.orders.push(if app.page == .NewGroup { .Gather { id: id.clone(), name, members: app.picked.clone() } } else { .Create { id: id.clone(), name, job, look: app.look, model: MODELS[app.model].clone(), first: "" } })
+    app.show(id)
+}
+
+/// The place of a model in the list. One that is not in there counts as the first.
+priv fn place_of(model: str) -> u64 {
+    for at in 0..MODELS.len() { if MODELS[at] == model { return at } }
+    0
+}
+
+/// A name as the engine takes it: small letters, digits and dashes.
+fn plain_name(text: str) -> str {
+    let name = ""
+    for letter in std.text.ascii_lower_str(text).chars() {
+        if letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9' { name.push_char(letter) } else if name != "" && !name.ends_with("-") { name.push("-") }
+    }
+    if name.ends_with("-") { name[0..name.len() - 1].clone() } else { name }
+}
+
+/// At most this many letters.
+fn short(text: str, most: u64) -> str {
+    let letters = ""
+    let count: u64 = 0
+    for letter in text.chars() {
+        if count == most { break }
+        letters.push_char(letter)
+        count += 1
+    }
+    letters
+}
+
+/// How long ago, in as few letters as it takes.
+fn age(at: i64, now: i64) -> str {
+    let seconds = std.num.max(now - at, 0) / 1_000_000_000
+    if at == 0 { "" } else if seconds < 60 { "now" } else if seconds < 3_600 { "${seconds / 60}m" } else if seconds < 86_400 { "${seconds / 3_600}h" } else { "${seconds / 86_400}d" }
+}
+
+fn took(since: i64, now: i64) -> str {
+    let seconds = std.num.max(now - since, 0) / 1_000_000_000
+    if seconds < 60 { "${seconds}s" } else { "${seconds / 60}m ${seconds % 60}s" }
+}
