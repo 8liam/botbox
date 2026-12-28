@@ -137,3 +137,15 @@ test "without a log nothing is let out" {
         }
     }
 }
+
+test "a site that keeps a page waiting is named in the log" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let gate = Gate { folder: "/bot", trial: [], gap: .None }
+        let wanted = Wanted { host: "slow.example", port: 443, opening: "" }
+        note_slow(gate, wanted, std.sys.Clock.now(), "reach")
+        assert !std.sys.Fs.exists("/bot/$LOG_FILE")?
+        note_slow(gate, wanted, std.sys.Clock.now() - 9 * SECOND_NS, "look up")
+        assert std.sys.Fs.read_text("/bot/$LOG_FILE")?.contains("slow to look up slow.example:443, 9 s")
+    }
+}

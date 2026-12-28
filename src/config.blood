@@ -34,6 +34,8 @@ pub const HEAD_LIMIT_NS: u64 = 15 * SECOND_NS
 /// On the page for the person each worker counts, for a late renewal ends the lease.
 pub const VIEWER_HEAD_LIMIT_NS: u64 = 2 * SECOND_NS
 pub const CONNECT_LIMIT_SEC: i64 = 15
+/// A site that took longer to look up and reach is worth a line in the log.
+pub const SLOW_SITE_NS: u64 = 2 * SECOND_NS
 /// A model can think for minutes without sending a byte.
 pub const IDLE_LIMIT_NS: u64 = 900 * SECOND_NS
 pub const COPY_BYTES: u64 = 65536
