@@ -24,7 +24,7 @@ fn App.can_stop(app: App) -> bool {
     // Under an earlier chat there is no button for it either.
     if app.old != "" { return false }
     if app.group() is .Some(group) { return group.turn is .Some(_) || !group.unsent.is_empty() }
-    app.bot() is .Some(bot) && (bot.now.phase == .Working || !bot.unsent.is_empty() && bot.now.phase != .Making)
+    app.bot() is .Some(bot) && (bot.now.phase == .Working && app.group_at_work(bot.id) is .None || !bot.unsent.is_empty() && bot.now.phase != .Making)
 }
 
 fn App.can_edit(app: App) -> bool { app.group() is .Some(_) || app.bot() is .Some(bot) && bot.now.phase != .Making }

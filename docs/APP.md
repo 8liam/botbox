@@ -118,6 +118,8 @@ A group is a talk of the person with 2 to 16 bots. The keeper runs it, so it goe
   goes on. The bot gets the same lines again in its next turn.
 - Stop ends the running turn and empties the line. What the bot was given in that turn it gets again in
   its next one, with a note that the person stopped it, because nobody knows how much of it the bot read.
+  Stop in a bot's own chat leaves its turns in groups alone. While it is at work for a group, its own chat
+  says so and has nothing to stop.
 - While a bot is still at its own talk, its turn waits. What it asks for then shows in its own talk only.
 - A bot that holds its lock and answers no order for two minutes hangs. The keeper ends it, so the group
   goes on and the place of its machine is free.

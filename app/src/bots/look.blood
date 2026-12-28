@@ -401,7 +401,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
                 // The keeper can be faster and take one away.
                 for name in names_in("$folder/$OUTBOX") { let _: Option<()> = try std.sys.Fs.remove("$folder/$OUTBOX/$name") }
                 // After the messages, so that a group forgets one that the keeper has just taken.
-                if is_group(home, id) { std.sys.Fs.write_atomic("$folder/$STOP_FILE", "")? } else { let _ = give_order(folder, "{\"do\":\"stop\"}") }
+                if is_group(home, id) { std.sys.Fs.write_atomic("$folder/$STOP_FILE", "")? } else { stop_own(folder) }
             }
             .Gather { id, name, members } => {
                 let folder = home.group(id)

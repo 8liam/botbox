@@ -169,3 +169,16 @@ test "an earlier chat of a group shows nothing of what goes on now" {
         assert kinds(app).any({ kind => kind == "step one" })
     }
 }
+
+test "a bot at work for a group has nothing to stop in its own talk" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        for (room, stops) in [("g", false), (".", true)] {
+            let seen = seen_group()
+            seen.bots[0].now = botbox.bots.Now { phase: .Working, room: room.clone() }
+            app.see(seen)
+            app.show("one")
+            assert app.can_stop() == stops && app.is_working() == stops
+        }
+    }
+}

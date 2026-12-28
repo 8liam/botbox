@@ -15,7 +15,7 @@ fn App.bot_named(app: App, id: str) -> Option<botbox.bots.Bot> {
 /// Whether the bot of the open talk, or one in the open group, is at work.
 fn App.is_working(app: App) -> bool {
     if app.group() is .Some(group) { return group.turn is .Some(turn) && app.is_on(turn) }
-    app.bot() is .Some(bot) && bot.now.phase == .Working
+    app.bot() is .Some(bot) && bot.now.phase == .Working && app.group_at_work(bot.id) is .None
 }
 
 /// The group that a bot works for now, instead of its own talk.
@@ -25,7 +25,7 @@ fn App.group_at_work(app: App, bot: str) -> Option<botbox.bots.Group> {
 }
 
 /// Whether the bot works on its turn. It has taken it, but can still be at something else.
-priv fn App.is_on(app: App, turn: botbox.bots.Turn) -> bool {
+fn App.is_on(app: App, turn: botbox.bots.Turn) -> bool {
     turn.handed && app.bot_named(turn.bot) is .Some(bot) && (bot.now.room == "" || bot.now.room == turn.room)
 }
 
@@ -174,7 +174,8 @@ fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
         }
         return rows
     }
-    let phase: botbox.bots.Phase = if turn.handed || bot.now.phase is .Ready | .Working { .Working } else if bot.now.phase == .Waiting { .Waiting } else { .Starting }
+    // Still at something else: its own talk, or another group.
+    let phase: botbox.bots.Phase = if turn.handed && !app.is_on(turn) { .Ready } else if turn.handed || bot.now.phase is .Ready | .Working { .Working } else if bot.now.phase == .Waiting { .Waiting } else { .Starting }
     rows.push(.Doing { phase, note: "", since: 0, name: botbox.bots.plain(bot.name) })
     rows
 }

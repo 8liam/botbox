@@ -272,7 +272,8 @@ priv fn draw_ended(kit: botbox.widgets.Kit, why: str, page: botbox.prose.Page, w
 priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, name: str, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
-    let words = if name != "" { doing_words(phase, name) } else { match phase {
+    let group: Option<botbox.bots.Group> = if app.bot() is .Some(bot) { app.group_at_work(bot.id) } else { .None }
+    let words = if name != "" { doing_words(phase, name) } else if phase == .Working && group is .Some(one) { "At work in \"${botbox.bots.plain(one.name)}\"" } else { match phase {
         .Making => MAKING
         .Waiting => NO_ROOM
         .Starting => STARTING
@@ -301,6 +302,7 @@ fn doing_words(phase: botbox.bots.Phase, name: str) -> str {
     match phase {
         .Waiting => "$name starts as soon as another bot is done"
         .Starting => "$name is starting its computer"
+        .Ready => "$name finishes something else first"
         _ => "$name is working"
     }
 }
