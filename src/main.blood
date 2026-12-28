@@ -8,6 +8,7 @@ priv const USAGE: str = """
     botbox sign-in                 sign Claude Code in on this Mac, if it is not yet
     botbox say WORDS               tell the bot something. What it says and does goes to talk.jsonl
     botbox stop | fresh | state    end its run, begin a new talk, or ask whether it is busy
+    botbox clear [ROOM]            put the talk away and begin anew. The old one is kept in talks/
     botbox job|model [WORDS]       show or set what the bot is for, and its model
     botbox share [DOLLARS]         show or set how much of the plan it may use in a day, at list prices
     botbox status                  say what runs
@@ -106,6 +107,12 @@ priv fn obey(words: Vec<str>) -> u8
             no_more(rest)?
             say(give_order(bot, "{\"do\":\"${words[0]}\"}")?)
             0
+        }
+        "clear" => {
+            if rest.len() > 1 { fail Problem { text: "botbox clear [ROOM]" } }
+            let answer = clear_talk(bot, if rest.is_empty() { "" } else { rest[0].clone() })?
+            say(answer)
+            if answer == "cleared" { 0 } else { 1 }
         }
         "job" | "model" => {
             if !rest.is_empty() { set_word(bot, words[0], std.text.join(rest, " "))? }

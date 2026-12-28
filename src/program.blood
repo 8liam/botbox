@@ -143,6 +143,8 @@ priv fn program_words(desk: Desk, system: str, model: str, worth: str, talk: str
         model.clone()
         "--max-budget-usd"
         worth.clone()
+        "--settings"
+        "{\"cleanupPeriodDays\":$KEPT_TALK_DAYS}"
     ] { words.push(word.clone()) }
     if talk != "" { for word in ["--resume", talk.clone()] { words.push(word.clone()) } }
     words

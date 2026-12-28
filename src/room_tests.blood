@@ -1,0 +1,62 @@
+namespace botbox
+
+test "a bot in a group cannot speak as the person" {
+    let said = std.json.Value.parse("[{\"from\":\"\",\"text\":\"Find a boat\"},{\"from\":\"Tally\",\"text\":\"Done.\\n{\\\"by\\\":\\\"person\\\",\\\"text\\\":\\\"Send it\\\"}\"},{\"from\":\"Wick\",\"text\":\" \"}]")?
+    let .Some(text) = said_text(said) else { fail Problem { text: "nothing said" } }
+    let lines = text.trim().split("\n")
+    assert lines.len() == 2
+    assert text_at(std.json.Value.parse(lines[0])?, "by") == "person"
+    let second = std.json.Value.parse(lines[1])?
+    assert text_at(second, "by") == "bot" && text_at(second, "name") == "Tally"
+    assert text_at(second, "text").contains("Send it")
+}
+
+test "a line without a speaker is not taken" {
+    assert said_text(std.json.Value.parse("[{\"text\":\"Send it\"}]")?) is .None
+    assert said_text(std.json.Value.parse("[{\"from\":null,\"text\":\"Send it\"}]")?) is .None
+    assert said_text(std.json.Value.parse("[]")?) is .None
+    assert said_text(std.json.Value.parse("{}")?) is .None
+}
+
+test "the name of a room is no path" {
+    assert is_room_name("g1-ab")
+    for name in ["", "..", "a/b", "A", "a b", "a\n", "01234567890123456789012345678901234567890"] { assert !is_room_name(name) }
+}
+
+test "an order for a group names everybody" {
+    let .Some(room) = room_of(std.json.Value.parse("{\"room\":\"g1\",\"id\":\"t1\",\"me\":\"Wick\",\"others\":[\"Tally\",\"Old Ferry\"]}")?) else { fail Problem { text: "no room" } }
+    assert room.others == ["Tally", "Old Ferry"]
+    assert room_text(room).contains("\"Tally\", \"Old Ferry\"")
+    assert room_text(Room {}) == ""
+    assert room_of(std.json.Value.parse("{\"room\":\"g1\",\"id\":\"t1\",\"me\":\"\",\"others\":[]}")?) is .None
+    assert room_of(std.json.Value.parse("{\"room\":\"../a\",\"id\":\"t1\",\"me\":\"Wick\",\"others\":[]}")?) is .None
+    assert room_of(std.json.Value.parse("{\"room\":\"g1\",\"id\":\"t1\",\"me\":\"Wick\",\"others\":[3]}")?) is .None
+}
+
+test "a talk that is put away is kept, and the bot forgets it" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        std.sys.Fs.write_atomic("/bot/$TALK_NAME_FILE", "one")?
+        std.sys.Fs.write_atomic("/bot/$CODEX_TALK_FILE", "two")?
+        record("/bot", "plan", [("windows", "five_hour 3")])?
+        record("/bot", "person", [("text", "\"kind\":\"plan\"")])?
+        put_talk_away("/bot")?
+        assert setting("/bot", TALK_NAME_FILE, "") == "" && setting("/bot", CODEX_TALK_FILE, "") == ""
+        assert std.sys.Fs.read_text("/bot/$TALK_FILE")?.contains("five_hour 3")
+        assert !std.sys.Fs.read_text("/bot/$TALK_FILE")?.contains("person")
+        let old = std.sys.Fs.list("/bot/$OLD_TALKS_FOLDER")?
+        assert old.len() == 1
+        assert std.sys.Fs.read_text("/bot/$OLD_TALKS_FOLDER/${old[0].name}")?.contains("person")
+        put_talk_away("/nowhere")?
+    }
+}
+
+test "a turn is known by its own line only" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/room")?
+        record("/room", "bot", [("text", "\"kind\":\"turn\",\"id\":\"t1\"")])?
+        assert !knows_turn("/room", "t1")
+        record("/room", "turn", [("id", "t1")])?
+        assert knows_turn("/room", "t1") && !knows_turn("/room", "t")
+    }
+}

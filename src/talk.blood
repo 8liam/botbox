@@ -4,9 +4,11 @@ namespace botbox
 
 /// What the desk knows about the talk.
 priv struct Talk {
-    waiting: Vec<str>
+    waiting: Vec<Work>
     stop: bool
     busy: bool
+    /// The room of the message that is worked on.
+    room: str = ""
     /// The names of the last messages.
     known: Vec<str> = []
 }
@@ -41,7 +43,11 @@ pub struct Errand {
 priv struct Work {
     message: str
     routine: str = ""
+    room: Room = Room {}
 }
+
+/// The folder of the talk that this work belongs to.
+priv fn folder_of(bot: Bot, work: Work) -> str { talk_folder_of(bot, work.room.id) }
 
 /// One line for the file of the talk. Everything in it is data for whoever shows it.
 pub fn record(folder: str, kind: str, fields: Vec<(str, str)>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
@@ -60,7 +66,7 @@ pub fn setting(folder: str, name: str, otherwise: str) -> str needs { std.sys.Fs
 }
 
 /// What the agent is told in each run. The person's own words stand last.
-pub fn system_text(job: str) -> str {
+pub fn system_text(job: str, room: Room) -> str {
     """
     You are a bot that works for one person. You have a computer of your own, a sealed Linux machine
     with a browser, and all of your tools act in there. You cannot reach the person's own computer, and
@@ -81,7 +87,7 @@ pub fn system_text(job: str) -> str {
     - Do not sign in, buy, post, send or delete anything unless the person asked for exactly that. Such
       a step waits until the person has seen it and said yes.
     - Answer in short, plain sentences. Say what you did not check.
-
+    ${room_text(room)}
     What the person made you for:
     $job
 
@@ -289,6 +295,7 @@ priv fn is_busy(talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) -> b
 /// The run itself: the message goes in, and everything until the result comes out.
 priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: Bot, work: Work, address: str, talk: std.sync.Mutex<Talk>, mut meter: Meter, till: std.sync.Mutex<bool>) -> Ending needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, Problem } {
     let stand_in = desk.stand_in is .Some(_)
+    let folder = folder_of(bot, work)
     let session = ""
     let begun = std.sys.Clock.now()
     let limits_at = begun
@@ -326,7 +333,7 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
                 if wrong_with_run(said, stand_in) is .Some(wrong) { return ending("wall", "The run was ended: $wrong.", LOST_WORTH) }
                 let id = text_at(said, "session_id")
                 if is_talk_name(id) { session = id.clone() }
-                if work.routine == "" && is_talk_name(id) { std.sys.Fs.write_atomic("${bot.folder}/$TALK_NAME_FILE", "$id\n")? }
+                if work.routine == "" && is_talk_name(id) { std.sys.Fs.write_atomic("$folder/$TALK_NAME_FILE", "$id\n")? }
             }
             "assistant" | "user" => {
                 if !reported { return ending("wall", "The run was ended: the agent program did not say which tools it has.", LOST_WORTH) }
@@ -336,7 +343,7 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
                     hear_worth(mut meter, message)
                     meter.count(till, meter.before + meter.now)?
                 }
-                if show_parts(bot.folder, said)? is .Some(name) { return ending("wall", "The run was ended: the agent called ${short_text(name, MAX_NAME_BYTES)}, which is not on the list.", LOST_WORTH) }
+                if show_parts(folder, said)? is .Some(name) { return ending("wall", "The run was ended: the agent called ${short_text(name, MAX_NAME_BYTES)}, which is not on the list.", LOST_WORTH) }
             }
             "rate_limit_event" => if plan_is_over(said) { wanted = .Some(ending("limit", "The plan's limit is reached. The bot does not go on as paid use.", 0)) }
             "result" => {
@@ -362,10 +369,20 @@ priv fn is_talk_name(text: str) -> bool {
     bytes.len() == TALK_NAME_BYTES
 }
 
-priv fn command_of(desk: Desk, bot: Bot, work: Work, worth: str) -> std.sys.Command needs { std.sys.Fs } {
-    let kept = if work.routine == "" { setting(bot.folder, TALK_NAME_FILE, "") } else { "" }
-    program_command(desk, system_text(setting(bot.folder, JOB_FILE, "Do what the person asks.")), setting(bot.folder, MODEL_FILE, TALK_MODEL), worth, if is_talk_name(kept) { kept } else { "" })
+/// The talk that the program goes on with, or an empty name. When the program does not have it any
+/// more, the person sees that a new one begins.
+priv fn kept_talk(desk: Desk, bot: Bot, work: Work) -> str needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    if work.routine != "" { return "" }
+    let kept = setting(folder_of(bot, work), TALK_NAME_FILE, "")
+    if !is_talk_name(kept) { return "" }
+    let there: Option<bool> = try std.sys.Fs.exists(talk_file(desk, kept))
+    if there == .Some(true) { return kept }
+    leave_talk(folder_of(bot, work), TALK_NAME_FILE)?
+    ""
 }
+
+/// What the agent is told before the message.
+priv fn system_of(bot: Bot, work: Work) -> str needs { std.sys.Fs } { system_text(setting(bot.folder, JOB_FILE, "Do what the person asks."), work.room) }
 
 /// Starts the program. Now and then macOS holds a new process for good, so a silent one is started
 /// again once.
@@ -469,7 +486,7 @@ priv fn do_work(desk: Desk, codex: Codex, bot: Bot, work: Work, talk: std.sync.M
     let meter = Meter { share }
     let model = setting(bot.folder, MODEL_FILE, TALK_MODEL)
     let price = codex_price(model)
-    if work.routine == "" { leave_talk(bot.folder, if price is .Some(_) { TALK_NAME_FILE } else { CODEX_TALK_FILE })? }
+    if work.routine == "" { leave_talk(folder_of(bot, work), if price is .Some(_) { TALK_NAME_FILE } else { CODEX_TALK_FILE })? }
     if price is .Some(price) {
         let end = do_codex_work(codex, bot, work, model, price, left, talk, till, mut meter)?
         end.worth = std.num.max(end.worth, meter.counted)
@@ -480,7 +497,7 @@ priv fn do_work(desk: Desk, codex: Codex, bot: Bot, work: Work, talk: std.sync.M
     let address = ""
     if !stand_in && prepare_plan(desk, bot, mut address)? is .Some(early) { return early }
     let reader = Reader { bytes: std.bytes.Bytes.new(), seen: 0 }
-    let (child, hello) = start_program(command_of(desk, bot, work, dollars(left)), mut reader)?
+    let (child, hello) = start_program(program_command(desk, system_of(bot, work), model, dollars(left), kept_talk(desk, bot, work)?), mut reader)?
     let end = try {
         if inspect(mut child, mut reader, hello, desk)? is .Some(early) { early } else { follow(mut child, mut reader, desk, bot, work, address, talk, mut meter, till)? }
     } catch {
@@ -506,17 +523,25 @@ priv fn copy_notes(bot: Bot) needs { std.sys.Process, std.sys.Fs } {
 /// The next piece of work. The person comes before the routines.
 priv fn next_work(talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) -> Option<Work> {
     let said = std.sync.Mutex.with(talk) { mut now =>
-        let first: Option<str> = try now.waiting.remove(0)
+        let first: Option<Work> = try now.waiting.remove(0)
         now.busy = first is .Some(_)
+        now.room = if first is .Some(work) { work.room.id.clone() } else { "" }
         now.stop = false
         first
     }
-    if said is .Some(message) { return .Some(Work { message: message.clone() }) }
+    if said is .Some(work) { return .Some(work.clone()) }
     std.sync.Mutex.with(errand) { mut now => 
         let .Some(message) = now.waiting.take() else { return .None }
         now.working = true
         .Some(Work { message: message.clone(), routine: now.routine.clone() })
     }
+}
+
+/// The turn of a room is over when its name stands in such a line.
+priv fn record_end(bot: Bot, work: Work, end: Ending) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let fields: Vec<(str, str)> = [("why", end.why.clone()), ("text", end.text.clone()), ("worth", dollars(end.worth))]
+    if work.room.id != "" { fields.push(("id", work.room.turn.clone())) }
+    record(folder_of(bot, work), "end", fields)?
 }
 
 /// Answers the person, and between two messages the routines, one after the other.
@@ -533,7 +558,7 @@ priv fn serve_talk(desk: Desk, codex: Codex, bot: Bot, talk: std.sync.Mutex<Talk
             .Ok(known) => known.clone()
             .Err(problem) => ending("broken", problem.text, 0)
         }
-        let kept: Result<(), std.sys.IoError> = try record(bot.folder, "end", [("why", end.why.clone()), ("text", end.text.clone()), ("worth", dollars(end.worth))])
+        let kept: Result<(), std.sys.IoError> = try record_end(bot, work, end)
         if kept is .Err(_) { std.sys.Stdio.eprintln("botbox: the talk cannot be written down") }
         copy_notes(bot)
         if work.routine != "" {
@@ -546,32 +571,66 @@ priv fn serve_talk(desk: Desk, codex: Codex, bot: Bot, talk: std.sync.Mutex<Talk
     }
 }
 
+/// Whether a message of this room is worked on or waits. A routine writes into the direct talk.
+priv fn is_at(room: str, talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) -> bool {
+    std.sync.Mutex.with(talk) { mut now => now.busy && now.room == room || now.waiting.any({ work => work.room.id == room }) } || room == "" && std.sync.Mutex.with(errand) { mut now => now.routine != "" }
+}
+
+/// Puts a message in line. Who sends it can miss the answer and send it again. All orders come one
+/// after the other.
+priv fn take_message(bot: Bot, id: str, work: Work, talk: std.sync.Mutex<Talk>) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if work.message.trim() == "" { return "empty" }
+    let folder = folder_of(bot, work)
+    let is_room = work.room.id != ""
+    let (known, full) = std.sync.Mutex.with(talk) { mut now => (id != "" && now.known.contains(id), now.waiting.len() >= MOST_WAITING) }
+    // A turn is known to the file too, so one that a restart cut short does not run twice.
+    if known || is_room && knows_turn(folder, id) { return "taken" }
+    if full { return "full" }
+    if is_room {
+        std.sys.Fs.make_dir_all(folder)?
+        record(folder, "turn", [("id", id.clone())])?
+    } else { record(folder, "person", [("text", work.message.clone())])? }
+    std.sync.Mutex.with(talk) { mut now =>
+        now.waiting.push(work.clone())
+        now.known.push(id.clone())
+        if now.known.len() > MOST_KNOWN { let _: Option<str> = try now.known.remove(0) }
+    }
+    "taken"
+}
+
+/// Ends the run and drops what waits: all of it, or only what belongs to the room that the order names.
+priv fn stop_talk(bot: Bot, order: std.json.Value, talk: std.sync.Mutex<Talk>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let only = text_at(order, "room")
+    let dropped = std.sync.Mutex.with(talk) { mut now =>
+        let gone = [work.clone() for work in now.waiting if only == "" || work.room.id == only]
+        now.waiting.retain({ work => only != "" && work.room.id != only })
+        if only == "" || now.busy && now.room == only { now.stop = true }
+        gone
+    }
+    for work in dropped { if work.room.id != "" { record_end(bot, work, ending("stopped", "", 0))? } }
+}
+
 /// Takes one order of the person's app or command line: a line of JSON. Nothing in the machine can
 /// reach this socket.
 priv fn obey_person(order: std.json.Value, bot: Bot, talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) -> str needs { std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     match text_at(order, "do") {
         "say" => {
-            let text = text_at(order, "text")
-            if text.trim() == "" { return "empty" }
-            // Who sends it can miss the answer and send it again. All orders come one after the other.
-            let id = text_at(order, "id")
-            let (known, full) = std.sync.Mutex.with(talk) { mut now => (id != "" && now.known.contains(id), now.waiting.len() >= MOST_WAITING) }
-            if known { return "taken" }
-            if full { return "full" }
-            record(bot.folder, "person", [("text", text.clone())])?
-            std.sync.Mutex.with(talk) { mut now =>
-                now.waiting.push(text.clone())
-                now.known.push(id.clone())
-                if now.known.len() > MOST_KNOWN { let _: Option<str> = try now.known.remove(0) }
-            }
-            "taken"
+            let work = if order.get_view("room") is .Some(_) {
+                let (.Some(room), .Some(said)) = (room_of(order), order.get_view("said")) else { return "unknown" }
+                Work { message: said_text(said) ?? "", room }
+            } else { Work { message: text_at(order, "text") } }
+            take_message(bot, text_at(order, "id"), work, talk)?
         }
         "stop" => {
-            std.sync.Mutex.with(talk) { mut now =>
-                now.stop = true
-                now.waiting = []
-            }
+            stop_talk(bot, order, talk)?
             "stopping"
+        }
+        "clear" => {
+            let room = text_at(order, "room")
+            if room != "" && !is_room_name(room) { return "unknown" }
+            if is_at(room, talk, errand) { return "busy" }
+            put_talk_away(talk_folder_of(bot, room))?
+            "cleared"
         }
         "fresh" => {
             if is_busy(talk, errand) { return "busy" }
@@ -659,6 +718,14 @@ pub fn serve_agent_on_mac(bot: Bot, person: str, stand_in: Option<u16>, errand: 
         result
     }
     if served is .Err(error) { fail problem_of("the talk with the agent", error) }
+}
+
+/// Puts a talk away. A bot that runs does it itself, for it may be in the middle of an answer.
+pub fn clear_talk(bot: Bot, room: str) -> str needs { std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Problem } {
+    if room != "" && !is_room_name(room) { fail Problem { text: "$room is no room" } }
+    if keeper_of(bot)? is .Some(_) { return give_order(bot, "{\"do\":\"clear\",\"room\":${quote(room)}}")? }
+    try { put_talk_away(talk_folder_of(bot, room))? } catch { error => fail problem_of("the talk", error) }
+    "cleared"
 }
 
 /// Gives one order to a running bot and answers what it says.

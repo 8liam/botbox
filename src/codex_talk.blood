@@ -179,19 +179,20 @@ priv fn show_item(folder: str, item: std.json.Value, done: bool) -> Option<str> 
 
 /// Begins the talk or goes on with it, and answers with its name.
 priv fn open_thread(mut child: std.sys.IoChild, mut reader: Reader, codex: Codex, bot: Bot, work: Work, model: str, system: str) -> Result<str, str> needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
-    let kept = if work.routine == "" { setting(bot.folder, CODEX_TALK_FILE, "") } else { "" }
+    let folder = folder_of(bot, work)
+    let kept = if work.routine == "" { setting(folder, CODEX_TALK_FILE, "") } else { "" }
     if is_talk_name(kept) {
         let went_on = ask_codex(mut child, mut reader, 10, "thread/resume", thread_params(codex, PLAN_SERVICE, model, system, ",\"threadId\":${quote(kept)},\"excludeTurns\":true"))?
         if went_on is .Ok(_) { return .Ok(kept) }
         // The program does not have it any more. The person sees that a new talk begins.
-        record(bot.folder, "fresh", [])?
+        record(folder, "fresh", [])?
     }
     match ask_codex(mut child, mut reader, 12, "thread/start", thread_params(codex, PLAN_SERVICE, model, system, ""))? {
         .Err(wrong) => .Err(wrong.clone())
         .Ok(begun) => {
             let thread = thread_of(begun)
             if !is_talk_name(thread) { return .Err("it does not name the talk") }
-            if work.routine == "" { std.sys.Fs.write_atomic("${bot.folder}/$CODEX_TALK_FILE", "$thread\n")? }
+            if work.routine == "" { std.sys.Fs.write_atomic("$folder/$CODEX_TALK_FILE", "$thread\n")? }
             .Ok(thread)
         }
     }
@@ -227,7 +228,7 @@ priv fn follow_codex(mut child: std.sys.IoChild, mut reader: Reader, thread: str
                 let .Some(item) = params.get_view("item") else { continue }
                 let done = text_at(message, "method") == "item/completed"
                 if done && text_at(item, "type") == "agentMessage" { said = text_at(item, "text") }
-                if show_item(bot.folder, item, done)? is .Some(name) { return ending("wall", "The run was ended: the agent used ${short_text(name, MAX_NAME_BYTES)}, which is not on the list.", LOST_WORTH) }
+                if show_item(folder_of(bot, work), item, done)? is .Some(name) { return ending("wall", "The run was ended: the agent used ${short_text(name, MAX_NAME_BYTES)}, which is not on the list.", LOST_WORTH) }
             }
             "thread/tokenUsage/updated" => {
                 if text_at(params, "turnId") != turn { continue }
@@ -273,7 +274,7 @@ priv fn do_codex_work(unready: Codex, bot: Bot, work: Work, model: str, price: u
     defer std.sys.Net.close_quiet(move listener)
     codex.rehearsal_port = try { std.sys.Net.local_port(listener)? } catch { error => fail problem_of("the rehearsal", error) }
     let command = codex_command(codex, features)
-    let system = system_text(setting(bot.folder, JOB_FILE, "Do what the person asks."))
+    let system = system_of(bot, work)
     if rehearse(codex, command, listener, bot, model, system)? is .Some(early) { return early }
     let reader = Reader { bytes: std.bytes.Bytes.new(), seen: 0 }
     let child = start_codex(command, mut reader)?
