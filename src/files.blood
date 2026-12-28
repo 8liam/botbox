@@ -1,0 +1,29 @@
+// How many files and connections the program may have open.
+namespace botbox
+
+/// The C struct `rlimit`.
+@derive(Copy)
+@repr(C)
+pub struct FileLimit {
+    now: u64,
+    most: u64,
+}
+
+pub shareable extern service Limits {
+    fn read_limit(kind: i32, mut limit: FileLimit) -> i32 = "getrlimit";
+    fn set_limit(kind: i32, mut limit: FileLimit) -> i32 = "setrlimit";
+}
+
+/// `RLIMIT_NOFILE` of macOS.
+priv const OPEN_FILES: i32 = 8
+
+/// macOS gives a program 256 open files when it was started from the Dock, by launchd or in a
+/// Terminal. Each connection of the browser takes three, so the first big shop used them up, and from
+/// then on no page opened. False when the system does not allow more.
+pub fn allow_many_files() -> bool needs { Limits } {
+    let limit = FileLimit { now: 0, most: 0 }
+    if Limits.read_limit(OPEN_FILES, mut limit) != 0 { return false }
+    if limit.now >= WANTED_FILES { return true }
+    limit.now = std.num.min(WANTED_FILES, limit.most)
+    Limits.set_limit(OPEN_FILES, mut limit) == 0 && limit.now == WANTED_FILES
+}

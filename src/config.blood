@@ -39,6 +39,8 @@ pub const COPY_BYTES: u64 = 65536
 /// Connections served at once. Blood runs at most 254 tasks.
 pub const WORKERS: u64 = 160
 pub const WAITING_CONNECTIONS: u64 = 64
+/// Enough for three files for each of these connections, and all else that is open.
+pub const WANTED_FILES: u64 = 4_096
 /// How long a wait lasts before it looks whether the program stops.
 pub const LOOK_NS: u64 = SECOND_NS / 2
 /// `SANDBOX_CHECK_NO_REPORT` of macOS. Without it each answer "denied" can suspend the machine.
