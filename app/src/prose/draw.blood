@@ -24,6 +24,11 @@ pub fn draw<Msg>(mut v: ui.View<Msg>, kit: botbox.widgets.Kit, key: str, page: P
         for text in page.texts {
             if seen.has(text.at) { let _ = v.paint_text(text.text, ui.PaintText { at: text.at, font: text.font, color: ink_color(text.ink, kit) }) }
         }
+        // Painted words are none for a screen reader. Nothing can be painted after this one.
+        if page.spoken != "" {
+            v.text_box("spoken", "", .Fixed(width), .Fixed(page.height), ui.StyleId.none())
+            v.describe_label(page.spoken)
+        }
         for index in 0..page.links.len() {
             let link = page.links[index]
             if !seen.has(link.at) { continue }

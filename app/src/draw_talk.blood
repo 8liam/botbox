@@ -193,6 +193,7 @@ priv fn draw_person(page: botbox.prose.Page, waits: str, kit: botbox.widgets.Kit
         v.col("bubble", ui.Box { style, w: .Fixed(bubble), h: .Fixed(page.height + 2.0 * BUBBLE_PAD_Y) }) { mut v =>
             botbox.prose.draw(mut v, kit, "text", page, bubble - 2.0 * BUBBLE_PAD, botbox.prose.Seen {}) { move tap => .Tap { tap } }
         }
+        v.describe_label(YOU)
     }
 }
 

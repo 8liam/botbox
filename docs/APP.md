@@ -251,6 +251,10 @@ whether it can do anything now, and an item that cannot is grey.
 click on its icon in the Dock or on a notification shows the window again. The library ends the app
 on Close as it does on Quit, so the answer to macOS's question whether the window may close is replaced.
 
+**VoiceOver**: the words of a chat are painted, and painted words are none for a screen reader. So each
+page of text has a part without ink over it that says them, and the message box says its name. A message
+of the person says "You" first.
+
 ## Rules for the window
 
 - What comes from a machine is text. Signs that hide or turn text are shown as their number. Links

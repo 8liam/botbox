@@ -34,6 +34,7 @@ pub fn input_view<Msg>(
     let style = v.style(ui.Style { clip_children: true })
     v.stack(key, ui.Box { h: .Fixed(field.height()), style }) { mut v => paint(mut v, field, look, placeholder) }
     if look.mask == 0.0 { v.describe(0, field.text()) }
+    v.describe_label(placeholder)
     v.on_input(|move event| {
         match hear(field, event, return_key) {
             .Some(heard) => .Send(send(move heard))

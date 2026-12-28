@@ -192,6 +192,8 @@ const FIND_HINT: str = "Find in this chat"
 const FIND_NONE: str = "None"
 /// Nearer to an edge than this a find is not in sight yet.
 const FIND_ROOM: f32 = 24.0
+/// What a screen reader says before a message of the person.
+const YOU: str = "You"
 const NEW_BOT: str = "New bot"
 const NEEDS_INPUT: str = "Needs input"
 const FAILED: str = "Failed"

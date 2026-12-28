@@ -12,6 +12,8 @@ pub struct Page {
     codes: Vec<CodeBox> = []
     /// Behind selected text.
     marked: Vec<ui.Rect> = []
+    /// All of it, for a screen reader.
+    spoken: str = ""
     /// What the next text is parted with from the one before when both are copied.
     before: str = ""
 }
@@ -86,6 +88,7 @@ pub fn page_of(markdown: str, theme: botbox.theme.Theme, width: f32, ink: Ink = 
     let pen = Pen { theme, ink, right: width }
     for block in blocks_of(markdown) { page.add(mut pen, block) }
     page.height = pen.y
+    page.spoken = page.all_text()
     page
 }
 
@@ -97,6 +100,7 @@ pub fn plain_page(text: str, theme: botbox.theme.Theme, look: botbox.theme.Text,
         page.write([Run { text: plain_line(line), font: theme.font(look), ink }], 0.0, width, height, .Left)
         page.before.push("\n")
     }
+    page.spoken = page.all_text()
     page
 }
 
@@ -104,6 +108,7 @@ pub fn plain_page(text: str, theme: botbox.theme.Theme, look: botbox.theme.Text,
 pub fn code_page(text: str, language: str, theme: botbox.theme.Theme, look: botbox.theme.Text, width: f32) -> Page needs { Letters } {
     let page = Page {}
     page.write_code(text, language, theme, look, 0.0, width)
+    page.spoken = page.all_text()
     page
 }
 

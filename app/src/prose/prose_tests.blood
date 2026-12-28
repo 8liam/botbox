@@ -119,3 +119,11 @@ test "the language comes from the end of the name and wide letters take two colu
     assert language_of("src/App.TSX") == "tsx" && language_of("a.b/Makefile") == "makefile"
     assert columns_of("abc") == 3 && columns_of("日本") == 4
 }
+
+test "a screen reader gets the words of a page without its signs" {
+    provide { Letters.Columns(8.0) } {
+        let theme = botbox.theme.Theme.new(botbox.theme.builtin_palettes().dark, .Dark, .Medium)
+        assert page_of("One **two** [three](https://a.dev/x)\n\nfour", theme, 90.0).spoken == "One two three (a.dev)\n\nfour"
+        assert page_of("", theme, 90.0).spoken == ""
+    }
+}
