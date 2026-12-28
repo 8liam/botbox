@@ -78,9 +78,16 @@ priv fn watch(mut poller: std.sys.Poller, socket: std.os.Fd, token: std.sys.Toke
     watched = true
 }
 
-/// Copies until both sides are done, one breaks, nothing moves for `idle_limit_ns`, or the program
-/// stops. Both sockets must not block.
-priv fn copy(mut poller: std.sys.Poller, client: std.os.Fd, site: std.os.Fd, move opening: std.bytes.Bytes, idle_limit_ns: u64)
+/// How long a connection may be silent, and how long while others wait for its worker.
+@derive(Copy)
+pub struct Patience {
+    pub idle_ns: u64 = IDLE_LIMIT_NS
+    pub crowded_ns: u64 = CROWDED_LIMIT_NS
+}
+
+/// Copies until both sides are done, one breaks, nothing moves for too long, or the program stops.
+/// Both sockets must not block.
+priv fn copy(mut poller: std.sys.Poller, client: std.os.Fd, site: std.os.Fd, move opening: std.bytes.Bytes, waiting: std.sync.Channel<std.os.Fd>, patience: Patience)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let up = Flow { held: opening }
     let down = Flow { held: std.bytes.Bytes.new() }
@@ -96,7 +103,8 @@ priv fn copy(mut poller: std.sys.Poller, client: std.os.Fd, site: std.os.Fd, mov
             last_move = std.sys.Clock.now()
             continue
         }
-        if std.sys.Clock.now() - last_move > idle_limit_ns { return }
+        let silent = std.sys.Clock.now() - last_move
+        if silent > patience.idle_ns || silent > patience.crowded_ns && waiting.len() > 0 { return }
         watch(mut poller, client, CLIENT, wants_bytes(up), !down.held.is_empty(), mut client_watched)?
         watch(mut poller, site, SITE, wants_bytes(down), !up.held.is_empty(), mut site_watched)?
         events.clear()
@@ -105,10 +113,10 @@ priv fn copy(mut poller: std.sys.Poller, client: std.os.Fd, site: std.os.Fd, mov
 }
 
 /// `opening` goes to the site before anything the client still sends.
-pub fn relay(client: std.os.Fd, site: std.os.Fd, move opening: std.bytes.Bytes, idle_limit_ns: u64)
+pub fn relay(client: std.os.Fd, site: std.os.Fd, move opening: std.bytes.Bytes, waiting: std.sync.Channel<std.os.Fd>, patience: Patience)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
-    let copied: Result<(), std.sys.IoError> = try copy(mut poller, client, site, move opening, idle_limit_ns)
+    let copied: Result<(), std.sys.IoError> = try copy(mut poller, client, site, move opening, waiting, patience)
     std.sys.Poll.close(mut poller)?
     if copied is .Err(error) { fail error }
 }

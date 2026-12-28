@@ -167,14 +167,14 @@ priv fn connect_site(wanted: Wanted, gate: Gate) -> std.os.Fd needs { std.sys.Dn
 }
 
 /// Tells the program that its tunnel is open, or gives the site the request, and copies from there.
-priv fn join_site(client: std.os.Fd, site: std.os.Fd, wanted: Wanted, rest: [u8])
+priv fn join_site(client: std.os.Fd, site: std.os.Fd, wanted: Wanted, rest: [u8], waiting: std.sync.Channel<std.os.Fd>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(site, true)?
     if wanted.opening.is_empty() { std.sys.Net.send(client, OPEN_ANSWER)? }
     let opening = std.bytes.Bytes.new()
     opening.push_str(wanted.opening)
     opening.push_bytes(rest)
-    relay(client, site, move opening, IDLE_LIMIT_NS)?
+    relay(client, site, move opening, waiting, Patience {})?
 }
 
 priv fn read_request(bytes: std.bytes.Bytes, length: u64, trial: Vec<u16>) -> Wanted fails { Denial } {
@@ -187,8 +187,8 @@ priv fn read_request(bytes: std.bytes.Bytes, length: u64, trial: Vec<u16>) -> Wa
     }
 }
 
-/// One connection of the machine, from its first byte to its last.
-priv fn serve_client(client: std.os.Fd, gate: Gate) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Dns, std.sys.Fs } fails { std.sys.IoError } {
+/// One connection of the machine, from its first byte to its last. `waiting` has those that come next.
+priv fn serve_client(client: std.os.Fd, gate: Gate, waiting: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Dns, std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.bytes.Bytes.new()
     let .Some(length) = head_of(client, mut bytes, HEAD_LIMIT_NS)? else { return }
     let read: Result<Wanted, Denial> = try read_request(bytes, length, gate.trial)
@@ -204,7 +204,7 @@ priv fn serve_client(client: std.os.Fd, gate: Gate) needs { std.sys.Net, std.sys
     match move connected {
         .Ok(site) => {
             defer std.sys.Net.close_quiet(move site)
-            join_site(client, site, wanted, bytes.view_range(length, bytes.len()))?
+            join_site(client, site, wanted, bytes.view_range(length, bytes.len()), waiting)?
         }
         .Err(denial) => {
             std.sys.Net.send(client, denial.answer())?
@@ -219,7 +219,7 @@ priv fn work(waiting: std.sync.Channel<std.os.Fd>, gate: Gate) needs { std.sys.N
         match move next {
             .Ok(client) => {
                 // A connection that broke is the machine's business. The others go on.
-                let _: Result<(), std.sys.IoError> = try serve_client(client, gate)
+                let _: Result<(), std.sys.IoError> = try serve_client(client, gate, waiting)
                 std.sys.Net.close_quiet(move client)
             }
             .Err(.Timeout) => {}

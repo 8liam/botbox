@@ -25,9 +25,11 @@ test "bytes pass both ways and an end is passed on" {
         let (site, server) = socket_pair()?
         defer std.sys.Net.close_quiet(move site)
         defer std.sys.Net.close_quiet(move server)
+        let waiting = std.sync.Channel.new<std.os.Fd>(1)
+        defer hang_up_all(move waiting)
         let sent: u64 = 3_000_000
         let (_, _, heard, answered) = all {
-            relay(client, site, std.bytes.Bytes.from_vec(std.bytes.of_str("GET ")), IDLE_LIMIT_NS)?,
+            relay(client, site, std.bytes.Bytes.from_vec(std.bytes.of_str("GET ")), waiting, Patience {})?,
             {
                 std.sys.Net.send(program, Vec.filled<u8>(sent, 'a'))?
                 std.sys.Net.shutdown_write(program)?
@@ -53,8 +55,24 @@ test "a connection on which nothing moves ends" {
         let (site, server) = socket_pair()?
         defer std.sys.Net.close_quiet(move site)
         defer std.sys.Net.close_quiet(move server)
+        let waiting = std.sync.Channel.new<std.os.Fd>(1)
+        defer hang_up_all(move waiting)
         let before = std.sys.Clock.now()
-        relay(client, site, std.bytes.Bytes.new(), SECOND_NS / 10)?
-        assert std.sys.Clock.now() - before < 5 * SECOND_NS
+        relay(client, site, std.bytes.Bytes.new(), waiting, Patience { idle_ns: SECOND_NS / 10 })?
+        assert std.sys.Clock.now() - before < CROWDED_LIMIT_NS
+        // Nobody waits, so the shorter limit does not count yet.
+        let patience = Patience { idle_ns: SECOND_NS, crowded_ns: SECOND_NS / 10 }
+        before = std.sys.Clock.now()
+        relay(client, site, std.bytes.Bytes.new(), waiting, patience)?
+        assert std.sys.Clock.now() - before >= SECOND_NS
+        let (next, other) = socket_pair()?
+        defer std.sys.Net.close_quiet(move other)
+        match move waiting.try_send(move next) {
+            .Ok(_) => {}
+            .Err(.Full { item }) | .Err(.Closed { item }) => std.sys.Net.close_quiet(move item)
+        }
+        before = std.sys.Clock.now()
+        relay(client, site, std.bytes.Bytes.new(), waiting, patience)?
+        assert std.sys.Clock.now() - before < SECOND_NS
     }
 }
