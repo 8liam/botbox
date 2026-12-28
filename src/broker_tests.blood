@@ -137,7 +137,7 @@ test "a token is good until its pass ends or grows old" {
 
 test "the program that fetches reaches port 443 and no file of a person" {
     let profile = real_upstream().profile
-    assert profile.contains("(deny network*)")
+    assert profile.contains("(deny network* (with no-report))")
     assert profile.contains("\"*:443\"")
     assert profile.contains("(subpath \"/Users\")")
 }

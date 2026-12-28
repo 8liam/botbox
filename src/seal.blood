@@ -26,20 +26,21 @@ pub enum Gap {
 /// Asks the kernel what the sandbox of another process denies. Darwin only, and not documented.
 /// It answers 1 for "denied" and for a process that does not exist.
 pub shareable extern service Seatbelt {
-    fn denied(pid: i32, operation: std.ffi.CStr, filter: i32) -> i32 = "sandbox_check";
+    fn denied(pid: i32, operation: std.ffi.CStr, filter: u64) -> i32 = "sandbox_check";
 }
 
 /// What every program that touches the machine is denied. A program in a sandbox passes it on to
 /// all it starts, so nothing here can start a free one. The network rules are the wall. The others
-/// matter only if the machine breaks out of its virtual hardware.
+/// matter only if the machine breaks out of its virtual hardware. For a report on a denial macOS
+/// suspends the process and does not always resume it, so no rule here asks for one.
 priv const COMMON_RULES: str = """
     (version 1)
     (allow default)
-    (deny network*)
-    (deny job-creation)
-    (deny appleevent-send)
-    (deny lsopen)
-    (deny file-read-data file-write* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
+    (deny network* (with no-report))
+    (deny job-creation (with no-report))
+    (deny appleevent-send (with no-report))
+    (deny lsopen (with no-report))
+    (deny file-read-data file-write* (with no-report) (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
 
     """
 
@@ -52,9 +53,9 @@ pub fn machine_profile(bot: Bot, gap: Gap) -> str {
     if gap is .Network(plant) { rules.push("(allow network-outbound (remote tcp \"localhost:${plant.port}\"))\n") }
     rules.push("(allow network-bind network-inbound network-outbound (subpath \"${bot.machine}\"))\n")
     rules.push("(allow file-read-data file-write* (subpath \"${bot.local}\"))\n")
-    rules.push("(deny file-write* (subpath \"${bot.local}/tools\"))\n")
+    rules.push("(deny file-write* (with no-report) (subpath \"${bot.local}/tools\"))\n")
     // Lima would tell the machine the names of this Mac's networks, such as the tailnet's.
-    rules.push("(deny file-read-data (literal \"/private/var/run/resolv.conf\"))\n")
+    rules.push("(deny file-read-data (with no-report) (literal \"/private/var/run/resolv.conf\"))\n")
     rules
 }
 
@@ -109,5 +110,5 @@ pub fn kill_machine(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock
 /// Whether the kernel denies the running machine the network.
 pub fn is_sealed(bot: Bot) -> bool needs { std.sys.Fs, std.sys.Process, Seatbelt } {
     let .Some(pid) = machine_process(bot) else { return false }
-    Seatbelt.denied(pid.to_i32(), c"network-outbound", 0) == 1
+    Seatbelt.denied(pid.to_i32(), c"network-outbound", QUIET_QUERY) == 1
 }

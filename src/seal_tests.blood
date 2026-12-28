@@ -6,7 +6,7 @@ priv const NETWORK_OUT: str = "(allow network-outbound"
 
 test "the machine's process gets one port and its own sockets" {
     let profile = machine_profile(a_bot(), .None)
-    assert profile.contains("(deny network*)")
+    assert profile.contains("(deny network* (with no-report))")
     assert profile.split(NETWORK_OUT).len() == 2
     assert profile.contains("$NETWORK_OUT (remote tcp \"localhost:60640\"))")
 }
