@@ -223,7 +223,7 @@ fn App.browser(app: App) -> Option<botbox.bots.Browser> {
 /// What the tasks beside the window have to look after.
 fn App.wish(app: App) -> botbox.bots.Wish {
     let browser = if app.browser() is .Some(found) { found.name.clone() } else { "" }
-    botbox.bots.Wish { bot: app.open.clone(), old: app.old.clone(), control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit }
+    botbox.bots.Wish { bot: app.open.clone(), old: app.old.clone(), control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front }
 }
 
 /// Two bots can have steps with the same name.

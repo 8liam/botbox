@@ -20,6 +20,8 @@ pub struct Wish {
     pub control: bool = false
     /// The form of a bot is open, which says whose plan a bot can use.
     pub plans: bool = false
+    /// The person looks at something else, so what is new may take a moment longer.
+    pub away: bool = false
 }
 
 /// Something the person does.
@@ -142,10 +144,11 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
     let signed_out: Vec<Service> = []
     let zone = own_zone()
     renew_login(home)
+    let away = false
     loop {
         let trouble = ""
         let unsaid: Vec<(str, str)> = []
-        match orders.recv_timeout(LOOK_PAUSE_NS) {
+        match orders.recv_timeout(if away { AWAY_PAUSE_NS } else { LOOK_PAUSE_NS }) {
             .Ok(order) => {
                 let done: Result<(), Trouble> = try obey(home, viewer, order)
                 if done is .Err(wrong) {
@@ -160,6 +163,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
         }
         last_look = std.sys.Clock.now()
         let now = std.sync.Mutex.with(wish) { mut wanted => wanted.clone() }
+        away = now.away
         let look = look_around(home, viewer, now, mut known)
         if now.plans && (last_status == 0 || last_look - last_status > STATUS_PAUSE_NS) {
             signed_out = signed_out_on(home)
@@ -187,6 +191,7 @@ priv fn own_zone() -> time.TimeZone needs { std.sys.Fs } {
 }
 
 priv const LOOK_PAUSE_NS: u64 = 250_000_000
+priv const AWAY_PAUSE_NS: u64 = 1_000_000_000
 
 /// One look at all the bots.
 pub fn look_once(home: Home, viewer: str, wish: Wish) -> Seen needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
