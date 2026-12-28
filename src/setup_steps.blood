@@ -1,0 +1,146 @@
+// The steps of a setup, how far it is, and what to say when one of them breaks off.
+namespace botbox
+
+@derive(Copy, Eq, Show)
+pub enum SetupStep { Check, Code, Tools, System, Start, Programs, Tests, Browser, Finish }
+
+/// How far a setup is. `done` counts within the step.
+pub struct Progress {
+    step: SetupStep = .Check
+    done: u64 = 0
+    /// The disk ran full, by the word of the program that sets the machine up.
+    full: bool = false
+}
+
+pub fn step_name(step: SetupStep) -> str {
+    match step {
+        .Check => "check"
+        .Code => "code"
+        .Tools => "tools"
+        .System => "system"
+        .Start => "start"
+        .Programs => "programs"
+        .Tests => "tests"
+        .Browser => "browser"
+        .Finish => "finish"
+    }
+}
+
+/// Where a step begins and ends, in percent of the whole time. Taken from a setup of 13 minutes.
+priv fn span_of(step: SetupStep) -> (u64, u64) {
+    match step {
+        .Check => (0, 1)
+        .Code => (1, 2)
+        .Tools => (2, 4)
+        .System => (4, 26)
+        .Start => (26, 28)
+        .Programs => (28, 90)
+        .Tests => (90, 94)
+        .Browser => (94, 97)
+        .Finish => (97, 100)
+    }
+}
+
+/// What `done` grows to. 1 for a step that does not say how far it is.
+priv fn whole_of(step: SetupStep) -> u64 {
+    match step {
+        .System => IMAGE_BYTES
+        .Programs => PACKAGE_LINES
+        _ => 1
+    }
+}
+
+/// Never as far as the beginning of the next step.
+pub fn percent_of(progress: Progress) -> u64 {
+    let (from, to) = span_of(progress.step)
+    let whole = whole_of(progress.step)
+    let done = if progress.done < whole { progress.done } else { whole }
+    from + (to - from - 1) * done / whole
+}
+
+pub fn move_on(mut progress: Progress, step: SetupStep) {
+    if progress.step == step { return }
+    progress.step = step
+    progress.done = 0
+}
+
+/// Learns from one line of what the port's own setup prints.
+pub fn hear_line(mut progress: Progress, line: str) {
+    if line.starts_with("Host storage limit") { progress.full = true }
+    else if line.starts_with("Ready for ") && progress.step == .Tools { progress.done = 1 }
+    // It says how full the disk is once Lima is here, and again once Ubuntu is.
+    else if line.starts_with("Host ") && progress.step == .Tools && progress.done == 1 { move_on(mut progress, .System) }
+    else if line.starts_with("Host ") && progress.step == .System { move_on(mut progress, .Start) }
+    else if line == "setup $PORT_COMMIT" { move_on(mut progress, .Programs) }
+    else if line == "verify $PORT_COMMIT" { move_on(mut progress, .Tests) }
+    else if progress.step == .Programs && (line.starts_with("Unpacking ") || line.starts_with("Setting up ")) { progress.done += 1 }
+}
+
+/// Why a step can have broken off, in plain words.
+pub fn broken_text(progress: Progress) -> str {
+    if progress.full { return "the disk ran full" }
+    match progress.step {
+        .Check | .Finish => "the machine could not be made ready"
+        .Code => "the download from github.com broke off. Is this Mac on the internet?"
+        .Tools => "the download of Lima from github.com broke off. Is this Mac on the internet?"
+        .System => "the download of Ubuntu broke off. Is this Mac on the internet?"
+        .Start => "the new machine did not start"
+        .Programs => "the programs could not be installed in the machine. Is this Mac on the internet?"
+        .Tests => "the new machine did not pass its tests"
+        .Browser => "Chrome could not be installed in the machine. Is this Mac on the internet?"
+    }
+}
+
+/// How far a folder is, for the next try. Only a machine that was shut down well counts.
+@derive(Copy, Eq, Show)
+pub enum Stage { Begun, Built, Browsed }
+
+pub fn stage_text(stage: Stage) -> str {
+    let word = match stage {
+        .Begun => "begun"
+        .Built => "built"
+        .Browsed => "browsed"
+    }
+    "$word $PORT_COMMIT\n"
+}
+
+/// Anything else, such as the stage of another commit, begins anew.
+pub fn stage_in(text: str) -> Stage {
+    for stage in [Stage.Built, Stage.Browsed] { if text == stage_text(stage) { return stage } }
+    .Begun
+}
+
+/// The free bytes in the answer of `df -k -P`.
+pub fn free_in(answer: str) -> Option<u64> {
+    let lines = answer.trim().lines()
+    if lines.len() != 2 { return .None }
+    let words: Vec<str> = []
+    for word in lines[1].split(" ") { if word != "" { words.push(word.clone()) } }
+    if words.len() < 4 { return .None }
+    let blocks: Option<u64> = try std.text.parse_u64(words[3])
+    if blocks is .Some(count) { .Some(count * 1024) } else { .None }
+}
+
+/// What the person has to free, or none when there is enough.
+pub fn room_problem(free: u64, needed: u64) -> Option<str> {
+    if free >= needed { return .None }
+    // Rounded up and down, so that the two numbers never read the same.
+    .Some("the disk needs ${(needed + GIGABYTE - 1) / GIGABYTE} GB free to begin, and it has ${free / GIGABYTE} GB")
+}
+
+/// The first number of a version such as `15.6.1`.
+pub fn major_of(version: str) -> u64 {
+    let number: Option<u64> = try std.text.parse_u64(version.trim().split(".")[0])
+    number ?? 0
+}
+
+/// The numbers of the programs in the answer of `ps` that a setup in this checkout started.
+pub fn strays_in(answer: str, checkout: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for line in answer.lines() {
+        if !line.contains("$checkout/.local/") && !line.contains("$checkout/$PORT_PROGRAM ") { continue }
+        let pid: Option<u64> = try std.text.parse_u64(line.trim().split(" ")[0])
+        if pid is .Some(number) && number > 1 { found.push(number) }
+    }
+    found
+}

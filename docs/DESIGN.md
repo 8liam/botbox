@@ -112,9 +112,22 @@ Tried in December 2026 with the scripted stand-in: two rooms and the direct talk
 
 A bot is a folder with a machine, ports, a list of sites, a browser profile and a talk of its own. `BOTBOX_HOME` names it. The day's limit of the API key covers all of them together.
 
+- `botbox setup` makes the first machine. See "The first machine".
 - `botbox new` copies a prepared machine that no agent has used. The copy shares its blocks on the disk until one of them changes, takes about ten seconds, and makes keys and names of its own.
 - `botbox check beside FOLDER` tries to get from one bot to the other: its SSH, its page with the browsers, its proxy, its tokens, its files and its disk, from the machine and from the machine's process on the Mac. Each try has a control. In December 2026 21 of 21 held in both directions, and `botbox selftest beside` noticed all three protections that it took away.
 - The path of a bot's folder may have 55 letters. macOS allows 103 for the name of a socket, and the longest one lies deep in there.
+
+## The first machine
+
+`botbox setup FOLDER SSH WATCH` makes a machine that no agent has used, ready for `botbox new`. The port's own program does the work: botbox fetches the port at one commit, which was tried, has it build and test the machine and install Chrome, and then cleans the machine for its copies.
+
+- The commit names Lima, the image of Ubuntu, Chrome and the runtimes by their hashes. The packages of Ubuntu are signed and not pinned, so two machines made at different times can differ.
+- **The machine has no seal while it is made.** It needs the network to install its programs, and the port starts it. No agent and nothing of the person is in it then. From the last step on, the cleaning, it only starts under the seal.
+- First it looks for everything that this Mac lacks and says all of it at once, before any download. Apple's stand-ins for `git` and `python3` open a window when the tools are missing, so it asks `xcode-select` first.
+- The places in `bot.txt` are written last. A folder without them is one that broke off.
+- `setup.txt` says how far the folder is. It names a stage only while the machine is shut down well, and says `begun` while a step runs. So after a power cut the machine is built anew, and after a failed download of Chrome only that step is done again. Downloads that are whole are kept either way.
+- A setup that was killed leaves programs running. The next one holds the lock of the folder, so all programs with this checkout in their command line are its own, and it ends them first.
+- `setup.log` has all that the programs printed.
 
 ## The broker
 

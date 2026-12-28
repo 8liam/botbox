@@ -13,7 +13,9 @@ priv const USAGE: str = """
     botbox job|model [WORDS]       show or set what the bot is for, and its model
     botbox share [DOLLARS]         show or set how much of the plan it may use in a day, at list prices
     botbox status                  say what runs
-    botbox prepare FOLDER          make a machine that no agent has used ready to be copied
+    botbox setup FOLDER SSH WATCH  make a machine that no agent has used, from nothing and ready to be
+                                   copied. After a break the same words go on with it
+    botbox prepare FOLDER          make a machine that no agent has used ready to be copied. `setup` does it too
     botbox new FOLDER FROM SSH WATCH
                                    make another Bot from a prepared machine that no agent has used, with
                                    these two ports. It shares the day's limit with this one
@@ -88,6 +90,11 @@ priv fn obey(words: Vec<str>) -> u8
         return 2
     }
     let rest = words[1..].to_vec()
+    // The one command that needs no Bot yet.
+    if words[0] == "setup" {
+        if rest.len() != 3 { fail Problem { text: "botbox setup FOLDER SSH WATCH" } }
+        return set_up(rest[0], port_of(try std.text.parse_u64(rest[1]))?, port_of(try std.text.parse_u64(rest[2]))?)?
+    }
     let bot = find_bot()?
     match words[0] {
         "up" => {
