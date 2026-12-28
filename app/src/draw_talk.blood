@@ -29,12 +29,12 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
         }
     }
     botbox.widgets.at(mut v, "box-place", layout.box_x, TOPBAR + layout.chat_h, layout.box_w, layout.box_h) { mut v =>
-        if group is .Some(one) { draw_box(app, one.name, one.turn is .Some(_) || !one.unsent.is_empty(), .None, layout, mut v) }
-        else if app.old != "" { draw_old_bar(app, layout, mut v) }
+        if app.old != "" { draw_old_bar(app, layout, mut v) }
+        else if group is .Some(one) { draw_box(app, one.name, one.turn is .Some(_) || !one.unsent.is_empty(), .None, layout, mut v) }
         else if bot is .Some(one) { draw_box(app, one.name, one.now.phase == .Working || !one.unsent.is_empty() && one.now.phase != .Making, .Some(one.model.clone()), layout, mut v) }
     }
     if group is .Some(one) {
-        draw_mentions(app, layout, mut v)
+        if app.old == "" { draw_mentions(app, layout, mut v) }
         if layout.side_w > 0.0 { draw_members(app, one, layout, mut v) }
     } else if bot is .Some(one) && layout.side_w > 0.0 { draw_side(app, one, layout, mut v) }
 }

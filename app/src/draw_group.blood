@@ -35,6 +35,7 @@ fn draw_group_bar(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.
         botbox.widgets.line(mut v, kit, "name", title, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, JOB_MIN) })
         if room - name > JOB_MIN { botbox.widgets.line(mut v, kit, "members", app.member_names(group), botbox.widgets.Line { color: kit.colors().dim, max_w: room - name - botbox.theme.GAP_2 }) }
         v.spacer("space", .Fill, .Fixed(0.0))
+        if app.old == "" && !app.seen.parts.is_empty() { botbox.widgets.icon_button(mut v, kit, "clear", botbox.widgets.IconButton { icon: .RotateCcw, tip: .BelowEnd }, CLEAR, .AskClear) }
         botbox.widgets.icon_button(mut v, kit, "edit", botbox.widgets.IconButton { icon: .Pencil, tip: .BelowEnd }, EDIT_GROUP, .Edit)
         botbox.widgets.icon_button(mut v, kit, "delete", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, DELETE_GROUP, .AskDelete)
         botbox.widgets.icon_button(mut v, kit, "side", botbox.widgets.IconButton { icon: .PanelRight, tip: .BelowEnd }, if app.solo { SHOW_MEMBERS } else { HIDE_MEMBERS }, .Solo)
@@ -75,12 +76,14 @@ fn draw_members(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.Vi
     botbox.widgets.at(mut v, "side-bar", layout.side_x, 0.0, width, TOPBAR) { mut v =>
         v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(TOPBAR), align: .Center }) { mut v => botbox.widgets.line(mut v, kit, "words", MEMBERS, botbox.widgets.Line { color: colors.dim }) }
     }
-    botbox.widgets.at(mut v, "side-place", layout.side_x, TOPBAR, width, app.size.h - TOPBAR) { mut v =>
-        v.scroll("side", ui.Box { w: .Fixed(width), h: .Fill, gap: LINE_SPACE, pad: ui.Insets { left: 0.0, top: botbox.theme.GAP_1, right: 0.0, bottom: SECTION_SPACE } }) { mut v =>
+    // The rows reach out by their padding, so that their words stand under the heading.
+    let out = botbox.theme.GAP_2
+    botbox.widgets.at(mut v, "side-place", layout.side_x - out, TOPBAR, width + 2.0 * out, app.size.h - TOPBAR) { mut v =>
+        v.scroll("side", ui.Box { w: .Fixed(width + 2.0 * out), h: .Fill, gap: LINE_SPACE, pad: ui.Insets { left: 0.0, top: botbox.theme.GAP_1, right: 0.0, bottom: SECTION_SPACE } }) { mut v =>
             for bot in app.bots_of(group) {
                 let (word, tone) = state_in(group, bot)
                 let (ink, _) = tone.colors(colors)
-                botbox.widgets.row(mut v, kit, "member-${bot.id}", botbox.widgets.Row { height: MEMBER_ROW, pad: botbox.theme.GAP_2 }, .Open { id: bot.id.clone() }) { mut v =>
+                botbox.widgets.row(mut v, kit, "member-${bot.id}", botbox.widgets.Row { height: MEMBER_ROW, pad: out }, .Open { id: bot.id.clone() }) { mut v =>
                     botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), bot.now.phase.is_awake() || bot.asks(), CHARACTER)
                     botbox.widgets.line(mut v, kit, "name", botbox.bots.plain(bot.name), botbox.widgets.Line { weight: .Semibold, color: app.hue_of(bot.id), max_w: width * MEMBER_NAME_SHARE })
                     v.spacer("space", .Fill, .Fixed(0.0))
@@ -88,8 +91,11 @@ fn draw_members(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.Vi
                 }
                 v.describe(0, "${bot.name}: $word")
             }
-            v.col("help", ui.Box { h: .Hug, pad: ui.Insets { left: botbox.theme.GAP_2, top: botbox.theme.GAP_2, right: botbox.theme.GAP_2, bottom: 0.0 } }) { mut v =>
+            v.col("help", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: out, right: out, bottom: 0.0 } }) { mut v =>
                 botbox.widgets.paragraph(mut v, kit, "words", if group.members.is_empty() { NO_MEMBERS_HELP } else { MEMBERS_HELP }, botbox.widgets.Line { text: .Small, color: colors.dim })
+            }
+            if !app.seen.more.old.is_empty() {
+                v.col("old", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: SECTION_SPACE - LINE_SPACE, right: out, bottom: 0.0 } }) { mut v => draw_old_talks(app, width, mut v) }
             }
         }
     }

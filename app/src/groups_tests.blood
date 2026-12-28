@@ -8,7 +8,7 @@ priv fn seen_group() -> botbox.bots.Seen {
     let seen = bot_that_asks("a lamp")
     seen.bots.push(botbox.bots.Bot { id: "two", name: "Two Lee", ..seen.bots[0].clone() })
     seen.bots[1].now = botbox.bots.Now {}
-    seen.groups = [botbox.bots.Group { id: "g", name: "Trip", members: ["two", "one"], turn: .Some(botbox.bots.Turn { bot: "one", name: "One", id: "1-one", upto: 1, handed: true }) }]
+    seen.groups = [botbox.bots.Group { id: "g", name: "Trip", members: ["two", "one"], turn: .Some(botbox.bots.Turn { bot: "one", name: "One", id: "1-one", room: "g", upto: 1, handed: true }) }]
     seen.talk_of = "g"
     seen
 }
@@ -50,7 +50,7 @@ test "a step in a group is answered for its bot, and only after it was seen" {
 test "a bot that asks outside of its turn does not ask in the group" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = open_group()
-        app.seen.groups[0].turn = .Some(botbox.bots.Turn { bot: "one", name: "One", id: "2-one" })
+        app.seen.groups[0].turn = .Some(botbox.bots.Turn { bot: "one", name: "One", id: "2-one", room: "g" })
         app.turn(2 * TICK, 0)
         assert kinds(app) == ["doing One"]
         app.seen.groups[0].turn = .None
@@ -137,5 +137,21 @@ test "a group needs a name and two bots" {
         app.inbox.push(.Pick { id: "two" })
         app.turn(4 * TICK, 40_000_000_000)
         assert app.page == .EditGroup && app.picked == ["one"] && !app.can_save()
+    }
+}
+
+test "an earlier chat of a group shows nothing of what goes on now" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        app.inbox.push(.OpenOld { name: "123" })
+        app.turn(TICK, 0)
+        app.see(botbox.bots.Seen { old: "123", parts: [said(""), said("two")], ..seen_group() })
+        app.turn(2 * TICK, 0)
+        assert kinds(app) == ["said", "head two", "said"]
+        app.inbox.push(.CloseOld)
+        app.turn(2 * TICK, 0)
+        app.see(seen_group())
+        app.turn(3 * TICK, 0)
+        assert kinds(app).any({ kind => kind == "step one" })
     }
 }

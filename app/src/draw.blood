@@ -35,7 +35,10 @@ fn draw(app: App, mut v: ui.View<Msg>) {
             if app.group() is .Some(group) { draw_question("delete", about("Delete \"${botbox.bots.plain(group.name)}\"?", DELETE_GROUP_HELP), DELETE_GROUP, .Delete, kit, mut v) }
             else if app.bot() is .Some(bot) { draw_question("delete", about("Delete \"${bot.name}\"?", DELETE_HELP), DELETE, .Delete, kit, mut v) }
         }
-        if app.clearing && app.bot() is .Some(bot) { draw_question("clear", about("Clear the chat with \"${bot.name}\"?", CLEAR_HELP), CLEAR, .Clear, kit, mut v) }
+        if app.clearing {
+            if app.group() is .Some(group) { draw_question("clear", about("Clear the chat of \"${botbox.bots.plain(group.name)}\"?", CLEAR_GROUP_HELP), CLEAR, .Clear, kit, mut v) }
+            else if app.bot() is .Some(bot) { draw_question("clear", about("Clear the chat with \"${bot.name}\"?", CLEAR_HELP), CLEAR, .Clear, kit, mut v) }
+        }
     }
     let none = ui.Mods {}
     if app.deleting || app.clearing { v.key(.Escape, none, .CloseDialog) } else if app.mention() is .Some(_) { v.key(.Escape, none, .Menu { event: .Close }) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }

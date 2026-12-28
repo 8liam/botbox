@@ -42,6 +42,7 @@ priv const GROUPS_FOLDER: str = "groups"
 priv const MEMBERS_FILE: str = "members.txt"
 /// The person ends the round.
 priv const STOP_FILE: str = "stop"
+priv const CLEAR_FILE: str = "clear"
 /// Whose turn it is, and what each bot has read. The keeper writes it.
 priv const STATE_FILE: str = "state.json"
 /// Turns of bots after a message of the person. Two bots could go on for ever.
@@ -77,6 +78,8 @@ priv const PLACES_FILE: str = "bot.txt"
 priv const TALK_FILE: str = "talk.jsonl"
 /// The bot's side of each group that it is in.
 priv const ROOMS_FOLDER: str = "rooms"
+/// Between the ID of a group and the time of its last clear. No ID has it.
+priv const ROOM_SIGN: str = "-"
 /// Talks that were put away, and how the names of their files end.
 priv const OLD_TALKS_FOLDER: str = "talks"
 priv const TALK_END: str = ".jsonl"

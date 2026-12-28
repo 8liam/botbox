@@ -35,9 +35,10 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/plan/` | engine | the bot's share of the plan for a day, and how much of it is used |
 | `groups/ID/name.txt`, `members.txt` | window | what the group is called, and the IDs of its bots in the order in which they answer |
 | `groups/ID/outbox/`, `read.txt`, `gone` | window | as for a bot |
-| `groups/ID/stop` | window | the person ends the round |
+| `groups/ID/stop`, `clear` | window | the person ends the round, or clears the chat |
+| `groups/ID/talks/` | keeper | earlier conversations, as for a bot |
 | `groups/ID/talk.jsonl` | keeper | what the person and the bots said, and why a turn broke off |
-| `groups/ID/state.json` | keeper | who has the turn, who is in line, how many turns are left, and what each bot has read |
+| `groups/ID/state.json` | keeper | what the talk is called at the bots, who has the turn, who is in line, how many turns are left, and what each bot has read |
 
 An ID is the second in which the bot or the group was made, in six letters. It has to be short: macOS allows 103
 letters for the name of a socket, and the engine keeps sockets in there.
@@ -54,6 +55,14 @@ machine and the Mac, and the bot goes on where it was.
 knows nothing of it, but its notes and price watches stay. The window sends the order to the running
 engine, or runs the engine's own `clear` when the machine is off. While the bot works the engine
 refuses, and the window says so.
+
+A group's chat is cleared by the keeper. It puts the talk away and gives the group's room at the bots a
+name that none of them knows, so no bot can go on with the old one, and nothing has to be asked of a bot
+that is off.
+
+When a bot is deleted, the keeper first runs the engine's own `erase`, which deletes what the agent
+programs keep of the bot outside of its folder. When that fails, the log of the keeper says so, and the
+folder goes anyway.
 
 The column at the right lists earlier chats. They can be read and deleted there, not gone on with.
 The window deletes only files in `talks/` whose name is a time.
@@ -93,7 +102,8 @@ A group is a talk of the person with 2 to 16 bots. The keeper runs it, so it goe
 - A turn that is lost with a restart, or whose machine does not start, leaves a line, and the next bot
   goes on. The bot gets the same lines again in its next turn.
 - Stop ends the running turn and empties the line. A deleted bot is in no group any more, and what it
-  said stays. When a group is deleted, the bots keep their side of it in `rooms/`.
+  said stays. When a group is deleted, each bot deletes its side of it in `rooms/`
+  as soon as its machine is off. What the agent programs keep of it goes when the bot is deleted.
 
 The keeper writes the state down before it hands a turn over, and each turn and each message has a name
 that gets into the talk only once. So nothing is said twice when the keeper ends in between.

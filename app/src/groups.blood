@@ -147,7 +147,7 @@ fn App.hear_menu(mut app: App, event: botbox.widgets.MenuEvent) needs { botbox.i
 fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
     let rows: Vec<Row> = []
     let speaker = ""
-    if app.seen.talk_of == app.open {
+    if app.seen.talk_of == app.open && app.seen.old == app.old {
         for index in 0..app.seen.parts.len() {
             let part = app.seen.parts[index]
             if part.by != "" && part.by != speaker { rows.push(.Head { bot: part.by.clone(), name: part.name.clone() }) }
@@ -155,6 +155,7 @@ fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
             rows.push(.Said { part: part.clone(), index })
         }
     }
+    if app.old != "" { return rows }
     for text in group.unsent { rows.push(.Unsent { text: text.clone() }) }
     let .Some(turn) = group.turn else { return rows }
     let .Some(bot) = app.bot_named(turn.bot) else { return rows }

@@ -75,7 +75,7 @@ const FACE_STEP: f32 = 16.0
 /// The character above the words of a bot.
 const FACE: f32 = 20.0
 /// The buttons beside the name of a group, all of them.
-const GROUP_BUTTONS: f32 = 120.0
+const GROUP_BUTTONS: f32 = 150.0
 const MEMBER_ROW: f32 = 36.0
 /// The most of a row that a name takes.
 const MEMBER_NAME_SHARE: f32 = 0.6
@@ -247,6 +247,7 @@ const FORGOT: str = "New start. The bot does not remember what is above."
 const REST_NOW: str = "Turn its computer off"
 const CLEAR: str = "Clear chat"
 const CLEAR_HELP: str = "The bot forgets this conversation and begins a new one. You find the old one at the right, under earlier chats. Its notes and price watches stay."
+const CLEAR_GROUP_HELP: str = "The bots forget this conversation and begin a new one. You find the old one at the right, under earlier chats."
 const OLD_TALKS: str = "Earlier chats"
 const OLD_FROM: str = "Cleared:"
 const DROP_OLD: str = "Delete this chat"
