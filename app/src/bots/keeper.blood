@@ -182,7 +182,10 @@ priv fn hand_over(folder: str) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, st
     for name in names_in("$folder/$OUTBOX") {
         let place = "$folder/$OUTBOX/$name"
         let text = word_in(place)
-        if text != "" && give_order(folder, "{\"do\":\"say\",\"text\":${quote(text)}}") != .Some("taken") { return }
+        // With its name, for the bot may have taken it already although the answer got lost.
+        if text != "" && give_order(folder, "{\"do\":\"say\",\"id\":${quote(name)},\"text\":${quote(text)}}") != .Some("taken") { return }
+        // The person said stop between the look and the order.
+        if !is_there(place) { let _ = give_order(folder, "{\"do\":\"stop\"}") }
         let _: Option<()> = try std.sys.Fs.remove(place)
     }
 }

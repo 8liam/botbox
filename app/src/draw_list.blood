@@ -80,7 +80,7 @@ priv fn draw_bot(app: App, bot: botbox.bots.Bot, mut v: ui.View<Msg>) {
                 draw_sign(kit, "state", shown, tone, icon, mut v)
             }
             v.row("last", ui.Box { h: .Fixed(LINE_LAST), align: .Center }) { mut v =>
-                botbox.widgets.line(mut v, kit, "words", if bot.last == "" { bot.job } else { bot.last }, botbox.widgets.Line { text: .Small, color: colors.dim, max_w: inner })
+                botbox.widgets.line(mut v, kit, "words", if bot.last == "" { bot.job } else { botbox.bots.plain(bot.last) }, botbox.widgets.Line { text: .Small, color: colors.dim, max_w: inner })
             }
         }
         v.describe(if open { ui.SELECTED } else { 0 }, "${bot.name}, $word")

@@ -165,9 +165,30 @@ priv fn add_piece(mut words: Vec<Words>, mut style: Style, piece: md.Inline) {
         .Link { dest, .. } => style.link = .Some(std.text.from_utf8_lossy(dest))
         // Pictures of a message come from the web, which is not asked without a click.
         .Image { dest, .. } => style.link = .Some(std.text.from_utf8_lossy(dest))
-        .EndLink | .EndImage => style.link = .None
+        .EndLink | .EndImage => {
+            if style.link is .Some(target) { name_host(mut words, target) }
+            style.link = .None
+        }
         .Break { kind } => add_text(mut words, style, if kind == .Hard { LINE_BREAK } else { " " }, false)
     }
+}
+
+/// Writes the host behind a link whose words are not just that, for they can name another one.
+priv fn name_host(mut words: Vec<Words>, target: str) {
+    let host = host_of(target)
+    let label = ""
+    for one in words { if one.link == .Some(target.clone()) { label.push(one.text) } else { label = "" } }
+    if host != "" && label != host && label != target { words.push(Words { text: " ($host)" }) }
+}
+
+/// Where an address leads. What stands before an `@` is a name for the server and no place.
+fn host_of(address: str) -> str {
+    let parts = address.split("://")
+    if parts.len() < 2 { return "" }
+    let host = parts[1].clone()
+    for sign in ["/", "?", "#", "\\"] { host = host.split(sign)[0].clone() }
+    let names = host.split("@")
+    names[names.len() - 1].clone()
 }
 
 /// Stands alone in its words.

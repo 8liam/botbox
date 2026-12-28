@@ -18,7 +18,7 @@ test "a copy has no breaks where only the page broke a line" {
 
 test "words of several styles are copied as one sentence" {
     provide { Letters.Columns(LETTER) } {
-        assert whole(page_of("Use **two** `files` and [docs](https://a.dev).", dark(), 900.0)) == "Use two files and docs."
+        assert whole(page_of("Use **two** `files` and [docs](https://a.dev).", dark(), 900.0)) == "Use two files and docs (a.dev)."
     }
 }
 
