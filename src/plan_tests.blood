@@ -16,14 +16,13 @@ test "limits that are not known are no limits to rely on" {
     assert plan_windows(read(HALF_USED.replace("true", "false"))?) is .None
     assert plan_windows(read(HALF_USED.replace("five_hour", "other"))?) is .None
     assert plan_windows(read("{\"rate_limits_available\":true}")?) is .None
+    assert plan_windows(read(HALF_USED.replace("\"utilization\":50", "\"other\":50"))?) is .None
+    assert plan_windows(read("{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":null,\"seven_day\":null}}")?) is .None
 }
 
-test "a run ends on its way when the person's reserve begins" {
-    let message = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"limits\",\"response\":$HALF_USED}}"
-    assert full_in(read(message)?, 30) is .None
-    assert full_in(read(message)?, 31) is .Some(_)
-    // One without an answer changes nothing. The next look comes a minute later.
-    assert full_in(read("{\"response\":{\"subtype\":\"error\"}}")?, 31) is .None
+test "a window of the plan that has not begun is no obstacle" {
+    let windows = plan_windows(read("{\"rate_limits_available\":true,\"rate_limits\":{\"five_hour\":null,\"seven_day\":{\"utilization\":42,\"resets_at\":\"monday\"}}}")?) ?? []
+    assert windows.len() == 1 && full_window(windows, 30) is .None && full_window(windows, 60) is .Some(_)
 }
 
 test "a run is counted message by message" {

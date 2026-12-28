@@ -9,7 +9,8 @@ pub struct PlanWindow {
     pub resets: str
 }
 
-/// Those that a plan always has. Without them nobody knows what is left.
+/// Those that a plan always names. One without a value has not begun. Without the names, or with no
+/// value at all, nobody knows what is left.
 priv const NEEDED_WINDOWS: [str; 2] = ["five_hour", "seven_day"]
 
 /// The windows as the agent program reports them. None when it does not.
@@ -27,11 +28,13 @@ pub fn plan_windows(answer: std.json.Value) -> Option<Vec<PlanWindow>> {
         }
     }
     for needed in NEEDED_WINDOWS {
+        let .Some(said) = limits.get_view(needed) else { return .None }
+        if said is .Null { continue }
         let there = false
         for window in windows { there = there || window.name == needed }
         if !there { return .None }
     }
-    .Some(windows)
+    if windows.is_empty() { .None } else { .Some(windows) }
 }
 
 /// The first window of which the bots have used up their part.
