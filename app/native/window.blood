@@ -1,8 +1,9 @@
-/// The place of the window between two starts of the app.
+/// What the window asks of macOS and the library does not offer.
 namespace native
 
 pub shareable extern service WindowSys {
     priv fn keep(title: [u8], mut width: f64, mut height: f64) -> i32 = "botbox_keep_window"
+    priv fn hide(title: [u8]) -> i32 = "botbox_close_hides"
 }
 
 /// Puts the window with this title where it was last, and has macOS keep its place from now on.
@@ -13,3 +14,7 @@ pub fn keep_window(title: str) -> Option<(f32, f32)> needs { WindowSys } {
     if WindowSys.keep(std.bytes.of_str(title), mut width, mut height) == 0 { return .None }
     .Some((width.to_f32(), height.to_f32()))
 }
+
+/// Closing the window with this title hides the app from now on, so that it stays in the Dock and can
+/// still tell the person something. False when there is no such window: then closing ends the app.
+pub fn close_hides(title: str) -> bool needs { WindowSys } { WindowSys.hide(std.bytes.of_str(title)) != 0 }

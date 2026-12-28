@@ -184,7 +184,7 @@ read, so a drive that macOS has closed loses nothing. Texts in the forms are not
 **The number in the Dock** (`app/badge.blood`) counts the bots with "Needs input" or "Failed". A bot that
 asks in a group counts once.
 
-**Notifications** (`app/tidings.blood`) come only while the window is open and not in front:
+**Notifications** (`app/tidings.blood`) come only while the app runs and its window is not in front, so also after the window was closed:
 
 - A bot needs input. That is told at once, in the bot's name, also when it asks in a group.
 - A bot is done and said something new, or a group has answered and its round is over. That is told after
@@ -231,12 +231,16 @@ nobody is signed in there, it says so and has the button for it.
 | Cmd+. | the same as Stop |
 | Cmd+C | copies what is marked in the talk, else what is marked in the message box |
 | Escape | closes a question, a menu, an earlier chat or a form |
-| Cmd+W | closes the window, and the app with it. The bots go on |
+| Cmd+W | closes the window. The app stays in the Dock |
+| Cmd+Q | ends the app. The bots go on |
 
 While a question such as "Delete bot" is open, only Escape works. While the person has the mouse of a
 bot's browser, the other keys go there. The library makes the menu bar and takes no items from an app, so
-only Close is in a menu. The settings list the keys. The library also tells the app the same for Close and for Quit and passes no click on the
-Dock icon on, so closing the window cannot leave the app in the Dock yet.
+only Close and Quit are in a menu. The settings list the keys.
+
+**Closing** (`native/window.c`) hides the app, like Cmd+H, and it goes on telling the person what is new. A
+click on its icon in the Dock or on a notification shows the window again. The library ends the app
+on Close as it does on Quit, so the answer to macOS's question whether the window may close is replaced.
 
 ## Rules for the window
 

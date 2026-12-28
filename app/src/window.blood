@@ -102,6 +102,7 @@ priv fn open_and_run(
     runner.reconcile_windows()
     if !runner.is_open(ui.app.MAIN) { fail WindowFailed { reason: NO_WINDOW } }
     let size = if native.keep_window(TITLE) is .Some((w, h)) { Room { w, h } } else { Room { w: WIDTH, h: HEIGHT } }
+    let _ = native.close_hides(TITLE)
     let host = runner.window_handle(ui.app.MAIN)
     botbox.prose.load_faces(host)
     let kit = kit_for(host, appearance)
