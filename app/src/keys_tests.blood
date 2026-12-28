@@ -120,6 +120,20 @@ test "the menu bar offers what its key can do now" {
     }
 }
 
+test "the right button on the list opens the bot and asks before anything is gone" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        app.inbox.push(.MenuOf { id: "busy" })
+        app.turn(app.now_ns + 1, 0)
+        assert [choice.title.clone() for choice in app.choices] == [EDIT, CLEAR, "", DELETE] && app.open != "busy"
+        for msg in app.choices[3].does { app.inbox.push(msg.clone()) }
+        app.turn(app.now_ns + 1, 0)
+        assert app.open == "busy" && app.deleting && app.orders.is_empty()
+        assert app.choices_for("nobody").is_empty()
+    }
+}
+
 test "no two commands have the same key" {
     let all = commands()
     for at in 0..all.len() { for other in at + 1..all.len() { assert !(all[at].key == all[other].key && all[at].shift == all[other].shift) } }

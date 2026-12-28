@@ -70,12 +70,22 @@ static BOOL is_allowed(id self, SEL message, id item) {
     return (allowed >> number_of(item, "tag")) & 1;
 }
 
+/* The menu under the pointer while it is filled and shown, and what was taken from it. */
+static id popup;
+static int32_t taken;
+
+static void take(id self, SEL message, id item) {
+    (void)self, (void)message;
+    taken = (int32_t)number_of(item, "tag");
+}
+
 /* What the items of the app belong to. */
 static id sender(void) {
     static id only;
     if (!only) {
         Class made = objc_allocateClassPair(objc_getClass("NSObject"), "BotboxMenuSender", 0);
         class_addMethod(made, sel_registerName("sendKeys:"), (IMP)send_keys, "v@:@");
+        class_addMethod(made, sel_registerName("take:"), (IMP)take, "v@:@");
         class_addMethod(made, sel_registerName("validateMenuItem:"), (IMP)is_allowed, "B@:@");
         objc_registerClassPair(made);
         only = ask(ask((id)made, "alloc"), "init");
@@ -155,3 +165,33 @@ void botbox_menu_item(const uint8_t *menu_title, size_t menu_length, const uint8
 }
 
 void botbox_menu_allow(uint64_t numbers) { allowed = numbers; }
+
+/* Adds an item to the menu that botbox_popup shows next. Without a title it is a line. */
+void botbox_popup_item(const uint8_t *title, size_t length, int32_t number) {
+    if (!popup) {
+        popup = ask(ask((id)objc_getClass("NSMenu"), "alloc"), "init");
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(popup, sel_registerName("setAutoenablesItems:"), NO);
+    }
+    if (length == 0) {
+        insert(popup, ask((id)objc_getClass("NSMenuItem"), "separatorItem"), number_of(popup, "numberOfItems"));
+        return;
+    }
+    id item = ((id(*)(id, SEL, id, SEL, id))objc_msgSend)(ask((id)objc_getClass("NSMenuItem"), "alloc"), sel_registerName("initWithTitle:action:keyEquivalent:"),
+                                                        text_of(title, length), sel_registerName("take:"), text_of(NULL, 0));
+    ask(item, "autorelease");
+    set_number(item, "setTag:", number);
+    ask_with(item, "setTarget:", sender());
+    insert(popup, item, number_of(popup, "numberOfItems"));
+}
+
+/* Shows the menu at the pointer until the person has taken an item or put it away. The number of the item,
+ * or -1. The menu is gone after that. */
+int32_t botbox_popup(void) {
+    taken = -1;
+    if (!popup) return taken;
+    Place pointer = ((Place(*)(id, SEL))objc_msgSend)((id)objc_getClass("NSEvent"), sel_registerName("mouseLocation"));
+    ((BOOL(*)(id, SEL, id, Place, id))objc_msgSend)(popup, sel_registerName("popUpMenuPositioningItem:atLocation:inView:"), NULL, pointer, NULL);
+    ask(popup, "release");
+    popup = NULL;
+    return taken;
+}

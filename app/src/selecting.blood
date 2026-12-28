@@ -44,7 +44,7 @@ fn text_place(laid: Laid) -> Option<(f32, f32)> {
 fn bubble_width(page: botbox.prose.Page) -> f32 { std.f32.ceil(page.width) + 2.0 + 2.0 * BUBBLE_PAD }
 
 /// The row at this height, if the talk goes that far.
-priv fn App.row_at(app: App, y: f32) -> Option<u64> {
+fn App.row_at(app: App, y: f32) -> Option<u64> {
     let part = app.lane.part_at(y + app.lane.offset)
     if part == 0 || part > app.rows.len() { .None } else { .Some(part - 1) }
 }

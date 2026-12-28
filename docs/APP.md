@@ -247,6 +247,11 @@ the app puts its own in with AppKit. An item only shows a key, and a click on it
 window. The keys themselves pass by the menus. So `App.message_of` alone says what a command does and
 whether it can do anything now, and an item that cannot is grey.
 
+**The menu under the pointer** (`app/choices.blood`, `native/menu.c`): the right button, or Ctrl and a click, shows a
+menu of macOS. Over a message it copies the marked words, the message or a link in it. On a bot or a group in the list
+it opens the chat first and then does what was taken, so clearing and deleting still ask. The window stands still while
+such a menu is open, and the bots go on.
+
 **Closing** (`native/window.c`) hides the app, like Cmd+H, and it goes on telling the person what is new. A
 click on its icon in the Dock or on a notification shows the window again. The library ends the app
 on Close as it does on Quit, so the answer to macOS's question whether the window may close is replaced.

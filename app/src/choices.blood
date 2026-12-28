@@ -1,0 +1,43 @@
+// The menu under the pointer after a click with the right button.
+namespace botbox
+
+/// An item of it and what it does, one message after the other. Without a title it is a line.
+struct Choice { title: str = "", does: Vec<Msg> = [] }
+
+/// What can be done with the words at this point of the talk.
+fn App.choices_at(app: App, x: f32, y: f32) -> Vec<Choice> {
+    let choices: Vec<Choice> = []
+    if app.has_selection() { choices.push(Choice { title: COPY, does: [.CopySelected] }) }
+    let .Some(row) = app.row_at(y) else { return choices }
+    let laid = app.rows[row]
+    let .Some((left, top)) = text_place(laid) else { return choices }
+    choices.push(Choice { title: COPY_MESSAGE, does: [.Copy { text: laid.pages[0].all_text() }] })
+    if laid.pages[0].link_at(x - app.layout().chat_x - left, y + app.lane.offset - app.lane.top_of(row + 1) - top) is .Some(target) {
+        choices.push(Choice {})
+        choices.push(Choice { title: OPEN_LINK, does: [.Tap { tap: .Link { target: target.clone() } }] })
+        choices.push(Choice { title: COPY_LINK, does: [.Copy { text: target }] })
+    }
+    choices
+}
+
+/// What can be done with a bot or a group in the list. It opens first, so that the person sees what is meant.
+fn App.choices_for(app: App, id: str) -> Vec<Choice> {
+    let is_group = app.seen.groups.any({ group => group.id == id })
+    if !is_group && !app.seen.bots.any({ bot => bot.id == id && bot.now.phase != .Making }) { return [] }
+    let open: Msg = .Open { id: id.clone() }
+    [
+        Choice { title: if is_group { EDIT_GROUP } else { EDIT }, does: [open.clone(), .Edit] }
+        Choice { title: CLEAR, does: [open.clone(), .AskClear] }
+        Choice {}
+        Choice { title: if is_group { DELETE_GROUP } else { DELETE }, does: [open, .AskDelete] }
+    ]
+}
+
+/// Shows the menu that was asked for, and waits until it is gone. True when something was taken from it.
+fn show_choices(mut app: App) -> bool needs { native.MenuSys } {
+    let choices = std.mem.take(mut app.choices)
+    if choices.is_empty() { return false }
+    let .Some(at) = native.pop_up([choice.title.clone() for choice in choices]) else { return false }
+    for msg in choices[at].does { app.inbox.push(msg.clone()) }
+    true
+}

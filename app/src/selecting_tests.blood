@@ -75,3 +75,25 @@ test "a click alone selects nothing, and another talk begins without a selection
         assert !app.has_text_at(app.lane.shown + 1_000.0)
     }
 }
+
+priv fn titles(app: App, x: f32, y: f32) -> str { std.text.join([choice.title.clone() for choice in app.choices_at(x, y)], ",") }
+
+test "the right button offers the message, and a link in it" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_talk(["hello", "[lamps](https://shop.example/lamps) are cheap."])
+        let x = app.layout().chat_x
+        assert titles(app, x + 60.0 + 200.0, row_y(app, 1)) == COPY_MESSAGE
+        let choices = app.choices_at(x + INSET + 8.0, row_y(app, 1))
+        assert titles(app, x + INSET + 8.0, row_y(app, 1)) == "$COPY_MESSAGE,,$OPEN_LINK,$COPY_LINK"
+        app.inbox.push(choices[3].does[0].clone())
+        app.turn(app.now_ns + FRAME_NS, 0)
+        assert botbox.input.Clipboard.read() == .Some("https://shop.example/lamps")
+        app.inbox.push(choices[2].does[0].clone())
+        app.turn(app.now_ns + FRAME_NS, 0)
+        assert app.links == ["https://shop.example/lamps"]
+        // Marked words come first, and below the last message there is nothing to copy.
+        point(mut app, .Press { x: x + 8.0, y: row_y(app, 0), clicks: 3, extend: false })
+        point(mut app, .Release)
+        assert titles(app, x + 60.0 + 200.0, row_y(app, 1)) == "$COPY,$COPY_MESSAGE" && titles(app, x, app.lane.shown + 5_000.0) == COPY
+    }
+}

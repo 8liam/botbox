@@ -25,6 +25,8 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
             v.on_input({ move event => match event.kind {
                 .Wheel { dy, .. } => .Send(.Wheel { down: dy })
                 .Down { button: .Left, clicks } if !event.mods.ctrl && app.has_text_at(event.y) => .Send(.Point { pointing: .Press { x: event.x, y: event.y, clicks, extend: event.mods.shift } })
+                .Down { button: .Right, .. } if !app.is_selecting() => .Send(.MenuAt { x: event.x, y: event.y })
+                .Down { button: .Left, .. } if event.mods.ctrl => .Send(.MenuAt { x: event.x, y: event.y })
                 .Move if app.is_selecting() => .Send(.Point { pointing: .Drag { x: event.x, y: event.y } })
                 .Up { button: .Left } | .Cancel if app.is_selecting() => .Send(.Point { pointing: .Release })
                 _ => .Pass

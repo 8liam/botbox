@@ -62,6 +62,11 @@ enum Msg {
     /// The mouse over the words of the talk.
     Point { pointing: Pointing }
     CopySelected
+    Copy { text: str }
+    /// Asks for the menu of what lies in the talk at this point.
+    MenuAt { x: f32, y: f32 }
+    /// Asks for the menu of a bot or a group in the list.
+    MenuOf { id: str }
     OpenFind
     /// More of the open talk, before what is shown.
     Earlier
@@ -168,6 +173,8 @@ struct App {
     grows_up: bool = false
     orders: Vec<botbox.bots.Order> = []
     links: Vec<str> = []
+    /// The menu that the window shows next at the pointer.
+    choices: Vec<Choice> = []
     /// The page of the system settings with the permissions for drives is wanted.
     wants_settings: bool = false
     focus: Option<ui.Id> = .None
@@ -455,6 +462,9 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             botbox.input.Clipboard.write(app.selected_text())
             if app.old == "" { app.focus = .Some(box_id()) }
         }
+        .Copy(text) => botbox.input.Clipboard.write(text)
+        .MenuAt { x, y } => app.choices = app.choices_at(x, y)
+        .MenuOf(id) => app.choices = app.choices_for(id)
         .Thumb(drag) => match drag {
             .Start => app.grabbed = app.lane.offset
             .By(down) => {

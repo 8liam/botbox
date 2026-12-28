@@ -99,6 +99,7 @@ fn draw_line(app: App, line: ListLine, mut v: ui.View<Msg>) {
         v.col("words", ui.Box { h: .Hug, pad: ui.Insets.xy(LINE_PAD, LINE_PAD_Y) }) { mut v => draw_flow(mut v, kit, "line", .Script, runs, flow, width) }
         if sign != "" { draw_corner(kit, sign, if sign == FAILED { colors.danger } else { colors.info }, mut v) }
     }
+    v.on_right_click(.MenuOf { id: line.id.clone() })
     v.describe(if open { ui.SELECTED } else { 0 }, if sign == "" { "${line.name} $words" } else { "$sign: ${line.name} $words" })
 }
 

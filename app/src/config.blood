@@ -327,6 +327,11 @@ const CREATE: str = "Create bot"
 const CANCEL: str = "Cancel"
 const SAVE: str = "Save"
 const EDIT: str = "Edit bot"
+/// In the menu of the right button.
+const COPY: str = "Copy"
+const COPY_MESSAGE: str = "Copy message"
+const OPEN_LINK: str = "Open link"
+const COPY_LINK: str = "Copy link"
 /// Before the name of a bot or a group, in the empty box.
 const MESSAGE: str = "Message"
 const SEND: str = "Send"

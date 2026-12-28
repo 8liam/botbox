@@ -1,10 +1,12 @@
-/// Items of the app in the menu bar.
+/// Items of the app in the menu bar, and the menu under the pointer.
 namespace native
 
 pub shareable extern service MenuSys {
     priv fn menu(title: [u8], at: i64) = "botbox_menu"
     priv fn item(menu: [u8], title: [u8], key: u32, shift: i32, number: i32, at: i64) = "botbox_menu_item"
     priv fn allow(numbers: u64) = "botbox_menu_allow"
+    priv fn popup_item(title: [u8], number: i32) = "botbox_popup_item"
+    priv fn popup() -> i32 = "botbox_popup"
 }
 
 /// A click on the item sends Command and this key to the window, which hears them as if they were typed.
@@ -31,3 +33,10 @@ pub fn add_menu_item(menu: str, item: Option<MenuItem>, at: u64) needs { MenuSys
 
 /// The items that can be clicked now, one bit for each number.
 pub fn allow_items(numbers: u64) needs { MenuSys } { MenuSys.allow(numbers) }
+
+/// Shows a menu at the pointer and waits. Gives the place of the item that was taken. An empty title is a line.
+pub fn pop_up(titles: Vec<str>) -> Option<u64> needs { MenuSys } {
+    for at in 0..titles.len() { MenuSys.popup_item(std.bytes.of_str(titles[at]), at.to_i32()) }
+    let taken = MenuSys.popup()
+    if taken < 0 { .None } else { .Some(taken.to_u64()) }
+}

@@ -123,7 +123,14 @@ pub fn Page.text_between(page: Page, start: Spot, end: Spot) -> str {
     copied
 }
 
-fn Page.all_text(page: Page) -> str { if page.first_spot() is .Some(first) && page.last_spot() is .Some(last) { page.text_between(first, last) } else { "" } }
+/// All words of the page, as they are copied.
+pub fn Page.all_text(page: Page) -> str { if page.first_spot() is .Some(first) && page.last_spot() is .Some(last) { page.text_between(first, last) } else { "" } }
+
+/// The address of the link at this place of the page.
+pub fn Page.link_at(page: Page, x: f32, y: f32) -> Option<str> {
+    for link in page.links { if x >= link.at.x && x < link.at.x + link.at.w && y >= link.at.y && y < link.at.y + link.at.h { return .Some(link.target.clone()) } }
+    .None
+}
 
 priv fn after_breaks(text: str) -> str {
     let at: u64 = 0
