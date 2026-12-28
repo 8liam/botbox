@@ -60,6 +60,7 @@ priv fn inputs_of(step: Doing) -> Vec<ui.Input> {
     match step {
         .Click { x, y } => [.Move { x, y }, .Down { x, y }, .Up { x, y }]
         .Wheel { x, y, down } => [.Move { x, y }, .Wheel { x, y, dy: down }]
+        .Drag { x, y, to_x, to_y } => [.Move { x, y }, .Down { x, y }, .Move { x: to_x, y: to_y }, .Up { x: to_x, y: to_y }]
         .Type(text) => [.Commit { text: text.clone() }]
         .Press { key, mods } => [.Key { key, mods }]
         .Open(_) | .New | .NewGroup | .Wait(_) => []

@@ -17,7 +17,7 @@ const USAGE: str = """
            botbox-app picture FILE [--size WxH] [--light] [steps]
                                  draws the window into a file
 
-      steps, done in order: --open ID, --new, --new-group, --click XxY, --wheel XxYxDOWN, --type TEXT, --press KEY, --wait SECONDS
+      steps, done in order: --open ID, --new, --new-group, --click XxY, --wheel XxYxDOWN, --drag XxYxXxY, --type TEXT, --press KEY, --wait SECONDS
     """
 
 const TOPBAR: f32 = 52.0
@@ -166,9 +166,10 @@ const DONE: str = "Done"
 const AT_LOGIN: str = "Go on after a restart"
 const AT_LOGIN_HELP: str = "When you log in to this Mac, scheduled messages and price watches go on without Botbox being opened. macOS lists it in System Settings under Login Items."
 const KEYS: str = "Keys"
-const KEY_WORDS: [(str, str); 10] = [
+const KEY_WORDS: [(str, str); 11] = [
     ("\u{2318}N", "New bot"), ("\u{2318}1 to \u{2318}9", "Open a bot or group of the list"), ("\u{21e7}\u{2318}]", "Next in the list")
     ("\u{21e7}\u{2318}[", "Previous in the list"), ("Return", "Send"), ("\u{21e7}Return", "New line"), ("\u{2318}.", "Stop")
+    ("\u{2318}C", "Copy the marked text")
     ("\u{2318}E", "Edit the open bot or group"), ("\u{2318},", "Settings"), ("Esc", "Close")
 ]
 

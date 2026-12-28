@@ -52,6 +52,9 @@ enum Msg {
     Send
     Stop
     Wheel { down: f32 }
+    /// The mouse over the words of the talk.
+    Point { pointing: Pointing }
+    CopySelected
     Thumb { drag: botbox.widgets.ThumbDrag }
     /// Puts the column at the right away, or back.
     Solo
@@ -126,6 +129,7 @@ struct App {
     lane: botbox.widgets.Lane = botbox.widgets.Lane { follows: true }
     grabbed: f32 = 0.0
     rows: Vec<Laid> = []
+    selecting: Option<Selecting> = .None
     unfolded: Vec<str> = []
     deleting: bool = false
     clearing: bool = false
@@ -295,6 +299,7 @@ fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.seen.more = botbox.bots.More {}
     app.seen.talk_of = ""
     app.rows = []
+    app.selecting = .None
     app.lane = botbox.widgets.Lane { follows: true }
     app.screen = .None
     app.marked = 0
@@ -311,12 +316,13 @@ priv fn App.read_talk(mut app: App, name: str) {
     app.seen.parts = []
     app.seen.talk_of = ""
     app.rows = []
+    app.selecting = .None
     app.unfolded = []
     app.lane = botbox.widgets.Lane { follows: name == "" }
     if name == "" { app.focus = .Some(box_id()) }
 }
 
-priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.input.Clipboard } {
+priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
     match msg {
         .Wake => {}
         .Window(info) => {
@@ -387,6 +393,11 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Send => app.send()
         .Stop => app.orders.push(.Stop { id: app.open.clone() })
         .Wheel(down) => app.scroll(down)
+        .Point(pointing) => app.point(pointing)
+        .CopySelected => {
+            botbox.input.Clipboard.write(app.selected_text())
+            if app.old == "" { app.focus = .Some(box_id()) }
+        }
         .Thumb(drag) => match drag {
             .Start => app.grabbed = app.lane.offset
             .By(down) => {
@@ -446,7 +457,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
     }
 }
 
-priv fn App.scroll(mut app: App, down: f32) {
+fn App.scroll(mut app: App, down: f32) {
     app.lane.scroll_by(down)
     app.lane.follows = app.lane.at_end()
 }

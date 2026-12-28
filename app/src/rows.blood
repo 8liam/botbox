@@ -43,6 +43,7 @@ fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters }
     for row in app.rows { heights.push(row.height) }
     heights.push(CHAT_BOTTOM)
     app.lane.set(heights, layout.chat_h, .None)
+    app.mark_rows()
     app.look_at_steps()
 }
 

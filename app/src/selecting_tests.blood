@@ -1,0 +1,77 @@
+// Tests of selecting text in the talk.
+namespace botbox
+
+priv const FRAME_NS: u64 = 1_000_000
+
+priv fn talk_of(texts: Vec<str>) -> botbox.bots.Seen {
+    let seen = bot_that_asks("a lamp")
+    seen.bots[0].now = botbox.bots.Now {}
+    // The person and the bot in turns.
+    for at in 0..texts.len() {
+        seen.parts.push(botbox.bots.Part { at: at.to_i64() + 1, by: "", name: "", piece: if at % 2 == 0 { .Person { text: texts[at].clone() } } else { .Bot { text: texts[at].clone() } } })
+    }
+    seen
+}
+
+priv fn open_talk(texts: Vec<str>) -> App needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    let app = test_app()
+    app.see(talk_of(texts))
+    app.see(talk_of(texts))
+    app.turn(FRAME_NS, 0)
+    app
+}
+
+priv fn point(mut app: App, move pointing: Pointing) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    app.inbox.push(.Point { pointing })
+    app.turn(app.now_ns + FRAME_NS, 0)
+}
+
+/// The height in the window at which the text of a row begins.
+priv fn row_y(app: App, row: u64) -> f32 { app.lane.top_of(row + 1) - app.lane.offset + BUBBLE_PAD_Y }
+
+test "two clicks take a word, and the talk shows it marked" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_talk(["hello", "Three lamps are cheap."])
+        let x = app.layout().chat_x
+        // The seventh letter: the word behind the first one.
+        point(mut app, .Press { x: x + 60.0, y: row_y(app, 1), clicks: 2, extend: false })
+        point(mut app, .Release)
+        assert app.selected_text() == "lamps" && app.has_selection()
+        point(mut app, .Press { x: x + 60.0, y: row_y(app, 1), clicks: 3, extend: false })
+        assert app.selected_text() == "Three lamps are cheap."
+        app.inbox.push(.CopySelected)
+        app.turn(app.now_ns + FRAME_NS, 0)
+        assert botbox.input.Clipboard.read() == .Some("Three lamps are cheap.")
+    }
+}
+
+test "a drag goes over messages, both ways, and leaves out what is no message" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_talk(["one", "two", "three", "four"])
+        let x = app.layout().chat_x
+        point(mut app, .Press { x: x + 8.0, y: row_y(app, 1), clicks: 1, extend: false })
+        assert app.is_selecting()
+        point(mut app, .Drag { x: x + 16.0, y: row_y(app, 3) })
+        point(mut app, .Release)
+        assert app.selected_text() == "wo\n\nthree\n\nfo" && !app.is_selecting()
+        // On from there with Shift, to a place before the first press.
+        point(mut app, .Press { x: 0.0, y: row_y(app, 0), clicks: 1, extend: true })
+        assert app.selected_text() == "one\n\nt"
+    }
+}
+
+test "a click alone selects nothing, and another talk begins without a selection" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_talk(["one", "two"])
+        app.focus = .None
+        point(mut app, .Press { x: app.layout().chat_x + 8.0, y: row_y(app, 1), clicks: 1, extend: false })
+        point(mut app, .Release)
+        assert !app.has_selection() && app.selected_text() == "" && app.focus == .Some(box_id())
+        point(mut app, .Press { x: app.layout().chat_x + 8.0, y: row_y(app, 1), clicks: 2, extend: false })
+        app.inbox.push(.OpenOld { name: "1" })
+        app.turn(app.now_ns + FRAME_NS, 0)
+        assert !app.has_selection()
+        // Below the last row there is nothing to take hold of.
+        assert !app.has_text_at(app.lane.shown + 1_000.0)
+    }
+}

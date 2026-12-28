@@ -27,6 +27,8 @@ enum Doing {
     NewGroup
     Click { x: f32, y: f32 }
     Wheel { x: f32, y: f32, down: f32 }
+    /// From one place to another with the button down.
+    Drag { x: f32, y: f32, to_x: f32, to_y: f32 }
     Type { text: str }
     Press { key: ui.KeyIn, mods: ui.Mods }
     /// Lets the bots work for this many seconds.
@@ -76,6 +78,10 @@ priv fn parse_picture(arguments: Vec<str>) -> PictureRequest fails { BadArgument
                     "--wheel" => {
                         let numbers = numbers_of(value, 3)?
                         request.steps.push(.Wheel { x: numbers[0], y: numbers[1], down: numbers[2] })
+                    }
+                    "--drag" => {
+                        let numbers = numbers_of(value, 4)?
+                        request.steps.push(.Drag { x: numbers[0], y: numbers[1], to_x: numbers[2], to_y: numbers[3] })
                     }
                     _ => fail BadArguments { text: "unknown option \"$option\"" }
                 }

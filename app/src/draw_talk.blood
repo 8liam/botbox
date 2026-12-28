@@ -22,7 +22,13 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            v.on_input({ move event => match event.kind { .Wheel { dy, .. } => .Send(.Wheel { down: dy }), _ => .Pass } })
+            v.on_input({ move event => match event.kind {
+                .Wheel { dy, .. } => .Send(.Wheel { down: dy })
+                .Down { button: .Left, clicks } if !event.mods.ctrl && app.has_text_at(event.y) => .Send(.Point { pointing: .Press { x: event.x, y: event.y, clicks, extend: event.mods.shift } })
+                .Move if app.is_selecting() => .Send(.Point { pointing: .Drag { x: event.x, y: event.y } })
+                .Up { button: .Left } | .Cancel if app.is_selecting() => .Send(.Point { pointing: .Release })
+                _ => .Pass
+            } })
             if v.hover_within(v.scope_id().child("talk")) {
                 botbox.widgets.scrollbar(mut v, kit, "scroll", wide, app.lane.scrolled()) { drag => .Thumb { drag } }
             }
@@ -156,14 +162,14 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
 /// `waits` says what the message waits for, and is empty when it does not.
 priv fn draw_person(page: botbox.prose.Page, waits: str, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().bubble), pad: ui.Insets.xy(BUBBLE_PAD, BUBBLE_PAD_Y), opacity: if waits != "" { 0.6 } else { 1.0 } })
-    let inner = std.f32.ceil(page.width) + 2.0
+    let bubble = bubble_width(page)
     v.row("person", ui.Box { h: .Hug, justify: .End, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
         if waits != "" {
             botbox.icons.icon(mut v, "icon", .Clock, botbox.theme.ICON_SMALL, kit.colors().dim)
             botbox.widgets.line(mut v, kit, "waits", waits, botbox.widgets.Line { text: .Small, color: kit.colors().dim })
         }
-        v.col("bubble", ui.Box { style, w: .Fixed(inner + 2.0 * BUBBLE_PAD), h: .Fixed(page.height + 2.0 * BUBBLE_PAD_Y) }) { mut v =>
-            botbox.prose.draw(mut v, kit, "text", page, inner, botbox.prose.Seen {}) { move tap => .Tap { tap } }
+        v.col("bubble", ui.Box { style, w: .Fixed(bubble), h: .Fixed(page.height + 2.0 * BUBBLE_PAD_Y) }) { mut v =>
+            botbox.prose.draw(mut v, kit, "text", page, bubble - 2.0 * BUBBLE_PAD, botbox.prose.Seen {}) { move tap => .Tap { tap } }
         }
     }
 }

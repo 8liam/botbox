@@ -174,6 +174,11 @@ it at the next login and starts the keeper. When the drive with the app appears 
 off until the person turns it on. The window writes the file anew when the app has moved. With
 `BOTBOX_APP_HOME` set there is no such switch.
 
+**Marking text** (`app/selecting.blood`): a drag marks the words of the person and the bots, over as many
+messages as it passes. Two clicks take a word, three a paragraph, and Shift moves the end. What lies between, such as
+the lines of the steps and the cards, is left out. A plain click puts the caret back into the message box.
+Another talk begins without a marking.
+
 **Keys** (`app/keys.blood`):
 
 | Key | Does |
@@ -184,12 +189,13 @@ off until the person turns it on. The window writes the file anew when the app h
 | Cmd+E | edits the open bot or group |
 | Cmd+, | the settings |
 | Cmd+. | the same as Stop |
+| Cmd+C | copies what is marked in the talk, else what is marked in the message box |
 | Escape | closes a question, a menu, an earlier chat or a form |
 | Cmd+W | closes the window, and the app with it. The bots go on |
 
 While a question such as "Delete bot" is open, only Escape works. While the person has the mouse of a
 bot's browser, the other keys go there. The library makes the menu bar and takes no items from an app, so
-only Close is in a menu. The settings list the keys. It also tells the app the same for Close and for Quit and passes no click on the
+only Close is in a menu. The settings list the keys. The library also tells the app the same for Close and for Quit and passes no click on the
 Dock icon on, so closing the window cannot leave the app in the Dock yet.
 
 ## Rules for the window

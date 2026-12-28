@@ -123,6 +123,7 @@ fn App.hear_text(mut app: App, heard: botbox.input.Heard) needs { botbox.input.G
             _ => {}
         }
     }
+    if heard.event is .Press { .. } { app.selecting = .None }
     match app.text.receive(heard) {
         .Submitted => app.send()
         .Changed => {
