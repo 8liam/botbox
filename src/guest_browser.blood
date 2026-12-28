@@ -11,7 +11,9 @@ namespace botbox
 /// the agent. The first word names the socket.
 ///
 /// Playwright tells Chrome to hide from sites that a program steers it, unless the settings have an
-/// argument of the same kind. The empty one below keeps Chrome honest, and costs a few shops.
+/// argument of the same kind. The empty one below keeps Chrome honest, and costs a few shops. Chrome
+/// would warn of it in a bar over each page, which the policy turns off. The machine is often turned off
+/// with Chrome open, so nobody is asked whether to open the pages of before again.
 priv const BROWSER_PROGRAM: str = """
     #!/bin/bash
     screen="$GUEST_SCREENS$$1.sock"
@@ -22,7 +24,7 @@ priv const BROWSER_PROGRAM: str = """
         rm -f "$$profile"/Singleton{Lock,Cookie,Socket}
         set -- "--user-data-dir=$$profile"
     else set -- --isolated; fi
-    printf '{"browser":{"launchOptions":{"args":["--disable-blink-features=","--window-position=0,0","--window-size=$SCREEN_WIDTH,$SCREEN_HEIGHT"]}}}' >"$$profile.json"
+    printf '{"browser":{"launchOptions":{"args":["--disable-blink-features=","--hide-crash-restore-bubble","--window-position=0,0","--window-size=$SCREEN_WIDTH,$SCREEN_HEIGHT"]}}}' >"$$profile.json"
     exec 8< <(exec Xvnc -displayfd 1 -nolisten tcp -rfbport=-1 -rfbunixpath="$$screen" -rfbunixmode=0600 -SecurityTypes None -SendCutText=0 -AcceptCutText=0 -FrameRate=$SCREEN_RATE -geometry ${SCREEN_WIDTH}x$SCREEN_HEIGHT -depth 24 </dev/null 2>/dev/null 9>&-)
     server=$$!
     trap 'kill "$$server" 2>/dev/null' EXIT
