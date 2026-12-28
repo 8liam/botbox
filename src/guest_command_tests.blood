@@ -37,5 +37,5 @@ test "the browser's settings are sound and turn the pictures off" {
     let .Some(permissions) = rules.get_view("permissions") else { fail Problem { text: "no permissions" } }
     assert permissions.encode().contains("\"deny\":[\"mcp__desktop\"")
     let script = browser_script()
-    for word in ["--sandbox", "--image-responses=omit", GUEST_CLAUDE_STATE] { assert script.contains(word) }
+    for word in ["--sandbox", "--image-responses=omit", GUEST_CLAUDE_STATE, "Singleton{Lock,Cookie,Socket}"] { assert script.contains(word) }
 }
