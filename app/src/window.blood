@@ -39,7 +39,7 @@ priv fn hear_session(mut session: Session, move msg: Msg, mut _cmds: ui.Cmds<Msg
 
 fn kit_for(host: u64, appearance: botbox.look.Appearance) -> botbox.widgets.Kit needs { ui.WindowHost } {
     let theme = botbox.theme.Theme.new(botbox.theme.builtin_palettes().of(appearance), appearance, .Medium)
-    botbox.widgets.Kit { theme, marks: botbox.icons.Marks.upload(host, theme.colors.claude, theme.colors.dim) }
+    botbox.widgets.Kit { theme, marks: botbox.icons.Marks.upload(host, theme.colors.claude, theme.colors.dim), cast: botbox.icons.Cast.upload(host) }
 }
 
 /// Opens the window and stays until it closes.

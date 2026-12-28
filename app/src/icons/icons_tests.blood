@@ -13,6 +13,15 @@ test "every outline draws something and starts with a place" {
     }
 }
 
+test "every character becomes a picture, awake and asleep" {
+    for look in 0..LOOKS {
+        let awake = character_pixels(look, true, SMALL_PIXELS)
+        let asleep = character_pixels(look, false, SMALL_PIXELS)
+        assert awake is .Some(found) && found.len() == SMALL_PIXELS * SMALL_PIXELS * 4
+        assert asleep is .Some(_) && awake != asleep
+    }
+}
+
 test "every mark becomes a picture in its colour" {
     for mark in ALL_MARKS {
         let pixels = mark_pixels(mark, ui.Color.from_rgb(0xd97757, 1.0))

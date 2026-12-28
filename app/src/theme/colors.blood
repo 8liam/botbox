@@ -4,13 +4,16 @@ namespace botbox.theme
 
 @derive(Copy, Eq)
 pub struct Colors {
-    /// Behind the conversation.
+    /// The paper: behind the conversation.
     pub base: ui.Color
+    /// The desk around it.
     pub sidebar: ui.Color
     /// Cards, menus, dialogs and the composer.
     pub raised: ui.Color
     /// A quiet card in the conversation, between `base` and `raised`.
     pub inset: ui.Color
+    /// Where a picture is missing, on the desk.
+    pub nap: ui.Color
     /// The user's messages.
     pub bubble: ui.Color
 
@@ -41,10 +44,10 @@ pub struct Colors {
     /// Under the pointer, on `raised`.
     pub raised_hover: ui.Color
     pub raised_pressed: ui.Color
-    /// A thread under the pointer, and the open one.
+    /// A bot under the pointer, and the open one, which has the colour of the paper.
     pub row_hover: ui.Color
     pub row_open: ui.Color
-    /// Around the open thread. Clear where the fill alone shows it.
+    /// Around the open bot.
     pub row_edge: ui.Color
 
     pub primary: ui.Color
@@ -100,12 +103,13 @@ pub fn Colors.of(palette: botbox.look.Palette, appearance: botbox.look.Appearanc
         base
         sidebar
         raised
+        nap: ui.Color.over_srgb(sidebar, ink, if dark { 0.09 } else { 0.0 })
         inset: if dark { ui.Color.over_srgb(base, ink, 0.025) } else { raised }
-        bubble: if dark { ui.Color.over_srgb(base, ink, 0.122) } else { ui.Color.over_srgb(base, ink, 0.075) }
+        bubble: ui.Color.over_srgb(base, ink, 0.052)
         edge
-        raised_edge: if dark { ui.Color.over_srgb(raised, ink, 0.08) } else { edge }
-        field_edge: if dark { ui.Color.over_srgb(raised, ink, 0.11) } else { ui.Color.over_srgb(base, ink, 0.17) }
-        field: if dark { ui.Color.over_srgb(raised, ink, 0.035) } else { raised }
+        raised_edge: edge
+        field_edge: edge
+        field: raised
         ink
         prose: ui.Color.over_srgb(base, ink, 0.9)
         soft: ui.Color.over_srgb(raised, ink, 0.8)
@@ -117,9 +121,9 @@ pub fn Colors.of(palette: botbox.look.Palette, appearance: botbox.look.Appearanc
         pressed: ui.Color.over_srgb(base, ink, if dark { 0.12 } else { 0.08 })
         raised_hover: ui.Color.over_srgb(raised, ink, if dark { 0.08 } else { 0.045 })
         raised_pressed: ui.Color.over_srgb(raised, ink, if dark { 0.12 } else { 0.075 })
-        row_hover: if dark { ui.Color.over_srgb(sidebar, ink, 0.07) } else { ui.Color.over_srgb(sidebar, ink, 0.03) }
+        row_hover: ui.Color.over_srgb(sidebar, ink, if dark { 0.11 } else { 0.036 })
         row_open: open
-        row_edge: if dark { open } else { edge }
+        row_edge: edge
         primary: named(palette, .Primary)
         primary_hover: named(palette, .PrimaryHover)
         on_primary: named(palette, .OnPrimary)
@@ -139,12 +143,12 @@ pub fn Colors.of(palette: botbox.look.Palette, appearance: botbox.look.Appearanc
         removed: danger
         added_wash: named(palette, .Add)
         removed_wash: named(palette, .Del)
-        code: if dark { ui.Color.over_srgb(base, ink, 0.045) } else { ui.Color.over_srgb(base, ink, 0.02) }
+        code: ui.Color.over_srgb(base, ink, 0.052)
         inline_code: ui.Color.over_srgb(base, ink, 0.1)
-        selection: ui.Color.over_srgb(raised, named(palette, .Primary), if dark { 0.45 } else { 0.22 })
+        selection: ui.Color.over_srgb(raised, info, if dark { 0.45 } else { 0.22 })
         scrollbar: ui.Color.over_srgb(base, ink, if dark { 0.36 } else { 0.15 })
         scrollbar_hover: ui.Color.over_srgb(base, ink, if dark { 0.45 } else { 0.25 })
-        focus: named(palette, .Primary)
+        focus: info
         claude: named(palette, .Orange)
         scrim: ui.Color.from_rgb(BLACK, if dark { 0.6 } else { 0.32 })
     }

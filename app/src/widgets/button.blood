@@ -54,7 +54,8 @@ pub fn button<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, button: Button, move
         hover_bg: .Some(if off { paint.fill } else { paint.hover })
         pressed_bg: .Some(if off { paint.fill } else { paint.pressed })
         border_w: botbox.theme.HAIRLINE
-        border: .Some(paint.border)
+        // A half clear border over a half clear fill would stand out as a dark rim.
+        border: .Some(if off && paint.border == paint.fill { ui.Color.clear() } else { paint.border })
         opacity
     })
     let box = ui.Box {

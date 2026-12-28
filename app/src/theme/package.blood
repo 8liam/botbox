@@ -1,4 +1,4 @@
-/// How the app looks: colours, type and sizes.
+/// How the app looks: colours, type and sizes. docs/DESIGN.md says why.
 Package {
     name: "botbox.theme"
     deps: [

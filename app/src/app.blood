@@ -39,6 +39,8 @@ enum Msg {
     Stop
     Wheel { down: f32 }
     Thumb { drag: botbox.widgets.ThumbDrag }
+    /// Puts the column at the right away, or back.
+    Solo
     /// Shows all things done in this part, or what one of them gave.
     Unfold { key: str }
     Tap { tap: botbox.prose.Tap }
@@ -78,6 +80,11 @@ struct App {
     every: u64 = 0
     /// Texts that were typed for bots that are not open now.
     drafts: Vec<(str, str)> = []
+    /// What the person has read since the window opened, and the character of each bot.
+    read: Vec<(str, i64)> = []
+    looks: Vec<(str, u64)> = []
+    /// The column at the right is put away.
+    solo: bool = false
     lane: botbox.widgets.Lane = botbox.widgets.Lane { follows: true }
     grabbed: f32 = 0.0
     rows: Vec<Laid> = []
@@ -195,6 +202,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
     let parts = std.mem.take(mut app.seen.parts)
     let more = app.seen.more.clone()
     app.seen = seen
+    app.looks = looks_of(app.seen.bots)
     // The look began before another bot was opened.
     if !ours {
         let known = app.seen.talk_of == app.open
@@ -229,6 +237,7 @@ priv fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
         app.page = .Talk
         return
     }
+    app.leave_bot()
     app.drafts.retain({ draft => draft.0 != app.open })
     if app.text.text() != "" { app.drafts.push((app.open.clone(), app.text.text().to_owned())) }
     let draft = ""
@@ -252,6 +261,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Window(info) => app.size = Room { w: info.w, h: info.h }
         .Open(id) => app.show(id)
         .New => {
+            app.leave_bot()
             app.page = .New
             app.name.set_text("")
             app.job.set_text("")
@@ -297,6 +307,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
                 app.lane.follows = app.lane.at_end()
             }
         }
+        .Solo => app.solo = !app.solo
         .Unfold(key) => {
             app.lane.follows = false
             if app.unfolded.contains(key) { app.unfolded.retain({ one => one != key }) } else { app.unfolded.push(key.clone()) }

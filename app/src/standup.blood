@@ -1,0 +1,177 @@
+// What the list says about each bot. Every word comes from the last message, from what the bot does now,
+// or from its next price watch. No model is asked for it.
+namespace botbox
+
+/// Which part of the list a bot stands in, from the top to the bottom.
+@derive(Copy, Eq, Show)
+enum Place {
+    /// It waits for the person, or could not start.
+    Calls
+    /// It is done, and the person has not had its last word on the screen yet.
+    News
+    /// It is at work, or will be in a moment.
+    Busy
+    /// Done and read. These share one sentence.
+    Away
+}
+
+fn place_of_bot(bot: botbox.bots.Bot, read_at: i64) -> Place {
+    if bot.asks() || bot.now.phase == .Failed { return .Calls }
+    if bot.now.phase is .Making | .Waiting | .Starting | .Working || !bot.unsent.is_empty() || bot.last_by == .Nobody { return .Busy }
+    if bot.last_at > read_at { .News } else { .Away }
+}
+
+/// The words after the name of a bot. Those of ours read on from the name.
+fn words_about(bot: botbox.bots.Bot) -> str {
+    for browser in bot.now.browsers {
+        if browser.step is .Some(step) { return if step.site == "" { "wants to press a button on a page without an address." } else { "wants to press a button at ${botbox.bots.plain(step.site)}." } }
+        if browser.asked is .Some(site) { return "needs you at ${botbox.bots.plain(site)}." }
+    }
+    let said = brief(botbox.bots.plain(bot.last))
+    match bot.now.phase {
+        .Making => return "is getting its computer ready."
+        .Waiting => return "starts as soon as another bot is done."
+        .Starting => return "is starting its computer."
+        .Failed => return "could not start its computer."
+        .Working => return if bot.last_by == .Bot { said } else { "is at work on \"$said\"" }
+        .Resting | .Ready => {}
+    }
+    if !bot.unsent.is_empty() { return "has your message." }
+    match bot.last_by {
+        .Bot => said
+        .Person => "stopped before it had an answer."
+        .Nobody => "waits for its first message."
+    }
+}
+
+/// A message cut by a fixed rule: without an opener of one or two words, then whole sentences for as
+/// long as they are short together.
+fn brief(text: str) -> str {
+    let all = sentences(text.trim())
+    let first: u64 = if all.len() > 1 && words_in(all[0]) <= OPENER_WORDS { 1 } else { 0 }
+    let out = ""
+    for sentence in all[first..] {
+        if out != "" && out.len() + sentence.len() >= BRIEF_LETTERS { break }
+        if out != "" { out.push(" ") }
+        out.push(sentence)
+    }
+    if std.text.char_count(out) <= LONGEST_LINE { return out }
+    let cut = short(out, LONGEST_LINE)
+    let end = cut.rskip_bytes(cut.len(), { byte => byte != ' ' })
+    "${(if end > 0 { cut[..end].clone() } else { cut }).trim()}..."
+}
+
+/// A sentence ends with its sign and a space, so prices and addresses stay whole.
+priv fn sentences(text: str) -> Vec<str> {
+    let all: Vec<str> = []
+    let now = ""
+    for word in text.split(" ") {
+        if word == "" { continue }
+        if now != "" { now.push(" ") }
+        now.push(word)
+        if word.ends_with(".") || word.ends_with("!") || word.ends_with("?") { all.push(std.mem.replace(mut now, "")) }
+    }
+    if now != "" { all.push(now) }
+    all
+}
+
+priv fn words_in(text: str) -> u64 { text.split(" ").len() }
+
+/// When a bot comes back by itself, in words that follow "is back". Empty when nothing is planned.
+/// `ahead` is how many seconds the clock on the wall is ahead of universal time.
+fn back_words(next: Option<i64>, now: i64, ahead: i64) -> str {
+    let .Some(at) = next else { return "" }
+    if at <= now { return "soon" }
+    let (there, here) = (at + ahead, now + ahead)
+    let day = std.i64.div_floor(there, DAY_SECONDS)
+    let days = day - std.i64.div_floor(here, DAY_SECONDS)
+    if days == 0 {
+        let minutes = (there - day * DAY_SECONDS) / 60
+        return "at ${minutes / 60}:${minutes % 60 / 10}${minutes % 10}"
+    }
+    if days == 1 { return "tomorrow" }
+    // The first of January 1970 was a Thursday, the fourth day of a week that starts on Monday.
+    if days < 7 { return "on ${WEEKDAYS[((day + 3) % 7).to_u64()]}" }
+    "in $days days"
+}
+
+/// The sentence about the bots that are away, as names and the words between them. Bots that come back
+/// at the same time share it, and the first ones stand first.
+fn away_words(bots: Vec<botbox.bots.Bot>, now: i64, ahead: i64) -> Vec<Phrase> {
+    let sorted = [bot.clone() for bot in bots if bot.next is .Some(_)]
+    sorted.sort_by_key({ bot => bot.next ?? 0 })
+    let groups: Vec<(str, Vec<Phrase>)> = []
+    for bot in sorted {
+        let when = back_words(bot.next, now, ahead)
+        let name = Phrase.Name { id: bot.id.clone(), name: bot.name.clone() }
+        if groups.len() > 0 && groups[groups.len() - 1].0 == when { groups[groups.len() - 1].1.push(name) } else { groups.push((when, [name])) }
+    }
+    let parts: Vec<Phrase> = []
+    for at in 0..groups.len() {
+        if at > 0 { parts.push(.Words { text: if at + 1 == groups.len() { " and " } else { ", " } }) }
+        let (when, names) = groups[at]
+        parts.append_cloned(joined(names))
+        parts.push(.Words { text: " ${if at > 0 { "" } else if names.len() > 1 { "are back " } else { "is back " }}$when" })
+    }
+    if !groups.is_empty() { parts.push(.Words { text: "." }) }
+    let rest = [Phrase.Name { id: bot.id.clone(), name: bot.name.clone() } for bot in bots if bot.next is .None]
+    if !rest.is_empty() {
+        if !parts.is_empty() { parts.push(.Words { text: " " }) }
+        parts.append_cloned(joined(rest))
+        parts.push(.Words { text: if rest.len() > 1 { " have nothing planned." } else { " has nothing planned." } })
+    }
+    parts
+}
+
+@derive(Eq, Show)
+enum Phrase {
+    Words { text: str }
+    /// Of a bot. A click opens it.
+    Name { id: str, name: str }
+}
+
+priv fn joined(names: Vec<Phrase>) -> Vec<Phrase> {
+    let parts: Vec<Phrase> = []
+    for at in 0..names.len() {
+        if at > 0 { parts.push(.Words { text: if at + 1 == names.len() { " and " } else { ", " } }) }
+        parts.push(names[at].clone())
+    }
+    parts
+}
+
+/// One character for each bot. A bot keeps its own for as long as no older bot with the same one goes,
+/// and no two are alike before all are taken.
+fn looks_of(bots: Vec<botbox.bots.Bot>) -> Vec<(str, u64)> {
+    let ids = [bot.id.clone() for bot in bots]
+    ids.sort()
+    let looks: Vec<(str, u64)> = []
+    for id in ids {
+        let look: u64 = 0
+        for letter in id.chars() { look = (look * 31 + letter.to_u64()) % botbox.icons.LOOKS }
+        if looks.len() < botbox.icons.LOOKS { while looks.any({ one => one.1 == look }) { look = (look + 1) % botbox.icons.LOOKS } }
+        looks.push((id.clone(), look))
+    }
+    looks
+}
+
+fn App.look_of(app: App, id: str) -> u64 {
+    for (one, look) in app.looks { if one == id { return look } }
+    0
+}
+
+/// The last word of a bot that the person has had on the screen.
+fn App.read_at(app: App, bot: botbox.bots.Bot) -> i64 {
+    let at = bot.read_at
+    for (id, seen) in app.read { if id == bot.id { at = std.num.max(at, seen) } }
+    at
+}
+
+/// The person goes on from the open bot, so its last word is no news any more.
+fn App.leave_bot(mut app: App) {
+    if app.page != .Talk || app.bot() is .None { return }
+    let .Some(bot) = app.bot() else { return }
+    if bot.last_by != .Bot || bot.last_at <= app.read_at(bot) { return }
+    app.read.retain({ one => one.0 != bot.id })
+    app.read.push((bot.id.clone(), bot.last_at))
+    app.orders.push(.Read { id: bot.id.clone(), at: bot.last_at })
+}

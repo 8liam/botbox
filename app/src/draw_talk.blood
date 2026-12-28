@@ -4,11 +4,11 @@ namespace botbox
 fn draw_talk(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
     draw_bar(app, bot, layout, mut v)
-    let wide = layout.chat_x + layout.chat_w + CLEARANCE
+    let wide = layout.paper_w
     botbox.widgets.at(mut v, "talk-place", 0.0, TOPBAR, wide, layout.chat_h) { mut v =>
         v.stack("talk", ui.Box { w: .Fixed(wide), h: .Fixed(layout.chat_h) }) { mut v =>
             if app.rows.is_empty() {
-                v.col("empty", ui.Box { w: .Fixed(wide), h: .Fill, pad: ui.Insets { left: layout.chat_x, top: 0.0, right: CLEARANCE, bottom: 0.0 } }) { mut v =>
+                v.col("empty", ui.Box { w: .Fixed(wide), h: .Fill, pad: ui.Insets { left: layout.chat_x, top: 0.0, right: layout.paper_w - layout.chat_x - layout.chat_w, bottom: 0.0 } }) { mut v =>
                     botbox.widgets.empty_state(mut v, kit, "words", .Bot, EMPTY_TITLE, EMPTY_DETAIL, { mut v => v.spacer("none", .Fixed(0.0), .Fixed(0.0)) })
                 }
             } else {
@@ -26,20 +26,24 @@ fn draw_talk(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>
             }
         }
     }
-    botbox.widgets.at(mut v, "box-place", layout.chat_x, TOPBAR + layout.chat_h, layout.chat_w, layout.box_h) { mut v => draw_box(app, bot, layout, mut v) }
+    botbox.widgets.at(mut v, "box-place", layout.box_x, TOPBAR + layout.chat_h, layout.box_w, layout.box_h) { mut v => draw_box(app, bot, layout, mut v) }
     if layout.side_w > 0.0 { draw_side(app, bot, layout, mut v) }
 }
 
 priv fn draw_bar(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
-    v.row("bar", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(TOPBAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: botbox.theme.GAP_5, top: 0.0, right: SIDE_GAP, bottom: 0.0 } }) { mut v =>
-        botbox.widgets.monogram(mut v, kit, "sign", bot.name, botbox.theme.ICON)
-        botbox.widgets.line(mut v, kit, "name", bot.name, botbox.widgets.Line { weight: .Medium, color: kit.colors().ink, max_w: layout.main_w * 0.5 })
+    v.row("bar", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(TOPBAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: PAPER_PAD, top: 0.0, right: PAPER_PAD / 2.0, bottom: 0.0 } }) { mut v =>
+        botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), bot.now.phase.is_awake() || bot.asks(), CHARACTER)
+        let room = layout.paper_w - 1.5 * PAPER_PAD - CHARACTER - BAR_BUTTONS
+        let name = v.measure_text(bot.name, kit.theme.font(.Body, .Semibold))
+        botbox.widgets.line(mut v, kit, "name", bot.name, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, JOB_MIN) })
+        if room - name > JOB_MIN { botbox.widgets.line(mut v, kit, "job", bot.job.replace("\n", " "), botbox.widgets.Line { color: kit.colors().dim, max_w: room - name - botbox.theme.GAP_2 }) }
         v.spacer("space", .Fill, .Fixed(0.0))
         if bot.now.phase == .Ready { botbox.widgets.icon_button(mut v, kit, "fresh", botbox.widgets.IconButton { icon: .RotateCcw, tip: .BelowEnd }, FRESH, .Fresh) }
         if bot.now.phase is .Ready | .Working { botbox.widgets.icon_button(mut v, kit, "rest", botbox.widgets.IconButton { icon: .Moon, tip: .BelowEnd }, REST_NOW, .Rest) }
         botbox.widgets.icon_button(mut v, kit, "edit", botbox.widgets.IconButton { icon: .Pencil, tip: .BelowEnd, disabled: bot.now.phase == .Making }, EDIT, .Edit)
         if bot.now.phase != .Making { botbox.widgets.icon_button(mut v, kit, "delete", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, DELETE, .AskDelete) }
+        if !app.control { botbox.widgets.icon_button(mut v, kit, "side", botbox.widgets.IconButton { icon: .PanelRight, tip: .BelowEnd }, if app.solo { SHOW_SIDE } else { HIDE_SIDE }, .Solo) }
     }
 }
 
@@ -49,27 +53,28 @@ priv fn draw_box(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<
     let colors = kit.colors()
     let style = v.style(ui.Style {
         radius: botbox.theme.RADIUS_LARGE, bg: .Some(colors.raised), border_w: botbox.theme.HAIRLINE
-        border: .Some(if app.text.is_focused() { colors.field_edge } else { colors.raised_edge })
+        border: .Some(if app.text.is_focused() { colors.dim } else { colors.raised_edge })
+        shadow_blur: BOX_SHADOW, shadow_dy: 12.0, shadow_alpha: if kit.theme.is_dark() { 0.4 } else { 0.1 }
     })
-    v.col("box", ui.Box { style, w: .Fixed(layout.chat_w), h: .Fixed(layout.box_h) }) { mut v =>
+    v.col("box", ui.Box { style, w: .Fixed(layout.box_w), h: .Fixed(layout.box_h) }) { mut v =>
         v.col("text", ui.Box { h: .Hug, pad: ui.Insets { left: BOX_PAD_X, top: BOX_PAD_TOP, right: BOX_PAD_X, bottom: BOX_GAP } }) { mut v =>
-            botbox.input.input_view(mut v, "input", app.text, botbox.widgets.input_look(kit, .Prose), PLACEHOLDER, .Submits) { move heard => .Text { heard } }
+            botbox.input.input_view(mut v, "input", app.text, botbox.widgets.input_look(kit, .Prose), "$MESSAGE ${bot.name}", .Submits) { move heard => .Text { heard } }
         }
         v.row("under", ui.Box { h: .Fixed(BOX_BAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: BOX_PAD_X, top: 0.0, right: BOX_BAR_PAD, bottom: 0.0 } }) { mut v =>
             botbox.icons.mark(mut v, "mark", kit.marks, if is_gpt(bot.model) { .OpenAi } else { .Claude }, botbox.theme.ICON)
             botbox.widgets.line(mut v, kit, "model", model_name(bot.model), botbox.widgets.Line { text: .Small, color: colors.dim })
             v.spacer("space", .Fill, .Fixed(0.0))
             let working = bot.now.phase == .Working || !bot.unsent.is_empty() && bot.now.phase != .Making
-            if working { round_button(kit, "stop", .Square, STOP, false, .Stop, mut v) }
-            if !working || app.text.text().trim() != "" { round_button(kit, "send", .ArrowUp, SEND, app.text.text().trim() != "", .Send, mut v) }
+            if working { box_button(kit, "stop", .Square, STOP, false, .Stop, mut v) }
+            if !working || app.text.text().trim() != "" { box_button(kit, "send", .ArrowUp, SEND, app.text.text().trim() != "", .Send, mut v) }
         }
     }
 }
 
-priv fn round_button(kit: botbox.widgets.Kit, key: str, icon: botbox.icons.Icon, name: str, strong: bool, move msg: Msg, mut v: ui.View<Msg>) {
+priv fn box_button(kit: botbox.widgets.Kit, key: str, icon: botbox.icons.Icon, name: str, strong: bool, move msg: Msg, mut v: ui.View<Msg>) {
     let colors = kit.colors()
     let style = v.style(ui.Style {
-        corners: .Capsule, bg: .Some(if strong { colors.primary } else { colors.raised_pressed }), hover_bg: .Some(if strong { colors.primary_hover } else { colors.raised_hover })
+        radius: botbox.theme.RADIUS, bg: .Some(if strong { colors.primary } else { colors.bubble }), hover_bg: .Some(if strong { colors.primary_hover } else { colors.raised_pressed })
     })
     v.row(key, ui.Box { style, w: .Fixed(BOX_BAR), h: .Fixed(BOX_BAR), align: .Center, justify: .Center }) { mut v =>
         v.on_click(move msg)
@@ -125,14 +130,14 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
 }
 
 priv fn draw_person(page: botbox.prose.Page, waits: bool, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_LARGE, bg: .Some(kit.colors().bubble), pad: ui.Insets.all(BUBBLE_PAD), opacity: if waits { 0.6 } else { 1.0 } })
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().bubble), pad: ui.Insets.xy(BUBBLE_PAD, BUBBLE_PAD_Y), opacity: if waits { 0.6 } else { 1.0 } })
     let inner = std.f32.ceil(page.width) + 2.0
     v.row("person", ui.Box { h: .Hug, justify: .End, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
         if waits {
             botbox.icons.icon(mut v, "icon", .Clock, botbox.theme.ICON_SMALL, kit.colors().dim)
             botbox.widgets.line(mut v, kit, "waits", QUEUED, botbox.widgets.Line { text: .Small, color: kit.colors().dim })
         }
-        v.col("bubble", ui.Box { style, w: .Fixed(inner + 2.0 * BUBBLE_PAD), h: .Fixed(page.height + 2.0 * BUBBLE_PAD) }) { mut v =>
+        v.col("bubble", ui.Box { style, w: .Fixed(inner + 2.0 * BUBBLE_PAD), h: .Fixed(page.height + 2.0 * BUBBLE_PAD_Y) }) { mut v =>
             botbox.prose.draw(mut v, kit, "text", page, inner, botbox.prose.Seen {}) { move tap => .Tap { tap } }
         }
     }
@@ -252,12 +257,11 @@ priv fn draw_step(app: App, browser: str, step: botbox.bots.Step, laid: Laid, wi
     let colors = kit.colors()
     let inner = width - 2.0 * STEP_PAD
     let style = v.style(ui.Style {
-        radius: botbox.theme.RADIUS_CARD, bg: .Some(colors.inset), border_w: botbox.theme.HAIRLINE, border: .Some(colors.edge), pad: ui.Insets.all(STEP_PAD)
+        radius: botbox.theme.RADIUS_LARGE, bg: .Some(colors.raised), border_w: botbox.theme.HAIRLINE, border: .Some(colors.edge), pad: ui.Insets.all(STEP_PAD)
     })
     v.col("step", ui.Box { style, h: .Fixed(laid.height - PART_GAP), gap: STEP_GAP }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(kit.theme.line_height(.Body)), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
-            botbox.icons.icon(mut v, "icon", .Shield, botbox.theme.ICON, colors.warning)
-            botbox.widgets.line(mut v, kit, "title", "Allow this step?", botbox.widgets.Line { weight: .Medium, color: colors.ink })
+            botbox.widgets.line(mut v, kit, "title", "Allow this step?", botbox.widgets.Line { weight: .Semibold, color: colors.ink })
         }
         botbox.prose.draw(mut v, kit, "what", laid.pages[0], inner, botbox.prose.Seen {}) { move tap => .Tap { tap } }
         let ground = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(colors.code), pad: ui.Insets.all(ANSWER_PAD) })
@@ -276,10 +280,10 @@ priv fn draw_step(app: App, browser: str, step: botbox.bots.Step, laid: Laid, wi
                 botbox.widgets.line(mut v, kit, "words", "Fields that the page sends and does not show: ${step.hidden}", botbox.widgets.Line { text: .Small, color: colors.warning, max_w: inner })
             }
         }
-        v.row("answers", ui.Box { h: .Fixed(STEP_FOOTER), gap: botbox.theme.GAP_2, align: .Center, justify: .End }) { mut v =>
+        v.row("answers", ui.Box { h: .Fixed(STEP_FOOTER), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+            botbox.widgets.button(mut v, kit, "allow", botbox.widgets.Button { label: ALLOW, kind: .Primary, size: .Large, disabled: !app.is_settled(step.id) }, .Decide { browser: browser.clone(), step: step.id.clone(), yes: true })
+            botbox.widgets.button(mut v, kit, "deny", botbox.widgets.Button { label: DENY, size: .Large }, .Decide { browser: browser.clone(), step: step.id.clone(), yes: false })
             if app.looked.any({ one => one.step == step.id && one.whole_ns is .None }) { botbox.widgets.line(mut v, kit, "unread", UNREAD, botbox.widgets.Line { text: .Small, color: colors.dim }) }
-            botbox.widgets.button(mut v, kit, "deny", botbox.widgets.Button { label: DENY }, .Decide { browser: browser.clone(), step: step.id.clone(), yes: false })
-            botbox.widgets.button(mut v, kit, "allow", botbox.widgets.Button { label: ALLOW, kind: .Primary, disabled: !app.is_settled(step.id) }, .Decide { browser: browser.clone(), step: step.id.clone(), yes: true })
         }
     }
 }

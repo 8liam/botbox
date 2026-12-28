@@ -3,12 +3,12 @@ namespace botbox
 priv const LETTER: f32 = 8.0
 priv const SECOND: u64 = 1_000_000_000
 
-priv fn test_app() -> App needs { botbox.input.Glyphs } {
+fn test_app() -> App needs { botbox.input.Glyphs } {
     let theme = botbox.theme.Theme.new(botbox.theme.builtin_palettes().dark, .Dark, .Medium)
     App.new(botbox.widgets.Kit { theme, marks: botbox.icons.Marks {} }, Room { w: WIDTH, h: HEIGHT })
 }
 
-priv fn bot_that_asks(wish: str) -> botbox.bots.Seen {
+fn bot_that_asks(wish: str) -> botbox.bots.Seen {
     let step = botbox.bots.Step { id: "s1", site: "shop.example", to: "shop.example", act: "Send", fields: [("Wish", wish.clone())], hidden: 0 }
     let browser = botbox.bots.Browser { name: "b1", asked: .None, step: .Some(step), busy: false, mine: false }
     let now = botbox.bots.Now { phase: .Working, browsers: [browser] }

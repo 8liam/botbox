@@ -25,7 +25,7 @@ struct Laid {
 fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters } {
     if app.toast is .Some((_, since)) && app.now_ns >= since + TOAST_NS { app.toast = .None }
     let layout = app.layout()
-    app.text.set_shape(box_shape(app.kit, layout.chat_w - 2.0 * BOX_PAD_X))
+    app.text.set_shape(box_shape(app.kit, layout.chat_w))
     let wanted = app.wanted_rows()
     let before = std.mem.take(mut app.rows)
     let rows: Vec<Laid> = []
@@ -125,7 +125,7 @@ priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32)
 
 priv fn lay_person(text: str, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
     let page = botbox.prose.page_of(text, theme, std.f32.floor(width * BUBBLE_SHARE) - 2.0 * BUBBLE_PAD)
-    let height = page.height + 2.0 * BUBBLE_PAD + PART_GAP + 8.0
+    let height = page.height + 2.0 * BUBBLE_PAD_Y + PART_GAP + 8.0
     ([page], height)
 }
 
@@ -213,14 +213,18 @@ fn step_words(step: botbox.bots.Step) -> str {
     "The bot wants to press a button at $site$to."
 }
 
-/// Where the parts of the window are.
+/// Where the parts of the window are, beside the list.
 @derive(Copy, Eq)
 struct Layout {
     main_x: f32
     main_w: f32
+    /// The sheet that the talk lies on.
+    paper_w: f32
     chat_x: f32
     chat_w: f32
     chat_h: f32
+    box_x: f32
+    box_w: f32
     box_h: f32
     side_x: f32
     side_w: f32
@@ -229,17 +233,16 @@ struct Layout {
 fn App.layout(app: App) -> Layout {
     let main_x = SIDEBAR
     let main_w = std.num.max<f32>(app.size.w - main_x, 0.0)
-    let live = app.browser() is .Some(_)
-    let wished = if live { std.f32.floor(main_w * SIDE_LIVE_SHARE) } else { SIDE }
-    let fits = main_w - wished - SIDE_GAP - CLEARANCE - CLEARANCE >= CHAT_MIN
-    let side_w = if app.page == .Talk && app.bot() is .Some(_) && fits { wished } else { 0.0 }
-    let margin = if side_w > 0.0 && live || main_w < 640.0 { CLEARANCE } else { CHAT_MARGIN }
-    let end = if side_w > 0.0 { main_w - side_w - SIDE_GAP - CLEARANCE } else { main_w - margin }
-    let room = std.num.max<f32>(end - margin, 0.0)
-    let chat_w = std.num.min(room, CHAT_MAX)
+    let around = SIDE + 2.0 * SIDE_GAP
+    let has_side = app.page == .Talk && app.bot() is .Some(_) && !(app.solo && !app.control) && main_w - around >= PAPER_MIN
+    let paper_w = if !has_side { main_w - PAPER_GAP } else if app.control { std.num.min(PAPER_DRIVING, main_w - around) } else { main_w - around }
+    let chat_w = std.num.max<f32>(std.num.min(paper_w - 2.0 * PAPER_PAD, CHAT_MAX), 0.0)
+    let chat_x = std.f32.floor((paper_w - chat_w) / 2.0)
+    // The words in the box stand under the words of the talk.
+    let box_w = chat_w + 2.0 * BOX_PAD_X
     let box_h = BOX_PAD_TOP + app.text.height() + BOX_GAP + BOX_BAR + BOX_BAR_PAD + 2.0
     Layout {
-        main_x, main_w, chat_x: std.f32.floor(margin + (room - chat_w) / 2.0), chat_w, chat_h: std.num.max<f32>(app.size.h - TOPBAR - box_h - BOX_FOOT, 0.0), box_h
-        side_x: main_w - side_w - SIDE_GAP, side_w
+        main_x, main_w, paper_w, chat_x, chat_w, chat_h: std.num.max<f32>(app.size.h - TOPBAR - box_h - BOX_MARGIN - PAPER_GAP, 0.0), box_x: chat_x - BOX_PAD_X, box_w, box_h
+        side_x: paper_w + SIDE_GAP, side_w: if has_side { main_w - paper_w - 2.0 * SIDE_GAP } else { 0.0 }
     }
 }

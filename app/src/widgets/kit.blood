@@ -6,6 +6,7 @@ namespace botbox.widgets
 pub struct Kit {
     pub theme: botbox.theme.Theme
     pub marks: botbox.icons.Marks = botbox.icons.Marks {}
+    pub cast: botbox.icons.Cast = botbox.icons.Cast {}
 }
 
 pub fn Kit.colors(kit: Kit) -> botbox.theme.Colors { kit.theme.colors }

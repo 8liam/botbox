@@ -9,11 +9,12 @@ fn screen_id() -> ui.Id { main_id().child("side-place").child("side").child("liv
 
 fn draw(app: App, mut v: ui.View<Msg>) {
     let kit = app.kit
-    let ground = v.style(ui.Style { bg: .Some(kit.colors().base) })
+    let ground = v.style(ui.Style { bg: .Some(kit.colors().sidebar) })
     v.stack("window", ui.Box { style: ground, w: .Fixed(app.size.w), h: .Fixed(app.size.h) }) { mut v =>
         let layout = app.layout()
         botbox.widgets.at(mut v, "main-place", layout.main_x, 0.0, layout.main_w, app.size.h) { mut v =>
             v.stack("main", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(app.size.h) }) { mut v =>
+                draw_paper(kit, layout, app.size.h, mut v)
                 if app.seen.reach is .Locked(why) { draw_locked(app, why, layout, mut v) } else { match app.page {
                     .Talk => if app.bot() is .Some(bot) { draw_talk(app, bot, layout, mut v) }
                     .New | .Edit => draw_form(app, layout, mut v)
@@ -36,6 +37,12 @@ fn draw(app: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New)
 }
 
+/// The sheet under the talk and the forms. The desk shows around it.
+priv fn draw_paper(kit: botbox.widgets.Kit, layout: Layout, height: f32, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().base), border_w: botbox.theme.HAIRLINE, border: .Some(kit.colors().edge) })
+    botbox.widgets.at(mut v, "paper-place", 0.0, PAPER_GAP, layout.paper_w, height - 2.0 * PAPER_GAP) { mut v => v.rect("paper", ui.Box { style, h: .Fill }) }
+}
+
 priv fn draw_delete(bot: botbox.bots.Bot, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
     let about = botbox.widgets.Dialog { title: "Delete \"${bot.name}\"?", detail: DELETE_HELP, width: DIALOG }
     botbox.widgets.dialog(mut v, kit, "delete", about, .CloseDialog, { mut v => v.spacer("none", .Fill, .Fixed(0.0)) }) { mut v =>
@@ -56,7 +63,7 @@ priv fn window_buttons(mut v: ui.View<Msg>, kit: botbox.widgets.Kit) {
 priv fn draw_locked(app: App, why: str, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
-    v.col("locked", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
+    v.col("locked", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
         v.col("words", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
             botbox.widgets.line(mut v, kit, "title", LOCKED_TITLE, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })
             botbox.widgets.paragraph(mut v, kit, "detail", LOCKED_DETAIL, botbox.widgets.Line { color: colors.soft })
@@ -73,7 +80,7 @@ priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let editing = app.page == .Edit
-    v.col("form", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
+    v.col("form", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
         v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
             v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
                 botbox.widgets.line(mut v, kit, "title", if editing { EDIT } else { NEW_TITLE }, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })
@@ -107,7 +114,7 @@ priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
 /// A page that the bot looks at by itself.
 priv fn draw_watch_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
-    v.col("form", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
+    v.col("form", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
         v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
             v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
                 botbox.widgets.line(mut v, kit, "title", NEW_WATCH, botbox.widgets.Line { text: .Display, color: kit.colors().ink, max_w: FORM })
