@@ -74,7 +74,7 @@ pub fn stop_machine(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock
     let known: Option<MachineState> = try machine_state(bot)
     if known == .Some(.Stopped) { return }
     if known == .Some(.Running) {
-        let stopped: Result<str, Problem> = try lima(bot, .None, ["stop", MACHINE], STOP_LIMIT_NS)
+        let stopped: Result<str, Problem> = try lima(bot, .None, ["stop", MACHINE], SHUTDOWN_LIMIT_NS)
         if stopped.is_ok() && machine_state(bot)? == .Stopped { return }
     }
     kill_machine(bot)?
