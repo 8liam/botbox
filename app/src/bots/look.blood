@@ -30,7 +30,14 @@ pub enum Order {
     Fresh { id: str }
     Rest { id: str }
     Delete { id: str }
-    Describe { id: str, name: str, job: str, model: str, sites: Vec<str> }
+    /// The share is in dollars.
+    Describe { id: str, name: str, job: str, model: str, sites: Vec<str>, share: u64 }
+    /// A new price watch.
+    Watch { id: str, name: str, address: str, minutes: u64 }
+    LookNow { id: str, name: str }
+    Unwatch { id: str, name: str }
+    ForgetNotes { id: str }
+    SignIn { id: str }
     /// Yes or no to a step that waits.
     Answer { id: str, browser: str, step: str, yes: bool }
     /// Go on without the person's help on this site.
@@ -47,6 +54,7 @@ pub struct Seen {
     /// The talk of this bot.
     pub talk_of: str = ""
     pub parts: Vec<Part> = []
+    pub more: More = More {}
     /// Something that did not work.
     pub trouble: str = ""
 }
@@ -56,6 +64,7 @@ priv struct Known {
     id: str
     size: u64
     parts: Vec<Part>
+    plan: Vec<PlanUse>
 }
 
 /// Names that sort by time.
@@ -114,13 +123,14 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
     for id in names_in("${home.folder}/$BOTS_FOLDER") {
         let folder = home.bot(id)
         if !is_there("$folder/$NAME_FILE") || is_there("$folder/$GONE_FILE") { continue }
-        let parts = read_talk(folder, id, mut known)
+        let (parts, plan) = read_talk(folder, id, mut known)
         let (last, last_at) = last_word(parts)
         // What a keeper said that is gone does not hold.
         let now = if has_keeper { now_in(word_in("$folder/$NOW_FILE")) } else { Now {} }
         if id == wish.bot {
             if now.phase.is_awake() && now.phase != .Starting && browsers_of(folder, viewer) is .Some(open) { now.browsers = open }
             seen.parts = parts
+            seen.more = more_of(folder, plan)
         }
         seen.bots.push(Bot {
             id: id.clone(), name: word_in("$folder/$NAME_FILE"), job: word_in("$folder/$JOB_FILE"), model: word_in("$folder/$MODEL_FILE"), sites: sites_in(folder), now, unsent: unsent_in(folder), last
@@ -174,23 +184,26 @@ pub fn sites_of(text: str) -> Result<Vec<str>, str> {
 
 priv fn unsent_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [word_in("$folder/$OUTBOX/$name") for name in names_in("$folder/$OUTBOX")] }
 
-priv fn read_talk(folder: str, id: str, mut known: Vec<Known>) -> Vec<Part> needs { std.sys.Fs } {
+priv fn read_talk(folder: str, id: str, mut known: Vec<Known>) -> (Vec<Part>, Vec<PlanUse>) needs { std.sys.Fs } {
     let stat: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$TALK_FILE")
     let size = if stat is .Some(found) { found.len } else { 0 }
     for at in 0..known.len() {
         if known[at].id != id { continue }
         if known[at].size != size {
-            known[at].parts = parts_of(tail_of("$folder/$TALK_FILE", MOST_TALK_BYTES))
+            let text = tail_of("$folder/$TALK_FILE", MOST_TALK_BYTES)
+            known[at].parts = parts_of(text)
+            known[at].plan = plan_in(text)
             known[at].size = size
         }
-        return known[at].parts.clone()
+        return (known[at].parts.clone(), known[at].plan.clone())
     }
-    let parts = if size == 0 { [] } else { parts_of(tail_of("$folder/$TALK_FILE", MOST_TALK_BYTES)) }
-    known.push(Known { id: id.clone(), size, parts: parts.clone() })
-    parts
+    let text = if size == 0 { "" } else { tail_of("$folder/$TALK_FILE", MOST_TALK_BYTES) }
+    let one = Known { id: id.clone(), size, parts: parts_of(text), plan: plan_in(text) }
+    known.push(one.clone())
+    (one.parts, one.plan)
 }
 
-pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } fails { Trouble } {
+pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { Trouble } {
     try {
         match order {
             .Create { id, name, job, first } => {
@@ -219,13 +232,22 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             }
             .Rest(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$REST_FILE", "")?
             .Delete(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$GONE_FILE", "")?
-            .Describe { id, name, job, model, sites } => {
+            .Describe { id, name, job, model, sites, share } => {
                 let folder = home.bot(id)
                 std.sys.Fs.write_atomic("$folder/$JOB_FILE", "${job.trim()}\n")?
                 std.sys.Fs.write_atomic("$folder/$MODEL_FILE", "${model.trim()}\n")?
                 std.sys.Fs.write_atomic("$folder/$SITES_FILE", "${std.text.join(sites, "\n")}\n")?
                 std.sys.Fs.write_atomic("$folder/$NAME_FILE", "${name.trim()}\n")?
+                ask_engine(home, id, ["share", "$share"])?
             }
+            .Watch { id, name, address, minutes } => ask_engine(home, id, ["routine", "add", name.clone(), "$minutes", address.clone()])?
+            .LookNow { id, name } => ask_engine(home, id, ["routine", "run", name.clone()])?
+            .Unwatch { id, name } => ask_engine(home, id, ["routine", "remove", name.clone()])?
+            .ForgetNotes(id) => {
+                let said = give_order(home.bot(id), "{\"do\":\"forget\"}")
+                if said != .Some("forgotten") { fail Trouble { text: "The bot has to be awake, and not in the middle of something." } }
+            }
+            .SignIn(id) => open_sign_in(home, id)?
             .Answer { id, browser, step, yes } => {
                 if !act_on(home.bot(id), viewer, if yes { "allow" } else { "refuse" }, browser, step) { fail std.sys.io(.Invalid, "the step is gone or has changed") }
             }
@@ -233,7 +255,10 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .Hands { id, browser, moves } => { let _ = act_on(home.bot(id), viewer, "hand", browser, std.text.join(moves, "\n")) }
             .Give { id, browser } => { let _ = act_on(home.bot(id), viewer, "give", browser, "") }
         }
-    } catch { error => fail Trouble { text: "That did not work: ${error.path}." } }
+    } catch {
+        std.sys.IoError { path, .. } => fail Trouble { text: "That did not work: $path." }
+        Trouble { text } => fail Trouble { text }
+    }
 }
 
 /// Keeps the control of the browser on the screen for as long as the person wants it: the engine

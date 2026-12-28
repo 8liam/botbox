@@ -96,7 +96,13 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
                 botbox.prose.draw(mut v, kit, "text", laid.pages[0], width - 2.0 * INSET, botbox.prose.Seen {}) { move tap => .Tap { tap } }
             }
             .Deeds(deeds) => draw_deeds(app, deeds, index, laid, width, mut v)
-            .Ended { why, .. } => draw_ended(kit, why, laid.pages[0], width, mut v)
+            .Ended { why, .. } => v.col("end", ui.Box { h: .Hug, gap: SIGN_IN_ROOM }) { mut v =>
+                draw_ended(kit, why, laid.pages[0], width, mut v)
+                if why == "signed-out" {
+                    v.row("sign-in", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: SIGN_IN, icon: .Some(.Key) }, .SignIn) }
+                }
+            }
+            .Watch { .. } => draw_ended(kit, "watch", laid.pages[0], width, mut v)
             .Fresh => v.row("fresh", ui.Box { h: .Fixed(FORGOT_ROW), gap: botbox.theme.GAP_3, align: .Center }) { mut v =>
                 botbox.widgets.divider(mut v, kit, "before")
                 botbox.widgets.line(mut v, kit, "words", FORGOT, botbox.widgets.Line { text: .Small, color: kit.colors().dim })
@@ -195,6 +201,7 @@ priv fn draw_ended(kit: botbox.widgets.Kit, why: str, page: botbox.prose.Page, w
         "stopped" => (.Square, colors.dim)
         "limit" => (.Gauge, colors.warning)
         "signed-out" => (.Key, colors.warning)
+        "watch" => (.AlarmClock, colors.dim)
         _ => (.CircleAlert, colors.danger)
     }
     v.row("ended", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>

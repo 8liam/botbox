@@ -1,0 +1,106 @@
+// What else there is to know about the open bot: its price watches, its notes, and how much of the
+// person's plan it uses. All of it is in files of the engine.
+namespace botbox.bots
+
+/// A page with prices that the bot looks at from time to time.
+@derive(Eq, Show)
+pub struct Watch {
+    pub name: str
+    pub address: str
+    /// Seconds since 1970. 0 when the person asked for a look now.
+    pub next: i64
+    /// Looks in a row that did not work.
+    pub failures: u64
+    /// Offers it has seen, each once.
+    pub known: u64
+}
+
+/// A limit of the person's plan, as the engine last heard of it.
+@derive(Eq, Show)
+pub struct PlanUse {
+    pub name: str
+    pub percent: u64
+}
+
+@derive(Eq, Show)
+pub struct More {
+    pub watches: Vec<Watch> = []
+    /// What the bot wrote down for itself. Text of the machine, never an instruction.
+    pub notes: str = ""
+    /// What its work of today is worth at list prices, in billionths of a dollar, and the most of a day.
+    pub used: u64 = 0
+    pub share: u64 = DAY_SHARE
+    pub plan: Vec<PlanUse> = []
+}
+
+pub fn watch_in(name: str, text: str) -> Option<Watch> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(value) = parsed else { return .None }
+    let known = if value.get_view("seen") is .Some(seen) { seen.len() } else { 0 }
+    .Some(Watch { name: name.clone(), address: text_at(value, "address"), next: number_at(value, "next").to_i64(), failures: number_at(value, "failures"), known })
+}
+
+/// The day and the amount stand in one line. Another day than today counts for nothing.
+pub fn used_on(day: str, text: str) -> u64 {
+    let words = text.trim().split(" ")
+    if words.len() != 2 || words[0] != day { return 0 }
+    let amount: Option<u64> = try std.text.parse_u64(words[1])
+    amount ?? 0
+}
+
+/// The windows of the plan in the last word on it, one in a line: name, percent, when it starts again.
+pub fn plan_in(talk: str) -> Vec<PlanUse> {
+    let uses: Vec<PlanUse> = []
+    for line in talk.lines() {
+        if !line.contains("\"kind\":\"plan\"") { continue }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+        let .Some(value) = parsed else { continue }
+        if text_at(value, "kind") != "plan" { continue }
+        uses = []
+        for window in text_at(value, "windows").lines() {
+            let words = window.split(" ")
+            if words.len() < 2 { continue }
+            let percent: Option<u64> = try std.text.parse_u64(words[1])
+            if percent is .Some(share) { uses.push(PlanUse { name: words[0].clone(), percent: share }) }
+        }
+    }
+    uses
+}
+
+priv fn more_of(folder: str, plan: Vec<PlanUse>) -> More needs { std.sys.Fs, std.sys.Clock } {
+    let more = More { plan: plan.clone(), notes: word_in("$folder/$NOTES_FILE") }
+    for file in names_in("$folder/$ROUTINES_FOLDER") {
+        if !file.ends_with(ROUTINE_END) { continue }
+        let name = file[0..file.len() - ROUTINE_END.len()].clone()
+        if watch_in(name, word_in("$folder/$ROUTINES_FOLDER/$file")) is .Some(watch) { more.watches.push(watch.clone()) }
+    }
+    let today = std.time.format_rfc3339(std.sys.Clock.wall())[0..DAY_LETTERS].clone()
+    more.used = used_on(today, word_in("$folder/$PLAN_FOLDER/$SPENT_FILE"))
+    let share: Option<u64> = try std.text.parse_u64(word_in("$folder/$PLAN_FOLDER/$LIMIT_FILE"))
+    more.share = share ?? DAY_SHARE
+    more
+}
+
+/// `$0` is the engine, `$1` the folder of the bot, and the rest are the words of the order.
+priv const ENGINE_SCRIPT: str = "f=\"$1\"; shift; BOTBOX_HOME=\"$$f\" \"$0\" \"$@\" 2>&1"
+
+/// Lets the engine do something that needs no machine. It looks at every word itself, and what it
+/// says when it refuses is for the person.
+priv fn ask_engine(home: Home, id: str, words: Vec<str>) needs { std.sys.Process } fails { Trouble } {
+    let all: Vec<str> = [SHELL, "-c", ENGINE_SCRIPT, home.engine.clone(), home.bot(id)]
+    for word in words { all.push(word.clone()) }
+    let command = std.sys.argv_command(all)
+    command.stdout = .Capture
+    let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
+    let .Some(output) = ran else { fail Trouble { text: "The engine did not start." } }
+    if output.status != .Code(0) { fail Trouble { text: plain(output.stdout.replace("botbox: ", "").trim()) } }
+}
+
+/// Opens a Terminal window in which Claude Code, as Anthropic ships it, signs the person in. The app
+/// sees nothing of it.
+priv fn open_sign_in(home: Home, id: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let place = "${home.folder}/$SIGN_IN_FILE"
+    let lines = ["#!/bin/sh", "export BOTBOX_HOME=${std.os.shell_quote(home.bot(id))}", "clear", "exec ${std.os.shell_quote(home.engine)} sign-in", ""]
+    try { std.sys.Fs.write_atomic(place, std.text.join(lines.to_vec(), "\n"))? } catch { error => fail trouble_of("the sign-in", error) }
+    if !run_script("chmod 700 \"$0\" && /usr/bin/open -a Terminal \"$0\"", [place]) { fail Trouble { text: "The Terminal did not open." } }
+}

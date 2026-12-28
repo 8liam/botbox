@@ -59,6 +59,7 @@ const DEEDS_SHOWN: u64 = 3
 const NOTE_ROW: f32 = 20.0
 const ANSWER_PAD: f32 = 10.0
 const ANSWER_MAX: f32 = 220.0
+const SIGN_IN_ROOM: f32 = 10.0
 const FORGOT_ROW: f32 = 20.0
 const STEP_PAD: f32 = 12.0
 const STEP_GAP: f32 = 10.0
@@ -82,6 +83,11 @@ const DETAIL: f32 = 32.0
 const DETAIL_PAD: f32 = 8.0
 const DETAIL_GAP: f32 = 10.0
 const JOB_LINES: f32 = 6.0
+
+/// Lines of the notes that show at first.
+const NOTE_LINES: f32 = 8.0
+const WATCH_ROW: f32 = 44.0
+const WATCH_BUTTONS: f32 = 96.0
 
 const FORM: f32 = 520.0
 const DIALOG: f32 = 420.0
@@ -114,6 +120,26 @@ const SITES_HINT: str = "shop.example *.shop.example"
 const SITES_HELP: str = "What its browser may open. A * is every public site. Closing a site works at once."
 const ALL_SITES: str = "Every public site"
 const NO_SITES: str = "None"
+const MODEL_LABEL: str = "Model"
+/// The models that a person can choose, the usual one first.
+const MODELS: [str; 3] = ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"]
+const SHARE_LABEL: str = "Most of your plan in a day"
+const SHARE_HELP: str = "In dollars at list prices. Nobody pays them on a plan, they only measure the bot's work."
+const WATCHES: str = "Price watches"
+const NO_WATCHES: str = "A page that the bot looks at by itself"
+const NEW_WATCH: str = "New price watch"
+const WATCH_DETAIL: str = "The bot reads the prices of this page from time to time, and only looks closer when something is new or much cheaper than ever. That happens while this Mac is awake."
+const WATCH_NAME_HINT: str = "Desk lamps"
+const PAGE_LABEL: str = "Page with prices"
+const PAGE_HINT: str = "https://shop.example/lamps"
+const EVERY_LABEL: str = "Looks"
+const EVERY: [(u64, str); 4] = [(60, "Every hour"), (180, "Every 3 hours"), (720, "Twice a day"), (1_440, "Once a day")]
+const LOOK_NOW: str = "Look now"
+const END_WATCH: str = "End this watch"
+const NOTES: str = "Its notes"
+const FORGET_NOTES: str = "Clear the notes"
+const SIGN_IN: str = "Sign in with Claude Code"
+const SIGN_IN_HELP: str = "The bots work on your own Claude plan, and Claude Code is not signed in for them yet. A Terminal window opens and Claude Code signs you in there. The bots never get your login. Send your message again afterwards."
 const CREATE: str = "Create bot"
 const CANCEL: str = "Cancel"
 const SAVE: str = "Save"

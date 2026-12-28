@@ -9,7 +9,7 @@ struct Room {
 
 /// What stands in the middle.
 @derive(Copy, Eq, Show)
-enum Page { Talk, New, Edit }
+enum Page { Talk, New, Edit, Watch }
 
 enum Msg {
     /// Only wakes the window.
@@ -22,6 +22,17 @@ enum Msg {
     Name { heard: botbox.input.Heard }
     Job { heard: botbox.input.Heard }
     Sites { heard: botbox.input.Heard }
+    Model { at: u64 }
+    Share { heard: botbox.input.Heard }
+    /// Opens the form of a new price watch.
+    NewWatch
+    WatchName { heard: botbox.input.Heard }
+    WatchPage { heard: botbox.input.Heard }
+    Every { at: u64 }
+    LookNow { name: str }
+    Unwatch { name: str }
+    ForgetNotes
+    SignIn
     SaveForm
     Text { heard: botbox.input.Heard }
     Send
@@ -58,6 +69,12 @@ struct App {
     name: botbox.input.Field
     job: botbox.input.Field
     sites: botbox.input.Field
+    share: botbox.input.Field
+    /// The place in the lists of `config.blood`.
+    model: u64 = 0
+    watch_name: botbox.input.Field
+    watch_page: botbox.input.Field
+    every: u64 = 0
     /// Texts that were typed for bots that are not open now.
     drafts: Vec<(str, str)> = []
     lane: botbox.widgets.Lane = botbox.widgets.Lane { follows: true }
@@ -106,6 +123,7 @@ struct Shown {
 fn App.new(kit: botbox.widgets.Kit, size: Room) -> App needs { botbox.input.Glyphs } {
     App {
         kit, size, text: botbox.input.Field.new("", box_shape(kit, 400.0)), name: botbox.widgets.one_line(""), job: botbox.widgets.many_lines("", FORM), sites: botbox.widgets.one_line("")
+        share: botbox.widgets.one_line(""), watch_name: botbox.widgets.one_line(""), watch_page: botbox.widgets.one_line("")
     }
 }
 
@@ -153,6 +171,7 @@ fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.page == .Talk && app.b
 
 fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
     let tended = app.text.tend(app.now_ns, host).with(app.name.tend(app.now_ns, host)).with(app.job.tend(app.now_ns, host)).with(app.sites.tend(app.now_ns, host))
+        .with(app.share.tend(app.now_ns, host)).with(app.watch_name.tend(app.now_ns, host)).with(app.watch_page.tend(app.now_ns, host))
     if !tended.focused { let _ = ui.WindowHost.set_ime_cursor(host, [ui.ImeCursor.inactive()]) }
     tended
 }
@@ -169,9 +188,14 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
     if seen.trouble != "" { app.say(seen.trouble) }
     let ours = seen.talk_of == app.open
     let parts = std.mem.take(mut app.seen.parts)
+    let more = app.seen.more.clone()
     app.seen = seen
     // The look began before another bot was opened.
-    if !ours { app.seen.parts = if app.seen.talk_of == app.open { parts } else { [] } }
+    if !ours {
+        let known = app.seen.talk_of == app.open
+        app.seen.parts = if known { parts } else { [] }
+        app.seen.more = if known { more } else { botbox.bots.More {} }
+    }
     if app.open == "" && app.page == .Talk {
         if app.seen.bots.is_empty() {
             app.page = .New
@@ -209,6 +233,7 @@ priv fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.page = .Talk
     app.control = false
     app.seen.parts = []
+    app.seen.more = botbox.bots.More {}
     app.seen.talk_of = ""
     app.rows = []
     app.lane = botbox.widgets.Lane { follows: true }
@@ -232,12 +257,29 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.name.set_text(bot.name)
             app.job.set_text(bot.job)
             app.sites.set_text(std.text.join(bot.sites, " "))
+            app.model = place_of(bot.model)
+            app.share.set_text("${app.seen.more.share / botbox.bots.DOLLAR}")
             app.focus = .Some(name_id())
         }
         .ClosePage => app.leave_form()
         .Name(heard) => if app.name.receive(heard) == .Submitted { app.save_form() }
         .Job(heard) => if app.job.receive(heard) == .Submitted { app.save_form() }
         .Sites(heard) => if app.sites.receive(heard) == .Submitted { app.save_form() }
+        .Share(heard) => if app.share.receive(heard) == .Submitted { app.save_form() }
+        .Model(at) => app.model = at
+        .NewWatch => {
+            app.page = .Watch
+            app.watch_name.set_text("")
+            app.watch_page.set_text("")
+            app.focus = .Some(name_id())
+        }
+        .WatchName(heard) => if app.watch_name.receive(heard) == .Submitted { app.save_form() }
+        .WatchPage(heard) => if app.watch_page.receive(heard) == .Submitted { app.save_form() }
+        .Every(at) => app.every = at
+        .LookNow(name) => app.orders.push(.LookNow { id: app.open.clone(), name: name.clone() })
+        .Unwatch(name) => app.orders.push(.Unwatch { id: app.open.clone(), name: name.clone() })
+        .ForgetNotes => app.orders.push(.ForgetNotes { id: app.open.clone() })
+        .SignIn => app.orders.push(.SignIn { id: app.open.clone() })
         .SaveForm => app.save_form()
         .Text(heard) => if app.text.receive(heard) == .Submitted { app.send() }
         .Send => app.send()
@@ -301,7 +343,7 @@ priv fn App.send(mut app: App) needs { botbox.input.Glyphs } {
     app.lane.follows = true
 }
 
-fn App.can_save(app: App) -> bool { app.name.text().trim() != "" }
+fn App.can_save(app: App) -> bool { if app.page == .Watch { plain_name(app.watch_name.text().to_owned()) != "" && app.watch_page.text().trim() != "" } else { app.name.text().trim() != "" } }
 
 priv fn App.leave_form(mut app: App) {
     app.page = .Talk
@@ -310,6 +352,11 @@ priv fn App.leave_form(mut app: App) {
 
 priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
     if !app.can_save() { return }
+    if app.page == .Watch {
+        app.orders.push(.Watch { id: app.open.clone(), name: plain_name(app.watch_name.text().to_owned()), address: app.watch_page.text().trim(), minutes: EVERY[app.every].0 })
+        app.leave_form()
+        return
+    }
     let name = short(app.name.text().trim(), botbox.bots.MOST_NAME_LETTERS)
     let job = app.job.text().to_owned()
     if app.page == .Edit {
@@ -320,7 +367,12 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
                 return
             }
         }
-        if app.bot() is .Some(bot) { app.orders.push(.Describe { id: bot.id.clone(), name, job, model: bot.model.clone(), sites }) }
+        let dollars: Option<u64> = try std.text.parse_u64(app.share.text().trim())
+        let .Some(share) = dollars else {
+            app.say("The share of a day is a whole number of dollars.")
+            return
+        }
+        if app.bot() is .Some(bot) { app.orders.push(.Describe { id: bot.id.clone(), name, job, model: MODELS[app.model].clone(), sites, share }) }
         app.leave_form()
         return
     }
@@ -329,6 +381,21 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
     if app.seen.bots.any({ bot => bot.id == id }) { return }
     app.orders.push(.Create { id: id.clone(), name, job, first: "" })
     app.show(id)
+}
+
+/// The place of a model in the list. One that is not in there counts as the first.
+priv fn place_of(model: str) -> u64 {
+    for at in 0..MODELS.len() { if MODELS[at] == model { return at } }
+    0
+}
+
+/// A name as the engine takes it: small letters, digits and dashes.
+fn plain_name(text: str) -> str {
+    let name = ""
+    for letter in std.text.ascii_lower_str(text).chars() {
+        if letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9' { name.push_char(letter) } else if name != "" && !name.ends_with("-") { name.push("-") }
+    }
+    if name.ends_with("-") { name[0..name.len() - 1].clone() } else { name }
 }
 
 /// At most this many letters.

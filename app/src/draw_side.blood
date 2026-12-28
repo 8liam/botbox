@@ -2,48 +2,14 @@
 namespace botbox
 
 fn draw_side(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
-    let kit = app.kit
     let width = layout.side_w
-    botbox.widgets.at(mut v, "side-place", layout.side_x, TOPBAR + SIDE_GAP, width, app.size.h - TOPBAR - 2.0 * SIDE_GAP) { mut v =>
-        v.col("side", ui.Box { w: .Fixed(width), h: .Fill, gap: SIDE_GAP }) { mut v =>
+    botbox.widgets.at(mut v, "side-place", layout.side_x, TOPBAR, width, app.size.h - TOPBAR) { mut v =>
+        v.scroll("side", ui.Box { w: .Fixed(width), h: .Fill, gap: SIDE_GAP, pad: ui.Insets.xy(0.0, SIDE_GAP) }) { mut v =>
             if app.browser() is .Some(browser) { draw_live(app, browser, width, mut v) }
-            let style = v.style(ui.Style {
-                radius: botbox.theme.RADIUS_LARGE, bg: .Some(kit.colors().raised), border_w: botbox.theme.HAIRLINE, border: .Some(kit.colors().raised_edge)
-            })
-            v.col("about", ui.Box { style, w: .Fixed(width), h: .Hug }) { mut v =>
-                v.col("facts", ui.Box { h: .Hug, pad: ui.Insets.all(DETAIL_PAD) }) { mut v =>
-                    let (word, tone, _) = sign_of(bot)
-                    fact(kit, "computer", .Server, "Computer", if word == "" { "Rests" } else { word }, tone, width, mut v)
-                    fact(kit, "model", .Brain, "Model", model_name(bot.model), .Quiet, width, mut v)
-                    fact(kit, "sites", .Globe, SITES_LABEL, site_words(bot.sites), .Quiet, width, mut v)
-                    fact(kit, "talk", .Clock, "Last word", if bot.last == "" { "none yet" } else { age(bot.last_at, app.wall_ns) }, .Quiet, width, mut v)
-                }
-                botbox.widgets.divider(mut v, kit, "line")
-                v.col("job", ui.Box { h: .Hug, gap: botbox.theme.GAP_1, pad: ui.Insets.all(2.0 * DETAIL_PAD) }) { mut v =>
-                    botbox.widgets.line(mut v, kit, "title", JOB_LABEL, botbox.widgets.Line { text: .Small, weight: .Medium, color: kit.colors().dim })
-                    let clip = v.style(ui.Style { clip_children: true })
-                    v.col("words", ui.Box { style: clip, h: .Hug, max_h: JOB_LINES * kit.theme.line_height(.Body) }) { mut v =>
-                        botbox.widgets.paragraph(mut v, kit, "text", if bot.job == "" { NO_JOB } else { bot.job }, botbox.widgets.Line { color: if bot.job == "" { kit.colors().dim } else { kit.colors().soft } })
-                    }
-                }
-            }
+            draw_facts(app, bot, width, mut v)
+            if bot.now.phase != .Making { draw_watches(app, width, mut v) }
+            if app.seen.more.notes != "" { draw_notes(app, bot, width, mut v) }
         }
-    }
-}
-
-priv fn site_words(sites: Vec<str>) -> str {
-    if sites.is_empty() { return NO_SITES }
-    if sites.contains(botbox.bots.EVERY_SITE) { return ALL_SITES }
-    if sites.len() == 1 { sites[0].clone() } else { "${sites[0]} and ${sites.len() - 1} more" }
-}
-
-priv fn fact(kit: botbox.widgets.Kit, key: str, icon: botbox.icons.Icon, name: str, word: str, tone: botbox.widgets.Tone, width: f32, mut v: ui.View<Msg>) {
-    let (ink, _) = tone.colors(kit.colors())
-    v.row(key, ui.Box { h: .Fixed(DETAIL), gap: DETAIL_GAP, align: .Center, pad: ui.Insets.xy(DETAIL_PAD, 0.0) }) { mut v =>
-        botbox.icons.icon(mut v, "icon", icon, botbox.theme.ICON, kit.colors().icon)
-        botbox.widgets.line(mut v, kit, "name", name, botbox.widgets.Line { color: kit.colors().soft })
-        v.spacer("space", .Fill, .Fixed(0.0))
-        botbox.widgets.line(mut v, kit, "word", word, botbox.widgets.Line { text: .Small, color: ink, max_w: width * 0.55 })
     }
 }
 

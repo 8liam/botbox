@@ -76,3 +76,15 @@ test "a model's name for people" {
     assert model_name("claude-opus-5-6") == "Claude Opus 5.6"
     assert model_name("") == OWN_MODEL
 }
+
+test "names of price watches, money and the plan" {
+    assert plain_name(" Desk lamps, 40W! ") == "desk-lamps-40w"
+    assert plain_name("???") == ""
+    assert money(270_000_000) == "$$0.27" && money(5_000_000_000) == "$$5"
+    let plan: Vec<botbox.bots.PlanUse> = [
+        botbox.bots.PlanUse { name: "five_hour", percent: 23 }, botbox.bots.PlanUse { name: "seven_day_opus", percent: 1 }, botbox.bots.PlanUse { name: "seven_day", percent: 4 },
+    ]
+    assert plan_words(plan) == "5 h 23%, week 4%"
+    let watch = botbox.bots.Watch { name: "a", address: "https://shop.example/", next: 7_200, failures: 0, known: 3 }
+    assert watch_words(watch, 0) == "3 offers known, looks in 2 h"
+}

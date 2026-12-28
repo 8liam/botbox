@@ -22,6 +22,8 @@ pub enum Piece {
     Deeds { deeds: Vec<Deed> }
     /// The run is over, and not because the bot was done.
     Ended { why: str, text: str }
+    /// A price watch saw something new, and the bot looks into it.
+    Watch { name: str, count: str }
     /// From here on the bot does not remember what was before.
     Fresh
 }
@@ -49,7 +51,8 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
     let text = text_at(value, "text")
     match text_at(value, "kind") {
         "person" => parts.push(Part { at, piece: .Person { text } })
-        "bot" => if text.trim() != "" { parts.push(Part { at, piece: .Bot { text } }) }
+        "bot" => if text.trim() != "" { parts.push(Part { at, piece: .Bot { text: if is_no_find(parts, text) { NOTHING_FOUND } else { text } } }) }
+        "routine" => parts.push(Part { at, piece: .Watch { name: text_at(value, "name"), count: text_at(value, "count") } })
         "step" => {
             let deed = Deed { id: text_at(value, "id"), tool: text_at(value, "tool"), about: about_deed(text_at(value, "tool"), text_at(value, "about")), answer: .None, wrong: false }
             if parts.len() > 0 && parts[parts.len() - 1].piece is .Deeds(before) {
@@ -68,13 +71,28 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
     }
 }
 
+/// The one word that the engine asks for when nothing stands out.
+priv const NO_FIND: str = "NOTHING"
+priv const NOTHING_FOUND: str = "Nothing stands out."
+
+priv fn is_no_find(parts: Vec<Part>, text: str) -> bool {
+    if text.trim() != NO_FIND && text.trim() != "$NO_FIND." { return false }
+    let at = parts.len()
+    while at > 0 {
+        at -= 1
+        if parts[at].piece is .Watch { .. } { return true }
+        if parts[at].piece is .Person { .. } { return false }
+    }
+    false
+}
+
 /// An answer belongs to one of the last things done.
 priv fn take_answer(mut parts: Vec<Part>, id: str, text: str, wrong: bool) {
     let at = parts.len()
     while at > 0 {
         at -= 1
         match parts[at].piece {
-            .Person(_) => return
+            .Person(_) | .Watch { .. } => return
             .Deeds(before) => {
                 let deeds = before.clone()
                 for index in 0..deeds.len() {

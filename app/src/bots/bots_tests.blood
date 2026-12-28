@@ -85,3 +85,35 @@ test "a long input that was cut still says what it was about" {
     assert about_deed("browser_type", "{\"target\":\"e3\",\"text\":\"Line one\\nand mo") == "Line one"
     assert about_deed("browser_type", "{\"target\":\"e3\",\"te") == ""
 }
+
+test "a price watch and what it says" {
+    let watch = watch_in("lamps", "{\"address\":\"https://shop.example/\",\"rest\":3600,\"next\":7,\"failures\":1,\"seen\":[[\"a\",5]]}")
+    assert watch == .Some(Watch { name: "lamps", address: "https://shop.example/", next: 7, failures: 1, known: 1 })
+    let parts = parts_of("""
+        {"kind":"routine","name":"lamps","count":"2"}
+        {"kind":"bot","text":"NOTHING"}
+        {"kind":"person","text":"a"}
+        {"kind":"bot","text":"NOTHING"}
+        """)
+    assert parts[1].piece == .Bot { text: "Nothing stands out." }
+    assert parts[3].piece == .Bot { text: "NOTHING" }
+}
+
+test "the plan and the share of a day" {
+    assert used_on("2026-12-28", "2026-12-28 27500001") == 27_500_001
+    assert used_on("2026-12-29", "2026-12-28 27500001") == 0
+    let talk = "{\"kind\":\"plan\",\"windows\":\"five_hour 20 x\"}\n{\"kind\":\"plan\",\"windows\":\"five_hour 23 x\\nseven_day 4 y\"}"
+    assert plan_in(talk) == [PlanUse { name: "five_hour", percent: 23 }, PlanUse { name: "seven_day", percent: 4 }]
+}
+
+test "what the engine says when it refuses reaches the person" {
+    let home = Home { folder: "/nowhere", engine: "/bin/ls", own: "" }
+    provide { std.sys.SystemProcess } {
+        assert answer_of(home, "/no such file") == "ls: /no such file: No such file or directory"
+        assert answer_of(home, "/") == "taken"
+    }
+}
+
+priv fn answer_of(home: Home, word: str) -> str needs { std.sys.Process } {
+    match try ask_engine(home, "a", [word.clone()]) { .Ok(_) => "taken", .Err(trouble) => trouble.text.clone() }
+}

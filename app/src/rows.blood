@@ -86,7 +86,7 @@ priv fn App.since(app: App, bot: botbox.bots.Bot) -> i64 {
         let at = app.seen.parts.len()
         while at > 0 {
             at -= 1
-            if app.seen.parts[at].piece is .Person { .. } { return app.seen.parts[at].at }
+            if app.seen.parts[at].piece is .Person { .. } | .Watch { .. } { return app.seen.parts[at].at }
         }
     }
     0
@@ -148,8 +148,13 @@ priv fn lay_part(part: botbox.bots.Part, index: u64, unfolded: Vec<str>, theme: 
             (pages, height + PART_GAP)
         }
         .Ended { why, text } => {
-            let words = if text != "" { botbox.bots.plain(text) } else if why == "stopped" { "Stopped." } else { why.clone() }
+            let words = if why == "signed-out" { SIGN_IN_HELP } else if text != "" { botbox.bots.plain(text) } else if why == "stopped" { "Stopped." } else { why.clone() }
             let page = botbox.prose.plain_page(words, theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
+            let height = page.height + PART_GAP + if why == "signed-out" { botbox.theme.CONTROL + SIGN_IN_ROOM } else { 0.0 }
+            ([page], height)
+        }
+        .Watch { name, count } => {
+            let page = botbox.prose.plain_page("The price watch \"${botbox.bots.plain(name)}\" saw ${if count == "1" { "a new offer" } else { "$count new offers" }}.", theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
             let height = page.height + PART_GAP
             ([page], height)
         }

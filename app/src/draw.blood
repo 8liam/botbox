@@ -17,6 +17,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
                 match app.page {
                     .Talk => if app.bot() is .Some(bot) { draw_talk(app, bot, layout, mut v) }
                     .New | .Edit => draw_form(app, layout, mut v)
+                    .Watch => draw_watch_form(app, layout, mut v)
                 }
             }
         }
@@ -69,9 +70,39 @@ priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
                 botbox.widgets.line(mut v, kit, "help", JOB_HELP, botbox.widgets.Line { text: .Small, color: colors.dim })
             }
             if editing { botbox.widgets.labelled_field(mut v, kit, "sites", botbox.widgets.FieldWords { label: SITES_LABEL, placeholder: SITES_HINT, help: SITES_HELP }, app.sites) { move heard => .Sites { heard } } }
+            if editing {
+                v.col("model", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+                    botbox.widgets.field_label(mut v, kit, "label", MODEL_LABEL)
+                    botbox.widgets.segments(mut v, kit, "models", [model_name(model) for model in MODELS], app.model) { at => .Model { at } }
+                }
+                botbox.widgets.labelled_field(mut v, kit, "share", botbox.widgets.FieldWords { label: SHARE_LABEL, placeholder: "5", help: SHARE_HELP }, app.share) { move heard => .Share { heard } }
+            }
             v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>
                 if app.open != "" { botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: CANCEL }, .ClosePage) }
                 botbox.widgets.button(mut v, kit, "save", botbox.widgets.Button { label: if editing { SAVE } else { CREATE }, kind: .Primary, disabled: !app.can_save() }, .SaveForm)
+            }
+        }
+    }
+}
+
+/// A page that the bot looks at by itself.
+priv fn draw_watch_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    v.col("form", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
+        v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
+            v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
+                botbox.widgets.line(mut v, kit, "title", NEW_WATCH, botbox.widgets.Line { text: .Display, color: kit.colors().ink, max_w: FORM })
+                botbox.widgets.paragraph(mut v, kit, "detail", WATCH_DETAIL, botbox.widgets.Line { color: kit.colors().dim })
+            }
+            botbox.widgets.labelled_field(mut v, kit, "name", botbox.widgets.FieldWords { label: NAME_LABEL, placeholder: WATCH_NAME_HINT }, app.watch_name) { move heard => .WatchName { heard } }
+            botbox.widgets.labelled_field(mut v, kit, "page", botbox.widgets.FieldWords { label: PAGE_LABEL, placeholder: PAGE_HINT }, app.watch_page) { move heard => .WatchPage { heard } }
+            v.col("every", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+                botbox.widgets.field_label(mut v, kit, "label", EVERY_LABEL)
+                botbox.widgets.segments(mut v, kit, "times", [words.clone() for (_, words) in EVERY], app.every) { at => .Every { at } }
+            }
+            v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>
+                botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: CANCEL }, .ClosePage)
+                botbox.widgets.button(mut v, kit, "save", botbox.widgets.Button { label: NEW_WATCH, kind: .Primary, disabled: !app.can_save() }, .SaveForm)
             }
         }
     }

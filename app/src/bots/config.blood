@@ -44,6 +44,20 @@ priv const ENGINE_LOCK: str = "botbox.lock"
 priv const ENGINE_LOG: str = "up.log"
 priv const WATCH_FILE: str = "watch.txt"
 priv const ROUTINES_FOLDER: str = "routines"
+/// Ends the name of a routine's file.
+priv const ROUTINE_END: str = ".json"
+priv const NOTES_FILE: str = "notes.txt"
+priv const PLAN_FOLDER: str = "plan"
+priv const SPENT_FILE: str = "spent.txt"
+priv const LIMIT_FILE: str = "limit.txt"
+/// Of a time in the words of RFC 3339.
+priv const DAY_LETTERS: u64 = 10
+/// Billionths of a dollar, in which the engine counts.
+pub const DOLLAR: u64 = 1_000_000_000
+/// What the engine takes when nobody said another one.
+pub const DAY_SHARE: u64 = 5 * DOLLAR
+/// Opened in a Terminal for the sign-in.
+priv const SIGN_IN_FILE: str = "sign-in.command"
 priv const BOT_VARIABLE: str = "BOTBOX_HOME"
 
 // Files of a bot in the making.
