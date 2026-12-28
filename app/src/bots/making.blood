@@ -25,15 +25,20 @@ priv fn begin_making(home: Home, id: str) needs { std.sys.Fs, std.sys.Net, std.s
     let place = home.making(id)
     let begun: Option<()> = try std.sys.Fs.write_atomic("$place/$STARTED_FILE", "")
     if begun is .None { return }
-    let used: Vec<u16> = []
-    for other in names_in("${home.folder}/$BOTS_FOLDER") {
-        let places = word_in("${home.bot(other)}/$PLACES_FILE")
-        for name in ["ssh", "watch"] { if port_in(places, name) is .Some(port) { used.push(port) } }
-    }
-    let port = free_pair(used)
-    if !run_script(MAKE_SCRIPT, [home.engine.clone(), "${home.folder}/$PREPARED_FOLDER", home.bot(id), "$port", "${port + 1}", place.clone()]) {
+    let port = free_pair(used_ports(home))
+    if !run_script(MAKE_SCRIPT, [home.engine.clone(), home.prepared(), home.bot(id), "$port", "${port + 1}", place.clone()]) {
         let _: Option<()> = try std.sys.Fs.write_atomic("$place/$DONE_FILE", "1")
     }
+}
+
+/// The ports of all bots.
+priv fn used_ports(home: Home) -> Vec<u16> needs { std.sys.Fs } {
+    let used: Vec<u16> = []
+    for id in names_in("${home.folder}/$BOTS_FOLDER") {
+        let places = word_in("${home.bot(id)}/$PLACES_FILE")
+        for name in ["ssh", "watch"] { if port_in(places, name) is .Some(port) { used.push(port) } }
+    }
+    used
 }
 
 /// The first of two ports that no bot has and nobody listens on.

@@ -212,6 +212,36 @@ const NO_SETTINGS: str = "System Settings could not be opened."
 const DRIVE_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
 const NEW_TITLE: str = "What should this bot do?"
 const NEW_DETAIL: str = "It gets a sealed computer of its own with a browser. It cannot reach this Mac, your network, your other bots or your accounts."
+
+// The first start.
+const SETUP_TITLE: str = "First, one sealed computer"
+const SETUP_DETAIL: str = "Each bot gets a sealed computer of its own. All of them are copies of one, and Botbox has to make that one first. This happens once."
+/// How wide the names of the facts are.
+const SETUP_NAME: f32 = 72.0
+const SETUP_FACTS: [(str, str); 3] = [
+    ("What", "A Linux computer with a browser, put together from downloads of Ubuntu, GitHub, npm and Google. Nothing else on this Mac changes.")
+    ("Disk", "About 8 GB. To begin, 49 GB have to be free.")
+    ("Time", "About 15 minutes on a fast connection. With less than 10 Mbit/s it may not finish.")
+]
+const SET_UP: str = "Set up"
+const SET_UP_AGAIN: str = "Try again"
+const SETUP_WORKING: str = "Making the first computer"
+const SETUP_WORKING_DETAIL: str = "You can close this window, and it goes on. Keep this Mac online and its lid open."
+/// What the person reads, and the steps of the engine that belong to it.
+const SETUP_PARTS: [(str, str); 6] = [
+    ("Look at this Mac", " check "), ("Download Ubuntu", " code tools system "), ("Install its programs", " start programs "), ("Test it", " tests ")
+    ("Install its browser", " browser "), ("Get it ready to be copied", " finish ")
+]
+const SETUP_BAR: f32 = 6.0
+/// Room for the percent beside the bar.
+const SETUP_PERCENT: f32 = 52.0
+const SETUP_LACKS: str = "This Mac needs something first"
+const SETUP_LACKS_DETAIL: str = "Take care of this, then try again."
+const SETUP_FAILED: str = "The setup stopped"
+const SETUP_FAILED_DETAIL: str = "Nothing is broken. Try again: what was downloaded in full is kept."
+const SETUP_CUT: str = "It was ended before it was done."
+const SETUP_DETAILS: str = "Details are in"
+
 const NAME_LABEL: str = "Name"
 const NAME_HINT: str = "Lamp hunter"
 const JOB_LABEL: str = "Job"

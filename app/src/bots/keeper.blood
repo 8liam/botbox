@@ -104,7 +104,7 @@ priv fn sweep(home: Home) needs { std.sys.Fs } {
 }
 
 priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
-    let making = make_bots(home)
+    let making = make_bots(home) + tend_setup(home)
     let now = std.sys.Clock.now()
     let known: Vec<Kept> = []
     for id in names_in("${home.folder}/$GROUPS_FOLDER") { if !is_there("${home.group(id)}/$GONE_FILE") { send_due(home.group(id)) } }

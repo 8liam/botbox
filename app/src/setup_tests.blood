@@ -1,0 +1,34 @@
+namespace botbox
+
+test "every step of the engine belongs to a part of the page" {
+    let last: u64 = 0
+    for step in ["check", "code", "tools", "system", "start", "programs", "tests", "browser", "finish"] {
+        assert SETUP_PARTS[part_of_setup(step)].1.contains(" $step ")
+        assert part_of_setup(step) >= last
+        last = part_of_setup(step)
+    }
+    assert part_of_setup("something new") == 0
+}
+
+test "without the first machine the form of a new bot waits" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        app.see(botbox.bots.Seen { bots: [], setup: .Needed })
+        app.turn(0, 0)
+        assert app.page == .New
+        assert app.take_focus() is .None
+        app.name.set_text("Wick")
+        app.inbox.push(.SaveForm)
+        app.inbox.push(.SetUp)
+        app.turn(0, 0)
+        assert app.orders == [botbox.bots.Order.SetUp]
+        app.see(botbox.bots.Seen { bots: [], setup: .Ready })
+        assert app.take_focus() == .Some(name_id())
+    }
+}
+
+test "there is a button only when the person can do something" {
+    assert setup_action(.Needed) == .Some(SET_UP)
+    assert setup_action(.Working { step: "check", percent: 0 }) is .None
+    assert setup_action(.Failed { why: "", lacks: true, log: "" }) == .Some(SET_UP_AGAIN)
+}

@@ -18,6 +18,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
                 draw_paper(kit, layout, app.size.h, mut v)
                 if app.seen.reach is .Locked(why) { draw_locked(app, why, layout, mut v) } else { match app.page {
                     .Talk => draw_talk(app, layout, mut v)
+                    .New if app.seen.setup != .Ready => draw_setup(app, layout, mut v)
                     .New | .Edit => draw_form(app, layout, mut v)
                     .NewGroup | .EditGroup => draw_group_form(app, layout, mut v)
                     .Watch => draw_watch_form(app, layout, mut v)

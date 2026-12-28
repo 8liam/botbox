@@ -26,6 +26,8 @@ enum Msg {
     Menu { event: botbox.widgets.MenuEvent }
     ClosePage
     Settings
+    /// Makes the machine that new bots are copies of.
+    SetUp
     AtLogin { on: bool }
     Name { heard: botbox.input.Heard }
     Job { heard: botbox.input.Heard }
@@ -236,7 +238,7 @@ fn App.quiet_ns(app: App) -> u64 {
 fn App.is_counting(app: App) -> bool { app.bot() is .Some(bot) && bot.now.phase is .Working | .Starting | .Making }
 
 /// What gets the keyboard next. A new bot is not in the list at once, and its box is only drawn then.
-fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .Talk && app.bot() is .None && app.group() is .None { .None } else { app.focus.take() } }
+fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .New && app.seen.setup != .Ready || app.page == .Talk && app.bot() is .None && app.group() is .None { .None } else { app.focus.take() } }
 
 fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
     let tended = app.text.tend(app.now_ns, host).with(app.name.tend(app.now_ns, host)).with(app.job.tend(app.now_ns, host)).with(app.sites.tend(app.now_ns, host))
@@ -378,6 +380,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.leave_bot()
             app.page = .Settings
         }
+        .SetUp => app.orders.push(.SetUp)
         .AtLogin(on) => app.orders.push(.AtLogin { on })
         .Name(heard) => if app.name.receive(heard) == .Submitted { app.save_form() }
         .Job(heard) => if app.job.receive(heard) == .Submitted { app.save_form() }
@@ -499,7 +502,7 @@ priv fn App.leave_form(mut app: App) {
 }
 
 priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
-    if !app.can_save() { return }
+    if !app.can_save() || app.page == .New && app.seen.setup != .Ready { return }
     if app.page == .Watch {
         app.orders.push(.Watch { id: app.open.clone(), name: plain_name(app.watch_name.text().to_owned()), address: app.watch_page.text().trim(), minutes: EVERY[app.every].0 })
         app.leave_form()

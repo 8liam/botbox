@@ -1,0 +1,150 @@
+// The first start: the engine makes the machine that all new bots are copies of. It is made under
+// another name and gets its own as the very last step, so no bot is copied from half a machine.
+namespace botbox.bots
+
+/// How far the prepared machine is.
+@derive(Eq, Show)
+pub enum Setup {
+    Ready
+    /// There is none, and the person has not asked for it yet.
+    Needed
+    /// `step` is a word of the engine.
+    Working { step: str, percent: u64 }
+    /// `lacks` says that this Mac has to get something first. `log` is empty when there is none.
+    Failed { why: str, lacks: bool, log: str }
+}
+
+/// `$1` is the new folder, `$2` and `$3` its ports, `$4` where the word goes. The engine keeps the lock
+/// of the new folder for as long as it works. One that was killed left its programs behind, and a new
+/// machine without its seal among them, so they are ended before the word goes there.
+priv const SETUP_SCRIPT: str = "set -m; (/usr/bin/nohup \"$0\" setup \"$1\" \"$2\" \"$3\" >\"$4/log.txt\" 2>&1; code=$?; [ $$code -lt 128 ] || \"$0\" setup-end \"$1\" >>\"$4/log.txt\" 2>&1; echo $$code >\"$4/done.txt\") </dev/null >/dev/null 2>&1 &"
+
+fn Home.setup(home: Home) -> str { "${home.folder}/$SETUP_FOLDER" }
+
+fn Home.prepared(home: Home) -> str { "${home.folder}/$PREPARED_FOLDER" }
+
+/// What the window shows of it.
+priv fn setup_of(home: Home) -> Setup needs { std.sys.Fs, std.sys.Clock } {
+    if is_there(home.prepared()) { return .Ready }
+    let place = home.setup()
+    if !is_there("$place/$WANTED_FILE") { return .Needed }
+    if stands_still(place) { return .Failed { why: SETUP_UNWRITTEN, lacks: true, log: "" } }
+    let log = "$place/$NEW_MACHINE/$SETUP_LOG"
+    read_setup(word_in("$place/$DONE_FILE"), word_in("$place/$MAKING_LOG"), if is_there(log) { log } else { "" })
+}
+
+/// Whether the setup cannot go on because nothing can be written down, such as on a full disk. The
+/// keeper goes on by itself as soon as it can.
+priv fn stands_still(place: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let done = word_in("$place/$DONE_FILE")
+    if done != "" && done != "0" || is_locked("$place/$NEW_MACHINE/$ENGINE_LOCK") || is_young("$place/$STARTED_FILE") { return false }
+    // An empty file can still fit on a full disk.
+    (try std.sys.Fs.write_atomic("$place/$TRIED_FILE", std.text.repeat("-", TRIED_BYTES))).is_err()
+}
+
+/// `done` is how the engine ended, or nothing, and `said` all that it said.
+fn read_setup(done: str, said: str, log: str) -> Setup {
+    if done != "" && done != "0" { return .Failed { why: why_in(said), lacks: done == SETUP_LACKS, log: log.clone() } }
+    let step = FIRST_STEP
+    let percent: u64 = 0
+    for line in said.lines() {
+        let words = line.split(" ")
+        if words.len() != 3 || words[0] != "step" { continue }
+        let number: Option<u64> = try std.text.parse_u64(words[2])
+        if number is .Some(known) && known <= 100 {
+            step = words[1].clone()
+            percent = known
+        }
+    }
+    .Working { step, percent }
+}
+
+/// The last words of the engine as a sentence, without its name and without the place of its log.
+priv fn why_in(said: str) -> str {
+    let last = ""
+    for line in said.lines() { if line.trim() != "" { last = line.trim().clone() } }
+    // It was ended from outside and could not say why.
+    if !last.starts_with(ENGINE_SAYS) { return "" }
+    let why = last[ENGINE_SAYS.len()..].clone()
+    let aside: Option<u64> = try why.find(" (/")
+    if aside is .Some(at) { why = why[0..at].clone() }
+    sentence_of(why)
+}
+
+/// With a capital letter in front and a stop behind.
+priv fn sentence_of(text: str) -> str {
+    if text == "" { return "" }
+    let bytes: [u8] = text
+    let begun = if std.text.is_ascii_alnum(bytes[0]) { "${std.text.ascii_upper_str(text[0..1].clone())}${text[1..]}" } else { text.clone() }
+    if text.ends_with(".") || text.ends_with("?") { begun } else { "$begun." }
+}
+
+/// The person wants it, for the first time or once more.
+priv fn want_setup(home: Home) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let place = home.setup()
+    // A second click comes while the first one is at work, and its log has to stay.
+    if is_there("$place/$WANTED_FILE") && !is_there("$place/$DONE_FILE") { return }
+    std.sys.Fs.make_dir_all(place)?
+    for name in [WANTED_FILE, DONE_FILE, STARTED_FILE, MAKING_LOG] { if is_there("$place/$name") { std.sys.Fs.remove("$place/$name")? } }
+    // The keeper begins when it sees this.
+    std.sys.Fs.write_atomic("$place/$WANTED_FILE", "")?
+}
+
+/// Goes on with it. Returns how many machines that takes now.
+priv fn tend_setup(home: Home) -> u64 needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    let place = home.setup()
+    if !is_there("$place/$WANTED_FILE") || is_there(home.prepared()) { return 0 }
+    let running = is_locked("$place/$NEW_MACHINE/$ENGINE_LOCK")
+    match word_in("$place/$DONE_FILE") {
+        "" => {
+            if running || is_young("$place/$STARTED_FILE") { return 1 }
+            // It can have ended between the two looks. Otherwise this Mac was off in between.
+            std.sys.Clock.sleep(std.time.millis(DONE_GRACE_MS))
+            if word_in("$place/$DONE_FILE") == "" && !is_locked("$place/$NEW_MACHINE/$ENGINE_LOCK") { begin_setup(home) }
+            1
+        }
+        "0" => {
+            end_setup(home)
+            0
+        }
+        // The window shows why, and the person decides.
+        _ => 0
+    }
+}
+
+/// The engine needs a moment before it has its lock.
+priv fn is_young(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let stat: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+    stat is .Some(known) && std.sys.Clock.wall().ns - known.modified.ns < START_GRACE_NS.to_i64()
+}
+
+priv fn begin_setup(home: Home) needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    let place = home.setup()
+    let begun: Option<()> = try std.sys.Fs.write_atomic("$place/$STARTED_FILE", "")
+    if begun is .None { return }
+    let port = free_pair(used_ports(home))
+    if !run_script(SETUP_SCRIPT, [home.engine.clone(), "$place/$NEW_MACHINE", "$port", "${port + 1}", place.clone()]) {
+        let _: Option<()> = try std.sys.Fs.write_atomic("$place/$DONE_FILE", "1")
+    }
+}
+
+/// The bots share the sign-in and the money of the day in a folder of its own, which the copies learn
+/// from the machine that they are made from.
+priv fn end_setup(home: Home) needs { std.sys.Fs } {
+    let place = home.setup()
+    let places = "$place/$NEW_MACHINE/$PLACES_FILE"
+    let shared = "${home.folder}/$SHARED_FOLDER"
+    let moved: Option<()> = try {
+        std.sys.Fs.make_dir_all(shared)?
+        std.sys.Fs.write_atomic(places, with_purse(word_in(places), shared))?
+        std.sys.Fs.rename("$place/$NEW_MACHINE", home.prepared())?
+        std.sys.Fs.remove_tree(place)?
+    }
+    if moved is .None { return }
+}
+
+fn with_purse(places: str, shared: str) -> str {
+    let lines = [line.clone() for line in places.lines() if !line.starts_with("purse ")]
+    lines.push("purse $shared")
+    "${std.text.join(lines, "\n")}\n"
+}

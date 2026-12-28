@@ -15,6 +15,26 @@ priv const KEEP_PAUSE_NS: u64 = 1_000_000_000
 
 /// A machine that no agent has used. New bots get a copy of it.
 priv const PREPARED_FOLDER: str = "prepared"
+/// The setup of that machine, and the folder in there that becomes it.
+priv const SETUP_FOLDER: str = "setup"
+priv const NEW_MACHINE: str = "machine"
+/// The person wants the setup.
+priv const WANTED_FILE: str = "wanted"
+/// Of the engine, in the new folder: all that the programs of the setup printed.
+/// Written only to see whether that works.
+priv const TRIED_FILE: str = "tried.txt"
+priv const TRIED_BYTES: u64 = 8_192
+priv const SETUP_UNWRITTEN: str = "Nothing can be written into the folder of the bots. Is the disk full? It goes on by itself when there is room."
+priv const SETUP_LOG: str = "setup.log"
+/// The engine ends like this when this Mac lacks something.
+priv const SETUP_LACKS: str = "4"
+priv const FIRST_STEP: str = "check"
+/// How the engine begins when it says what went wrong.
+priv const ENGINE_SAYS: str = "botbox: "
+/// Between the end of the engine and the file that says so.
+priv const DONE_GRACE_MS: i64 = 1_000
+/// The home folders of the agent programs and the money of the day, for all bots.
+priv const SHARED_FOLDER: str = "shared"
 priv const BOTS_FOLDER: str = "bots"
 /// Bots that the keeper still has to make.
 priv const MAKING_FOLDER: str = "making"

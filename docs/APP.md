@@ -20,7 +20,10 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 
 | File | Written by | Says |
 |---|---|---|
-| `prepared/` | a person, once | a machine that no agent has used. New bots are copies of it |
+| `prepared/` | keeper, once | a machine that no agent has used. New bots are copies of it |
+| `setup/wanted` | window | the person wants that machine to be made |
+| `setup/machine/`, `log.txt`, `done.txt` | engine and keeper | the machine while it is made, how far it is, and how it ended |
+| `shared/` | engine | what all bots share: the home folders of the agent programs, and the money of the day |
 | `making/ID/` | window | a bot that the keeper still has to make |
 | `bots/ID/name.txt`, `job.txt`, `model.txt`, `sites.txt` | window | who the bot is and what it may open |
 | `bots/ID/outbox/` | window | messages that the bot has not been given yet |
@@ -48,6 +51,27 @@ letters for the name of a socket, and the engine keeps sockets in there.
 
 Watches and the share are changed by running the engine's own commands, so its rules hold here too.
 What it says when it refuses is shown to the person.
+
+## The first start
+
+Without `prepared/` no bot can be made. Then a page stands in the place of the form for a new bot
+(`app/setup.blood`). It says what will be made, how much disk and time that takes, and has one button.
+
+- The keeper starts the engine's `setup` as it starts `new`, apart from itself, so the setup goes on when
+  the window closes or the keeper starts anew. `app/bots/setup.blood` has both sides.
+- The machine is made in `setup/machine`. The engine ends well, then the keeper gives the folder its name
+  `prepared` as the last step. So bots are never copied from half a machine.
+- The engine holds the lock of that folder while it works. No lock and no `done.txt` means that the Mac was
+  turned off in between, and the keeper starts the engine again. The engine knows what it can keep.
+- After a failure nothing starts by itself. The page says why, in the words of the engine, and where the
+  details are. "Try again" goes on with the same folder.
+- When this Mac lacks something, such as room on the disk or Apple's command line tools, the engine says
+  so before it downloads anything, and the page has another title.
+- An engine that was killed leaves its programs and the new machine running, which has no seal yet. The shell that
+  started it then has the engine end them with `setup-end`.
+- When nothing can be written, no word of the engine arrives. The page notices that and says so.
+- The port gives each download a time limit, so a slow connection may never finish. The page says that before.
+- While it runs it counts as one of the two machines.
 
 ## Chats
 
