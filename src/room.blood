@@ -71,7 +71,8 @@ pub fn room_text(room: Room) -> str {
     - Your last message of the turn goes to the group. Keep it short, and do not repeat what was said.
       What you say before that is only shown as your work.
     - To get another bot to answer, write @ and its name. Do that only when the person's question needs it.
-    - Offers do not reach the person from here. Say in words that they can ask you for it in your own chat.
+    - A file that you offer with offer_file reaches the person here. The other offers do not: say in
+      words that they can ask you for it in your own chat.
     - When you have nothing to add, answer with the one word $ROOM_PASS. When the person asked you by
       name, answer.
 

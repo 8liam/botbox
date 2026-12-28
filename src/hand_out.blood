@@ -1,0 +1,80 @@
+// A file that a bot offers to the person. The machine is not trusted, so only plain text of a known
+// kind comes over, and it lies in the folder of the bot until the person saves it somewhere.
+namespace botbox
+
+pub const FILE_TOOL: str = "offer_file"
+priv const FILE_KINDS: [str; 4] = [".csv", ".txt", ".md", ".json"]
+priv const TABLE_KIND: str = ".csv"
+priv const MOST_FILE_NAME_BYTES: u64 = 80
+
+/// Why a file is not offered, for the bot.
+pub struct NoFile { text: str }
+
+/// The first word of an answer that kept a file. The window looks for it.
+priv const KEPT: str = "kept"
+
+fn name_in(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// The name stands in the talk and in the panel for saving, so it is short, plain and shows its kind.
+fn wrong_with_name(name: str) -> Option<str> {
+    if name.len() > MOST_FILE_NAME_BYTES { return .Some("The name of the file is too long.") }
+    let bytes: [u8] = name
+    for byte in bytes {
+        let plain = byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' || byte == '-' || byte == '_' || byte == '.' || byte == ' '
+        if !plain { return .Some("Use only letters a to z, digits, spaces, - and _ in the name of the file.") }
+    }
+    let lower = std.text.ascii_lower_str(name)
+    for kind in FILE_KINDS { if lower.ends_with(kind) && !lower.starts_with(".") && !lower.starts_with(" ") { return .None } }
+    .Some("The file has to end in .csv, .txt, .md or .json.")
+}
+
+/// A program for tables runs a cell that begins like this. A page could have written it.
+priv fn is_formula(cell: str) -> bool {
+    let text = cell.replace("\"", " ").trim()
+    if text.starts_with("=") || text.starts_with("@") { return true }
+    if !text.starts_with("+") && !text.starts_with("-") { return false }
+    let bytes: [u8] = text
+    for byte in bytes { if byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte == '(' || byte == '|' || byte == '!' { return true } }
+    false
+}
+
+/// What is wrong with what is in the file.
+priv fn wrong_with_text(name: str, text: str) -> Option<str> {
+    if text.trim() == "" { return .Some("The file is empty.") }
+    if text.contains("\u{fffd}") || text.contains("\0") { return .Some("The file is not plain text in UTF-8.") }
+    if !std.text.ascii_lower_str(name).ends_with(TABLE_KIND) { return .None }
+    for line in text.lines() {
+        // Every sign that can stand between two cells, also inside of quotes: rather one refusal too many.
+        for cell in line.replace(";", ",").replace("\t", ",").split(",") {
+            if is_formula(cell) { return .Some("A cell must not begin with = or @, or with + or - and words. Put a ' before it.") }
+        }
+    }
+    .None
+}
+
+/// Keeps what the machine printed: the length of the file, and then the file. Answers what the bot hears.
+fn keep_file(folder: str, name: str, printed: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { NoFile } {
+    let first: Option<u64> = try printed.find("\n")
+    let .Some(end) = first else { fail NoFile { text: "There is no such file in your machine." } }
+    let length: Option<u64> = try std.text.parse_u64(printed[..end])
+    let text = printed[end + 1..].clone()
+    if (length ?? 0) > MOST_FILE_BYTES { fail NoFile { text: "The file is too big. $MOST_FILE_BYTES bytes are the most." } }
+    if wrong_with_text(name, text) is .Some(wrong) { fail NoFile { text: wrong } }
+    if length != .Some(text.len()) { fail NoFile { text: "The file changed while it was read. Try it again." } }
+    let place = "${std.sys.Clock.wall().ns}-$name"
+    let files = "$folder/$FILES_FOLDER"
+    let room: Result<bool, std.sys.IoError> = try {
+        std.sys.Fs.make_dir_all(files)?
+        let open = std.sys.Fs.list(files)?.len() < MOST_FILES
+        if open { std.sys.Fs.write_atomic("$files/$place", text)? }
+        open
+    }
+    match room {
+        .Ok(true) => "$KEPT $place ${text.len()}\nThe person sees the file with a button to save it. Say in one short sentence what is in it, and do not offer it again."
+        .Ok(false) => fail NoFile { text: "You have offered $MOST_FILES files, and that is the most. Put the text into your message." }
+        .Err(_) => fail NoFile { text: "The Mac could not keep the file." }
+    }
+}

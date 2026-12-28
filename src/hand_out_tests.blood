@@ -1,0 +1,35 @@
+namespace botbox
+
+test "only a plain name of a known kind is offered" {
+    for name in ["prices.csv", "Mouse prices 2.CSV", "notes.md", "a.json", "b.txt"] { assert wrong_with_name(name) is .None }
+    for name in ["", "prices", "run.command", "a.csv.app", ".csv", " a.csv", "a\nb.csv", "a:b.csv", "caf\u{e9}.csv", "page.html"] { assert wrong_with_name(name) is .Some(_) }
+    assert name_in("/home/x/desk/prices.csv") == "prices.csv" && name_in("a/../b.csv") == "b.csv"
+}
+
+test "a table brings no formula along" {
+    for text in ["name,price\nMouse,19.90\n", "a,-5,+3.5,-10%\n", "1 = 1,b"] { assert wrong_with_text("a.csv", text) is .None }
+    for text in ["=1+1", "a,\"=HYPERLINK(1)\"", "a;@SUM(1)", "a\t=1", "a, =1", "-1+cmd|' /C calc'!A0", "+A1"] { assert wrong_with_text("a.csv", text) is .Some(_) }
+    assert wrong_with_text("a.txt", "=1+1") is .None
+    for text in ["", " \n", "a\0b", "a\u{fffd}"] { assert wrong_with_text("a.txt", text) is .Some(_) }
+}
+
+priv fn kept(name: str, printed: str) -> str needs { std.sys.Fs, std.sys.Clock } {
+    let answer: Result<str, NoFile> = try keep_file("/bot", name, printed)
+    match answer {
+        .Ok(said) => said
+        .Err(problem) => problem.text.clone()
+    }
+}
+
+test "an offered file lies in the folder of the bot" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let said = kept("a.csv", "4\na,b\n")
+        assert said.starts_with("$KEPT ") && said.contains("-a.csv 4\n")
+        let place = said.split(" ")[1].clone()
+        assert std.sys.Fs.read_text("/bot/$FILES_FOLDER/$place")? == "a,b\n"
+        for printed in ["", "9\na,b\n", "4\n=1+1", "9000000\n", "cat: a"] { assert !kept("a.csv", printed).starts_with(KEPT) }
+        for at in 0..MOST_FILES { std.sys.Fs.write_atomic("/bot/$FILES_FOLDER/$at-old.txt", "x")? }
+        assert !kept("b.txt", "1\nb").starts_with(KEPT)
+    }
+}

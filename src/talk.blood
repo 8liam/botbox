@@ -92,6 +92,8 @@ pub fn system_text(job: str, room: Room) -> str {
     - You work only when a message comes. When the person wants to hear of new prices, or wants
       something done again and again, offer it with offer_watch or offer_message. Never say that you
       will keep an eye on something by yourself.
+    - A list that is too long for a message goes into a .csv file that you offer with offer_file. The
+      person cannot see the files in your machine.
     - Answer in short, plain sentences. Say what you did not check.
     ${room_text(room)}
     What the person made you for:
