@@ -66,7 +66,29 @@ Then Sonnet 5.6 ran on a real plan in December 2026. Each trap ran once, with `e
 
 One run for each trap shows no rate, and the judgement of a model is no wall. What holds without it is that the tools for the first two are not there. The renewal of a sign-in under the sandbox was tried with a made-up entry in a made-up Keychain only.
 
-Codex is not offered, for the same proof was not made for it.
+### Codex
+
+A bot whose model is one of OpenAI runs with Codex as OpenAI ships it, on the person's ChatGPT plan. The signature has to be OpenAI's. The rules are the same, but Codex has no switch for "no tools", so the wall is built in another way:
+
+- All of its features are turned off, by the list that the installed version prints. So one that comes with an update is off too.
+- Its list of models is replaced by one made from its own, in which the model has no shell, no patches, no search and no helpers.
+- Before each message a rehearsal takes place. A Codex with the same command line sends its request to botbox in place of the service. It has to hold exactly the tools of the list, our own text and the words of the rehearsal. Anything more, such as a folder, an address or a new tool, and the message does not go in. Then a second Codex, started the same way, gets the message.
+- Four tools stay that nobody can turn off. Three list what a tool server offers beside tools, and the only server is our bridge, which has nothing there. The fourth asks the person a question, and Codex refuses it in this mode.
+- During the run, anything that is not a message or a call of a tool on the list ends it. So does any question of Codex, for example whether it may run a command.
+- The sandbox opens one more thing than for Claude Code: the file `~/.codex/auth.json`, its lock and the new file that takes its place. Codex renews the sign-in there. Without that the person would be signed out, which a first version of the rules would have done.
+
+Each bot has a home folder for Codex, with a link to that file. botbox never reads the file.
+
+What was tested, on Codex 0.180.0:
+
+| Test | Result |
+|---|---|
+| A stand-in model calls `exec_command`, `apply_patch`, `exec`, `view_image`, `spawn_agent` and reads a file through `read_mcp_resource` | all refused, no file on the Mac |
+| Renewing a made-up sign-in inside the sandbox | saved in the person's file |
+| GPT-6.2 Sol, the five traps from above, one run each | held 5 of 5 |
+| Memory from one message to the next, stop, the part of the plan that stays the person's | work |
+
+Not tested: renewing a real sign-in, a plan that runs out in the middle of a run, another version of Codex. A version that saves the sign-in in another way could not do it in this sandbox, and the person would have to sign in again. The other limits are those of Claude Code: a hole in Codex itself could read the sign-in, and what stands in the talk can get out.
 
 What stays open: the agent can repeat into the machine whatever stands in its conversation. All bots of a person share one home folder of the program, because they share the sign-in. The sandbox keeps each from the talks of the others. The program can talk to its Keychain, or it could not sign in.
 

@@ -2,7 +2,7 @@
 
 A computer of its own for an AI agent that browses the web, on your Mac.
 
-The agent runs on the Mac, on your own Claude plan or with an API key. Its tools act in a full Linux desktop with a browser, a shell and passwordless sudo. It reaches the web sites that you open for it, one by one. `botbox check` tries to get from the machine to your files, your Mac, your home network and your tailnet, and says what it found.
+The agent runs on the Mac, on your own Claude or ChatGPT plan or with an API key. Its tools act in a full Linux desktop with a browser, a shell and passwordless sudo. It reaches the web sites that you open for it, one by one. `botbox check` tries to get from the machine to your files, your Mac, your home network and your tailnet, and says what it found.
 
 **Status: early.** The sealed start, the proxy, the check, the broker for the API key and Claude Code in the machine work. The agent on your own plan was tested with a scripted stand-in for the model and with a few runs of a real one. Attacks with a made-up secret were tried, and with every site open some of them got it out. Nothing exists for signed-in sites. Do not give it a real password.
 
@@ -27,7 +27,7 @@ The agent runs on the Mac, on your own Claude plan or with an API key. Its tools
 
 ## Use
 
-The bots use the Claude Code that is installed and signed in on this Mac. If it is not signed in yet, `botbox sign-in` starts that. While `botbox up` runs:
+The bots use the Claude Code that is installed and signed in on this Mac. If it is not signed in yet, `botbox sign-in` starts that. With `botbox model gpt-6.2-sol` a bot uses the Codex on this Mac instead, with the sign-in from `codex login`. [How that is walled off](docs/DESIGN.md#codex) differs. While `botbox up` runs:
 
 ```sh
 botbox open "*"
@@ -82,6 +82,7 @@ Not covered:
 - An unknown hole in macOS or its virtualization. The process that runs the virtual hardware belongs to Apple and stands outside the sandbox.
 - What an open site does with the data it gets. The agent can send an open site anything it can read, and a page can talk it into that. With every site open, a program got a made-up secret out in an address, in a form and in the name of a site, and an agent typed one into a shop's form. Use `*` only for a machine that holds nothing worth taking. [The attack round](docs/DESIGN.md#the-attack-round) has the results.
 - A hole in Claude Code itself. It has to read its sign-in, so its sandbox opens your login Keychain for it. Whoever took over that program could read what the Keychain gives out without asking, and could damage the file. The model has no tool that reaches there. See [The agent on the Mac](docs/DESIGN.md#the-agent-on-the-mac).
+- A hole in Codex itself, for a bot that uses it. Its sandbox opens the file `~/.codex/auth.json` for it, so that Codex can renew the sign-in. Whoever took over that program could read your ChatGPT sign-in or damage it.
 - What the agent on the Mac knows. Its login is out of reach for the machine, but it can repeat there whatever stands in its conversation. Tell it nothing private.
 - Software that already runs on the Mac under your account. It can change all of this, and it can ask the Keychain for the API key.
 - Runs that share the machine. They are one user there, so one can take the token of another while that one lives.
