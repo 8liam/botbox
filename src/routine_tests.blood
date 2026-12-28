@@ -82,3 +82,12 @@ test "a routine is added once and with sense" {
         }
     }
 }
+
+test "an answer without a find is one, and no answer is none" {
+    for (answer, find) in [(" NOTHING.\n", ""), ("A lamp for 1.00", "A lamp for 1.00")] {
+        let kept: Result<str, Problem> = try find_in(answer)
+        assert kept is .Ok(text) && text == find
+    }
+    let none: Result<str, Problem> = try find_in("  ")
+    assert none.is_err()
+}

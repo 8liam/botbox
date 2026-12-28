@@ -263,6 +263,12 @@ pub const MOST_SEEN: u64 = 2000
 /// How much cheaper than ever a known thing has to be before it is news.
 pub const NEWS_PERCENT: u64 = 10
 /// The agent that judges the news, what one errand may cost, and how long it may take.
+/// The key is the choice of a person, who writes the word `key` into this file. Otherwise the agent on
+/// the Mac judges, on the person's plan, and nothing changes from one to the other by itself.
+pub const ROUTINE_AGENT_FILE: str = "routine-agent.txt"
+/// What one errand may be worth on the plan, and how long it waits until the person's own messages are done.
+pub const ERRAND_WORTH: u64 = DOLLAR
+pub const ERRAND_WAIT_NS: u64 = 1_800 * SECOND_NS
 pub const ROUTINE_MODEL: str = "claude-haiku-5-5"
 pub const ROUTINE_DOLLARS: str = "0.25"
 pub const ROUTINE_LIMIT_NS: u64 = 300 * SECOND_NS
@@ -314,6 +320,10 @@ pub const WORK_NAME_LETTERS: u64 = 12
 pub const TALK_SOCKET: str = "talk.sock"
 /// All that was said and done, one line of JSON each.
 pub const TALK_FILE: str = "talk.jsonl"
+/// What the bot wrote down for itself, copied out of the machine for the person to read.
+pub const NOTES_FILE: str = "notes.txt"
+pub const NOTES_IN_GUEST: str = "$DESK_FOLDER/notes.md"
+pub const MOST_NOTES_BYTES: u64 = 20_000
 /// Which talk of the agent program goes on.
 pub const TALK_NAME_FILE: str = "talk.txt"
 pub const TALK_NAME_BYTES: u64 = 36

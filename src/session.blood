@@ -110,6 +110,8 @@ priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, 
     let token = new_watch_token(bot.folder)?
     let windows = std.sync.Mutex.new<Vec<Window>>([])
     defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    let errand = std.sync.Mutex.new(Errand {})
+    defer { let _ = std.sync.Mutex.into_inner(move errand) }
     // The environment belongs to one thread.
     let person = person_home()
     let watched: Result<(), Problem> = scope {
@@ -125,10 +127,10 @@ priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, 
             let _: Result<(), std.sys.IoError> = try serve_viewers(viewers, bot, token, windows)
             broke.store(true, .Release)
         }
-        let routines = fork { serve_routines(bot) }
+        let routines = fork { serve_routines(bot, errand) }
         let agent = fork {
             // Without it the browsers and an agent in the machine still work.
-            let served: Result<(), Problem> = try serve_agent_on_mac(bot, person, stand_in)
+            let served: Result<(), Problem> = try serve_agent_on_mac(bot, person, stand_in, errand)
             if served is .Err(problem) { std.sys.Stdio.eprintln("botbox: no agent on this Mac: ${problem.text}") }
         }
         let result: Result<(), Problem> = try keep_watch(bot, signals, broke, mut tunnel)

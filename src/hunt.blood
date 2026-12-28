@@ -171,8 +171,43 @@ priv fn read_program(command: std.sys.Command, limit_ns: u64) -> str needs { std
     std.text.from_utf8_lossy(bytes)
 }
 
-/// Lets an agent judge the news. It has the browser and no shell. Answers what it found, or nothing.
-priv fn judge_news(bot: Bot, name: str, errand: str) -> str needs { std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { Problem } {
+/// Lets the agent on this Mac judge the news, on the person's plan. It has the bot's tools.
+priv fn judge_on_plan(name: str, address: str, count: u64, text: str, bot: Bot, errand: std.sync.Mutex<Errand>) -> str needs { std.sys.Clock, std.sys.Fs } fails { Problem } {
+    std.sync.Mutex.with(errand) { mut now =>
+        now.outcome = .None
+        now.waiting = .Some(text.clone())
+    }
+    try { record(bot.folder, "routine", [("name", name.clone()), ("address", address.clone()), ("count", "$count")])? } catch { error => fail problem_of("the talk", error) }
+    let begun = std.sys.Clock.now()
+    while !std.tasks.scope_cancelled() {
+        let done = std.sync.Mutex.with(errand) { mut now => now.outcome.take() }
+        if done is .Some(outcome) {
+            return match outcome {
+                .Ok(said) => find_in(said)?
+                .Err(wrong) => fail Problem { text: wrong.clone() }
+            }
+        }
+        // An agent that never came, for example because it could not be started at all.
+        let unheard = std.sync.Mutex.with(errand) { mut now =>
+            let late = now.waiting is .Some(_) && std.sys.Clock.now() - begun > ERRAND_WAIT_NS
+            if late { now.waiting = .None }
+            late
+        }
+        if unheard { fail Problem { text: "the agent had no time for it" } }
+        std.sys.Clock.sleep(std.time.millis(DESK_PAUSE_MS))
+    }
+    fail Problem { text: "botbox ended" }
+}
+
+/// What the agent found, or an empty text.
+pub fn find_in(answer: str) -> str fails { Problem } {
+    let said = answer.trim().clone()
+    if said == "" { fail Problem { text: "the agent gave no answer" } }
+    if said == NO_FIND || said == "$NO_FIND." { "" } else { said }
+}
+
+/// Lets an agent in the machine judge the news, with the API key. It has the browser and no shell.
+priv fn judge_with_key(bot: Bot, name: str, errand: str) -> str needs { std.sys.Process, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { Problem } {
     let folder = "/routine/$name"
     let place = guest_folder(folder)
     let prepare = "set -eu\nmkdir -p $place\nprintf %s ${std.os.shell_quote(errand)} >$place/errand.txt\n"
@@ -185,9 +220,7 @@ priv fn judge_news(bot: Bot, name: str, errand: str) -> str needs { std.sys.Proc
     let parsed: Option<std.json.Value> = try std.json.Value.parse(printed.trim())
     let .Some(answer) = parsed else { fail Problem { text: "the agent did not finish" } }
     if text_at(answer, "subtype") != "success" || flag_at(answer, "is_error") { fail Problem { text: "the agent did not finish. The day's money may be spent." } }
-    let said = text_at(answer, "result").trim().clone()
-    if said == "" { fail Problem { text: "the agent gave no answer" } }
-    if said == NO_FIND || said == "$NO_FIND." { "" } else { said }
+    find_in(text_at(answer, "result"))?
 }
 
 priv fn findings_place(folder: str, name: str) -> str { "$folder/$ROUTINES_FOLDER/$name.txt" }
@@ -211,12 +244,13 @@ priv fn keep_findings(folder: str, name: str, said: str) needs { std.sys.Fs, std
 }
 
 /// One look. Answers the offers of the page once everything about them is done.
-priv fn hunt(bot: Bot, name: str, routine: Routine) -> Vec<Offer> needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Problem } {
+priv fn hunt(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<Errand>) -> Vec<Offer> needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Problem } {
     let offers = look_at_page(bot, routine.address)?
     let news = news_in(routine.seen, offers)
     try { note(bot.folder, "routine $name read ${offers.len()} offers, ${news.len()} new")? } catch { error => fail problem_of("the log", error) }
     if !news.is_empty() {
-        let said = judge_news(bot, name, errand_text(routine.address, news, routine.seen))?
+        let text = errand_text(routine.address, news, routine.seen)
+        let said = if setting(bot.folder, ROUTINE_AGENT_FILE, "plan") == "key" { judge_with_key(bot, name, text)? } else { judge_on_plan(name, routine.address, news.len(), text, bot, errand)? }
         if said != "" {
             keep_findings(bot.folder, name, said)?
             notify("The routine $name found something: $PROGRAM_NAME routine show $name")
@@ -229,12 +263,12 @@ priv fn hunt(bot: Bot, name: str, routine: Routine) -> Vec<Offer> needs { std.sy
 priv fn changed(routine: Routine, next: u64, failures: u64, seen: Vec<(str, u64)>) -> Routine { Routine { address: routine.address.clone(), rest: routine.rest, next, failures, seen: seen.clone() } }
 
 /// Does one errand and sets the time of the next one. News that no agent has judged stays news.
-priv fn do_errand(bot: Bot, name: str, routine: Routine) needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Problem } {
+priv fn do_errand(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Problem } {
     let failures = routine.failures + 1
     // The errand counts as failed until it is done. So a disk that takes no writing, or a crash, cannot
     // make it start again and again and spend money each time.
     keep_routine(bot.folder, name, changed(routine, seconds_now() + rest_after(routine, failures), failures, routine.seen))?
-    let done: Result<Vec<Offer>, Problem> = try hunt(bot, name, routine)
+    let done: Result<Vec<Offer>, Problem> = try hunt(bot, name, routine, errand)
     // Meanwhile the person may have removed it, made another one with its name, or asked for a look.
     let known: Option<Routine> = try load_routine(bot.folder, name)
     let .Some(now) = known else { return }
@@ -256,7 +290,7 @@ priv fn do_errand(bot: Bot, name: str, routine: Routine) needs { std.sys.Fs, std
 }
 
 /// Does what is due, one errand after the other, so none meets another one or itself.
-pub fn serve_routines(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
+pub fn serve_routines(bot: Bot, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } {
     while !std.tasks.scope_cancelled() {
         std.sys.Clock.sleep(std.time.seconds(1))
         for name in routine_names(bot.folder) {
@@ -265,7 +299,9 @@ pub fn serve_routines(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Net
             let known: Option<Routine> = try load_routine(bot.folder, name)
             let .Some(routine) = known else { continue }
             if !is_due(routine, seconds_now()) { continue }
-            let done: Result<(), Problem> = try do_errand(bot, name, routine)
+            std.sync.Mutex.with(errand) { mut now => now.routine = name.clone() }
+            let done: Result<(), Problem> = try do_errand(bot, name, routine, errand)
+            std.sync.Mutex.with(errand) { mut now => now.routine = "" }
             if done is .Err(problem) {
                 std.sys.Stdio.eprintln("botbox: ${problem.text}")
                 std.sys.Clock.sleep(std.time.seconds(TROUBLE_REST_SEC.to_i64()))
@@ -302,6 +338,11 @@ pub fn obey_routine(bot: Bot, words: Vec<str>) -> str needs { std.sys.Fs, std.sy
         let name = words[1]
         match words[0] {
             "show" => return findings_of(bot.folder, name)?
+            "with" => {
+                if name != "plan" && name != "key" { fail Problem { text: "routine with plan, or routine with key" } }
+                try { std.sys.Fs.write_atomic("${bot.folder}/$ROUTINE_AGENT_FILE", "$name\n")? } catch { error => fail problem_of("the choice", error) }
+                return "routines are judged with the $name"
+            }
             "run" => {
                 let routine = load_routine(bot.folder, name)?
                 keep_routine(bot.folder, name, changed(routine, 0, routine.failures, routine.seen))?
@@ -316,5 +357,5 @@ pub fn obey_routine(bot: Bot, words: Vec<str>) -> str needs { std.sys.Fs, std.sy
             _ => {}
         }
     }
-    fail Problem { text: "a routine is one of: routine add NAME MINUTES ADDRESS, routine show NAME, routine run NAME, routine remove NAME" }
+    fail Problem { text: "a routine is one of: routine add NAME MINUTES ADDRESS, routine show NAME, routine run NAME, routine remove NAME, routine with plan|key" }
 }

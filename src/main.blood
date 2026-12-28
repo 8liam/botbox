@@ -25,6 +25,8 @@ priv const USAGE: str = """
                                    look at a page with prices, and let an agent judge what is new
     botbox routine show|run|remove NAME
                                    show what it found, look now, or end it
+    botbox routine with plan|key  who judges what is new: the agent on this Mac, on your plan, or one in
+                                  the machine, with the API key
     botbox instructions            show what an agent changed in its standing instructions
     botbox instructions allow MARK give exactly these to all later runs
     botbox sites                   list the open sites
