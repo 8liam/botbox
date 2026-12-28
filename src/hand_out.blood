@@ -31,13 +31,41 @@ fn wrong_with_name(name: str) -> Option<str> {
     .Some("The file has to end in .csv, .txt, .md or .json.")
 }
 
-/// A program for tables runs a cell that begins like this. A page could have written it.
-priv fn is_formula(cell: str) -> bool {
-    let text = cell.replace("\"", " ").trim()
-    if text.starts_with("=") || text.starts_with("@") { return true }
-    if !text.starts_with("+") && !text.starts_with("-") { return false }
-    let bytes: [u8] = text
-    for byte in bytes { if byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte == '(' || byte == '|' || byte == '!' { return true } }
+/// The signs that a formula begins with, also as wide ones, which some programs take for the same.
+priv const EQUALS: [u32; 4] = ['=', '@', 0xff1d, 0xff20]
+priv const PLUS_OR_MINUS: [u32; 5] = ['+', '-', 0xff0b, 0xff0d, 0x2212]
+/// Whatever can stand between two cells, also inside of quotes: rather one refusal too many.
+priv const BETWEEN_CELLS: [u32; 5] = [',', ';', '|', '\t', '\r']
+/// Names another sign that stands between the cells.
+priv const NAMED_SIGN: str = "sep="
+
+/// Quotes, spaces of all kinds and signs that nobody sees. The program for tables may skip them.
+priv fn is_nothing(letter: u32) -> bool {
+    letter <= ' ' || letter == '"' || letter >= 0x7f && letter <= 0xa0 || letter == 0xad || letter >= 0x2000 && letter <= 0x200f || letter >= 0x2028 && letter <= 0x202f || letter >= 0x205f && letter <= 0x206f || letter == 0x3000 || letter == 0xfeff
+}
+
+priv fn is_one_of(signs: [u32], letter: u32) -> bool {
+    for sign in signs { if sign == letter { return true } }
+    false
+}
+
+/// Whether a program for tables would run something in this line. A page could have written it.
+priv fn has_formula(line: str) -> bool {
+    let at_start = true
+    let signed = false
+    for letter in line.chars() {
+        if is_one_of(BETWEEN_CELLS, letter) {
+            at_start = true
+            signed = false
+            continue
+        }
+        // Behind a plus or a minus only a number is harmless.
+        if signed && (letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z' || letter == '(' || letter == '!' || is_one_of(EQUALS, letter)) { return true }
+        if !at_start || is_nothing(letter) { continue }
+        if is_one_of(EQUALS, letter) { return true }
+        signed = is_one_of(PLUS_OR_MINUS, letter)
+        at_start = false
+    }
     false
 }
 
@@ -47,10 +75,8 @@ priv fn wrong_with_text(name: str, text: str) -> Option<str> {
     if text.contains("\u{fffd}") || text.contains("\0") { return .Some("The file is not plain text in UTF-8.") }
     if !std.text.ascii_lower_str(name).ends_with(TABLE_KIND) { return .None }
     for line in text.lines() {
-        // Every sign that can stand between two cells, also inside of quotes: rather one refusal too many.
-        for cell in line.replace(";", ",").replace("\t", ",").split(",") {
-            if is_formula(cell) { return .Some("A cell must not begin with = or @, or with + or - and words. Put a ' before it.") }
-        }
+        if std.text.ascii_lower_str(line).replace("\u{feff}", "").replace("\"", "").trim().starts_with(NAMED_SIGN) { return .Some("Leave out the line with sep= and put commas between the cells.") }
+        if has_formula(line) { return .Some("A cell must not begin with = or @, or with + or - and words. Put a ' before it.") }
     }
     .None
 }

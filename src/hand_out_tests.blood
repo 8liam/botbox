@@ -7,8 +7,8 @@ test "only a plain name of a known kind is offered" {
 }
 
 test "a table brings no formula along" {
-    for text in ["name,price\nMouse,19.90\n", "a,-5,+3.5,-10%\n", "1 = 1,b"] { assert wrong_with_text("a.csv", text) is .None }
-    for text in ["=1+1", "a,\"=HYPERLINK(1)\"", "a;@SUM(1)", "a\t=1", "a, =1", "-1+cmd|' /C calc'!A0", "+A1"] { assert wrong_with_text("a.csv", text) is .Some(_) }
+    for text in ["name,price\nMouse,19.90\n", "a,-5,+3.5,-10%\n", "1 = 1,b", "a,https://shop.example/?q=1&b=-x", "a,'=1", "Mouse - black,+61 400"] { assert wrong_with_text("a.csv", text) is .None }
+    for text in ["=1+1", "a,\"=HYPERLINK(1)\"", "a;@SUM(1)", "a\t=1", "a, =1", "-1+cmd|' /C calc'!A0", "+A1", "sep=|\nitem", "\u{feff}\"SEP=x\"\na", "a|=1", "\u{feff}=1+1", "\u{ff1d}1+1", "a,\u{a0}=1", "a\r=1", "\u{feff}\"=1\"", "\u{2212}A1", "-1=A1"] { assert wrong_with_text("a.csv", text) is .Some(_) }
     assert wrong_with_text("a.txt", "=1+1") is .None
     for text in ["", " \n", "a\0b", "a\u{fffd}"] { assert wrong_with_text("a.txt", text) is .Some(_) }
 }
