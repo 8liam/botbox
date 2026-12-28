@@ -125,3 +125,23 @@ test "what the engine says when it refuses reaches the person" {
 priv fn answer_of(home: Home, word: str) -> str needs { std.sys.Process } {
     match try ask_engine(home, "a", [word.clone()]) { .Ok(_) => "taken", .Err(trouble) => trouble.text.clone() }
 }
+
+test "a talk that was put away and its line in the list" {
+    let parts = parts_of("""
+        {"at":"2026-12-27T10:00:00Z","kind":"plan","windows":"five_hour 3"}
+        {"at":"2026-12-27T10:00:00Z","kind":"bot","text":"Hello."}
+        {"at":"2026-12-27T10:00:01Z","kind":"person","text":"Find a lamp\\nplease"}
+        {"at":"2026-12-27T10:00:02Z","kind":"person","text":"And a chair"}
+        """)
+    let .Some(talk) = old_talk("1798365602000000000", parts) else { fail Trouble { text: "no talk" } }
+    assert talk.title == "Find a lamp" && talk.at == 1_798_365_602_000_000_000
+    assert old_talk("1", parts_of("{\"at\":\"2026-12-27T10:00:00Z\",\"kind\":\"plan\",\"windows\":\"\"}")) is .None
+    assert is_old_name("1798365602000000000")
+    for name in ["", "../1", "1.jsonl", "17983656020000000000"] { assert !is_old_name(name) }
+    let hour: i64 = 3_600_000_000_000
+    assert day_words(talk.at, talk.at + hour, 0) == "Today"
+    assert day_words(talk.at, talk.at + 14 * hour, 0) == "Yesterday"
+    // Ten hours ahead of universal time it is already evening there.
+    assert day_words(talk.at, talk.at + 5 * hour, 36_000) == "Yesterday"
+    assert day_words(talk.at, talk.at + 72 * hour, 0) == "27 December"
+}

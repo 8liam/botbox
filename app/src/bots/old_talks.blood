@@ -1,0 +1,67 @@
+// Talks that the person put away. The engine moves the file of a talk into a folder and names it after
+// the time, and from then on nobody writes in it.
+namespace botbox.bots
+
+@derive(Eq, Show)
+pub struct OldTalk {
+    /// Of its file, without the ending: when it was put away, in nanoseconds since 1970.
+    pub name: str
+    /// When its last line was written, on the same clock.
+    pub at: i64
+    /// The first thing the person said, or the bot when they said nothing.
+    pub title: str
+}
+
+/// The name goes into a path.
+pub fn is_old_name(name: str) -> bool {
+    for letter in name.chars() { if letter < '0' || letter > '9' { return false } }
+    name != "" && name.len() <= OLD_NAME_LETTERS
+}
+
+priv fn old_place(folder: str, name: str) -> str { "$folder/$OLD_TALKS_FOLDER/$name$TALK_END" }
+
+/// What the list says about a talk. None when nobody said anything in it.
+pub fn old_talk(name: str, parts: Vec<Part>) -> Option<OldTalk> {
+    let title = ""
+    let by_person = false
+    for part in parts {
+        let (text, person) = match part.piece {
+            .Person(said) => (said.clone(), true)
+            .Bot(said) => (said.clone(), false)
+            _ => continue
+        }
+        if title == "" || person && !by_person { title = first_line(text) }
+        by_person = by_person || person
+    }
+    if title == "" { return .None }
+    .Some(OldTalk { name: name.clone(), at: parts[parts.len() - 1].at, title })
+}
+
+/// The newest ones first. `known` are the ones of the look before, so each file is read once.
+priv fn old_talks_in(folder: str, known: Vec<(str, Option<OldTalk>)>) -> Vec<(str, Option<OldTalk>)> needs { std.sys.Fs } {
+    let names = [file[..file.len() - TALK_END.len()].clone() for file in names_in("$folder/$OLD_TALKS_FOLDER") if file.ends_with(TALK_END)]
+    names.sort_by_key({ name => name.len() })
+    names.reverse()
+    let talks: Vec<(str, Option<OldTalk>)> = []
+    for name in names {
+        if !is_old_name(name) || talks.len() >= MOST_OLD_TALKS { continue }
+        if known.find({ one => one.0 == name }) is .Some(before) { talks.push(before.clone()) }
+        else { talks.push((name.clone(), old_talk(name, parts_of(tail_of(old_place(folder, name), MOST_TALK_BYTES))))) }
+    }
+    talks
+}
+
+/// The day of a time, as short as a person says it. `ahead` is how many seconds the clock on the wall
+/// is ahead of universal time.
+pub fn day_words(at: i64, now: i64, ahead: i64) -> str {
+    let shift = ahead * 1_000_000_000
+    let day = std.i64.div_floor(at + shift, DAY_NS)
+    let days = std.i64.div_floor(now + shift, DAY_NS) - day
+    if days <= 0 { return "Today" }
+    if days == 1 { return "Yesterday" }
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: at + shift })
+    // As in 2026-12-29.
+    let month: Option<u64> = try std.text.parse_u64(date[5..7])
+    let number: Option<u64> = try std.text.parse_u64(date[8..DAY_LETTERS])
+    "${number ?? 0} ${MONTHS[(month ?? 1) - 1]}"
+}

@@ -42,6 +42,15 @@ priv const MODEL_FILE: str = "model.txt"
 priv const SITES_FILE: str = "sites.txt"
 priv const PLACES_FILE: str = "bot.txt"
 priv const TALK_FILE: str = "talk.jsonl"
+/// Talks that were put away, and how the names of their files end.
+priv const OLD_TALKS_FOLDER: str = "talks"
+priv const TALK_END: str = ".jsonl"
+/// Nanoseconds since 1970 have this many digits at most.
+priv const OLD_NAME_LETTERS: u64 = 19
+/// More than this many are not listed. Their files stay.
+priv const MOST_OLD_TALKS: u64 = 50
+priv const DAY_NS: i64 = 86_400_000_000_000
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 priv const TALK_SOCKET: str = "talk.sock"
 priv const ENGINE_LOCK: str = "botbox.lock"
 priv const ENGINE_LOG: str = "up.log"

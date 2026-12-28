@@ -28,6 +28,7 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/rest`, `gone` | window | the person wants the machine to rest, or the bot deleted |
 | `bots/ID/now.json` | keeper | what the bot does now, and what it asks |
 | `bots/ID/talk.jsonl` | engine | the conversation |
+| `bots/ID/talks/` | engine | earlier conversations, one file for each time the chat was cleared, named after that time |
 | `bots/ID/notes.txt` | engine | what the bot wrote down for itself, copied out of its machine after each run |
 | `bots/ID/routines/` | engine | the price watches, what they know and what they found |
 | `bots/ID/plan/` | engine | the bot's share of the plan for a day, and how much of it is used |
@@ -37,6 +38,19 @@ letters for the name of a socket, and the engine keeps sockets in there.
 
 Watches and the share are changed by running the engine's own commands, so its rules hold here too.
 What it says when it refuses is shown to the person.
+
+## Chats
+
+A chat stays until the person clears it. It survives a new start of the window, the keeper, the bot's
+machine and the Mac, and the bot goes on where it was.
+
+"Clear chat" has the engine put the conversation into `talks/` and forget it. The bot's next answer
+knows nothing of it, but its notes and price watches stay. The window sends the order to the running
+engine, or runs the engine's own `clear` when the machine is off. While the bot works the engine
+refuses, and the window says so.
+
+The column at the right lists earlier chats. They can be read and deleted there, not gone on with.
+The window deletes only files in `talks/` whose name is a time.
 
 ## The list of bots
 

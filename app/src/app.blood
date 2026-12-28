@@ -50,7 +50,13 @@ enum Msg {
     GiveBack
     Hand { moves: Vec<str> }
     Rest
-    Fresh
+    AskClear
+    Clear
+    /// Opens a talk that was put away.
+    OpenOld { name: str }
+    /// Goes back to the talk of today.
+    CloseOld
+    DropOld
     AskDelete
     Delete
     CloseDialog
@@ -68,6 +74,8 @@ struct App {
     seen: botbox.bots.Seen = botbox.bots.Seen { bots: [], reach: .Unknown }
     open: str = ""
     page: Page = .Talk
+    /// The name of a talk that was put away and is on the screen now, or nothing.
+    old: str = ""
     text: botbox.input.Field
     name: botbox.input.Field
     job: botbox.input.Field
@@ -90,6 +98,7 @@ struct App {
     rows: Vec<Laid> = []
     unfolded: Vec<str> = []
     deleting: bool = false
+    clearing: bool = false
     /// The person wants the mouse of the browser on the screen.
     control: bool = false
     /// When the engine last said that it has it.
@@ -159,7 +168,7 @@ fn App.browser(app: App) -> Option<botbox.bots.Browser> {
 /// What the tasks beside the window have to look after.
 fn App.wish(app: App) -> botbox.bots.Wish {
     let browser = if app.browser() is .Some(found) { found.name.clone() } else { "" }
-    botbox.bots.Wish { bot: app.open.clone(), control: app.control && browser != "", browser }
+    botbox.bots.Wish { bot: app.open.clone(), old: app.old.clone(), control: app.control && browser != "", browser }
 }
 
 /// The step that waits for the person and may be answered now.
@@ -198,14 +207,14 @@ fn App.turn(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.Glyphs
 
 fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyphs } {
     if seen.trouble != "" { app.say(seen.trouble) }
-    let ours = seen.talk_of == app.open
+    let ours = seen.talk_of == app.open && seen.old == app.old
     let parts = std.mem.take(mut app.seen.parts)
     let more = app.seen.more.clone()
     app.seen = seen
     app.looks = looks_of(app.seen.bots)
     // The look began before another bot was opened.
     if !ours {
-        let known = app.seen.talk_of == app.open
+        let known = app.seen.talk_of == app.open && app.seen.old == app.old
         app.seen.parts = if known { parts } else { [] }
         app.seen.more = if known { more } else { botbox.bots.More {} }
     }
@@ -235,6 +244,7 @@ fn App.say(mut app: App, text: str) { app.toast = .Some((text.clone(), app.now_n
 priv fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     if id == app.open {
         app.page = .Talk
+        app.read_talk("")
         return
     }
     app.leave_bot()
@@ -246,6 +256,7 @@ priv fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.open = id.clone()
     app.page = .Talk
     app.control = false
+    app.old = ""
     app.seen.parts = []
     app.seen.more = botbox.bots.More {}
     app.seen.talk_of = ""
@@ -253,6 +264,20 @@ priv fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.lane = botbox.widgets.Lane { follows: true }
     app.screen = .None
     app.focus = .Some(box_id())
+}
+
+/// Puts another talk of the open bot on the screen: one that was put away, or without a name the one of
+/// today.
+priv fn App.read_talk(mut app: App, name: str) {
+    if name == app.old { return }
+    app.old = name.clone()
+    app.control = false
+    app.seen.parts = []
+    app.seen.talk_of = ""
+    app.rows = []
+    app.unfolded = []
+    app.lane = botbox.widgets.Lane { follows: name == "" }
+    if name == "" { app.focus = .Some(box_id()) }
 }
 
 priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.input.Clipboard } {
@@ -333,13 +358,26 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.orders.push(.Hands { id: app.open.clone(), browser: browser.name.clone(), moves: moves.clone() })
         }
         .Rest => app.orders.push(.Rest { id: app.open.clone() })
-        .Fresh => app.orders.push(.Fresh { id: app.open.clone() })
+        .AskClear => app.clearing = true
+        .Clear => {
+            app.clearing = false
+            app.orders.push(.Clear { id: app.open.clone() })
+        }
+        .OpenOld(name) => app.read_talk(name)
+        .CloseOld => app.read_talk("")
+        .DropOld => {
+            app.orders.push(.DropTalk { id: app.open.clone(), name: app.old.clone() })
+            app.read_talk("")
+        }
         .AskDelete => app.deleting = true
         .Delete => {
             app.deleting = false
             app.orders.push(.Delete { id: app.open.clone() })
         }
-        .CloseDialog => app.deleting = false
+        .CloseDialog => {
+            app.deleting = false
+            app.clearing = false
+        }
         .Remove(id) => app.orders.push(.Forget { id: id.clone() })
         .CloseToast => app.toast = .None
         .OpenSettings => app.wants_settings = true

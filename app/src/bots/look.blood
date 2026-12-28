@@ -12,6 +12,8 @@ pub service Bell {
 pub struct Wish {
     /// The open bot. Empty when none is.
     pub bot: str = ""
+    /// The name of a talk that was put away and that the person reads now. Empty for the talk of today.
+    pub old: str = ""
     /// The browser on the screen. Empty when none is.
     pub browser: str = ""
     /// The person has the mouse and the keyboard of that browser.
@@ -27,7 +29,10 @@ pub enum Order {
     Say { id: str, text: str }
     /// Ends the run and drops the messages that wait.
     Stop { id: str }
-    Fresh { id: str }
+    /// Puts the talk away and lets the bot forget it.
+    Clear { id: str }
+    /// Deletes a talk that was put away.
+    DropTalk { id: str, name: str }
     /// The person has had the last word on the screen that was said at this time.
     Read { id: str, at: i64 }
     Rest { id: str }
@@ -49,6 +54,12 @@ pub enum Order {
     Give { id: str, browser: str }
 }
 
+/// What the engine says when it does not put a talk away.
+priv const ENGINE_BUSY: str = "busy"
+priv const ENGINE_IS_OLD: str = "unknown"
+priv const CLEAR_LATER: str = "The bot is in the middle of something. Stop it first, or wait until it is done."
+priv const CLEAR_AFTER_REST: str = "This bot still runs with an older version. Turn its computer off once, then clear the chat."
+
 /// Whether the files of the bots can be read. macOS asks the person first when they are on another drive.
 @derive(Eq, Show)
 pub enum Reach {
@@ -66,6 +77,8 @@ pub struct Seen {
     pub reach: Reach = .Open
     /// The talk of this bot.
     pub talk_of: str = ""
+    /// The one that was put away, when the person reads such a one.
+    pub old: str = ""
     pub parts: Vec<Part> = []
     pub more: More = More {}
     /// How full the plans are, as the bots last heard of them.
@@ -85,6 +98,10 @@ priv struct Known {
     /// The files of its price watches as they were when `next` was read from them.
     watches: Vec<(str, i64)> = []
     next: Option<i64> = .None
+    /// The talks that were put away, and the one of them that is open.
+    old: Vec<(str, Option<OldTalk>)> = []
+    open_old: str = ""
+    old_parts: Vec<Part> = []
 }
 
 /// Names that sort by time.
@@ -141,7 +158,7 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
     let listed = try std.sys.Fs.list("${home.folder}/$BOTS_FOLDER")
     if listed is .Err(error) { return Seen { bots: [], reach: .Locked { why: trouble_of("The folder of the bots", error).text } } }
     let has_keeper = is_locked("${home.folder}/$KEEPER_LOCK")
-    let seen = Seen { bots: [], talk_of: wish.bot.clone() }
+    let seen = Seen { bots: [], talk_of: wish.bot.clone(), old: wish.old.clone() }
     for id in names_in("${home.folder}/$MAKING_FOLDER") {
         let place = home.making(id)
         if !is_there("$place/$NAME_FILE") { continue }
@@ -165,8 +182,13 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
         let now = if has_keeper { now_in(word_in("$folder/$NOW_FILE")) } else { Now {} }
         if id == wish.bot {
             if now.phase.is_awake() && now.phase != .Starting && browsers_of(folder, viewer) is .Some(open) { now.browsers = open }
-            seen.parts = parts
             seen.more = more_of(folder, plan)
+            read_old(folder, id, wish.old, mut known)
+            for one in known {
+                if one.id != id { continue }
+                for (_, talk) in one.old { if talk is .Some(there) { seen.more.old.push(there.clone()) } }
+                seen.parts = if wish.old == "" { parts.clone() } else { one.old_parts.clone() }
+            }
         }
         seen.bots.push(Bot {
             id: id.clone(), name: word_in("$folder/$NAME_FILE"), job: word_in("$folder/$JOB_FILE"), model, sites: sites_in(folder), now, unsent: unsent_in(folder), last, last_by
@@ -250,6 +272,17 @@ priv fn read_talk(folder: str, id: str, mut known: Vec<Known>) -> (Vec<Part>, Ve
     (one.parts, one.plan)
 }
 
+/// Brings the list of the talks that were put away up to date, and reads the one that is wished for.
+priv fn read_old(folder: str, id: str, open: str, mut known: Vec<Known>) needs { std.sys.Fs } {
+    for at in 0..known.len() {
+        if known[at].id != id { continue }
+        known[at].old = old_talks_in(folder, known[at].old)
+        if known[at].open_old == open { continue }
+        known[at].open_old = open.clone()
+        known[at].old_parts = if is_old_name(open) { parts_of(tail_of(old_place(folder, open), MOST_TALK_BYTES)) } else { [] }
+    }
+}
+
 /// When the first of the bot's price watches looks. Its files are only read again when they changed.
 priv fn next_look(folder: str, id: str, mut known: Vec<Known>) -> Option<i64> needs { std.sys.Fs } {
     let watches: Vec<(str, i64)> = []
@@ -296,10 +329,11 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
                 for name in names_in("$folder/$OUTBOX") { std.sys.Fs.remove("$folder/$OUTBOX/$name")? }
                 let _ = give_order(folder, "{\"do\":\"stop\"}")
             }
-            .Fresh(id) => {
-                let said = give_order(home.bot(id), "{\"do\":\"fresh\"}")
-                if said != .Some("fresh") { fail std.sys.io(.Invalid, "the bot has to be awake, and not in the middle of something") }
+            .Clear(id) => {
+                let cleared: Result<(), Trouble> = try ask_engine(home, id, ["clear"])
+                if cleared is .Err(wrong) { fail Trouble { text: if wrong.text == ENGINE_BUSY { CLEAR_LATER } else if wrong.text == ENGINE_IS_OLD { CLEAR_AFTER_REST } else { wrong.text.clone() } } }
             }
+            .DropTalk { id, name } => if is_old_name(name) { std.sys.Fs.remove(old_place(home.bot(id), name))? }
             .Read { id, at } => if is_there(home.bot(id)) { std.sys.Fs.write_atomic("${home.bot(id)}/$READ_FILE", "$at\n")? }
             .Rest(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$REST_FILE", "")?
             .Delete(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$GONE_FILE", "")?

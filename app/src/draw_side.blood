@@ -12,6 +12,7 @@ fn draw_side(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>
                 if bot.now.phase != .Making { draw_watches(app, width, mut v) }
                 draw_facts(app, bot, width, mut v)
                 if app.seen.more.notes != "" { draw_notes(app, bot, width, mut v) }
+                if !app.seen.more.old.is_empty() { draw_old_talks(app, width, mut v) }
             }
         }
     }

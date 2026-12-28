@@ -58,6 +58,8 @@ pub struct More {
     pub used: u64 = 0
     pub share: u64 = DAY_SHARE
     pub plan: Vec<PlanUse> = []
+    /// Talks that the person put away, the newest first.
+    pub old: Vec<OldTalk> = []
 }
 
 pub fn watch_in(name: str, text: str) -> Option<Watch> {

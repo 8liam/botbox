@@ -100,6 +100,24 @@ fn draw_notes(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
+/// Talks that were put away. A click opens one in the middle.
+fn draw_old_talks(app: App, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    v.col("old-talks", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v => heading(kit, OLD_TALKS, mut v) }
+        for talk in app.seen.more.old {
+            let bright = talk.name == app.old || v.hover_within(v.scope_id().child(talk.name))
+            v.row(talk.name, ui.Box { h: .Fixed(OLD_ROW), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+                v.on_click(.OpenOld { name: talk.name.clone() })
+                botbox.widgets.line(mut v, kit, "title", botbox.bots.plain(talk.title), botbox.widgets.Line { color: if bright { colors.ink } else { colors.soft }, max_w: width - OLD_DAY })
+                v.spacer("space", .Fill, .Fixed(0.0))
+                botbox.widgets.line(mut v, kit, "day", botbox.bots.day_words(talk.at, app.wall_ns, app.seen.ahead), botbox.widgets.Line { text: .Small, color: colors.dim })
+            }
+        }
+    }
+}
+
 /// How a price watch stands, in a few words. The page does not say in which currency its prices are.
 fn watch_words(watch: botbox.bots.Watch, now: i64, ahead: i64) -> str {
     let next = if watch.next <= now { "looks now" } else { "looks ${back_words(.Some(watch.next), now, ahead)}" }

@@ -30,10 +30,11 @@ fn draw(app: App, mut v: ui.View<Msg>) {
                 botbox.widgets.toast(mut v, kit, "toast", toast) { _event => .CloseToast }
             }
         }
-        if app.deleting && app.bot() is .Some(bot) { draw_delete(bot, kit, mut v) }
+        if app.deleting && app.bot() is .Some(bot) { draw_question("delete", botbox.widgets.Dialog { title: "Delete \"${bot.name}\"?", detail: DELETE_HELP, width: DIALOG }, DELETE, .Delete, kit, mut v) }
+        if app.clearing && app.bot() is .Some(bot) { draw_question("clear", botbox.widgets.Dialog { title: "Clear the chat with \"${bot.name}\"?", detail: CLEAR_HELP, width: DIALOG }, CLEAR, .Clear, kit, mut v) }
     }
     let none = ui.Mods {}
-    if app.deleting { v.key(.Escape, none, .CloseDialog) } else if app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
+    if app.deleting || app.clearing { v.key(.Escape, none, .CloseDialog) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New)
 }
 
@@ -43,11 +44,11 @@ priv fn draw_paper(kit: botbox.widgets.Kit, layout: Layout, height: f32, mut v: 
     botbox.widgets.at(mut v, "paper-place", 0.0, PAPER_GAP, layout.paper_w, height - 2.0 * PAPER_GAP) { mut v => v.rect("paper", ui.Box { style, h: .Fill }) }
 }
 
-priv fn draw_delete(bot: botbox.bots.Bot, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
-    let about = botbox.widgets.Dialog { title: "Delete \"${bot.name}\"?", detail: DELETE_HELP, width: DIALOG }
-    botbox.widgets.dialog(mut v, kit, "delete", about, .CloseDialog, { mut v => v.spacer("none", .Fill, .Fixed(0.0)) }) { mut v =>
+/// Asks once more before something is gone.
+priv fn draw_question(key: str, about: botbox.widgets.Dialog, action: str, msg: Msg, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
+    botbox.widgets.dialog(mut v, kit, key, about, .CloseDialog, { mut v => v.spacer("none", .Fill, .Fixed(0.0)) }) { mut v =>
         botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: CANCEL }, .CloseDialog)
-        botbox.widgets.button(mut v, kit, "delete", botbox.widgets.Button { label: DELETE, kind: .Danger }, .Delete)
+        botbox.widgets.button(mut v, kit, "go", botbox.widgets.Button { label: action.clone(), kind: .Danger }, msg.clone())
     }
 }
 

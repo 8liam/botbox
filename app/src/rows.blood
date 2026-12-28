@@ -46,7 +46,7 @@ fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters }
 /// under all of it, and they stay off until all of it was on the screen.
 priv fn App.look_at_steps(mut app: App) {
     let before = std.mem.take(mut app.looked)
-    if app.page != .Talk || app.deleting {
+    if app.page != .Talk || app.deleting || app.clearing || app.old != "" {
         app.looked = before
         return
     }
@@ -76,7 +76,8 @@ fn seen_down_to(before: f32, first: f32, last: f32) -> f32 { if last > before &&
 priv fn App.wanted_rows(app: App) -> Vec<Row> {
     let rows: Vec<Row> = []
     let .Some(bot) = app.bot() else { return rows }
-    if app.seen.talk_of == app.open { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index }) } }
+    if app.seen.talk_of == app.open && app.seen.old == app.old { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index }) } }
+    if app.old != "" { return rows }
     for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
     for browser in bot.now.browsers { if browser.step is .Some(step) { rows.push(.Step { browser: browser.name.clone(), step: step.clone() }) } }
     // While the person is asked, the bot does nothing.
@@ -240,7 +241,7 @@ fn App.layout(app: App) -> Layout {
     let chat_x = std.f32.floor((paper_w - chat_w) / 2.0)
     // The words in the box stand under the words of the talk.
     let box_w = chat_w + 2.0 * BOX_PAD_X
-    let box_h = BOX_PAD_TOP + app.text.height() + BOX_GAP + BOX_BAR + BOX_BAR_PAD + 2.0
+    let box_h = BOX_PAD_TOP + if app.old == "" { app.text.height() + BOX_GAP + BOX_BAR + BOX_BAR_PAD + 2.0 } else { BOX_BAR + BOX_PAD_TOP }
     Layout {
         main_x, main_w, paper_w, chat_x, chat_w, chat_h: std.num.max<f32>(app.size.h - TOPBAR - box_h - BOX_MARGIN - PAPER_GAP, 0.0), box_x: chat_x - BOX_PAD_X, box_w, box_h
         side_x: paper_w + SIDE_GAP, side_w: if has_side { main_w - paper_w - 2.0 * SIDE_GAP } else { 0.0 }

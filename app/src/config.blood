@@ -206,9 +206,17 @@ const BUTTON_WORDS: str = "Button"
 /// Stands for a line break in words that belong on one line.
 const LINE_BREAK_SIGN: str = " [U+000A] "
 const UNREAD: str = "Read all of it from the top first."
-const FORGOT: str = "Fresh start. The bot does not remember what is above."
+const FORGOT: str = "New start. The bot does not remember what is above."
 const REST_NOW: str = "Turn its computer off"
-const FRESH: str = "Fresh start"
+const CLEAR: str = "Clear chat"
+const CLEAR_HELP: str = "The bot forgets this conversation and begins a new one. You find the old one at the right, under earlier chats. Its notes and price watches stay."
+const OLD_TALKS: str = "Earlier chats"
+const OLD_FROM: str = "Cleared:"
+const DROP_OLD: str = "Delete this chat"
+const BACK: str = "Back to the chat"
+/// Earlier chats that show in the column at the right, each in a row of this height.
+const OLD_ROW: f32 = 32.0
+const OLD_DAY: f32 = 110.0
 const DELETE: str = "Delete bot"
 const DELETE_HELP: str = "Its computer, its files and this conversation are removed for good."
 const REMOVE: str = "Remove"

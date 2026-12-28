@@ -26,7 +26,7 @@ fn draw_talk(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>
             }
         }
     }
-    botbox.widgets.at(mut v, "box-place", layout.box_x, TOPBAR + layout.chat_h, layout.box_w, layout.box_h) { mut v => draw_box(app, bot, layout, mut v) }
+    botbox.widgets.at(mut v, "box-place", layout.box_x, TOPBAR + layout.chat_h, layout.box_w, layout.box_h) { mut v => if app.old == "" { draw_box(app, bot, layout, mut v) } else { draw_old_bar(app, layout, mut v) } }
     if layout.side_w > 0.0 { draw_side(app, bot, layout, mut v) }
 }
 
@@ -39,11 +39,23 @@ priv fn draw_bar(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<
         botbox.widgets.line(mut v, kit, "name", bot.name, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, JOB_MIN) })
         if room - name > JOB_MIN { botbox.widgets.line(mut v, kit, "job", bot.job.replace("\n", " "), botbox.widgets.Line { color: kit.colors().dim, max_w: room - name - botbox.theme.GAP_2 }) }
         v.spacer("space", .Fill, .Fixed(0.0))
-        if bot.now.phase == .Ready { botbox.widgets.icon_button(mut v, kit, "fresh", botbox.widgets.IconButton { icon: .RotateCcw, tip: .BelowEnd }, FRESH, .Fresh) }
+        if app.old == "" && !app.seen.parts.is_empty() { botbox.widgets.icon_button(mut v, kit, "clear", botbox.widgets.IconButton { icon: .RotateCcw, tip: .BelowEnd }, CLEAR, .AskClear) }
         if bot.now.phase is .Ready | .Working { botbox.widgets.icon_button(mut v, kit, "rest", botbox.widgets.IconButton { icon: .Moon, tip: .BelowEnd }, REST_NOW, .Rest) }
         botbox.widgets.icon_button(mut v, kit, "edit", botbox.widgets.IconButton { icon: .Pencil, tip: .BelowEnd, disabled: bot.now.phase == .Making }, EDIT, .Edit)
         if bot.now.phase != .Making { botbox.widgets.icon_button(mut v, kit, "delete", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, DELETE, .AskDelete) }
         if !app.control { botbox.widgets.icon_button(mut v, kit, "side", botbox.widgets.IconButton { icon: .PanelRight, tip: .BelowEnd }, if app.solo { SHOW_SIDE } else { HIDE_SIDE }, .Solo) }
+    }
+}
+
+/// In the place of the message box under a talk that was put away.
+priv fn draw_old_bar(app: App, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let words = if app.seen.more.old.find({ talk => talk.name == app.old }) is .Some(talk) { "$OLD_FROM ${botbox.bots.day_words(talk.at, app.wall_ns, app.seen.ahead)}" } else { "" }
+    v.row("old", ui.Box { w: .Fixed(layout.box_w), h: .Fixed(layout.box_h), gap: botbox.theme.GAP_2, align: .Center, pad: ui.Insets.xy(BOX_PAD_X, 0.0) }) { mut v =>
+        botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { color: kit.colors().dim })
+        v.spacer("space", .Fill, .Fixed(0.0))
+        botbox.widgets.button(mut v, kit, "drop", botbox.widgets.Button { label: DROP_OLD, kind: .Ghost }, .DropOld)
+        botbox.widgets.button(mut v, kit, "back", botbox.widgets.Button { label: BACK }, .CloseOld)
     }
 }
 
