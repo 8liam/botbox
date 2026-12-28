@@ -31,6 +31,7 @@ pub fn keeper_of(bot: Bot) -> Option<u64> needs { std.sys.Fs } fails { Problem }
 }
 
 /// Ends the run of another process, then the machine. The proxy ends first, and with it every way out.
+/// The lock is held until the machine is off, so nobody starts it again in the middle of that.
 pub fn stop_all(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem } {
     if keeper_of(bot)? is .Some(pid) {
         if (try std.sys.Process.kill(pid, SIGNAL_END)).is_err() { fail Problem { text: "process $pid runs botbox and cannot be stopped from here" } }
@@ -38,11 +39,14 @@ pub fn stop_all(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } f
         while keeper_of(bot)? is .Some(_) {
             if std.sys.Clock.now() - started > STOP_LIMIT_NS {
                 let _: Result<(), std.os.Errno> = try std.sys.Process.kill(pid, SIGNAL_KILL)
+                std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
                 break
             }
             std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
         }
     }
+    let lock = take_lock(bot)?
+    defer std.sys.Fs.close_quiet(move lock)
     stop_machine(bot)?
 }
 
