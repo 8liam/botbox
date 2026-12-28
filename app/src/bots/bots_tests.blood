@@ -30,6 +30,13 @@ test "a pattern is told in its plain words" {
     assert words_of_pattern("/\\$\\d+/") == ""
 }
 
+test "the last word of a bot has no signs of its layout" {
+    assert bare("- [JB Hi-Fi](https://jb.example/a): **A$$144** for the white one") == "JB Hi-Fi: A$$144 for the white one"
+    assert bare("[One](https://a.example) or [two](https://b.example).") == "One or two."
+    assert bare("## Prices [today]") == "Prices [today]"
+    assert bare("a](b [c](d") == "a](b [c](d"
+}
+
 test "that a service does not answer shows until something else is said" {
     let wait = "{\"kind\":\"person\",\"text\":\"hello\"}\n{\"kind\":\"wait\",\"text\":\"Claude is busy.\"}"
     let parts = parts_of(wait)

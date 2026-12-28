@@ -169,9 +169,35 @@ priv fn first_line(text: str) -> str {
 
 /// Without the signs that only make sense where the text is laid out.
 priv fn bare(line: str) -> str {
-    let text = line.clone()
+    let text = line.trim().clone()
+    for sign in LIST_SIGNS { if text.starts_with(sign) { text = text[sign.len()..].clone() } }
     for sign in ["**", "`", "### ", "## ", "# "] { text = text.replace(sign, "") }
-    text
+    without_addresses(text)
+}
+
+priv const LIST_SIGNS: [str; 3] = ["- ", "* ", "> "]
+
+/// `[JB](https://jb.example)` becomes `JB`.
+priv fn without_addresses(text: str) -> str {
+    let pieces = text.split("](")
+    if pieces.len() == 1 { return text.clone() }
+    let out = ""
+    for at in 0..pieces.len() {
+        let piece = pieces[at].clone()
+        if at > 0 {
+            let closed: Option<u64> = try piece.find(")")
+            // An address that is cut off, or no link at all.
+            let .Some(end) = closed else { return text.clone() }
+            piece = piece[end + 1..].clone()
+        }
+        if at + 1 < pieces.len() {
+            let opened: Option<u64> = try piece.rfind("[")
+            let .Some(start) = opened else { return text.clone() }
+            piece = "${piece[..start]}${piece[start + 1..]}"
+        }
+        out.push(piece)
+    }
+    out
 }
 
 /// What was said last, on one line, by whom, and when. Why a run broke off counts as a word of the bot.
