@@ -184,7 +184,7 @@ priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) ne
     (seen, open)
 }
 
-/// A minute after the first failure, twice as long after each further one.
+/// Ten seconds after the first failure, twice as long after each further one.
 priv fn wait_after(failures: u64) -> u64 {
     let wait = RETRY_NS
     for _ in 0..failures { if wait < LONGEST_RETRY_NS { wait = wait * 2 } }
