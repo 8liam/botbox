@@ -55,14 +55,14 @@ priv fn draw_part(app: App, key: str, bots: Vec<botbox.bots.Bot>, mut v: ui.View
     v.col(key, ui.Box { h: .Hug, gap: LINE_SPACE }) { mut v => for bot in bots { draw_bot(app, bot, mut v) } }
 }
 
-fn App.bots_at(app: App, place: Place) -> Vec<botbox.bots.Bot> { [bot.clone() for bot in app.seen.bots if place_of_bot(bot, app.read_at(bot)) == place] }
+fn App.bots_at(app: App, place: Place) -> Vec<botbox.bots.Bot> { [bot.clone() for bot in app.seen.bots if app.place_of(bot) == place] }
 
 priv fn App.is_open(app: App, id: str) -> bool { id == app.open && !(app.page is .New | .NewGroup | .Settings) }
 
 fn App.hue_of(app: App, id: str) -> ui.Color { botbox.icons.hue(app.look_of(id), app.kit.theme.is_dark()) }
 
 priv fn draw_bot(app: App, bot: botbox.bots.Bot, mut v: ui.View<Msg>) {
-    let place = place_of_bot(bot, app.read_at(bot))
+    let place = app.place_of(bot)
     let sign = if place != .Calls { "" } else if bot.asks() { NEEDS_INPUT } else { FAILED }
     draw_line(app, ListLine { id: bot.id.clone(), name: bot.name.clone(), hue: app.hue_of(bot.id), words: app.words_about_bot(bot), sign, bright: place is .Calls | .News }, mut v)
 }

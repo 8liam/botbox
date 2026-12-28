@@ -21,6 +21,13 @@ fn place_of_bot(bot: botbox.bots.Bot, read_at: i64) -> Place {
     if bot.last_at > read_at { .News } else { .Away }
 }
 
+/// A bot without a word of its own still waits for its first message, unless it has talked in a group.
+fn App.place_of(app: App, bot: botbox.bots.Bot) -> Place {
+    let place = place_of_bot(bot, app.read_at(bot))
+    let silent = bot.last_by == .Nobody && bot.unsent.is_empty() && bot.now.phase is .Resting | .Ready
+    if place == .Busy && silent && app.seen.groups.any({ group => group.last_by != .Nobody && group.members.contains(bot.id) }) { .Away } else { place }
+}
+
 /// The words after the name of a bot. Those of ours read on from the name.
 fn words_about(bot: botbox.bots.Bot) -> str {
     for browser in bot.now.browsers {

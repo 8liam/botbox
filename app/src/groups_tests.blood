@@ -83,6 +83,20 @@ test "the speaker stands above the words when it changes" {
     }
 }
 
+test "a bot that talked only in a group does not wait for its first message" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        app.seen.bots[0].now = botbox.bots.Now {}
+        app.seen.bots[0].last_by = .Nobody
+        app.seen.groups[0].last_by = .Nobody
+        assert app.place_of(app.seen.bots[0]) == .Busy
+        app.seen.groups[0].last_by = .Bot
+        assert app.place_of(app.seen.bots[0]) == .Away
+        app.seen.bots[0].unsent = ["hello"]
+        assert app.place_of(app.seen.bots[0]) == .Busy
+    }
+}
+
 test "what the list says about a group" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = open_group()
