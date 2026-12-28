@@ -197,3 +197,14 @@ test "a long talk begins at the same place until it has grown a lot" {
     // The talk was cleared.
     assert begin_of(100, .Some(2 * room), 0, 0) == 0
 }
+
+test "a letter that is only half written at the end moves no beginning" {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("st\nsecond ")
+    bytes.push_byte(0xE2)
+    let all = bytes.view_of()
+    let (from, text) = whole_lines(3, all)
+    assert from == 6 && text.starts_with("second ")
+    assert whole_lines(3, all[3..]) == (3 + all.len - 3, "")
+    assert whole_lines(0, all[0..2]) == (0, "st")
+}

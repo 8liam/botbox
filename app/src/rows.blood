@@ -46,8 +46,9 @@ fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters }
     let below = app.lane.total() - app.lane.offset
     app.lane.set(heights, layout.chat_h, .None)
     // What the person looks at stays where it is when something is put before it.
-    if std.mem.replace(mut app.grows_up, false) { app.lane.scroll_to(app.lane.total() - below) }
-    if anew { app.look_for_words() }
+    let grew_up = std.mem.replace(mut app.grows_up, false)
+    if grew_up { app.lane.scroll_to(app.lane.total() - below) }
+    if anew { app.look_for_words(grew_up) }
     app.mark_rows()
     app.look_at_steps()
 }

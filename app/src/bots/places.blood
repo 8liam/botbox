@@ -83,6 +83,13 @@ priv fn before_end(path: str, most: u64) -> u64 needs { std.sys.Fs } {
     if stat is .Some(found) && found.len > most { found.len - most } else { 0 }
 }
 
+/// The whole lines in what was read from this place on. Counted in the bytes: at both ends a letter may be
+/// cut in two.
+priv fn whole_lines(from: u64, bytes: [u8]) -> (u64, str) {
+    let first = if from == 0 { 0 } else if std.bytes.find_byte_opt(bytes, LINE_END) is .Some(at) { at + 1 } else { bytes.len }
+    (from + first, std.text.from_utf8_lossy(bytes[first..]))
+}
+
 /// The whole lines from this place on, and where the first of them begins.
 priv fn lines_from(path: str, place: u64) -> (u64, str) needs { std.sys.Fs } {
     // The sign before it says whether a line begins there.
@@ -93,13 +100,7 @@ priv fn lines_from(path: str, place: u64) -> (u64, str) needs { std.sys.Fs } {
         let size = std.num.max(std.sys.Fs.size(file)?, from)
         let bytes = std.bytes.Bytes.new()
         while bytes.len() < size - from { if std.sys.Fs.read_at(file, from + bytes.len(), size - from - bytes.len(), mut bytes)? == 0 { break } }
-        let text = std.text.from_utf8_lossy(bytes)
-        if from == 0 { (0, text) } else {
-            let cut: Option<u64> = try text.find("\n")
-            let lines = if cut is .Some(at) { text[at + 1..].clone() } else { "" }
-            // Counted from the end: at the front a letter may be cut in two.
-            (from + bytes.len() - lines.len(), lines)
-        }
+        whole_lines(from, bytes.view_of())
     }
     read ?? (0, "")
 }

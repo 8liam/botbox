@@ -13,7 +13,12 @@ test "a run that broke off can be asked for again, once" {
         let app = test_app()
         app.see(bot_that_asks("a lamp"))
         app.turn(0, 0)
+        // It works on, so what stands last may be a message that waits.
+        assert again_after(mut app, "$ASKED\n$BROKE") == ""
+        app.seen.bots[0].now.phase = .Ready
         assert again_after(mut app, "$ASKED\n$BROKE") == "Find a lamp"
+        assert again_after(mut app, "$ASKED\n$ASKED\n$BROKE") == ""
+        assert again_after(mut app, "$ASKED\n$ASKED\n$BROKE\n$BROKE") == "Find a lamp"
         for why in ["stopped", "turns", "left"] { assert again_after(mut app, "$ASKED\n${BROKE.replace("broken", why)}") == "" }
         assert again_after(mut app, "$ASKED\n{\"kind\":\"routine\",\"name\":\"lamps\",\"count\":\"3\"}\n$BROKE") == ""
         assert again_after(mut app, BROKE) == ""

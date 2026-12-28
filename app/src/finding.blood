@@ -35,7 +35,7 @@ fn App.hear_find(mut app: App, event: botbox.widgets.FindEvent) needs { botbox.i
             match outcome {
                 .Submitted => app.step_find(true)
                 .Changed => {
-                    app.look_for_words()
+                    app.look_for_words(false)
                     app.go_to_newest()
                 }
                 _ => {}
@@ -52,17 +52,19 @@ fn App.hear_find(mut app: App, event: botbox.widgets.FindEvent) needs { botbox.i
     }
 }
 
-/// Looks through the rows as they are now.
-fn App.look_for_words(mut app: App) {
+/// Looks through the rows as they are now. When earlier ones came before them, the same place stays marked.
+fn App.look_for_words(mut app: App, grew_up: bool) {
     let .Some(now) = app.finding.take() else { return }
     let places: Vec<(TalkSpot, TalkSpot)> = []
     for row in 0..app.rows.len() {
         if text_place(app.rows[row]) is .None { continue }
         for (first, last) in app.rows[row].pages[0].places_of(now.field.text()) { places.push((TalkSpot { row, spot: first }, TalkSpot { row, spot: last })) }
     }
+    if grew_up && places.len() > now.places.len() { now.at += places.len() - now.places.len() }
     now.at = std.num.min(now.at, places.len())
     now.places = places
     app.finding = .Some(now)
+    if grew_up { app.mark_find() }
 }
 
 /// The newest message is the one that is looked for most.
@@ -82,14 +84,18 @@ priv fn App.step_find(mut app: App, down: bool) {
     app.show_find()
 }
 
+priv fn App.mark_find(mut app: App) {
+    app.selecting = if app.finding is .Some(now) && now.at < now.places.len() {
+        let (first, last) = now.places[now.at]
+        .Some(Selecting { first, last, origin: (first, last), unit: .Letter, held: false })
+    } else { .None }
+}
+
 priv fn App.show_find(mut app: App) {
+    app.mark_find()
     let .Some(now) = app.finding else { return }
-    if now.at >= now.places.len() {
-        app.selecting = .None
-        return
-    }
-    let (first, last) = now.places[now.at]
-    app.selecting = .Some(Selecting { first, last, origin: (first, last), unit: .Letter, held: false })
+    if now.at >= now.places.len() { return }
+    let first = now.places[now.at].0
     let y = app.lane.top_of(first.row + 1) + app.rows[first.row].pages[0].down_to(first.spot)
     // Only when it is not in sight already.
     if y < app.lane.offset + FIND_ROOM || y > app.lane.offset + app.lane.shown - FIND_ROOM {

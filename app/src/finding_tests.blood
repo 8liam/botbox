@@ -54,3 +54,20 @@ test "words are found over a broken line and not over two paragraphs glued toget
         assert page.places_of("").is_empty()
     }
 }
+
+test "the same find stays marked when earlier messages come before it" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_talk(["A lamp.", "Two lamps."])
+        hear_one(mut app, .OpenFind)
+        hear_one(mut app, finds("lamp"))
+        hear_one(mut app, .Find { event: .Previous })
+        assert app.finding is .Some(before) && before.at == 0 && before.places.len() == 2
+        let parts: Vec<botbox.bots.Part> = [app.seen.parts[0].clone()]
+        for part in app.seen.parts { parts.push(part.clone()) }
+        app.seen.parts = parts
+        app.grows_up = true
+        app.turn(app.now_ns + 1, 0)
+        assert app.finding is .Some(after) && after.at == 1 && after.places.len() == 3
+        assert app.selecting is .Some(marked) && marked.first.row == 1
+    }
+}

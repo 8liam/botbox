@@ -39,9 +39,23 @@ static id text_of(const uint8_t *bytes, size_t length) {
     return ask(text, "autorelease");
 }
 
+/* The window that hears the keys. When it lies in the Dock it comes up first. */
+static id hearing_window(void) {
+    id window = ask(application(), "keyWindow");
+    id windows = ask(application(), "windows");
+    for (long at = 0; !window && at < number_of(windows, "count"); at++) {
+        id one = ((id(*)(id, SEL, long))objc_msgSend)(windows, sel_registerName("objectAtIndex:"), at);
+        if (!((BOOL(*)(id, SEL))objc_msgSend)(one, sel_registerName("isMiniaturized"))) continue;
+        ask_with(one, "deminiaturize:", NULL);
+        ask_with(one, "makeKeyAndOrderFront:", NULL);
+        window = one;
+    }
+    return window;
+}
+
 static void send_keys(id self, SEL message, id item) {
     (void)self, (void)message;
-    id window = ask(application(), "keyWindow");
+    id window = hearing_window();
     if (!window) return;
     id keys = ask(item, "keyEquivalent");
     id event = ((id(*)(id, SEL, unsigned long, Place, unsigned long, double, long, id, id, id, BOOL, unsigned short))objc_msgSend)(

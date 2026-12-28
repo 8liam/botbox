@@ -193,6 +193,7 @@ priv const MOST_ANSWER_BYTES: u64 = 4_194_304
 priv const CHUNK_BYTES: u64 = 65_536
 /// The end of a long talk that the window reads.
 priv const MOST_TALK_BYTES: u64 = 1_048_576
+priv const LINE_END: u8 = 10
 
 /// New bots get pairs of ports from here on: the first for the machine, the second for its screens.
 priv const FIRST_PORT: u64 = 60_800
