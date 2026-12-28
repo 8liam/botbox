@@ -9,6 +9,8 @@ struct Finding {
     places: Vec<(TalkSpot, TalkSpot)> = []
     /// The one that is marked, or behind the last one.
     at: u64 = 0
+    /// The message of the marked one, by its time, and which of the places in it that is.
+    held: Option<(i64, u64)> = .None
 }
 
 fn App.can_find(app: App) -> bool { app.page == .Talk && !app.rows.is_empty() }
@@ -60,7 +62,7 @@ fn App.look_for_words(mut app: App, grew_up: bool) {
         if text_place(app.rows[row]) is .None { continue }
         for (first, last) in app.rows[row].pages[0].places_of(now.field.text()) { places.push((TalkSpot { row, spot: first }, TalkSpot { row, spot: last })) }
     }
-    if grew_up && places.len() > now.places.len() { now.at += places.len() - now.places.len() }
+    if grew_up && now.held is .Some((said, nth)) && places.find_index({ place => app.said_at(place.0.row) == .Some(said) }) is .Some(first) { now.at = first + nth }
     now.at = std.num.min(now.at, places.len())
     now.places = places
     app.finding = .Some(now)
@@ -84,7 +86,16 @@ priv fn App.step_find(mut app: App, down: bool) {
     app.show_find()
 }
 
+priv fn App.said_at(app: App, row: u64) -> Option<i64> { if app.rows[row].row is .Said { part, .. } { .Some(part.at) } else { .None } }
+
 priv fn App.mark_find(mut app: App) {
+    if app.finding.take() is .Some(now) {
+        now.held = if now.at < now.places.len() && app.said_at(now.places[now.at].0.row) is .Some(said) {
+            let row = now.places[now.at].0.row
+            .Some((said, now.at - (now.places.find_index({ place => place.0.row == row }) ?? now.at)))
+        } else { .None }
+        app.finding = .Some(now)
+    }
     app.selecting = if app.finding is .Some(now) && now.at < now.places.len() {
         let (first, last) = now.places[now.at]
         .Some(Selecting { first, last, origin: (first, last), unit: .Letter, held: false })

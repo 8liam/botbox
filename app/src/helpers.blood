@@ -54,6 +54,7 @@ fn exchange(
 ) -> bool
     needs { ui.WindowHost, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Clock } {
     let changed = !app.inbox.is_empty()
+    app.hear_inbox(now_ns, std.sys.Clock.wall().ns)
     while seen.try_recv() is .Ok(look) {
         app.see(look)
         changed = true

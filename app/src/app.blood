@@ -157,6 +157,8 @@ struct App {
     clearing: bool = false
     /// The person wants the mouse of the browser on the screen.
     control: bool = false
+    /// The name of the browser that was on the screen when the person took its mouse. It stays that one.
+    driven: str = ""
     /// When the engine last said that it has it.
     held_ns: u64 = 0
     screen: Option<Shown> = .None
@@ -226,12 +228,19 @@ fn App.bot(app: App) -> Option<botbox.bots.Bot> {
 }
 
 /// The browser of the open bot that is on the screen.
-fn App.browser(app: App) -> Option<botbox.bots.Browser> { if app.page == .Talk && app.bot() is .Some(bot) { shown_of(bot) } else { .None } }
+fn App.browser(app: App) -> Option<botbox.bots.Browser> {
+    if app.page != .Talk { return .None }
+    let .Some(bot) = app.bot() else { return .None }
+    // Another browser of the bot that asks for the person must not get their hand.
+    if app.control && app.driven != "" { return if bot.now.browsers.find({ one => one.name == app.driven }) is .Some(browser) { .Some(browser.clone()) } else { .None } }
+    shown_of(bot)
+}
 
 /// The browser on the screen and its bot, which in a group is the one that has the turn.
 fn App.live(app: App) -> Option<(botbox.bots.Bot, botbox.bots.Browser)> {
     if app.page != .Talk || app.old != "" && app.bot() is .None { return .None }
-    let worker: Option<botbox.bots.Bot> = if app.group() is .Some(group) { if group.turn is .Some(turn) && app.is_on(turn) { app.bot_named(turn.bot) } else { .None } } else { app.bot() }
+    if app.bot() is .Some(bot) { return if app.browser() is .Some(browser) { .Some((bot.clone(), browser)) } else { .None } }
+    let worker: Option<botbox.bots.Bot> = if app.group() is .Some(group) && group.turn is .Some(turn) && app.is_on(turn) { app.bot_named(turn.bot) } else { .None }
     if worker is .Some(bot) && shown_of(bot) is .Some(browser) { .Some((bot.clone(), browser.clone())) } else { .None }
 }
 
@@ -282,10 +291,15 @@ fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHos
 
 /// Does what was heard since the last turn and works out what is drawn.
 fn App.turn(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    app.hear_inbox(now_ns, wall_ns)
+    app.refresh()
+}
+
+/// What the person did belongs to what was on the screen then, so it comes before anything new is seen.
+fn App.hear_inbox(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
     app.now_ns = now_ns
     app.wall_ns = wall_ns
     for msg in std.mem.take(mut app.inbox) { app.hear(msg) }
-    app.refresh()
 }
 
 fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyphs } {
@@ -314,6 +328,9 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.text.set_text("")
         app.last_open = app.open.clone()
         app.open = ""
+        // A question was about the one that is gone.
+        app.deleting = false
+        app.clearing = false
     }
     app.give_back()
     app.open_first()
@@ -487,13 +504,15 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         }
         .Skip { bot, browser } => app.orders.push(.Skip { id: bot.clone(), browser: browser.clone() })
         .TakeOver => {
+            app.driven = if app.browser() is .Some(browser) { browser.name.clone() } else { "" }
             app.control = true
             app.held_ns = app.now_ns
             app.focus = .Some(screen_id())
         }
         .GiveBack => {
+            let browser = app.browser()
             app.control = false
-            if app.browser() is .Some(browser) { app.orders.push(.Give { id: app.open.clone(), browser: browser.name.clone() }) }
+            if browser is .Some(browser) { app.orders.push(.Give { id: app.open.clone(), browser: browser.name.clone() }) }
         }
         .Hand(moves) => if app.browser() is .Some(browser) && browser.mine && !browser.busy {
             app.orders.push(.Hands { id: app.open.clone(), browser: browser.name.clone(), moves: moves.clone() })

@@ -23,6 +23,10 @@ static id ask_with(id object, const char *message, id about) {
     return ((id(*)(id, SEL, id))objc_msgSend)(object, sel_registerName(message), about);
 }
 
+static void tell(id object, const char *message, id about) {
+    ((void (*)(id, SEL, id))objc_msgSend)(object, sel_registerName(message), about);
+}
+
 static long number_of(id object, const char *message) {
     return ((long (*)(id, SEL))objc_msgSend)(object, sel_registerName(message));
 }
@@ -46,8 +50,8 @@ static id hearing_window(void) {
     for (long at = 0; !window && at < number_of(windows, "count"); at++) {
         id one = ((id(*)(id, SEL, long))objc_msgSend)(windows, sel_registerName("objectAtIndex:"), at);
         if (!((BOOL(*)(id, SEL))objc_msgSend)(one, sel_registerName("isMiniaturized"))) continue;
-        ask_with(one, "deminiaturize:", NULL);
-        ask_with(one, "makeKeyAndOrderFront:", NULL);
+        tell(one, "deminiaturize:", NULL);
+        tell(one, "makeKeyAndOrderFront:", NULL);
         window = one;
     }
     return window;
@@ -140,7 +144,7 @@ void botbox_menu(const uint8_t *title, size_t length, int64_t at) {
     if (!bar || at < 0 || at > number_of(bar, "numberOfItems")) return;
     id menu = ask(ask_with(ask((id)objc_getClass("NSMenu"), "alloc"), "initWithTitle:", text_of(title, length)), "autorelease");
     id item = ask(ask(ask((id)objc_getClass("NSMenuItem"), "alloc"), "init"), "autorelease");
-    ask_with(item, "setSubmenu:", menu);
+    tell(item, "setSubmenu:", menu);
     insert(bar, item, at);
 }
 
@@ -159,7 +163,7 @@ void botbox_menu_item(const uint8_t *menu_title, size_t menu_length, const uint8
     ask(item, "autorelease");
     set_number(item, "setKeyEquivalentModifierMask:", COMMAND | (shift ? SHIFT : 0));
     set_number(item, "setTag:", number);
-    ask_with(item, "setTarget:", sender());
+    tell(item, "setTarget:", sender());
     insert(menu, item, at);
     let_keys_pass(menu);
 }
@@ -180,7 +184,7 @@ void botbox_popup_item(const uint8_t *title, size_t length, int32_t number) {
                                                         text_of(title, length), sel_registerName("take:"), text_of(NULL, 0));
     ask(item, "autorelease");
     set_number(item, "setTag:", number);
-    ask_with(item, "setTarget:", sender());
+    tell(item, "setTarget:", sender());
     insert(popup, item, number_of(popup, "numberOfItems"));
 }
 
