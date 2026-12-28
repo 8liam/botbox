@@ -304,6 +304,8 @@ pub const MOST_CENTS: u64 = 1_000_000_000
 pub const MOST_SEEN: u64 = 2000
 /// How much cheaper than ever a known thing has to be before it is news.
 pub const NEWS_PERCENT: u64 = 10
+/// How far below the cheapest other shop a price has to be before the person hears of it.
+pub const FIND_PERCENT: u64 = 30
 /// The agent that judges the news, what one errand may cost, and how long it may take.
 /// The key is the choice of a person, who writes the word `key` into this file. Otherwise the agent on
 /// the Mac judges, on the person's plan, and nothing changes from one to the other by itself.
