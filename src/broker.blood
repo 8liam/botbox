@@ -12,6 +12,8 @@ pub struct Upstream {
 
 pub struct Broker {
     folder: str
+    /// The folders that pay.
+    purses: Vec<str>
     key: Option<str>
     upstream: Upstream
 }
@@ -285,14 +287,14 @@ priv fn serve_order(client: std.os.Fd, broker: Broker, passes: std.sync.Mutex<Ve
     let .Some(key) = broker.key else { fail refuse(503, "there is no API key on the Mac yet") }
     let model = PRICES[order.price].model
     let aside = if order.counting { 0 } else { most_it_costs(order.price, order.input_tokens, order.max_tokens) }
-    let .Some(day) = set_aside(broker.folder, till, aside)? else { fail refuse(403, "the money for today is spent, or this request could cost more than is left") }
+    let .Some(day) = set_aside_in(broker.purses, till, aside)? else { fail refuse(403, "the money for today is spent, or this request could cost more than is left") }
     if (try note(broker.folder, "model $model for $name")).is_err() {
-        settle(broker.folder, till, day, aside, 0)?
+        settle_in(broker.purses, till, day, aside, 0)?
         fail refuse(503, "the log is not writable")
     }
     let used = fulfil(client, broker, key, order, passes, token)
     let cost = if used is .Some(usage) { cost_of(order.price, usage) } else { aside }
-    settle(broker.folder, till, day, aside, cost)?
+    settle_in(broker.purses, till, day, aside, cost)?
     let counted = if used is .Some(usage) { usage_words(usage) } else { "nobody knows how many tokens, so all that was set aside" }
     note(broker.folder, "model $model for $name cost ${fine_dollars(cost)} dollars: $counted")?
 }

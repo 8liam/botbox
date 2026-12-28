@@ -63,3 +63,24 @@ test "dollars are written with cents" {
     assert fine_dollars(9_999_999) == "0.009999"
     assert fine_dollars(12 * DOLLAR + 1_000) == "12.000001"
 }
+
+test "a Bot pays from its own limit and from the one that all share" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        for folder in ["/one", "/two", "/all"] { std.sys.Fs.make_dir_all(folder)? }
+        let till = std.sync.Mutex.new(true)
+        defer { let _ = std.sync.Mutex.into_inner(move till) }
+        std.sys.Fs.write_atomic("/one/$LIMIT_FILE", "50\n")?
+        std.sys.Fs.write_atomic("/two/$LIMIT_FILE", "90\n")?
+        std.sys.Fs.write_atomic("/all/$LIMIT_FILE", "100\n")?
+        assert set_aside_in(["/one", "/all"], till, 60)? is .None
+        assert spent_today("/all")? == 0
+        let .Some(day) = set_aside_in(["/one", "/all"], till, 40)? else { fail Problem { text: "no money" } }
+        // The other Bot has enough of its own, and all together have not. Its own gets everything back.
+        assert set_aside_in(["/two", "/all"], till, 70)? is .None
+        assert spent_today("/two")? == 0
+        settle_in(["/one", "/all"], till, day, 40, 10)?
+        assert spent_today("/one")? == 10
+        assert spent_today("/all")? == 10
+        assert set_aside_in(["/two", "/all"], till, 70)? is .Some(_)
+    }
+}

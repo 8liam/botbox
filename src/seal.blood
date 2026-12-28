@@ -48,7 +48,7 @@ priv const COMMON_RULES: str = """
 pub fn machine_profile(bot: Bot, gap: Gap) -> str {
     let rules = COMMON_RULES.clone()
     rules.push("(allow network-bind network-inbound (local ip \"localhost:*\"))\n")
-    rules.push("(allow network-outbound (remote tcp \"localhost:$SSH_PORT\"))\n")
+    rules.push("(allow network-outbound (remote tcp \"localhost:${bot.ssh_port}\"))\n")
     if gap is .Network(plant) { rules.push("(allow network-outbound (remote tcp \"localhost:${plant.port}\"))\n") }
     rules.push("(allow network-bind network-inbound network-outbound (subpath \"${bot.machine}\"))\n")
     rules.push("(allow file-read-data file-write* (subpath \"${bot.local}\"))\n")
@@ -62,7 +62,7 @@ pub fn machine_profile(bot: Bot, gap: Gap) -> str {
 /// the proxy.
 pub fn ssh_profile(bot: Bot, tunnel: bool) -> str {
     let rules = COMMON_RULES.clone()
-    rules.push("(allow network-outbound (remote tcp \"localhost:$SSH_PORT\"))\n")
+    rules.push("(allow network-outbound (remote tcp \"localhost:${bot.ssh_port}\"))\n")
     if tunnel { rules.push("(allow network-outbound (literal \"${bot.folder}/$PROXY_SOCKET\") (literal \"${bot.folder}/$BROKER_SOCKET\") (literal \"${bot.folder}/$BROWSER_SOCKET\"))\n") }
     rules.push("(allow file-read-data (subpath \"${bot.local}/lima\"))\n")
     rules
@@ -70,7 +70,7 @@ pub fn ssh_profile(bot: Bot, tunnel: bool) -> str {
 
 /// The process that is the machine for the rest of this Mac, or none.
 priv fn machine_process(bot: Bot) -> Option<u64> needs { std.sys.Fs, std.sys.Process } {
-    let text: Option<str> = try std.sys.Fs.read_text("${bot.machine}/ha.pid")
+    let text: Option<str> = try std.sys.Fs.read_text("${bot.machine}/${MACHINE_PID_FILES[0]}")
     let .Some(digits) = text else { return .None }
     let number: Option<u64> = try std.text.parse_u64(digits.trim())
     let .Some(pid) = number else { return .None }
@@ -78,6 +78,32 @@ priv fn machine_process(bot: Bot) -> Option<u64> needs { std.sys.Fs, std.sys.Pro
     // Signal 0 sends nothing and asks whether the process is there.
     if (try std.sys.Process.kill(pid, 0)).is_err() { return .None }
     .Some(pid)
+}
+
+/// Whether a process was started as this Bot's machine.
+priv fn is_machine(bot: Bot, pid: u64) -> bool needs { std.sys.Process } {
+    let command = std.sys.command(PROCESS_PROGRAM)
+    for word in ["-ww", "-o", "command=", "-p", "$pid"] { std.sys.arg(mut command, word) }
+    std.sys.timeout(mut command, QUICK_LIMIT_NS)
+    let output: Option<std.sys.Output> = try std.sys.Process.run(command)
+    if output is .Some(said) { said.stdout.contains("${bot.machine}/${MACHINE_PID_FILES[0]}") } else { false }
+}
+
+/// Ends a machine that does not listen any more. Its process has the hardware, so nothing of it stays.
+pub fn kill_machine(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem } {
+    let .Some(pid) = machine_process(bot) else { return }
+    // After a restart of this Mac the number can belong to any other program. The machine is gone then,
+    // and the file that names it goes too.
+    if !is_machine(bot, pid) {
+        for name in MACHINE_PID_FILES { let _: Result<(), std.sys.IoError> = try std.sys.Fs.remove("${bot.machine}/$name") }
+        return
+    }
+    if (try std.sys.Process.kill(pid, SIGNAL_KILL)).is_err() { fail Problem { text: "process $pid is the machine and cannot be ended from here" } }
+    let started = std.sys.Clock.now()
+    while machine_process(bot) is .Some(_) {
+        if std.sys.Clock.now() - started > KILL_LIMIT_NS { fail Problem { text: "process $pid is the machine and did not end" } }
+        std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
+    }
 }
 
 /// Whether the kernel denies the running machine the network.

@@ -29,10 +29,10 @@ pub fn machine_state(bot: Bot) -> MachineState needs { std.sys.Process } fails {
 
 /// The reviewed settings with one line more: the port that the seal lets through. The port's own
 /// start command refuses changed settings, so this also closes the way to start without the seal.
-priv fn pinned_settings(reviewed: str) -> Option<str> {
+priv fn pinned_settings(reviewed: str, port: u16) -> Option<str> {
     let lines = reviewed.lines()
     for needed in NEEDED_SETTINGS { if !lines.contains(needed) { return .None } }
-    let pinned = reviewed.replace("\nssh:\n", "\nssh:\n  localPort: $SSH_PORT\n")
+    let pinned = reviewed.replace("\nssh:\n", "\nssh:\n  localPort: $port\n")
     if pinned == reviewed { return .None }
     .Some(pinned)
 }
@@ -46,13 +46,13 @@ priv fn pin_settings(bot: Bot) needs { std.sys.Fs } fails { Problem } {
         std.sys.IoError { kind, path } => fail Problem { text: "the machine's settings: ${kind.message()} ($path)" }
         std.Malformed { .. } => fail Problem { text: "the machine's settings are not text" }
     }
-    let .Some(pinned) = pinned_settings(reviewed) else { fail Problem { text: "the reviewed settings lack a line that the seal needs" } }
+    let .Some(pinned) = pinned_settings(reviewed, bot.ssh_port) else { fail Problem { text: "the reviewed settings lack a line that the seal needs" } }
     if current == pinned { return }
     if current != reviewed { fail Problem { text: "$place differs from the reviewed settings" } }
     try { std.sys.Fs.write_atomic(place, pinned)? } catch { error => fail problem_of("the machine's settings", error) }
 }
 
-pub fn start_machine(bot: Bot, gap: Gap) needs { std.sys.Fs, std.sys.Process, Seatbelt } fails { Problem } {
+pub fn start_machine(bot: Bot, gap: Gap) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
     pin_settings(bot)?
     // Lima gets no look at the temporary files of other programs.
     try { std.sys.Fs.make_dir_all("${bot.local}/tmp")? } catch { error => fail problem_of("Lima's temporary folder", error) }
@@ -65,8 +65,14 @@ pub fn start_machine(bot: Bot, gap: Gap) needs { std.sys.Fs, std.sys.Process, Se
     fail Problem { text: "$why$left" }
 }
 
-pub fn stop_machine(bot: Bot) needs { std.sys.Process } fails { Problem } {
-    if machine_state(bot)? != .Running { return }
-    lima(bot, .None, ["stop", MACHINE], STOP_LIMIT_NS)?
-    if machine_state(bot)? == .Running { fail Problem { text: "the machine did not stop" } }
+/// A machine that hangs answers Lima no more, so Lima cannot stop it. Its process is ended then.
+pub fn stop_machine(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem } {
+    let known: Option<MachineState> = try machine_state(bot)
+    if known == .Some(.Stopped) { return }
+    if known == .Some(.Running) {
+        let stopped: Result<str, Problem> = try lima(bot, .None, ["stop", MACHINE], STOP_LIMIT_NS)
+        if stopped.is_ok() && machine_state(bot)? == .Stopped { return }
+    }
+    kill_machine(bot)?
+    if machine_state(bot)? != .Stopped { fail Problem { text: "the machine did not stop" } }
 }

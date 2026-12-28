@@ -102,7 +102,7 @@ priv fn open_desk(bot: Bot, browser_listener: std.os.Fd, signals: std.sys.Signal
     needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt } fails { Problem } {
     let listener = listen_at(bot, PASS_SOCKET)?
     defer std.sys.Net.close_quiet(move listener)
-    let viewers = listen_to_viewers()?
+    let viewers = listen_to_viewers(bot.watch_port)?
     defer std.sys.Net.close_quiet(move viewers)
     let token = new_watch_token(bot.folder)?
     let windows = std.sync.Mutex.new<Vec<Window>>([])
@@ -168,7 +168,7 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
     // Nobody answers here during a check.
     let browser_listener = listen_at(bot, BROWSER_SOCKET)?
     defer std.sys.Net.close_quiet(move browser_listener)
-    let broker = Broker { folder: bot.folder.clone(), key: stored_key(), upstream: real_upstream() }
+    let broker = Broker { folder: bot.folder.clone(), purses: purses_of(bot), key: stored_key(), upstream: real_upstream() }
     let passes = std.sync.Mutex.new<Vec<Pass>>([])
     defer { let _ = std.sync.Mutex.into_inner(move passes) }
     let trial: Option<u16> = if task is .Check { port, .. } { .Some(port) } else { .None }

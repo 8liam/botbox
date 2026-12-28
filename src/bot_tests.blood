@@ -1,0 +1,17 @@
+namespace botbox
+
+test "a Bot folder names its ports and its purse" {
+    let .Some(places) = read_places("ssh 60640\nwatch 60641\npurse /all of them\n") else { fail Problem { text: "not read" } }
+    assert places.ssh_port == 60640
+    assert places.watch_port == 60641
+    assert places.purse == .Some("/all of them")
+    let .Some(plain) = read_places("") else { fail Problem { text: "not read" } }
+    assert plain.ssh_port == SSH_PORT
+    assert plain.purse is .None
+}
+
+test "places that are not understood are refused whole" {
+    for text in ["ssh", "ssh x", "ssh 80", "ssh 70000", "door 60640", "ssh 60640\nwatch 60640", "purse relative", "purse /a\"b", "ssh 60640\n\n"] {
+        assert read_places(text) is .None
+    }
+}

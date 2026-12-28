@@ -34,7 +34,7 @@ priv fn serve_one(client: std.os.Fd, pages: Vec<str>, asked: Vec<str>)
     defer { let _ = std.sync.Mutex.into_inner(move windows) }
     open_window(windows, "w")
     std.sys.Fs.make_dir_all("/bot")?
-    let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "" }
+    let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "", purse: "/bot" }
     let asks = std.sync.Mutex.new<Vec<Ask>>([])
     defer { let _ = std.sync.Mutex.into_inner(move asks) }
     for site in asked { let _ = may_ask(asks, site, std.sys.Clock.now()) }

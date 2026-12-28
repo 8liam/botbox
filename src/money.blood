@@ -128,10 +128,24 @@ pub fn set_limit(folder: str, text: str) needs { std.sys.Fs } fails { Problem } 
     try { std.sys.Fs.write_atomic("$folder/$LIMIT_FILE", "${whole * DOLLAR}\n")? } catch { error => fail problem_of("the limit", error) }
 }
 
+/// Held while the money in this folder is read and written: another Bot has a broker of its own. The
+/// system gives it back however the program ends.
+priv fn lock_purse(folder: str) -> std.os.Fd needs { std.sys.Fs } fails { Problem } {
+    let lock = try { std.sys.Fs.open("$folder/$PURSE_LOCK_FILE", .ReadWriteCreateNoFollow)? } catch { error => fail problem_of("the lock of the money", error) }
+    let taken: Result<(), std.sys.IoError> = try std.sys.Fs.lock(lock, .Exclusive)
+    if taken is .Err(error) {
+        std.sys.Fs.close_quiet(move lock)
+        fail problem_of("the lock of the money", error)
+    }
+    lock
+}
+
 /// Sets money aside and answers the day that pays. None when the day's limit does not hold it.
 pub fn set_aside(folder: str, till: std.sync.Mutex<bool>, amount: u64) -> Option<str> needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     let limit = day_limit(folder)?
     std.sync.Mutex.with(till) { mut _ =>
+        let lock = lock_purse(folder)?
+        defer std.sys.Fs.close_quiet(move lock)
         let spent = spent_today(folder)?
         let fits = amount <= limit && spent <= limit - amount
         if fits { write_spent(folder, spent + amount)? }
@@ -143,10 +157,37 @@ pub fn set_aside(folder: str, till: std.sync.Mutex<bool>, amount: u64) -> Option
 /// limit. A day that is over is not touched, and the new one gets nothing back.
 pub fn settle(folder: str, till: std.sync.Mutex<bool>, day: str, aside: u64, cost: u64) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     std.sync.Mutex.with(till) { mut _ =>
+        let lock = lock_purse(folder)?
+        defer std.sys.Fs.close_quiet(move lock)
         let spent = spent_today(folder)?
         if today() == day { write_spent(folder, (if spent > aside { spent - aside } else { 0 }) + cost)? }
     }
 }
+
+/// Sets money aside in every folder, or in none. The first is the Bot's own, the last the one that all
+/// Bots share.
+pub fn set_aside_in(folders: Vec<str>, till: std.sync.Mutex<bool>, amount: u64) -> Option<str> needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    let first: Option<str> = .None
+    for at in 0..folders.len() {
+        let paid: Result<Option<str>, Problem> = try set_aside(folders[at], till, amount)
+        if paid is .Ok(.Some(day)) {
+            // Midnight can fall between two folders. The earlier day is over then and wants nothing back.
+            first = .Some(first ?? day.clone())
+            continue
+        }
+        for back in folders[0..at].to_vec() { settle(back, till, first ?? "", amount, 0)? }
+        if paid is .Err(problem) { fail Problem { text: problem.text.clone() } }
+        return .None
+    }
+    first
+}
+
+pub fn settle_in(folders: Vec<str>, till: std.sync.Mutex<bool>, day: str, aside: u64, cost: u64) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    for folder in folders { settle(folder, till, day, aside, cost)? }
+}
+
+/// The folders that pay for a Bot.
+pub fn purses_of(bot: Bot) -> Vec<str> { if bot.purse == bot.folder { [bot.folder.clone()] } else { [bot.folder.clone(), bot.purse.clone()] } }
 
 priv fn write_spent(folder: str, amount: u64) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     try { std.sys.Fs.write_atomic("$folder/$SPENT_FILE", "${today()} $amount\n")? } catch { error => fail problem_of("the day's money", error) }

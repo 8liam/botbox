@@ -11,6 +11,10 @@ pub struct Bot {
     local: str
     machine: str
     limactl: str
+    ssh_port: u16 = SSH_PORT
+    watch_port: u16 = WATCH_PORT
+    /// The folder that keeps the money of the day. Several Bots can share one.
+    purse: str
 }
 
 pub fn problem_of(what: str, error: std.sys.IoError) -> Problem { Problem { text: "$what: ${error.kind.message()} (${error.path})" } }
@@ -22,6 +26,40 @@ priv fn is_safe_path(path: str) -> bool {
     path.starts_with("/")
 }
 
+/// What a Bot folder says about itself, one word and its value in a line.
+priv struct Places {
+    ssh_port: u16 = SSH_PORT
+    watch_port: u16 = WATCH_PORT
+    purse: Option<str> = .None
+}
+
+/// Ports below this one belong to the system.
+priv const LEAST_PORT: u64 = 1024
+
+/// None when a line is not understood. A Bot with half its places would meet another one's.
+priv fn read_places(text: str) -> Option<Places> {
+    let places = Places {}
+    for line in text.lines() {
+        let at = line.find(" ") catch { _ => return .None }
+        let value = line[at + 1..].clone()
+        if line[0..at] == "purse" {
+            if !is_safe_path(value) { return .None }
+            places.purse = .Some(value)
+            continue
+        }
+        let number: Option<u64> = try std.text.parse_u64(value)
+        let .Some(port) = number else { return .None }
+        if port < LEAST_PORT || port > 65535 { return .None }
+        match line[0..at] {
+            "ssh" => places.ssh_port = port.to_u16()
+            "watch" => places.watch_port = port.to_u16()
+            _ => return .None
+        }
+    }
+    if places.ssh_port == places.watch_port { return .None }
+    .Some(places)
+}
+
 pub fn bot_at(folder: str) -> Bot needs { std.sys.Fs } fails { Problem } {
     let real = try { std.sys.Fs.resolve(folder)? } catch { error => fail problem_of("the Bot folder", error) }
     let local = "$real/$CHECKOUT/.local"
@@ -29,10 +67,16 @@ pub fn bot_at(folder: str) -> Bot needs { std.sys.Fs } fails { Problem } {
     // A link further down would lead the sandbox elsewhere.
     let inside = try { std.sys.Fs.resolve(local)? } catch { error => fail problem_of("the machine's folder", error) }
     if inside != local { fail Problem { text: "$local is a link. Only the Bot folder itself may be one." } }
-    Bot { folder: real, machine: "$local/lima/$MACHINE", limactl: "$local/tools/bin/limactl", local }
+    let place = "$real/$PLACES_FILE"
+    let there: Option<bool> = try std.sys.Fs.exists(place)
+    let text: Option<str> = if there == .Some(false) { .Some("") } else { try std.sys.Fs.read_text(place) }
+    let .Some(places) = read_places(text ?? "?") else { fail Problem { text: "$place cannot be understood" } }
+    let purse = if places.purse is .Some(named) { try { std.sys.Fs.resolve(named)? } catch { error => fail problem_of("the folder with the money", error) } } else { real.clone() }
+    Bot { folder: real, machine: "$local/lima/$MACHINE", limactl: "$local/tools/bin/limactl", local, ssh_port: places.ssh_port, watch_port: places.watch_port, purse }
 }
 
 pub fn find_bot() -> Bot needs { std.sys.Fs, std.sys.Env } fails { Problem } {
+    if std.sys.Env.var_non_empty(FOLDER_VARIABLE) is .Some(folder) { return bot_at(folder)? }
     let .Some(home) = std.sys.Env.var_non_empty(HOME_VARIABLE) else { fail Problem { text: "HOME is not set" } }
     bot_at("$home/$BOT_FOLDER")?
 }

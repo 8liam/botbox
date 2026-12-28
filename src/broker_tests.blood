@@ -31,7 +31,7 @@ priv fn exchange(answer: str) -> (str, str)
     let listener = std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: 0 }, std.sys.ListenOptions {})?
     defer std.sys.Net.close_quiet(move listener)
     let upstream = Upstream { address: "http://127.0.0.1:${std.sys.Net.local_port(listener)?}", protocol: "=http", profile: "" }
-    let broker = Broker { folder: "/bot", key: .Some(TEST_KEY), upstream }
+    let broker = Broker { folder: "/bot", purses: ["/bot"], key: .Some(TEST_KEY), upstream }
     let passes = std.sync.Mutex.new<Vec<Pass>>([])
     defer { let _ = std.sync.Mutex.into_inner(move passes) }
     let till = std.sync.Mutex.new(true)

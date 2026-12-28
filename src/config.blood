@@ -7,6 +7,10 @@ pub const EXIT_UNTESTED: u8 = 3
 pub const HOME_VARIABLE: str = "HOME"
 /// Below the home folder. A link to a bigger disk is fine.
 pub const BOT_FOLDER: str = ".botbox"
+/// Names another Bot folder. Each Bot has its own, with its own machine.
+pub const FOLDER_VARIABLE: str = "BOTBOX_HOME"
+/// In a Bot folder: the ports of this Bot on this Mac, and the folder that keeps the day's money.
+pub const PLACES_FILE: str = "bot.txt"
 /// The checkout of the T3OS port, below the Bot folder. Its `.local` holds Lima and the machine.
 pub const CHECKOUT: str = "t3os"
 pub const MACHINE: str = "t3os"
@@ -14,7 +18,7 @@ pub const MACHINE: str = "t3os"
 pub const SECOND_NS: u64 = 1_000_000_000
 
 /// Where the machine's own SSH answers on this Mac. The seal lets the machine's process reach this
-/// port and no other, so it has to be known before the start.
+/// port and no other, so it has to be known before the start. A Bot folder can name another one.
 pub const SSH_PORT: u16 = 60622
 /// Where programs inside the machine find the proxy.
 pub const GUEST_PROXY_PORT: u16 = 3128
@@ -76,9 +80,14 @@ pub const PRIVATE_MODE: u32 = 0o600
 
 pub const SANDBOX_PROGRAM: str = "/usr/bin/sandbox-exec"
 pub const SSH_PROGRAM: str = "/usr/bin/ssh"
+/// Lima's notes of the machine's process, in the machine's folder. One process has both parts.
+pub const MACHINE_PID_FILES: [str; 2] = ["ha.pid", "vz.pid"]
+pub const PROCESS_PROGRAM: str = "/bin/ps"
 pub const PLAIN_PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
 pub const START_LIMIT_NS: u64 = 240 * SECOND_NS
 pub const STOP_LIMIT_NS: u64 = 200 * SECOND_NS
+/// How long a machine that hangs may take to end once it was killed.
+pub const KILL_LIMIT_NS: u64 = 10 * SECOND_NS
 pub const QUICK_LIMIT_NS: u64 = 60 * SECOND_NS
 /// How long the tunnel gets to stand, and how long to wait before it is built again.
 pub const TUNNEL_LIMIT_NS: u64 = 20 * SECOND_NS
@@ -163,6 +172,8 @@ pub const MAX_INSTRUCTION_BYTES: u64 = 150_000
 pub const TOO_LONG: str = "too long to show"
 
 pub const LIMIT_FILE: str = "limit.txt"
+/// Held while the money of a day is counted, for several Bots can share it.
+pub const PURSE_LOCK_FILE: str = "purse.lock"
 pub const SPENT_FILE: str = "spent.txt"
 
 /// The stand-in asks here for a token.
@@ -212,7 +223,7 @@ pub const MAX_SENDING_BYTES: u64 = 20_000
 /// How long the desk waits for the browser before it looks at the agent again.
 pub const DESK_LOOK_NS: u64 = SECOND_NS / 50
 
-/// The page that shows the browsers. It answers on this Mac only.
+/// The page that shows the browsers. It answers on this Mac only. A Bot folder can name another port.
 pub const WATCH_PORT: u16 = 60630
 pub const WATCH_FILE: str = "watch.txt"
 pub const WATCH_WORKERS: u64 = 8

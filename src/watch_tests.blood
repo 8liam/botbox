@@ -8,11 +8,11 @@ priv fn call_with(line: str, host: str, token: str) -> Call {
 
 test "only the page with the token of this run gets in" {
     let digest = digest_of("secret")
-    let own = "127.0.0.1:$WATCH_PORT"
-    assert is_admitted(call_with("GET /windows", own, "secret"), digest)
-    assert !is_admitted(call_with("GET /windows", own, "secreT"), digest)
-    assert !is_admitted(call_with("GET /windows", own, ""), digest)
-    assert !is_admitted(call_with("GET /windows", "evil.example:$WATCH_PORT", "secret"), digest)
+    let own = "127.0.0.1:60641"
+    assert is_admitted(call_with("GET /windows", own, "secret"), digest, 60641)
+    assert !is_admitted(call_with("GET /windows", own, "secreT"), digest, 60641)
+    assert !is_admitted(call_with("GET /windows", own, ""), digest, 60641)
+    assert !is_admitted(call_with("GET /windows", "evil.example:60641", "secret"), digest, 60641)
 }
 
 test "the name of a window can be nothing but a name" {

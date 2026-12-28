@@ -47,7 +47,7 @@ pub fn read_call(head: str) -> Option<Call> {
 
 /// Another site in the person's browser can send requests to this port, and can point a name of its
 /// own at this Mac. The first has no token, and the second not this host.
-pub fn is_admitted(call: Call, digest: std.Vec<u8>) -> bool { call.host == "127.0.0.1:$WATCH_PORT" && std.crypto.ct_eq(digest_of(call.token), digest) && is_pass_name(call.viewer) }
+pub fn is_admitted(call: Call, digest: std.Vec<u8>, port: u16) -> bool { call.host == "127.0.0.1:$port" && std.crypto.ct_eq(digest_of(call.token), digest) && is_pass_name(call.viewer) }
 
 /// Reads moves of the hand, one in a line: `p BUTTONS X Y`, or `d KEY` and `u KEY`.
 pub fn read_hands(text: str) -> Option<Vec<Hand>> {
@@ -124,7 +124,7 @@ priv fn serve_viewer(client: std.os.Fd, bot: Bot, digest: std.Vec<u8>, windows: 
         send_whole(client, short_answer("400 Bad Request"))?
         return
     }
-    if call.method == "GET" && call.window == "" && call.host == "127.0.0.1:$WATCH_PORT" {
+    if call.method == "GET" && call.window == "" && call.host == "127.0.0.1:${bot.watch_port}" {
         // These three hold nothing about any browser.
         match call.act {
             "" => return send_page(client, "text/html; charset=utf-8", WATCH_PAGE)?
@@ -133,7 +133,7 @@ priv fn serve_viewer(client: std.os.Fd, bot: Bot, digest: std.Vec<u8>, windows: 
             _ => {}
         }
     }
-    if !is_admitted(call, digest) {
+    if !is_admitted(call, digest, bot.watch_port) {
         send_whole(client, short_answer("403 Forbidden"))?
         return
     }
@@ -184,8 +184,8 @@ priv fn work_viewers(waiting: std.sync.Channel<std.os.Fd>, bot: Bot, digest: std
     }
 }
 
-pub fn listen_to_viewers() -> std.os.Fd needs { std.sys.Net } fails { Problem } {
-    try { std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port: WATCH_PORT }, std.sys.ListenOptions {})? } catch { error => fail problem_of("the page of `botbox watch`", error) }
+pub fn listen_to_viewers(port: u16) -> std.os.Fd needs { std.sys.Net } fails { Problem } {
+    try { std.sys.Net.listen(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, std.sys.ListenOptions {})? } catch { error => fail problem_of("the page of `botbox watch`", error) }
 }
 
 pub fn serve_viewers(listener: std.os.Fd, bot: Bot, token: str, windows: std.sync.Mutex<Vec<Window>>)
@@ -226,7 +226,7 @@ pub fn open_watch(bot: Bot) needs { std.sys.Fs, std.sys.Process } fails { Proble
     if keeper_of(bot)? is .None { fail Problem { text: "nothing runs. Start it with `botbox up`." } }
     let token: Option<str> = try std.sys.Fs.read_text("${bot.folder}/$WATCH_FILE")
     let .Some(word) = token else { fail Problem { text: "the page of this run is not there" } }
-    let command = std.sys.argv_command([OPEN_PROGRAM, "http://127.0.0.1:$WATCH_PORT/#${word.trim()}"])
+    let command = std.sys.argv_command([OPEN_PROGRAM, "http://127.0.0.1:${bot.watch_port}/#${word.trim()}"])
     std.sys.timeout(mut command, HOME_LIMIT_SEC * SECOND_NS)
     let output: Option<std.sys.Output> = try std.sys.Process.run(command)
     if output is .Some(done) && done.status == .Code(0) { return }
