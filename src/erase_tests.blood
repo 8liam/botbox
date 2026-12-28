@@ -1,0 +1,14 @@
+namespace botbox
+
+priv fn made_up(folder: str) -> Bot { Bot { folder: folder.clone(), local: "", machine: "", limactl: "", purse: "/purse" } }
+
+test "the records of a bot are its own" {
+    let one = own_records(made_up("/bots/one"))
+    let two = own_records(made_up("/bots/two"))
+    assert one.len() == 9
+    for place in one {
+        assert !two.contains(place)
+        // Never a folder that bots share.
+        assert place.contains(hex(digest_of("/bots/one"))[0..WORK_NAME_LETTERS])
+    }
+}

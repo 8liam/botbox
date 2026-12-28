@@ -1,0 +1,25 @@
+// What the agent programs keep of a bot outside of the bot's own folder: their records of its talks.
+// They stay when the folder is deleted, so whoever deletes a bot erases these first.
+namespace botbox
+
+/// The folders in the shared home folders that belong to this Bot alone.
+pub fn own_records(bot: Bot) -> Vec<str> {
+    let desk = Desk { home: "${bot.purse}/$AGENT_HOME", user: "", keychain: "", program: "", work: work_of(bot), socket: "", gate_port: 0, stand_in: .None }
+    let places = [mine.clone() for (_, mine) in own_folders(desk)]
+    for (_, mine) in own_folders(limits_desk(desk)) { places.push(mine.clone()) }
+    places.push(codex_of(bot, "", 0, .None).home.clone())
+    places
+}
+
+/// Deletes them, and the talks in the bot's folder too.
+pub fn erase_talks(bot: Bot) needs { std.sys.Fs } fails { Problem } {
+    if keeper_of(bot)? is .Some(_) { fail Problem { text: "botbox runs. Stop it with `botbox down` first." } }
+    let places = own_records(bot)
+    for name in [ROOMS_FOLDER, OLD_TALKS_FOLDER, TALK_FILE, TALK_NAME_FILE, CODEX_TALK_FILE] { places.push("${bot.folder}/$name") }
+    // The link to the person's sign-in goes by itself, so that nothing follows it.
+    let login = "${codex_of(bot, "", 0, .None).home}/$CODEX_LOGIN_LINK"
+    try {
+        let _: Option<()> = try std.sys.Fs.remove(login)
+        for place in places { if std.sys.Fs.exists(place)? { std.sys.Fs.remove_tree(place)? } }
+    } catch { error => fail problem_of("the talks", error) }
+}
