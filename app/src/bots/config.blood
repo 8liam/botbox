@@ -160,7 +160,6 @@ pub const DOLLAR: u64 = 1_000_000_000
 pub const DAY_SHARE: u64 = 5 * DOLLAR
 /// Opened in a Terminal for the sign-in.
 priv const SIGN_IN_FILE: str = "sign-in.command"
-priv const BOT_VARIABLE: str = "BOTBOX_HOME"
 
 /// The names of the models that run on the ChatGPT plan start like this.
 priv const GPT_MODELS: str = "gpt-"
@@ -181,7 +180,6 @@ priv const REST_AFTER_NS: u64 = 1_200_000_000_000
 priv const YIELD_AFTER_NS: u64 = 5_000_000_000
 /// How long a start may take. It is about five seconds.
 priv const START_LIMIT_NS: u64 = 120_000_000_000
-priv const MAKE_LIMIT_NS: u64 = 300_000_000_000
 /// After a failed start, doubled each time up to the longest. The first one is short, for a machine that
 /// hung while it booted comes up on the next try, and somebody may be waiting for an answer.
 priv const RETRY_NS: u64 = 10_000_000_000

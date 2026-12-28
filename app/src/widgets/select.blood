@@ -110,10 +110,3 @@ priv fn draw_select(mut v: ui.View<SelectEvent>, kit: Kit, name: str, label: str
         }
     }
 }
-
-/// The rows of a menu with plain names.
-pub fn name_rows(names: Vec<str>, chosen: Option<u64>) -> Vec<MenuRow> {
-    let rows: Vec<MenuRow> = []
-    for at in 0..names.len() { rows.push(.Item(MenuItem { label: names[at].clone(), chosen: chosen == .Some(at) })) }
-    rows
-}

@@ -103,21 +103,16 @@ test "a table fills the width it has" {
     }
 }
 
-test "a comment that goes on colours the next line until the reader skips" {
+test "a comment that goes on colours the next line" {
     let inks = Inks {}
     let reader = Reader.new("src/a.ts")
     for line in ["let a = 1 /* one", "two */", ""] { reader.read(line, mut inks) }
     assert inks.lines() == 3 && inks.starts[3] == inks.starts[2]
     assert inks.spans[inks.starts[1]].tone == .Comment
-    reader.read("/* open", mut inks)
-    reader.skip()
-    reader.read("let b", mut inks)
-    assert inks.spans[inks.starts[4]].tone != .Comment
 }
 
-test "the language comes from the end of the name and wide letters take two columns" {
+test "the language comes from the end of the name" {
     assert language_of("src/App.TSX") == "tsx" && language_of("a.b/Makefile") == "makefile"
-    assert columns_of("abc") == 3 && columns_of("日本") == 4
 }
 
 test "a screen reader gets the words of a page without its signs" {

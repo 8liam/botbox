@@ -1,9 +1,5 @@
-// Colours by name, and how well text can be read on them. The built-in ones belong to the look of
-// the app, which passes them in.
+// Colours by name. The built-in ones belong to the look of the app, which passes them in.
 namespace botbox.look
-
-/// Contrast that WCAG 2 asks for between text and what is behind it.
-pub const READABLE: f32 = 4.5
 
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
@@ -12,72 +8,11 @@ pub enum Appearance {
     Dark
 }
 
-pub fn Appearance.label(appearance: Appearance) -> str {
-    match appearance { .Light => "Light", .Dark => "Dark" }
-}
-
 /// An opaque colour, as theme files and the editor write it.
 @derive(Copy, Eq, Show)
 pub struct Rgb {
     /// `0xrrggbb`
     pub value: u32
-}
-
-/// `#rrggbb` or `#rgb`. The `#` can be left out.
-pub fn Rgb.parse(text: str) -> Option<Rgb> {
-    let digits = text.trim().clone()
-    if digits.starts_with("#") { digits = digits[1..digits.len()].clone() }
-    let is_short = digits.len() == 3
-    if !is_short && digits.len() != 6 { return .None }
-    let value: u32 = 0
-    for i in 0..digits.len() {
-        let .Some(nibble) = std.enc.hex_nibble(digits.byte(i)) else { return .None }
-        let digit = nibble.to_u32()
-        value = value * 16 + digit
-        if is_short { value = value * 16 + digit }
-    }
-    .Some(Rgb { value })
-}
-
-pub fn Rgb.text(color: Rgb) -> str { "#${std.enc.hex_str(color.bytes())}" }
-
-/// Red, green and blue.
-priv fn Rgb.bytes(color: Rgb) -> [u8; 3] {
-    let value = color.value
-    [(value / 65536 % 256).to_u8(), (value / 256 % 256).to_u8(), (value % 256).to_u8()]
-}
-
-/// This colour with `amount` of `other` in it, from 0 to 1.
-pub fn Rgb.mix(color: Rgb, other: Rgb, amount: f32) -> Rgb {
-    let mixed: u32 = 0
-    let (from, to) = (color.channels(), other.channels())
-    for i in 0..from.len() {
-        let channel = from[i] + (to[i] - from[i]) * amount
-        // Both ends are within 0 to 1, so every channel fits a byte.
-        mixed = mixed * 256 + std.f32.round(channel * 255.0).to_u32()
-    }
-    Rgb { value: mixed }
-}
-
-/// Red, green and blue, from 0 to 1.
-priv fn Rgb.channels(color: Rgb) -> [f32; 3] {
-    let bytes = color.bytes()
-    [bytes[0].to_f32() / 255.0, bytes[1].to_f32() / 255.0, bytes[2].to_f32() / 255.0]
-}
-
-priv fn Rgb.luminance(color: Rgb) -> f32 {
-    let channels = color.channels()
-    0.2126 * linear(channels[0]) + 0.7152 * linear(channels[1]) + 0.0722 * linear(channels[2])
-}
-
-priv fn linear(channel: f32) -> f32 {
-    if channel <= 0.04045 { channel / 12.92 } else { std.f32.pow((channel + 0.055) / 1.055, 2.4) }
-}
-
-/// The WCAG 2 contrast ratio, from 1 to 21.
-pub fn Rgb.contrast(color: Rgb, other: Rgb) -> f32 {
-    let (a, b) = (color.luminance(), other.luminance())
-    if a > b { (a + 0.05) / (b + 0.05) } else { (b + 0.05) / (a + 0.05) }
 }
 
 @derive(Copy, Eq, Show)
@@ -106,51 +41,6 @@ pub const COLOR_NAMES: [ColorName; 17] = [
     .Primary, .PrimaryHover, .OnPrimary,
 ]
 
-/// The name in a theme file.
-pub fn ColorName.id(name: ColorName) -> str {
-    match name {
-        .Base => "base"
-        .Panel => "panel"
-        .Raised => "raised"
-        .Edge => "edge"
-        .Ink => "ink"
-        .Dim => "dim"
-        .Blue => "blue"
-        .Active => "active"
-        .Green => "green"
-        .Red => "red"
-        .Add => "add"
-        .Del => "del"
-        .Gold => "gold"
-        .Orange => "orange"
-        .Primary => "primary"
-        .PrimaryHover => "primary_hover"
-        .OnPrimary => "on_primary"
-    }
-}
-
-pub fn ColorName.label(name: ColorName) -> str {
-    match name {
-        .Base => "Background"
-        .Panel => "Panels"
-        .Raised => "Raised surfaces"
-        .Edge => "Borders"
-        .Ink => "Text"
-        .Dim => "Dimmed text"
-        .Blue => "Links"
-        .Active => "Selected row"
-        .Green => "Success"
-        .Red => "Errors"
-        .Add => "Added lines"
-        .Del => "Removed lines"
-        .Gold => "Warnings"
-        .Orange => "Claude mark"
-        .Primary => "Buttons"
-        .PrimaryHover => "Buttons under the pointer"
-        .OnPrimary => "Button text"
-    }
-}
-
 /// A colour for every name.
 @derive(Eq)
 pub struct Palette {
@@ -163,8 +53,6 @@ pub fn Palette.of(color_of: |ColorName| -> Rgb) -> Palette {
 }
 
 pub fn Palette.get(palette: Palette, name: ColorName) -> Rgb { palette.colors[place_of(name)] }
-
-pub fn Palette.set(mut palette: Palette, name: ColorName, color: Rgb) { palette.colors[place_of(name)] = color }
 
 priv fn place_of(name: ColorName) -> u64 {
     for i in 0..COLOR_NAMES.len() {
@@ -182,49 +70,4 @@ pub struct BuiltInPalettes {
 
 pub fn BuiltInPalettes.of(palettes: BuiltInPalettes, appearance: Appearance) -> Palette {
     match appearance { .Light => palettes.light.clone(), .Dark => palettes.dark.clone() }
-}
-
-/// A whole palette from the background and one accent. `own` has the colours that do not follow
-/// from the two.
-pub fn Palette.derived(own: Palette, canvas: Rgb, accent: Rgb) -> Palette {
-    let ink = own.get(.Ink)
-    let (white, black) = (Rgb { value: 0xffffff }, Rgb { value: 0 })
-    let palette = own.clone()
-    palette.set(.Base, canvas)
-    palette.set(.Panel, canvas.mix(ink, 0.04))
-    palette.set(.Raised, canvas.mix(ink, 0.08))
-    palette.set(.Edge, canvas.mix(ink, 0.16))
-    palette.set(.Dim, canvas.mix(ink, 0.7))
-    palette.set(.Blue, accent)
-    palette.set(.Active, canvas.mix(accent, 0.2))
-    palette.set(.Add, canvas.mix(own.get(.Green), 0.15))
-    palette.set(.Del, canvas.mix(own.get(.Red), 0.15))
-    palette.set(.Primary, accent)
-    palette.set(.PrimaryHover, accent.mix(canvas, 0.15))
-    palette.set(.OnPrimary, if white.contrast(accent) >= black.contrast(accent) { white } else { black })
-    palette
-}
-
-@derive(Copy, Eq)
-pub struct ContrastWarning {
-    pub text: ColorName
-    pub behind: ColorName
-    pub ratio: f32
-}
-
-/// Text and what it is drawn on.
-priv const TEXT_PAIRS: [(ColorName, ColorName); 13] = [
-    (.Ink, .Base), (.Ink, .Panel), (.Ink, .Raised), (.Ink, .Active), (.Dim, .Base), (.Dim, .Panel),
-    (.Blue, .Base), (.Green, .Base), (.Red, .Base), (.Gold, .Base), (.Green, .Add), (.Red, .Del),
-    (.OnPrimary, .Primary),
-]
-
-/// Text that is hard to read on what it is drawn on.
-pub fn Palette.warnings(palette: Palette) -> Vec<ContrastWarning> {
-    let warnings: Vec<ContrastWarning> = []
-    for (text, behind) in TEXT_PAIRS {
-        let ratio = palette.get(text).contrast(palette.get(behind))
-        if ratio < READABLE { warnings.push(ContrastWarning { text, behind, ratio }) }
-    }
-    warnings
 }

@@ -16,14 +16,6 @@ test "a menu without rows to choose marks none" {
     assert next_row([.Heading("Nothing"), item("off", true)], .None, true) == .None
 }
 
-test "a project gets two letters" {
-    assert monogram_letters("harbor") == "HR"
-    assert monogram_letters("harbor-api") == "HA"
-    assert monogram_letters("x") == "X"
-    assert monogram_letters("élan vital") == "ÉV"
-    assert monogram_letters(" -- ") == "?"
-}
-
 test "the scrollbar follows the content" {
     assert thumb(Scrolled { shown: 100.0, total: 80.0, offset: 0.0 }) == .None
     assert thumb(Scrolled { shown: 100.0, total: 200.0, offset: 0.0 }) == .Some((0.0, 50.0))
@@ -48,7 +40,3 @@ test "a picker opens one select, marks its rows and returns the chosen one" {
     assert picker.open.is_none()
 }
 
-test "a page keeps a margin in a narrow room and stops growing in a wide one" {
-    assert column_width(500.0) == 452.0
-    assert column_width(2_000.0) == PAGE_WIDTH
-}

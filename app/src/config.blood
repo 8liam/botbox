@@ -384,7 +384,6 @@ const OLD_ROW: f32 = 32.0
 const OLD_DAY: f32 = 110.0
 const DELETE: str = "Delete bot"
 const DELETE_HELP: str = "Its computer, its files and this conversation are removed for good."
-const REMOVE: str = "Remove"
 const NO_JOB: str = "No standing instructions yet"
 const OWN_MODEL: str = "Claude Sonnet 5.6"
 const LOST_CONTROL: str = "The control went back to the bot."

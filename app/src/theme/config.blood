@@ -14,9 +14,7 @@ priv const NORMAL_REM: f32 = 16.0
 pub const GAP_1: f32 = 4.0
 pub const GAP_2: f32 = 8.0
 pub const GAP_3: f32 = 12.0
-pub const GAP_4: f32 = 16.0
 pub const GAP_5: f32 = 20.0
-pub const GAP_6: f32 = 24.0
 
 pub const RADIUS_SMALL: f32 = 4.0
 /// Rows of a list.

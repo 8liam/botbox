@@ -32,12 +32,6 @@ pub fn Theme.line_height(theme: Theme, text: Text) -> f32 {
     std.f32.round(height * theme.text_scale)
 }
 
-/// The height of one row of text for a size the user chose, for a part that has no theme at hand.
-pub fn line_height_at(text: Text, size: botbox.look.TextSize) -> f32 {
-    let (_, height) = text.measures()
-    std.f32.round(height * size.rem() / NORMAL_REM)
-}
-
 /// The style of plain text.
 pub fn Theme.text(theme: Theme, text: Text, color: ui.Color, weight: Weight = .Regular) -> ui.Style {
     ui.Style { font: theme.font(text, weight), color: .Some(color) }

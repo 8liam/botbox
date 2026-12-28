@@ -65,11 +65,6 @@ pub fn Field.is_focused(field: Field) -> bool { field.focused }
 /// An input method is at work. Its text is part of `text` already.
 pub fn Field.is_composing(field: Field) -> bool { field.content.marked is .Some(_) }
 
-/// Whether Up has no row to go to, so that it can bring back an earlier prompt instead.
-pub fn Field.on_first_row(field: Field) -> bool { caret_row(field) == 0 }
-
-pub fn Field.on_last_row(field: Field) -> bool { caret_row(field) + 1 == field.rows.list.len() }
-
 /// How high the input is now, without padding.
 pub fn Field.height(field: Field) -> f32 {
     shown_rows(field).to_f32() * field.shape.row_height
@@ -81,12 +76,6 @@ pub fn Field.set_text(mut field: Field, text: str) needs { Glyphs } {
     field = Field.new(text, field.shape)
     field.focused = focused
     field.origin = origin
-}
-
-/// Gives the keyboard up without an event, for a field that is not drawn any more.
-pub fn Field.leave(mut field: Field) {
-    field.focused = false
-    field.grip = .None
 }
 
 /// Another width, font or height. Call it when the window or the design changes.

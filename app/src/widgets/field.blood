@@ -40,24 +40,6 @@ priv fn field_frame<Msg>(
 /// A field for [[text_field]] and [[labelled_field]] that holds `text`.
 pub fn one_line(text: str) -> botbox.input.Field needs { botbox.input.Glyphs } { botbox.input.Field.new(text, ONE_LINE) }
 
-/// An empty field that shows dots. Hand what it hears to [[receive_secret]].
-pub fn one_secret() -> botbox.input.Field { provide { botbox.input.Glyphs.Columns(MASK) } { botbox.input.Field.new("", ONE_LINE) } }
-
-/// Like `Field.receive`, for a field that shows dots. What is in it cannot be copied out of it.
-pub fn receive_secret(mut field: botbox.input.Field, heard: botbox.input.Heard) -> botbox.input.Outcome needs { botbox.input.Clipboard } {
-    if heard.event is .Do(.Copy) | .Do(.Cut) { return .Nothing }
-    provide { botbox.input.Glyphs.Columns(MASK) } { field.receive(heard) }
-}
-
-/// Like [[text_field]], with dots in place of letters.
-@inline
-pub fn secret_field<Msg>(
-    mut v: ui.View<Msg>, kit: Kit, key: str, field: botbox.input.Field, placeholder: str, send: |move botbox.input.Heard| -> Msg,
-) {
-    let look = botbox.input.Look { mask: MASK, ..input_look(kit, .Body) }
-    field_frame(mut v, kit, key, field, look, placeholder, .None, |move heard| send(move heard))
-}
-
 /// What stands around a field of a form.
 @derive(Eq)
 pub struct FieldWords {
@@ -119,5 +101,3 @@ pub fn text_area<Msg>(
 
 /// The width follows the window as soon as the field hears something.
 priv const ONE_LINE: botbox.input.Shape = botbox.input.Shape { width: 360.0, row_height: 20.0, max_rows: 1 }
-/// How far the dots of a secret are apart.
-priv const MASK: f32 = 8.0

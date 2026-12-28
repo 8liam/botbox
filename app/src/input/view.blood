@@ -14,8 +14,6 @@ pub struct Look {
     pub selection: ui.Color
     /// Also the line under text that an input method composes.
     pub caret: ui.Color
-    /// For a secret: a dot in place of every letter, this far apart. See [[masked]].
-    pub mask: f32 = 0.0
 }
 
 /// An event with the place of the input in its window.
@@ -33,7 +31,7 @@ pub fn input_view<Msg>(
 ) {
     let style = v.style(ui.Style { clip_children: true })
     v.stack(key, ui.Box { h: .Fixed(field.height()), style }) { mut v => paint(mut v, field, look, placeholder) }
-    if look.mask == 0.0 { v.describe(0, field.text()) }
+    v.describe(0, field.text())
     v.describe_label(placeholder)
     v.on_input(|move event| {
         match hear(field, event, return_key) {
@@ -52,8 +50,7 @@ priv fn paint<Msg>(mut v: ui.View<Msg>, field: Field, look: Look, placeholder: s
     for index in first..end {
         let row = field.rows.list[index]
         if row.start == row.end { continue }
-        if look.mask > 0.0 { paint_dots(mut v, field, text[row.start..row.end], index, look) }
-        else { paint_row(mut v, field, text[row.start..row.end], index, look.font, look.text) }
+        paint_row(mut v, field, text[row.start..row.end], index, look.font, look.text)
     }
     if field.focused && field.blink.visible {
         let _ = v.paint_rect(ui.PaintRect { at: field.marks.caret, fill: look.caret })
@@ -63,14 +60,6 @@ priv fn paint<Msg>(mut v: ui.View<Msg>, field: Field, look: Look, placeholder: s
 priv fn paint_row<Msg>(mut v: ui.View<Msg>, field: Field, text: str, index: u64, font: ui.Font, color: ui.Color) {
     let at = ui.Rect.new(0.0, row_top(field, index), field.shape.width, field.shape.row_height)
     let _ = v.paint_text(text, ui.PaintText { at, font, color })
-}
-
-priv fn paint_dots<Msg>(mut v: ui.View<Msg>, field: Field, text: str, index: u64, look: Look) {
-    let y = row_top(field, index) + (field.shape.row_height - DOT_SIZE) / 2.0
-    for at in 0..columns(text, text.len()) {
-        let x = at.to_f32() * look.mask + (look.mask - DOT_SIZE) / 2.0
-        let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, DOT_SIZE, DOT_SIZE), fill: look.text, radius: DOT_SIZE / 2.0 })
-    }
 }
 
 /// What an event of the window means here. `None` leaves it to the window.
