@@ -223,7 +223,7 @@ priv fn run(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher) -> V
     // A machine that still runs was left behind, and nobody knows with which rules.
     stop_machine(bot)?
     learn_home(bot.folder)?
-    start_machine(bot, gap)?
+    start_machine(bot, gap, BOOT_WAIT_SEC)?
     let done: Result<Vec<Finding>, Problem> = try with_proxy(bot, gap, task, signals)
     let stopped: Result<(), Problem> = try stop_machine(bot)
     if stopped is .Err(problem) { fail Problem { text: problem.text.clone() } }

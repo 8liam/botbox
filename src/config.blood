@@ -91,8 +91,17 @@ pub const SSH_PROGRAM: str = "/usr/bin/ssh"
 pub const MACHINE_PID_FILES: [str; 2] = ["ha.pid", "vz.pid"]
 pub const PROCESS_PROGRAM: str = "/bin/ps"
 pub const PLAIN_PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
-pub const START_LIMIT_NS: u64 = 240 * SECOND_NS
+/// How long a machine may take until it answers. One that boots does so in about 16 seconds here. The
+/// app gives up after 120, and by then the reason has to be in the log.
+pub const BOOT_WAIT_SEC: u64 = 100
+/// The first boot of a new machine or a copy has more to do, and nobody waits for it with a message.
+pub const FIRST_BOOT_WAIT_SEC: u64 = 180
+/// What Lima gets on top of that for itself.
+pub const START_MARGIN_NS: u64 = 60 * SECOND_NS
+/// How long `down` waits for another botbox to end by itself.
 pub const STOP_LIMIT_NS: u64 = 200 * SECOND_NS
+/// How long a machine may take to shut down before its process is ended. One that listens needs seconds.
+pub const SHUTDOWN_LIMIT_NS: u64 = 60 * SECOND_NS
 /// The longest name of a Bot's folder. macOS allows 103 letters for a socket, and the longest one in
 /// there is that of the machine's ssh: `/t3os/.local/lima/t3os/ssh.sock.` and 16 letters more.
 pub const LONGEST_FOLDER: u64 = 55
