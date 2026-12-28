@@ -49,6 +49,9 @@ pub struct Browser {
     pub busy: bool
     /// This window has the mouse and the keyboard.
     pub mine: bool
+    /// When the agent did something in it last: the higher, the later. 0 is an empty page, and an older
+    /// engine does not say.
+    pub used: Option<u64> = .None
 }
 
 /// The keeper's word on a bot.

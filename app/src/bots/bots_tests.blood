@@ -48,7 +48,7 @@ test "that a service does not answer shows until something else is said" {
 
 test "the word on a bot survives its file" {
     let step = Step { id: "7", site: "shop.example", to: "pay.example", act: "Buy \"now\"", fields: [("card", "none\n")], hidden: 2 }
-    let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false }] }
+    let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3) }] }
     assert now_in(now_text(now)) == now
     assert now_in("nonsense") == Now {}
 }

@@ -218,12 +218,15 @@ fn App.bot(app: App) -> Option<botbox.bots.Bot> {
     .None
 }
 
-/// The browser on the screen: one that needs the person, else the first.
+/// The browser on the screen: one that needs the person or has their hand, else the one used last.
 fn App.browser(app: App) -> Option<botbox.bots.Browser> {
     let .Some(bot) = app.bot() else { return .None }
     if app.page != .Talk || bot.now.browsers.is_empty() { return .None }
-    for browser in bot.now.browsers { if browser.step is .Some(_) || browser.asked is .Some(_) { return .Some(browser.clone()) } }
-    .Some(bot.now.browsers[0].clone())
+    for browser in bot.now.browsers { if browser.step is .Some(_) || browser.asked is .Some(_) || browser.mine { return .Some(browser.clone()) } }
+    // A price watch has a browser of its own, and the one of the talk may still be empty then.
+    let best = bot.now.browsers[0].clone()
+    for browser in bot.now.browsers { if (browser.used ?? 0) > (best.used ?? 0) { best = browser.clone() } }
+    if best.used == .Some(0) { .None } else { .Some(best) }
 }
 
 /// What the tasks beside the window have to look after.

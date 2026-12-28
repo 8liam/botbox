@@ -11,7 +11,7 @@ pub fn browsers_in(list: std.json.Value) -> Option<Vec<Browser>> {
         browsers.push(Browser {
             name: text_at(one, "name"), asked: if asked == "" { .None } else { .Some(asked) }
             step: if one.get_view("proposal") is .Some(proposal) { step_in(proposal) } else { .None }
-            busy: flag_at(one, "busy"), mine: flag_at(one, "mine")
+            busy: flag_at(one, "busy"), mine: flag_at(one, "mine"), used: if one.get_view("used") is .Some(_) { .Some(number_at(one, "used")) } else { .None }
         })
     }
     .Some(browsers)
@@ -37,7 +37,8 @@ priv fn browsers_text(browsers: Vec<Browser>) -> str {
             "{\"id\":${quote(step.id)},\"shown\":{\"site\":${quote(step.site)},\"to\":${quote(step.to)},\"act\":${quote(step.act)},\"fields\":[${std.text.join(fields, ",")}],\"hidden\":${step.hidden}}}"
         } else { "null" }
         let asked = if browser.asked is .Some(site) { quote(site) } else { "null" }
-        list.push("{\"name\":${quote(browser.name)},\"asked\":$asked,\"proposal\":$step,\"busy\":${browser.busy},\"mine\":${browser.mine}}")
+        let used = if browser.used is .Some(minute) { ",\"used\":$minute" } else { "" }
+        list.push("{\"name\":${quote(browser.name)},\"asked\":$asked,\"proposal\":$step,\"busy\":${browser.busy},\"mine\":${browser.mine}$used}")
     }
     "[${std.text.join(list, ",")}]"
 }

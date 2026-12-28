@@ -167,3 +167,20 @@ test "what the person looks at stays there when earlier messages come before it"
         assert app.wish().earlier == 0
     }
 }
+
+priv fn named(name: str, used: Option<u64>, mine: bool) -> botbox.bots.Browser { botbox.bots.Browser { name: name.clone(), asked: .None, step: .None, busy: false, mine, used } }
+
+test "the browser that was used last is shown, and none while all are empty" {
+    provide { botbox.input.Glyphs.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        for (browsers, shown) in [
+            ([named("talk", .Some(0), false), named("watch", .Some(7), false)], "watch"), ([named("talk", .Some(9), false), named("watch", .Some(7), false)], "talk")
+            ([named("talk", .Some(1), true), named("watch", .Some(7), false)], "talk"), ([named("old", .None, false), named("older", .None, false)], "old")
+            ([named("talk", .Some(0), false), named("watch", .Some(0), false)], "")
+        ] {
+            app.seen.bots[0].now.browsers = [browsers[0].clone(), browsers[1].clone()]
+            assert (if app.browser() is .Some(found) { found.name.clone() } else { "" }) == shown
+        }
+    }
+}
