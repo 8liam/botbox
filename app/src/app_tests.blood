@@ -99,6 +99,7 @@ test "options" {
 test "a model's name for people" {
     assert model_name("claude-opus-5-6") == "Claude Opus 5.6"
     assert model_name("") == OWN_MODEL
+    assert model_name("gpt-6.2-sol") == "GPT-6.2 Sol"
 }
 
 test "names of price watches, money and the plan" {

@@ -50,7 +50,9 @@ What it says when it refuses is shown to the person.
   started from a terminal has the terminal's permissions.
 - The window never sees the person's sign-in or the API key. The bots use the Claude Code that is
   already signed in on this Mac. Only when it is not does the window offer "Sign in with Claude
-  Code", which opens a Terminal with the sign-in of Claude Code itself.
+  Code", which opens a Terminal with the sign-in of Claude Code itself. A bot with a GPT model uses
+  the Codex on this Mac and its sign-in. When Codex is not signed in, the answer in the chat says so,
+  and the window has no button for it yet.
 - A bot's notes are shown as text and can be cleared. For the bot they are something it read, and not
   an instruction. The job is the instruction, and only the person writes it.
 - A new bot may open every public site. That is right for a machine that holds nothing worth taking.

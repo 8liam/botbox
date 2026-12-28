@@ -126,8 +126,10 @@ const SITES_HELP: str = "What its browser may open. A * is every public site. Cl
 const ALL_SITES: str = "Every public site"
 const NO_SITES: str = "None"
 const MODEL_LABEL: str = "Model"
-/// The models that a person can choose, the usual one first.
-const MODELS: [str; 3] = ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5"]
+/// The models that a person can choose, the usual one first. The second half is on another plan.
+const MODELS: [str; 6] = ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"]
+const MODELS_IN_ROW: u64 = 3
+const MODEL_HELP: str = "Claude uses the Claude Code on this Mac and your Claude plan. GPT uses the Codex on this Mac and your ChatGPT plan. Changing between them starts a new talk."
 const SHARE_LABEL: str = "Most of your plan in a day"
 const SHARE_HELP: str = "In dollars at list prices. Nobody pays them on a plan, they only measure the bot's work."
 const WATCHES: str = "Price watches"
