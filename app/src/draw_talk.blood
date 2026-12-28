@@ -145,7 +145,11 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     match laid.row {
         .Said { part, index, again } => match part.piece {
-            .Person(_) => draw_person(laid.pages[0], "", kit, mut v)
+            .Person(text) => v.col("mine", ui.Box { h: .Hug }) { mut v =>
+                draw_person(laid.pages[0], "", kit, mut v)
+                // While words are looked for, all of it shows.
+                if folded(text) is .Some(_) && app.finding is .None { draw_fold(laid.unfolded.is_empty(), index, kit, mut v) }
+            }
             .Bot(_) => v.col("bot", ui.Box { pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
                 botbox.prose.draw(mut v, kit, "text", laid.pages[0], width - 2.0 * INSET, botbox.prose.Seen {}) { move tap => .Tap { tap } }
             }
@@ -200,6 +204,18 @@ priv fn draw_person(page: botbox.prose.Page, waits: str, kit: botbox.widgets.Kit
             botbox.prose.draw(mut v, kit, "text", page, bubble - 2.0 * BUBBLE_PAD, botbox.prose.Seen {}) { move tap => .Tap { tap } }
         }
         v.describe_label(YOU)
+    }
+}
+
+/// Under a long message: shows the rest of it, or puts it away.
+priv fn draw_fold(is_folded: bool, index: u64, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
+    v.row("fold", ui.Box { h: .Fixed(DEED), justify: .End, align: .Center }) { mut v =>
+        let ink = if v.hover_within(v.scope_id().child("all")) { kit.colors().ink } else { kit.colors().dim }
+        v.row("all", ui.Box { w: .Hug, h: .Fill, gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
+            v.on_click(.Unfold { key: deeds_key(index) })
+            botbox.widgets.line(mut v, kit, "words", if is_folded { SHOW_ALL } else { SHOW_LESS }, botbox.widgets.Line { text: .Small, color: ink })
+            botbox.icons.icon(mut v, "arrow", if is_folded { .ChevronRight } else { .ChevronDown }, botbox.theme.ICON_SMALL, ink)
+        }
     }
 }
 

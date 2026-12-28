@@ -498,6 +498,8 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Solo => app.solo = !app.solo
         .Unfold(key) => {
             app.lane.follows = false
+            // The selected letters of a message may not be there any more.
+            if app.finding is .None { app.selecting = .None }
             if app.unfolded.contains(key) { app.unfolded.retain({ one => one != key }) } else { app.unfolded.push(key.clone()) }
         }
         .Tap(tap) => match tap {

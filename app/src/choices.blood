@@ -11,7 +11,7 @@ fn App.choices_at(app: App, x: f32, y: f32) -> Vec<Choice> {
     let .Some(row) = app.row_at(y) else { return choices }
     let laid = app.rows[row]
     let .Some((left, top)) = text_place(laid) else { return choices }
-    choices.push(Choice { title: COPY_MESSAGE, does: [.Copy { text: laid.pages[0].all_text() }] })
+    choices.push(Choice { title: COPY_MESSAGE, does: [.Copy { text: whole_text(laid) }] })
     if laid.pages[0].link_at(x - app.layout().chat_x - left, y + app.lane.offset - app.lane.top_of(row + 1) - top) is .Some(target) {
         choices.push(Choice {})
         choices.push(Choice { title: OPEN_LINK, does: [.Tap { tap: .Link { target: target.clone() } }] })
@@ -108,3 +108,6 @@ fn show_choices(mut app: App) -> bool needs { native.MenuSys } {
     for msg in choices[at].does { app.inbox.push(msg.clone()) }
     true
 }
+
+/// What the person wrote, also when only its first lines show.
+priv fn whole_text(laid: Laid) -> str { if laid.row is .Said { part, .. } && part.piece is .Person(text) { text.clone() } else { laid.pages[0].all_text() } }

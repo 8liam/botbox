@@ -92,6 +92,23 @@ pub fn page_of(markdown: str, theme: botbox.theme.Theme, width: f32, ink: Ink = 
     page
 }
 
+/// What a person typed. A new line stays a new line there, which markdown alone would not do.
+pub fn typed_page(text: str, theme: botbox.theme.Theme, width: f32) -> Page needs { Letters } { page_of(with_breaks(text), theme, width) }
+
+/// Two spaces at the end of a line are a break in markdown. In a block of code they would be part of it.
+fn with_breaks(text: str) -> str {
+    let lines: Vec<str> = []
+    let in_code = false
+    for line in text.split("\n") {
+        let is_fence = line.trim_start().starts_with(FENCE)
+        if is_fence { in_code = !in_code }
+        lines.push(if in_code || is_fence || line.trim() == "" { line.clone() } else { "$line  " })
+    }
+    std.text.join(lines, "\n")
+}
+
+priv const FENCE: str = "```"
+
 /// Text as it is, without markdown.
 pub fn plain_page(text: str, theme: botbox.theme.Theme, look: botbox.theme.Text, width: f32, ink: Ink = .Plain) -> Page needs { Letters } {
     let page = Page {}

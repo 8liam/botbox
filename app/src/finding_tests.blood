@@ -73,3 +73,23 @@ test "the same find stays marked when earlier messages come before it" {
         assert app.selecting is .Some(marked) && marked.first.row == 1
     }
 }
+
+test "a long message is folded, but found and copied whole" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let list = std.text.join([ "lamp $at" for at in 0..60 ], "\n")
+        let app = open_talk([list.clone(), "ok"])
+        let low = app.rows[0].height
+        assert !app.rows[0].pages[0].all_text().contains("lamp 59")
+        app.inbox.push(.Unfold { key: deeds_key(0) })
+        app.turn(app.now_ns + 1, 0)
+        assert app.rows[0].height > low * 3.0 && app.rows[0].pages[0].all_text().contains("lamp 59")
+        hear_one(mut app, .Unfold { key: deeds_key(0) })
+        assert app.rows[0].height == low
+        hear_one(mut app, .OpenFind)
+        hear_one(mut app, finds("lamp 59"))
+        assert app.selected_text() == "lamp 59"
+        hear_one(mut app, .Find { event: .Close })
+        assert app.rows[0].height == low && !app.has_selection()
+        assert folded("short") is .None && folded("x".repeat(3_000)) is .Some(brief) && brief.len() == FOLDED_LETTERS + 3
+    }
+}

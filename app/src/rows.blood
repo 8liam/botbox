@@ -135,8 +135,10 @@ fn deeds_key(index: u64) -> str { "$index" }
 fn deed_key(index: u64, id: str) -> str { "$index:$id" }
 
 priv fn App.unfolded_in(app: App, row: Row) -> Vec<str> {
-    let .Said { index, .. } = row else { return [] }
+    let .Said { part, index, .. } = row else { return [] }
     let own = deeds_key(index)
+    // What is folded cannot be found.
+    if app.finding is .Some(_) && part.piece is .Person { .. } { return [own] }
     app.unfolded.filter({ key => key == own || key.starts_with("$own:") })
 }
 
@@ -147,7 +149,7 @@ priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32)
             (pages, height + if again != "" && !has_sign_in(part) { botbox.theme.CONTROL + SIGN_IN_ROOM } else { 0.0 })
         }
         .Earlier => (Vec.new<botbox.prose.Page>(), botbox.theme.CONTROL + PART_GAP)
-        .Unsent(text) => lay_person(text, theme, width)
+        .Unsent(text) => lay_person(folded(text) ?? text, theme, width)
         .Step { step, .. } => lay_step(step, theme, width)
         .Doing { phase, note, .. } => {
             let page = botbox.prose.plain_page(if phase == .Failed { botbox.bots.plain(note) } else { "" }, theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
@@ -166,8 +168,17 @@ priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32)
     Laid { row: row.clone(), width, unfolded: unfolded.clone(), pages, height }
 }
 
+/// The first lines of a message that would fill the window, such as a list that was pasted. None for the
+/// others.
+fn folded(text: str) -> Option<str> {
+    let lines = text.split("\n")
+    if lines.len() <= FOLD_OVER_LINES && std.text.char_count(text) <= FOLD_OVER_LETTERS { return .None }
+    let first = std.text.join(lines[..std.num.min(lines.len(), FOLDED_LINES)].to_vec(), "\n")
+    .Some(if std.text.char_count(first) > FOLDED_LETTERS { "${short(first, FOLDED_LETTERS)}..." } else { first })
+}
+
 priv fn lay_person(text: str, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
-    let page = botbox.prose.page_of(text, theme, std.f32.floor(width * BUBBLE_SHARE) - 2.0 * BUBBLE_PAD)
+    let page = botbox.prose.typed_page(text, theme, std.f32.floor(width * BUBBLE_SHARE) - 2.0 * BUBBLE_PAD)
     let height = page.height + 2.0 * BUBBLE_PAD_Y + PART_GAP + 8.0
     ([page], height)
 }
@@ -177,7 +188,11 @@ priv fn has_sign_in(part: botbox.bots.Part) -> bool { part.piece is .Ended { why
 
 priv fn lay_part(part: botbox.bots.Part, index: u64, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
     match part.piece {
-        .Person(text) => lay_person(text, theme, width)
+        .Person(text) => {
+            let brief = folded(text)
+            let (pages, height) = lay_person(if unfolded.is_empty() { brief ?? text } else { text }, theme, width)
+            (pages, height + if brief is .Some(_) { DEED } else { 0.0 })
+        }
         .Bot(text) => {
             let page = botbox.prose.page_of(botbox.bots.plain(text), theme, width - 2.0 * INSET)
             let height = page.height + PART_GAP
