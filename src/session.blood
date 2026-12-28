@@ -69,7 +69,8 @@ priv fn await_tunnel(bot: Bot) needs { std.sys.Process } fails { Problem } {
 
 /// What a run does once the machine has its proxy.
 priv enum Task {
-    Serve
+    /// With the port of a stand-in for the model's service, if this is a test.
+    Serve { stand_in: Option<u16> }
     Check { places: Vec<Place>, port: u16 }
     /// The check between this Bot and another one that runs.
     Beside { other: Bot, port: u16 }
@@ -100,8 +101,8 @@ priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sy
 }
 
 /// From here on a stand-in can start an agent. A check never opens the desk.
-priv fn open_desk(bot: Bot, browser_listener: std.os.Fd, signals: std.sys.SignalWatcher, broke: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>, mut tunnel: std.sys.IoChild)
-    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt } fails { Problem } {
+priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, signals: std.sys.SignalWatcher, broke: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>, mut tunnel: std.sys.IoChild)
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Env, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt } fails { Problem } {
     let listener = listen_at(bot, PASS_SOCKET)?
     defer std.sys.Net.close_quiet(move listener)
     let viewers = listen_to_viewers(bot.watch_port)?
@@ -109,6 +110,8 @@ priv fn open_desk(bot: Bot, browser_listener: std.os.Fd, signals: std.sys.Signal
     let token = new_watch_token(bot.folder)?
     let windows = std.sync.Mutex.new<Vec<Window>>([])
     defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    // The environment belongs to one thread.
+    let person = person_home()
     let watched: Result<(), Problem> = scope {
         let desk = fork {
             let _: Result<(), std.sys.IoError> = try serve_desk(listener, bot, passes)
@@ -123,7 +126,13 @@ priv fn open_desk(bot: Bot, browser_listener: std.os.Fd, signals: std.sys.Signal
             broke.store(true, .Release)
         }
         let routines = fork { serve_routines(bot) }
+        let agent = fork {
+            // Without it the browsers and an agent in the machine still work.
+            let served: Result<(), Problem> = try serve_agent_on_mac(bot, person, stand_in)
+            if served is .Err(problem) { std.sys.Stdio.eprintln("botbox: no agent on this Mac: ${problem.text}") }
+        }
         let result: Result<(), Problem> = try keep_watch(bot, signals, broke, mut tunnel)
+        std.tasks.Task.cancel(move agent)
         std.tasks.Task.cancel(move routines)
         std.tasks.Task.cancel(move page)
         std.tasks.Task.cancel(move browsers)
@@ -138,15 +147,15 @@ priv fn nonce() -> str needs { std.sys.Random } fails { Problem } {
 }
 
 priv fn do_task(bot: Bot, browser_listener: std.os.Fd, gap: Gap, task: Task, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>) -> Vec<Finding>
-    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.tasks.Tasks, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.tasks.Tasks, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
     let tunnel = open_tunnel(bot)?
     let done: Result<Vec<Finding>, Problem> = try {
         await_tunnel(bot)?
         point_at_proxy(bot)?
         give_browser(bot)?
         match task {
-            .Serve => {
-                open_desk(bot, browser_listener, signals, proxy_ended, passes, mut tunnel)?
+            .Serve { stand_in } => {
+                open_desk(bot, stand_in, browser_listener, signals, proxy_ended, passes, mut tunnel)?
                 []
             }
             .Check { places, port } => run_checks(bot, port, places, gap, nonce()?)?
@@ -162,7 +171,7 @@ priv fn do_task(bot: Bot, browser_listener: std.os.Fd, gap: Gap, task: Task, sig
 
 /// The proxy beside the task. When the task ends, however it ends, the proxy ends too.
 priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher) -> Vec<Finding>
-    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
     fails { Problem } {
     let listener = listen_at(bot, PROXY_SOCKET)?
     defer std.sys.Net.close_quiet(move listener)
@@ -203,7 +212,7 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
 
 /// Starts the machine, does the task and stops the machine, in every case.
 priv fn run(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher) -> Vec<Finding>
-    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
     fails { Problem } {
     // A machine that still runs was left behind, and nobody knows with which rules.
     stop_machine(bot)?
@@ -222,14 +231,14 @@ priv fn watch_signals() -> std.sys.SignalWatcher needs { std.sys.Signals } fails
     try { std.sys.Signals.open([.Int, .Term, .Hup])? } catch { error => fail problem_of("the signals", error) }
 }
 
-pub fn serve(bot: Bot)
-    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+pub fn serve(bot: Bot, stand_in: Option<u16>)
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
     fails { Problem } {
     let lock = take_lock(bot)?
     defer std.sys.Fs.close_quiet(move lock)
     let signals = watch_signals()?
     defer { std.sys.Signals.close(move signals) ?? () }
-    let _ = run(bot, .None, .Serve, signals)?
+    let _ = run(bot, .None, .Serve { stand_in }, signals)?
 }
 
 /// A port that nothing on this Mac listens on, at any address.
@@ -269,7 +278,7 @@ priv fn sum_up(findings: Vec<Finding>) -> Verdict needs { std.sys.Stdio } {
 
 /// Runs the check on a machine that nobody uses, or with `other` the check between two of them.
 pub fn prove(bot: Bot, places: Vec<Place>, other: Option<Bot>) -> Verdict
-    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
     fails { Problem } {
     let lock = take_lock(bot)?
     defer std.sys.Fs.close_quiet(move lock)
@@ -282,7 +291,7 @@ pub fn prove(bot: Bot, places: Vec<Place>, other: Option<Bot>) -> Verdict
 
 /// Takes one wall between two Bots away at a time and expects red.
 pub fn test_beside(bot: Bot, other: Bot) -> bool
-    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
     fails { Problem } {
     let lock = take_lock(bot)?
     defer std.sys.Fs.close_quiet(move lock)
@@ -320,7 +329,7 @@ priv fn only_red(findings: Vec<Finding>, group: Group) -> bool {
 /// Takes one protection away at a time, towards nothing but what the check planted itself, and
 /// expects red exactly there. The last run has all of them back and must be green.
 pub fn test_the_check(bot: Bot) -> bool
-    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
     fails { Problem } {
     let lock = take_lock(bot)?
     defer std.sys.Fs.close_quiet(move lock)

@@ -1,0 +1,53 @@
+// The limits of the person's own plan. Bots share it with everything else the person does, so they
+// stop while a part of it is left.
+namespace botbox
+
+/// One window of the plan's limits, and how much of it is used, in percent.
+pub struct PlanWindow {
+    pub name: str
+    pub used: f64
+    pub resets: str
+}
+
+/// Those that a plan always has. Without them nobody knows what is left.
+priv const NEEDED_WINDOWS: [str; 2] = ["five_hour", "seven_day"]
+
+/// The windows as the agent program reports them. None when it does not.
+pub fn plan_windows(answer: std.json.Value) -> Option<Vec<PlanWindow>> {
+    if !flag_at(answer, "rate_limits_available") { return .None }
+    let .Some(limits) = answer.get_view("rate_limits") else { return .None }
+    let .Object { keys, .. } = limits else { return .None }
+    let windows: Vec<PlanWindow> = []
+    for at in 0..keys.len() {
+        let name = keys[at].clone()
+        // One for paid use beyond the plan is no window of the plan, and it is never touched.
+        if name.contains("overage") || name.contains("extra") { continue }
+        if limits.get_view(name) is .Some(window) && window.get_view("utilization") is .Some(share) && share.as_f64() is .Some(used) {
+            windows.push(PlanWindow { name: name.clone(), used, resets: text_at(window, "resets_at") })
+        }
+    }
+    for needed in NEEDED_WINDOWS {
+        let there = false
+        for window in windows { there = there || window.name == needed }
+        if !there { return .None }
+    }
+    .Some(windows)
+}
+
+/// The first window of which the bots have used up their part.
+pub fn full_window(windows: Vec<PlanWindow>, reserve: u64) -> Option<str> {
+    let most = 100.0 - reserve.to_f64()
+    for window in windows { if window.used >= most { return .Some("${window.name} is ${window.used.round().to_i64()} percent used and starts again at ${window.resets}") } }
+    .None
+}
+
+/// What the service says about the limits in the middle of a run. True when the run has to end now:
+/// a limit is reached, or the plan would go on as paid use.
+pub fn plan_is_over(event: std.json.Value) -> bool {
+    let .Some(info) = event.get_view("rate_limit_info") else { return true }
+    text_at(info, "status") == "rejected" || flag_at(info, "isUsingOverage") || flag_at(info, "overageInUse")
+}
+
+/// Dollars as the program reports them, as billionths. What a run on a plan is worth at list prices:
+/// nobody pays it, but it measures how much of the plan went into it.
+pub fn worth_of(dollars: f64) -> u64 { if dollars > 0.0 && dollars < 1_000_000.0 { (dollars * DOLLAR.to_f64()).ceil().to_u64() } else { 0 } }

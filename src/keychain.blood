@@ -10,8 +10,11 @@ priv fn is_key(text: str) -> bool {
 }
 
 /// The key, or none when there is none.
-pub fn stored_key() -> Option<str> needs { std.sys.Process } {
-    let command = std.sys.argv_command([KEYCHAIN_PROGRAM, "find-generic-password", "-s", PROGRAM_NAME, "-a", KEYCHAIN_ACCOUNT, "-w"])
+pub fn stored_key() -> Option<str> needs { std.sys.Process } { secret_in_keychain(KEYCHAIN_ACCOUNT) }
+
+/// What the login Keychain keeps for botbox under a name.
+pub fn secret_in_keychain(account: str) -> Option<str> needs { std.sys.Process } {
+    let command = std.sys.argv_command([KEYCHAIN_PROGRAM, "find-generic-password", "-s", PROGRAM_NAME, "-a", account.clone(), "-w"])
     command.stdout = .Capture
     let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
     let .Some(output) = ran else { return .None }
@@ -19,15 +22,28 @@ pub fn stored_key() -> Option<str> needs { std.sys.Process } {
     if is_key(key) { .Some(key) } else { .None }
 }
 
-/// Hands the key over through a pipe: other programs can read the arguments of a process.
-pub fn store_key(text: str) needs { std.sys.Process } fails { Problem } {
-    let key = text.trim().clone()
-    if !is_key(key) { fail Problem { text: "that is no API key" } }
+/// Gives the program of the Keychain its orders through a pipe: other programs can read the arguments
+/// of a process. With an empty `home`, it is the Keychain of the person.
+priv fn tell_keychain(home: str, orders: str) needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.argv_command([KEYCHAIN_PROGRAM, "-i"])
+    command.stdout = .Capture
+    if home != "" { command.env = .Some(["HOME=$home", "PATH=$PLAIN_PATH"]) }
     try {
-        let shell = std.sys.spawn_stdin(std.sys.argv_command([KEYCHAIN_PROGRAM, "-i"]))?
-        let written: Result<(), std.sys.IoError> = try std.sys.PipeChild.write_all(mut shell, "add-generic-password -U -s $PROGRAM_NAME -a $KEYCHAIN_ACCOUNT -w \"$key\"\n")
+        let shell = std.sys.spawn_stdin(command)?
+        let written: Result<(), std.sys.IoError> = try std.sys.PipeChild.write_all(mut shell, orders)
         let _ = std.sys.PipeChild.close(move shell)?
         if written is .Err(error) { fail error }
     } catch { error => fail problem_of("the Keychain", error) }
-    if stored_key() != .Some(key) { fail Problem { text: "the Keychain did not keep the key" } }
+}
+
+pub fn keep_in_keychain(account: str, secret: str) needs { std.sys.Process } fails { Problem } {
+    if !is_key(secret) { fail Problem { text: "that cannot go into the Keychain" } }
+    tell_keychain("", "add-generic-password -U -s $PROGRAM_NAME -a $account -w \"$secret\"\n")?
+    if secret_in_keychain(account) != .Some(secret.clone()) { fail Problem { text: "the Keychain did not keep it" } }
+}
+
+pub fn store_key(text: str) needs { std.sys.Process } fails { Problem } {
+    let key = text.trim().clone()
+    if !is_key(key) { fail Problem { text: "that is no API key" } }
+    keep_in_keychain(KEYCHAIN_ACCOUNT, key)?
 }

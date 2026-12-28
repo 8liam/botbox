@@ -1,0 +1,116 @@
+// The tools of an agent that runs on the Mac. The list stands here and not in the machine, so
+// nothing in there can add a tool, or put words into the description of one.
+namespace botbox
+
+@derive(Copy)
+priv enum Kind { Text, Flag, Number, Texts, Fields }
+
+/// One thing a tool can be told.
+priv struct Field {
+    name: str
+    kind: Kind
+    about: str
+    needed: bool
+}
+
+priv struct Tool {
+    name: str
+    about: str
+    fields: Vec<Field>
+}
+
+priv const TARGET: str = "The ref of the element in the snapshot, such as e12, or a selector that fits only it"
+priv const ELEMENT: str = "What the element is, in a few words"
+pub const SHELL_TOOL: str = "shell"
+pub const WRITE_TOOL: str = "write_file"
+
+priv fn needs_field(name: str, kind: Kind, about: str) -> Field { Field { name: name.clone(), kind, about: about.clone(), needed: true } }
+
+priv fn may_field(name: str, kind: Kind, about: str) -> Field { Field { name: name.clone(), kind, about: about.clone(), needed: false } }
+
+priv fn tool(name: str, about: str, fields: Vec<Field>) -> Tool { Tool { name: name.clone(), about: about.clone(), fields: fields.clone() } }
+
+/// Everything an agent on the Mac can do. All of it happens in the machine.
+priv fn toolbox() -> Vec<Tool> {
+    [
+        tool("browser_navigate", "Opens an address in the browser and answers with a snapshot of the page.", [needs_field("url", .Text, "The address")])
+        tool("browser_navigate_back", "Goes back to the page before.", [])
+        tool("browser_snapshot", "Reads the accessibility tree of the page. Each element has a ref for the other tools.", [may_field("target", .Text, "Only the part below this element"), may_field("depth", .Number, "How deep to read")])
+        tool("browser_find", "Looks for words in the snapshot of the page and answers with the elements around them. Give text or regex.", [may_field("text", .Text, "Words to look for"), may_field("regex", .Text, "Or a pattern"), may_field("maxResults", .Number, "How many answers at most")])
+        tool("browser_click", "Clicks an element.", [needs_field("target", .Text, TARGET), may_field("element", .Text, ELEMENT), may_field("doubleClick", .Flag, "Clicks twice")])
+        tool("browser_type", "Types text into a field.", [needs_field("target", .Text, TARGET), needs_field("text", .Text, "The text"), may_field("element", .Text, ELEMENT), may_field("submit", .Flag, "Presses Enter after it")])
+        tool("browser_fill_form", "Fills several fields at once.", [needs_field("fields", .Fields, "The fields")])
+        tool("browser_press_key", "Presses a key.", [needs_field("key", .Text, "Its name, such as Enter, or a character")])
+        tool("browser_select_option", "Chooses in a list.", [needs_field("target", .Text, TARGET), needs_field("values", .Texts, "What to choose"), may_field("element", .Text, ELEMENT)])
+        tool("browser_hover", "Holds the pointer over an element.", [needs_field("target", .Text, TARGET), may_field("element", .Text, ELEMENT)])
+        tool("browser_evaluate", "Runs a function in the page and answers with its result. Good for reading many items at once.", [needs_field("function", .Text, "() => { ... } that returns something short")])
+        tool("browser_tabs", "Lists the tabs, opens one, closes one or goes to one.", [needs_field("action", .Text, "list, new, close or select"), may_field("index", .Number, "Which tab"), may_field("url", .Text, "What a new one opens")])
+        tool("browser_wait_for", "Waits until words appear or are gone, or for a time.", [may_field("text", .Text, "Words that should appear"), may_field("textGone", .Text, "Words that should go"), may_field("time", .Number, "Seconds, 30 at most")])
+        tool("browser_handle_dialog", "Answers a dialog of the page.", [needs_field("accept", .Flag, "Yes or no"), may_field("promptText", .Text, "What to enter")])
+        tool("browser_network_requests", "Lists what the page fetched. This can show a public interface of the site that is easier to read than the page.", [needs_field("static", .Flag, "Pictures, fonts and scripts too"), may_field("filter", .Text, "Only addresses that fit this pattern")])
+        tool("browser_network_request", "Shows one of these requests with its answer.", [needs_field("index", .Number, "Its number in the list"), may_field("part", .Text, "Only request-headers, request-body, response-headers or response-body")])
+        tool(PERSON_TOOL, "Asks the person at the Mac to answer the check on the current page, and waits until it opens. Only for a page whose state is check, and only when no public interface, feed, shopping search or other shop gives what the task needs. Once for each site.", [])
+        tool(SHELL_TOOL, "Runs a command with bash in your machine and answers with what it printed.", [needs_field("command", .Text, "The command"), may_field("seconds", .Number, "How long it may run, 120 if you do not say, $MOST_SHELL_SECONDS at most")])
+        tool(WRITE_TOOL, "Writes a text file in your machine.", [needs_field("path", .Text, "The file. Without a / in front it lies in your work folder"), needs_field("text", .Text, "All of its text")])
+    ]
+}
+
+/// The names as an agent program shows them, in the order of the alphabet.
+pub fn tool_names() -> Vec<str> {
+    let names: Vec<str> = []
+    for one in toolbox() { names.push("$TOOL_PREFIX${one.name}") }
+    names.sort()
+    names
+}
+
+priv fn kind_schema(kind: Kind) -> str {
+    match kind {
+        .Text => "\"type\":\"string\""
+        .Flag => "\"type\":\"boolean\""
+        .Number => "\"type\":\"number\""
+        .Texts => "\"type\":\"array\",\"items\":{\"type\":\"string\"}"
+        .Fields => "\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"type\":{\"type\":\"string\",\"enum\":[\"textbox\",\"checkbox\",\"radio\",\"combobox\",\"slider\"]},\"value\":{\"type\":\"string\"}},\"required\":[\"target\",\"name\",\"type\",\"value\"],\"additionalProperties\":false}"
+    }
+}
+
+/// The list as the agent program asks for it.
+priv fn tool_list() -> str {
+    let tools: Vec<str> = []
+    for one in toolbox() {
+        let fields: Vec<str> = []
+        let needed: Vec<str> = []
+        for field in one.fields {
+            fields.push("${quote(field.name)}:{${kind_schema(field.kind)},\"description\":${quote(field.about)}}")
+            if field.needed { needed.push(quote(field.name)) }
+        }
+        tools.push("{\"name\":${quote(one.name)},\"description\":${quote(one.about)},\"inputSchema\":{\"type\":\"object\",\"properties\":{${std.text.join(fields, ",")}},\"required\":[${std.text.join(needed, ",")}],\"additionalProperties\":false}}")
+    }
+    "{\"tools\":[${std.text.join(tools, ",")}]}"
+}
+
+priv fn fits(value: std.json.Value, kind: Kind) -> bool {
+    match kind {
+        .Text => value.is_str()
+        .Flag => value.is_bool()
+        .Number => value.is_number()
+        .Texts | .Fields => value.is_array()
+    }
+}
+
+/// The call with nothing in it but what the list allows. None when the call does not fit.
+priv fn clean_call(name: str, arguments: std.json.Value) -> Option<str> {
+    for one in toolbox() {
+        if one.name != name { continue }
+        let kept: Vec<str> = []
+        for field in one.fields {
+            let .Some(value) = arguments.get_view(field.name) else {
+                if field.needed { return .None }
+                continue
+            }
+            if !fits(value, field.kind) { return .None }
+            kept.push("${quote(field.name)}:${value.encode()}")
+        }
+        return .Some("{${std.text.join(kept, ",")}}")
+    }
+    .None
+}

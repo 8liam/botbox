@@ -1,0 +1,40 @@
+namespace botbox
+
+priv fn read(text: str) -> std.json.Value fails { Problem } {
+    let value: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(read) = value else { fail Problem { text: "a test has bad JSON: $text" } }
+    read
+}
+
+test "the list of tools is good JSON and names each tool once" {
+    let list = read(tool_list())?
+    let names = names_in(list, "tools", "name") ?? []
+    let full: Vec<str> = []
+    for name in names { full.push("$TOOL_PREFIX$name") }
+    assert full == tool_names()
+    for at in 1..names.len() { assert names[at] != names[at - 1] }
+}
+
+test "a call keeps only what the list allows" {
+    assert clean_call("browser_navigate", read("{\"url\":\"https://a.example\",\"filename\":\"/etc/passwd\"}")?) == .Some("{\"url\":\"https://a.example\"}")
+    assert clean_call(SHELL_TOOL, read("{\"command\":\"ls\",\"cwd\":\"/\"}")?) == .Some("{\"command\":\"ls\"}")
+}
+
+test "a call that does not fit is no call" {
+    for (name, arguments) in [("browser_navigate", "{}"), ("browser_navigate", "{\"url\":1}"), ("browser_run_code", "{}"), ("Bash", "{\"command\":\"ls\"}"), (WRITE_TOOL, "{\"path\":\"a\"}")] {
+        assert clean_call(name, read(arguments)?) is .None
+    }
+}
+
+test "text from the machine has a length and no control characters" {
+    assert short_text("a\u{1b}[2Jb\u{7}\n\tc", 100) == "a[2Jb\n\tc"
+    let long = short_text("${"a".repeat(50)}${"b".repeat(50)}", 20)
+    assert long.starts_with("${"a".repeat(10)}\n[... 80 bytes left out")
+    assert long.ends_with("b".repeat(10))
+}
+
+test "a path and a text cannot leave their place in the command" {
+    let line = write_line("a'; touch /tmp/x; '", "b'$(id)")
+    assert line.contains(std.os.shell_quote("a'; touch /tmp/x; '"))
+    assert line.contains(std.os.shell_quote("b'$(id)"))
+}

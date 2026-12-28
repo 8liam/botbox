@@ -1,0 +1,201 @@
+// The agent program on the Mac: Claude Code as Anthropic ships it, signed in by the person in its own
+// way. It gets the tools of the bot and nothing else, and a sandbox stands under that.
+namespace botbox
+
+/// Where the program lives for one Bot.
+pub struct Desk {
+    /// Its home folder, with a Keychain of its own. Bots of one person share it, for they share the
+    /// sign-in.
+    pub home: str
+    pub program: str
+    /// Empty, and different for each Bot, so that each has its own talks.
+    pub work: str
+    pub socket: str
+    /// The way out: a proxy that leads to the model's service only.
+    pub gate_port: u16
+    /// A stand-in for the model's service on this Mac, for tests. It takes a made-up key.
+    pub stand_in: Option<u16>
+}
+
+/// Where Claude Code gets installed.
+priv const PROGRAM_PLACES: [str; 3] = ["/opt/homebrew/bin/claude", "/usr/local/bin/claude", ".local/bin/claude"]
+/// What its signature has to say.
+priv const PROGRAM_SIGNATURE: str = "=anchor apple generic and certificate leaf[subject.OU] = \"Q6L2SF6YDW\" and identifier \"com.anthropic.claude-code\""
+/// The program asks its service here, and renews the sign-in.
+pub const SERVICE_SITES: [str; 2] = ["api.anthropic.com", "platform.claude.com"]
+priv const MADE_UP_KEY: str = "made-up-for-a-test"
+
+/// Rules on top of the common ones: no file of the person, no other program, no clipboard, no signal
+/// to others. The login Keychain is a file of the person, so it is closed as well.
+priv const PROGRAM_RULES: str = """
+    (deny file-read-data file-write* (with no-report) (subpath "/opt") (subpath "/usr/local") (subpath "/Applications") (subpath "/Library/Keychains"))
+    (deny mach-lookup (with no-report))
+    (allow mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.logd") (global-name "com.apple.trustd.agent") (global-name "com.apple.trustd"))
+    (deny signal (with no-report) (target others))
+    (allow signal (target same-sandbox))
+    (deny process-exec* (with no-report))
+
+    """
+
+/// How Claude Code names the folder of the talks that began in a place.
+priv fn talk_folder(work: str) -> str {
+    let bytes: [u8] = work
+    let name = std.bytes.Bytes.new()
+    for byte in bytes { name.push_byte(if std.text.is_ascii_alnum(byte) { byte } else { '-' }) }
+    std.text.from_utf8_lossy(name)
+}
+
+/// Three places in the shared home where each Bot has a folder of its own, and that folder.
+priv fn own_folders(desk: Desk) -> Vec<(str, str)> {
+    let own = talk_folder(desk.work)
+    [
+        ("${desk.home}/work", desk.work.clone())
+        ("${desk.home}/.claude/projects", "${desk.home}/.claude/projects/$own")
+        ("${desk.home}/Library/Caches/claude-cli-nodejs", "${desk.home}/Library/Caches/claude-cli-nodejs/$own")
+    ]
+}
+
+pub fn program_profile(desk: Desk) -> str {
+    let rules = COMMON_RULES.clone()
+    rules.push(PROGRAM_RULES)
+    rules.push("(allow file-read-data file-write* (subpath \"${desk.home}\"))\n")
+    // The talks of other Bots.
+    for (all, mine) in own_folders(desk) {
+        rules.push("(deny file-read-data file-write* (with no-report) (subpath \"$all\"))\n(allow file-read-data file-write* (subpath \"$mine\"))\n")
+    }
+    rules.push("(allow file-read-data (literal \"${desk.program}\"))\n")
+    rules.push("(allow process-exec* (literal \"${desk.program}\") (literal \"$BRIDGE_PROGRAM\") (literal \"$KEYCHAIN_PROGRAM\"))\n")
+    rules.push("(allow network-outbound (literal \"${desk.socket}\") (remote tcp \"localhost:${desk.gate_port}\"))\n")
+    if desk.stand_in is .Some(port) { rules.push("(allow network-outbound (remote tcp \"localhost:$port\"))\n") }
+    rules
+}
+
+/// No built-in tool, no connector of the person's account, no setting, plug-in, command or memory of
+/// theirs. `system` holds the standing instructions, anew for each run.
+priv fn program_words(desk: Desk, system: str, model: str, worth: str, talk: str) -> Vec<str> {
+    let bridge = "{\"mcpServers\":{\"$BRIDGE_NAME\":{\"type\":\"stdio\",\"command\":\"$BRIDGE_PROGRAM\",\"args\":[\"-U\",${quote(desk.socket)}]}}}"
+    let words: Vec<str> = [
+        desk.program.clone()
+        "-p"
+        "--input-format"
+        "stream-json"
+        "--output-format"
+        "stream-json"
+        "--verbose"
+        "--restricted"
+        "--tools"
+        ""
+        "--strict-mcp-config"
+        "--mcp-config"
+        bridge
+        "--setting-sources"
+        ""
+        "--disable-slash-commands"
+        "--no-chrome"
+        "--allowedTools"
+        "mcp__$BRIDGE_NAME"
+        "--system-prompt-snapshot"
+        "off"
+        "--system-prompt"
+        system.clone()
+        "--model"
+        model.clone()
+        "--max-budget-usd"
+        worth.clone()
+    ]
+    if talk != "" { for word in ["--resume", talk.clone()] { words.push(word.clone()) } }
+    words
+}
+
+/// Nothing of this Mac's environment, so no key of the person can take the place of the sign-in.
+priv fn program_env(desk: Desk) -> Vec<str> {
+    let gate = "http://127.0.0.1:${desk.gate_port}"
+    let all: Vec<str> = [
+        "HOME=${desk.home}"
+        "PATH=/usr/bin:/bin"
+        "TMPDIR=${desk.home}/tmp"
+        "CLAUDE_CODE_TMPDIR=${desk.home}/tmp"
+        "USER=$PROGRAM_NAME"
+        "HTTPS_PROXY=$gate"
+        "HTTP_PROXY=$gate"
+        "DISABLE_AUTOUPDATER=1"
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+        "ENABLE_CLAUDEAI_MCP_SERVERS=false"
+        "ENABLE_TOOL_SEARCH=false"
+        "MCP_TOOL_TIMEOUT=${STEP_LIMIT_NS / 1_000_000}"
+    ]
+    if desk.stand_in is .Some(port) { for one in ["NO_PROXY=127.0.0.1", "ANTHROPIC_BASE_URL=http://127.0.0.1:$port", "ANTHROPIC_API_KEY=$MADE_UP_KEY"] { all.push(one.clone()) } }
+    all
+}
+
+pub fn program_command(desk: Desk, system: str, model: str, worth: str, talk: str) -> std.sys.Command {
+    let words: Vec<str> = [SANDBOX_PROGRAM, "-p", program_profile(desk)]
+    for word in program_words(desk, system, model, worth, talk) { words.push(word.clone()) }
+    let command = std.sys.argv_command(words)
+    std.sys.in_dir(mut command, desk.work)
+    command.env = .Some(program_env(desk))
+    command
+}
+
+/// The home folder of the person.
+pub fn person_home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(HOME_VARIABLE) ?? "/var/empty" }
+
+/// The installed program, if it is the one that Anthropic signed.
+pub fn find_program(person: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    for place in PROGRAM_PLACES {
+        let found: Option<str> = try std.sys.Fs.resolve(if place.starts_with("/") { place } else { "$person/$place" })
+        let .Some(program) = found else { continue }
+        if !is_safe_path(program) { continue }
+        if works_here(["/usr/bin/codesign", "--verify", "-R$PROGRAM_SIGNATURE", program.clone()]) { return program }
+        fail Problem { text: "$program is not Claude Code as Anthropic signed it" }
+    }
+    fail Problem { text: "Claude Code is not installed on this Mac" }
+}
+
+/// Makes the home folder of the program, with a Keychain of its own. The login Keychain keeps the
+/// password of that one.
+pub fn prepare_home(home: str) needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Problem } {
+    let keychain = "$home/Library/Keychains/login.keychain-db"
+    try {
+        std.sys.Fs.make_dir_all("$home/Library/Keychains")?
+        std.sys.Fs.make_dir_all("$home/tmp")?
+        std.sys.Fs.make_dir_all("$home/work")?
+    } catch { error => fail problem_of("the home folder of the agent program", error) }
+    do_here(["/bin/chmod", "700", home.clone()])?
+    let there: Option<bool> = try std.sys.Fs.exists(keychain)
+    let known = secret_in_keychain(HOME_ACCOUNT)
+    if there == .Some(false) {
+        let secret = random_hex(PASS_BYTES)?
+        tell_keychain("$home", "create-keychain -p $secret \"$keychain\"\nset-keychain-settings \"$keychain\"\n")?
+        keep_in_keychain(HOME_ACCOUNT, secret)?
+    } else if known is .Some(secret) {
+        tell_keychain("$home", "unlock-keychain -p $secret \"$keychain\"\n")?
+    } else {
+        fail Problem { text: "the login Keychain does not know the password of $keychain" }
+    }
+}
+
+/// Gives the Bot its own empty folder in that home.
+pub fn desk_of(bot: Bot, person: str, gate_port: u16, stand_in: Option<u16>) -> Desk needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Problem } {
+    let home = "${bot.purse}/$AGENT_HOME"
+    prepare_home(home)?
+    let work = "$home/work/${hex(digest_of(bot.folder))[0..WORK_NAME_LETTERS]}"
+    let desk = Desk { home, program: find_program(person)?, work, socket: "${bot.folder}/$TOOLS_SOCKET", gate_port, stand_in }
+    // The sandbox keeps the program from making these itself.
+    for (_, mine) in own_folders(desk) { try { std.sys.Fs.make_dir_all(mine)? } catch { error => fail problem_of("the folders of the agent program", error) } }
+    desk
+}
+
+/// Starts the sign-in of Claude Code, as it ships, in the home folder of the bots. It goes through
+/// the browser of the person, and botbox sees nothing of it. The program keeps the result in the
+/// Keychain of that folder.
+pub fn sign_in(bot: Bot) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Problem } {
+    let home = "${bot.purse}/$AGENT_HOME"
+    prepare_home(home)?
+    let command = std.sys.argv_command([find_program(person_home())?, "auth", "login"])
+    std.sys.in_dir(mut command, home)
+    command.env = .Some(["HOME=$home", "PATH=$PLAIN_PATH", "TMPDIR=$home/tmp", "CLAUDE_CODE_TMPDIR=$home/tmp", "USER=$PROGRAM_NAME", "DISABLE_AUTOUPDATER=1"])
+    command.stdout = .Inherit
+    command.stderr = .Inherit
+    try { if std.sys.Process.run_status(command)?.status == .Code(0) { 0 } else { 1 } } catch { error => fail problem_of("Claude Code", error) }
+}

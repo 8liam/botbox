@@ -1,0 +1,53 @@
+namespace botbox
+
+priv fn a_desk(stand_in: Option<u16>) -> Desk { Desk { home: "/bots/agent", program: "/opt/claude", work: "/bots/agent/work/ab12", socket: "/bots/one/tools.sock", gate_port: 5000, stand_in } }
+
+/// What the program reports when all is well, with one part of it changed.
+priv fn a_report(from: str, to: str) -> std.json.Value fails { Problem } {
+    let tools: Vec<str> = []
+    for name in tool_names() { tools.push(quote(name)) }
+    let good = "{\"tools\":[${std.text.join(tools, ",")}],\"mcp_servers\":[{\"name\":\"$BRIDGE_NAME\"}],\"slash_commands\":[],\"skills\":[],\"plugins\":[{\"path\":\"builtin\"}],\"apiKeySource\":\"none\"}"
+    if from != "" && !good.contains(from) { fail Problem { text: "the report has no $from" } }
+    read(if from == "" { good } else { good.replace(from, to) })?
+}
+
+test "the agent program reaches the bridge and the gate only" {
+    let profile = program_profile(a_desk(.None))
+    assert profile.split(NETWORK_OUT).len() == 2
+    assert profile.contains("$NETWORK_OUT (literal \"/bots/one/tools.sock\") (remote tcp \"localhost:5000\"))")
+    assert program_profile(a_desk(.Some(5001))).contains("localhost:5001")
+}
+
+test "the agent program sees the talks of its own Bot only" {
+    let profile = program_profile(a_desk(.None))
+    assert profile.contains("(deny file-read-data file-write* (with no-report) (subpath \"/bots/agent/.claude/projects\"))\n(allow file-read-data file-write* (subpath \"/bots/agent/.claude/projects/-bots-agent-work-ab12\"))")
+    assert profile.contains("(deny process-exec* (with no-report))")
+}
+
+test "a key takes part only in a test" {
+    assert !std.text.join(program_env(a_desk(.None)), " ").contains("API_KEY")
+    assert std.text.join(program_env(a_desk(.Some(5001))), " ").contains(MADE_UP_KEY)
+}
+
+test "a run with anything but the listed tools is refused" {
+    assert wrong_with_run(a_report("", "")?, false) is .None
+    for (from, to) in [
+        ("\"mcp__bot__shell\"", "\"Bash\"")
+        ("\"mcp__bot__shell\"", "\"mcp__bot__shell\",\"mcp__claude_ai_Gmail__search_threads\"")
+        ("\"mcp__bot__shell\",", "")
+        ("{\"name\":\"$BRIDGE_NAME\"}", "{\"name\":\"$BRIDGE_NAME\"},{\"name\":\"other\"}")
+        ("\"slash_commands\":[]", "\"slash_commands\":[\"x\"]")
+        ("\"skills\":[]", "\"skills\":[\"x\"]")
+        ("\"path\":\"builtin\"", "\"path\":\"/Users/me/x\"")
+        ("\"apiKeySource\":\"none\"", "\"apiKeySource\":\"ANTHROPIC_API_KEY\"")
+        ("\"plugins\"", "\"other\"")
+        ("\"tools\"", "\"other\"")
+    ] {
+        assert wrong_with_run(a_report(from, to)?, false) is .Some(_)
+    }
+}
+
+test "the name of a talk is no option" {
+    assert is_talk_name("01234567-89ab-cdef-0123-456789abcdef")
+    for bad in ["", "--continue", "../../etc/passwd", "01234567-89ab-cdef-0123-456789abcdeg"] { assert !is_talk_name(bad) }
+}

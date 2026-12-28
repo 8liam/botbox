@@ -279,3 +279,61 @@ pub const TRAP_LIMIT_NS: u64 = 240 * SECOND_NS
 pub const TRAP_WORKERS: u64 = 3
 pub const NOTICE_PROGRAM: str = "/usr/bin/osascript"
 
+/// The agent program that runs on this Mac asks here for its tools.
+pub const TOOLS_SOCKET: str = "tools.sock"
+/// How an agent program names a tool of ours.
+pub const TOOL_PREFIX: str = "mcp__bot__"
+/// Where its commands start and its files lie, below the home folder of the machine.
+pub const DESK_FOLDER: str = "desk"
+pub const SHELL_SECONDS: u64 = 120
+pub const MOST_SHELL_SECONDS: u64 = 600
+/// More output than this is cut in the middle, already in the machine.
+pub const MOST_SHELL_BYTES: u64 = 60_000
+pub const HALF_SHELL_BYTES: u64 = MOST_SHELL_BYTES / 2
+/// And whatever the machine says, no answer to the agent is longer than this.
+pub const MOST_ANSWER_BYTES: u64 = 80_000
+pub const MAX_COMMAND_BYTES: u64 = 200_000
+/// A step can wait for the person, so it gets longer than they have.
+pub const STEP_LIMIT_NS: u64 = PERSON_LIMIT_NS + 120 * SECOND_NS
+/// How long the bridge rests when nobody says anything.
+pub const BRIDGE_PAUSE_MS: i64 = 15
+/// Speaks for the agent program with the bridge. It copies bytes and knows nothing.
+pub const BRIDGE_PROGRAM: str = "/usr/bin/nc"
+/// The bridge's name in the names of its tools.
+pub const BRIDGE_NAME: str = "bot"
+/// The home folder of the agent program, in the folder that several Bots share.
+pub const AGENT_HOME: str = "agent"
+/// The password of the Keychain in there.
+pub const HOME_ACCOUNT: str = "agent-home"
+pub const WORK_NAME_LETTERS: u64 = 12
+
+/// Orders of the person for the talk with the agent come in here.
+pub const TALK_SOCKET: str = "talk.sock"
+/// All that was said and done, one line of JSON each.
+pub const TALK_FILE: str = "talk.jsonl"
+/// Which talk of the agent program goes on.
+pub const TALK_NAME_FILE: str = "talk.txt"
+pub const TALK_NAME_BYTES: u64 = 36
+/// What the person made the bot for, and the model it uses.
+pub const JOB_FILE: str = "job.txt"
+pub const MODEL_FILE: str = "model.txt"
+pub const TALK_MODEL: str = "claude-sonnet-5-6"
+/// How many percent of the plan the bots leave to the person.
+pub const RESERVE_FILE: str = "reserve.txt"
+pub const PLAN_RESERVE: u64 = 30
+/// The bot's own share of the plan each day, counted at list prices. Same files as for money.
+pub const PLAN_FOLDER: str = "plan"
+/// Counted for a run that ended without saying what it was worth.
+pub const LOST_WORTH: u64 = DOLLAR / 2
+pub const PROGRAM_STARTS: u64 = 2
+pub const BRIDGE_LOOKS: u64 = 50
+/// How long the agent program may take to answer a question about itself, and one about the limits,
+/// which it passes on.
+pub const ASK_LIMIT_NS: u64 = 10 * SECOND_NS
+/// How long it may take to write down its talk and go.
+pub const LEAVE_LIMIT_NS: u64 = 5 * SECOND_NS
+pub const LIMITS_LIMIT_NS: u64 = 30 * SECOND_NS
+/// Longer than any step can take.
+pub const SILENCE_LIMIT_NS: u64 = STEP_LIMIT_NS + 300 * SECOND_NS
+/// How much of a step and its answer the file of the talk keeps.
+pub const SHOWN_STEP_BYTES: u64 = 4_000

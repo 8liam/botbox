@@ -5,6 +5,11 @@ priv const USAGE: str = """
     botbox up                      start the machine under the seal and serve it until Ctrl-C
     botbox down                    stop everything, at once
     botbox watch                   show the browsers on a page of this Mac, and take one over
+    botbox sign-in                 sign Claude Code in for the bots, with your own plan
+    botbox say WORDS               tell the bot something. What it says and does goes to talk.jsonl
+    botbox stop | fresh | state    end its run, begin a new talk, or ask whether it is busy
+    botbox job|model [WORDS]       show or set what the bot is for, and its model
+    botbox share [DOLLARS]         show or set how much of the plan it may use in a day, at list prices
     botbox status                  say what runs
     botbox prepare FOLDER          make a machine that no agent has used ready to be copied
     botbox new FOLDER FROM SSH WATCH
@@ -82,8 +87,36 @@ priv fn obey(words: Vec<str>) -> u8
     let bot = find_bot()?
     match words[0] {
         "up" => {
+            let stand_in: Option<u16> = if rest.len() == 2 && rest[0] == "stand-in" { .Some(port_of(try std.text.parse_u64(rest[1]))?) } else { .None }
+            if stand_in is .None { no_more(rest)? }
+            serve(bot, stand_in)?
+            0
+        }
+        "sign-in" => {
             no_more(rest)?
-            serve(bot)?
+            sign_in(bot)?
+        }
+        "say" => {
+            say(give_order(bot, "{\"do\":\"say\",\"text\":${quote(std.text.join(rest, " "))}}")?)
+            0
+        }
+        "stop" | "fresh" | "state" => {
+            no_more(rest)?
+            say(give_order(bot, "{\"do\":\"${words[0]}\"}")?)
+            0
+        }
+        "job" | "model" => {
+            if !rest.is_empty() { set_word(bot, words[0], std.text.join(rest, " "))? }
+            say(show_word(bot, words[0]))
+            0
+        }
+        "share" => {
+            let share = "${bot.folder}/$PLAN_FOLDER"
+            if rest.len() == 1 {
+                try { std.sys.Fs.make_dir_all(share)? } catch { error => fail problem_of("the bot's share of the plan", error) }
+                set_limit(share, rest[0])?
+            } else { no_more(rest)? }
+            say("${dollars(spent_today(share)?)} of ${dollars(day_limit(share)?)} dollars' worth of the plan used today, at list prices")
             0
         }
         "down" => {

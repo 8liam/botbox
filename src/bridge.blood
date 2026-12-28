@@ -1,0 +1,196 @@
+// Stands between the agent program on the Mac and the machine. The program asks here for its tools,
+// and all that comes back from the machine is text of a limited length, handed on as data.
+namespace botbox
+
+/// The connection to the desk of the browsers. It lives longer than a run of the agent program, so a
+/// page stays open from one message to the next.
+priv struct Line {
+    heard: std.bytes.Bytes
+    seen: u64
+    asked: u64
+}
+
+priv fn protocol_answer(key: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$key,\"result\":$result}" }
+
+priv fn no_such_method(key: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$key,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}" }
+
+/// Text without control characters, and not too long. Its middle is the part that can be missed.
+priv fn short_text(text: str, most: u64) -> str {
+    let clean = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    for byte in bytes { if byte == '\n' || byte == '\t' || byte >= ' ' && byte != 127 { clean.push_byte(byte) } }
+    if clean.len() <= most { return std.text.from_utf8_lossy(clean) }
+    let half = most / 2
+    "${std.text.from_utf8_lossy(clean.view_range(0, half))}\n[... ${clean.len() - most} bytes left out ...]\n${std.text.from_utf8_lossy(clean.view_range(clean.len() - half, clean.len()))}"
+}
+
+priv fn shell_line(command: str, seconds: u64) -> str {
+    let script = "mkdir -p \"$$HOME/$DESK_FOLDER\" && cd \"$$HOME/$DESK_FOLDER\" || exit 1; o=$$(mktemp); timeout -k 5 $seconds bash -lc ${std.os.shell_quote(command)} </dev/null >\"$$o\" 2>&1; c=$$?; s=$$(stat -c %s \"$$o\"); if [ $$s -le $MOST_SHELL_BYTES ]; then cat \"$$o\"; else head -c $HALF_SHELL_BYTES \"$$o\"; printf '\\n[... cut ...]\\n'; tail -c $HALF_SHELL_BYTES \"$$o\"; fi; unlink \"$$o\"; printf '\\n[exit %s]\\n' $$c"
+    "exec bash -c ${std.os.shell_quote(script)}"
+}
+
+priv fn write_line(path: str, text: str) -> str {
+    let script = "mkdir -p \"$$HOME/$DESK_FOLDER\" && cd \"$$HOME/$DESK_FOLDER\" && mkdir -p -- \"$$(dirname -- \"$$1\")\" && printf %s \"$$2\" >\"$$1\" && echo written"
+    "exec bash -c ${std.os.shell_quote(script)} bash ${std.os.shell_quote(path)} ${std.os.shell_quote(text)} 2>&1"
+}
+
+/// Whether the agent program still waits. What it says meanwhile is kept.
+priv fn still_waits(client: std.os.Fd, mut heard: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    if heard.len() > MAX_REQUEST_BYTES { return false }
+    let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(client, mut heard, COPY_BYTES)
+    match got {
+        .Ok(count) => count > 0
+        .Err(error) => is_waiting(error)
+    }
+}
+
+/// Runs a line in the machine until it ends, the time is over or nobody waits for it any more.
+priv fn run_line(bot: Bot, line: str, limit_ns: u64, client: std.os.Fd, mut heard: std.bytes.Bytes) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Net } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(attached_command(bot, line, false), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    let started = std.sys.Clock.now()
+    let bytes = std.bytes.Bytes.new()
+    let read: Result<(), std.sys.IoError> = try {
+        while !std.tasks.scope_cancelled() && std.sys.Clock.now() - started < limit_ns && bytes.len() < MAX_MESSAGE_BYTES {
+            let got: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stdout_within(mut child, mut bytes, DESK_LOOK_NS)
+            match got {
+                .Ok(count) => if count == 0 { break }
+                .Err(error) => if error.kind != .TimedOut { fail error }
+            }
+            if !still_waits(client, mut heard) { fail std.sys.io(.Invalid, "the agent is gone") }
+        }
+    }
+    std.sys.IoChild.abort(move child)
+    if read is .Err(error) { fail error }
+    std.text.from_utf8_lossy(bytes)
+}
+
+/// Passes one step on to the desk of the browsers and waits for its answer.
+priv fn step_at_desk(desk: std.os.Fd, mut line: Line, params: str, client: std.os.Fd, mut heard: std.bytes.Bytes) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    line.asked += 1
+    let number = line.asked
+    send_whole(desk, "{\"jsonrpc\":\"2.0\",\"id\":$number,\"method\":\"tools/call\",\"params\":$params}\n")?
+    let started = std.sys.Clock.now()
+    while std.sys.Clock.now() - started < STEP_LIMIT_NS && !std.tasks.scope_cancelled() {
+        if !still_waits(client, mut heard) {
+            send_whole(desk, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/cancelled\",\"params\":{\"requestId\":$number}}\n")?
+            fail std.sys.io(.NotFound, "the agent is gone")
+        }
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(desk, mut line.heard, COPY_BYTES)
+        match got {
+            .Ok(count) => if count == 0 { fail std.sys.io(.Invalid, "the browser is gone") }
+            .Err(error) => {
+                if !is_waiting(error) { fail error }
+                std.sys.Clock.sleep(std.time.millis(BRIDGE_PAUSE_MS))
+            }
+        }
+        if line.heard.len() > MAX_MESSAGE_BYTES { fail std.sys.io(.Invalid, "an answer of the browser") }
+        while take_line(mut line.heard, mut line.seen) is .Some(text) {
+            let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+            // Answers to earlier steps, and requests of the browser server, are nobody's business here.
+            if parsed is .Some(message) && message.get_view("method") is .None && number_at(message, "id") == number { return message.clone() }
+        }
+    }
+    fail std.sys.io(.TimedOut, "the browser")
+}
+
+priv fn open_line(bot: Bot, mut line: Line) -> std.os.Fd needs { std.sys.Unix, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let desk = std.sys.Unix.connect("${bot.folder}/$BROWSER_SOCKET")?
+    line.heard = std.bytes.Bytes.new()
+    line.seen = 0
+    let greeted: Result<(), std.sys.IoError> = try {
+        std.sys.Net.set_nonblocking(desk, true)?
+        send_whole(desk, "{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"$PROGRAM_NAME\",\"version\":\"1\"}}}\n{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")?
+    }
+    if greeted is .Err(error) {
+        std.sys.Net.close_quiet(move desk)
+        fail error
+    }
+    desk
+}
+
+/// Does what one call asks. Answers a line for the agent program.
+priv fn do_call(key: str, name: str, arguments: std.json.Value, bot: Bot, mut desk: std.os.Fd, mut line: Line, client: std.os.Fd, mut heard: std.bytes.Bytes) -> str
+    needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(clean) = clean_call(name, arguments) else { return answer_text(key, "This tool is not there, or it was not told what it needs.", true) }
+    if name == SHELL_TOOL {
+        let asked = number_at(arguments, "seconds")
+        let seconds = if asked == 0 { SHELL_SECONDS } else if asked > MOST_SHELL_SECONDS { MOST_SHELL_SECONDS } else { asked }
+        let command = text_at(arguments, "command")
+        if command.len() > MAX_COMMAND_BYTES { return answer_text(key, "The command is too long. Write it into a file first, in parts.", true) }
+        return answer_text(key, short_text(run_line(bot, shell_line(command, seconds), (seconds + 20) * SECOND_NS, client, mut heard)?, MOST_ANSWER_BYTES), false)
+    }
+    if name == WRITE_TOOL {
+        let text = text_at(arguments, "text")
+        if text.len() > MAX_COMMAND_BYTES { return answer_text(key, "The text is too long for one call.", true) }
+        let said = run_line(bot, write_line(text_at(arguments, "path"), text), QUICK_LIMIT_NS, client, mut heard)?
+        return answer_text(key, short_text(said, MOST_ANSWER_BYTES), said.trim() != "written")
+    }
+    let stepped: Result<std.json.Value, std.sys.IoError> = try step_at_desk(desk, mut line, call_params(name, clean), client, mut heard)
+    match stepped {
+        .Ok(answer) => answer_text(key, short_text(text_of(answer), MOST_ANSWER_BYTES), went_wrong(answer))
+        .Err(error) => {
+            if error.kind == .NotFound { fail error }
+            // The browser broke or hangs. The next step gets a new one.
+            let next = open_line(bot, mut line)?
+            std.sys.Net.close_quiet(std.mem.replace(mut desk, move next))
+            answer_text(key, "The browser stopped and starts again empty. Open the page again.", true)
+        }
+    }
+}
+
+/// One run of the agent program, from its first message to its last.
+priv fn serve_program(client: std.os.Fd, bot: Bot, mut desk: std.os.Fd, mut line: Line) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(client, true)?
+    let heard = std.bytes.Bytes.new()
+    let seen: u64 = 0
+    while !std.tasks.scope_cancelled() {
+        let next = take_line(mut heard, mut seen)
+        let .Some(text) = next else {
+            if !still_waits(client, mut heard) { return }
+            std.sys.Clock.sleep(std.time.millis(BRIDGE_PAUSE_MS))
+            continue
+        }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+        let .Some(message) = parsed else { continue }
+        if !is_request(message) { continue }
+        let key = key_of(message)
+        let answer = match text_at(message, "method") {
+            "initialize" => protocol_answer(key, "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"$PROGRAM_NAME\",\"version\":\"1\"}}")
+            "ping" => protocol_answer(key, "{}")
+            "tools/list" => protocol_answer(key, tool_list())
+            "tools/call" => {
+                let params = message.get_view("params")
+                if params is .Some(told) && told.get_view("arguments") is .Some(arguments) {
+                    // What the program says while a step is on stands behind this line, so nothing is lost.
+                    let answered = do_call(key, text_at(told, "name"), arguments, bot, mut desk, mut line, client, mut heard)?
+                    seen = 0
+                    answered
+                } else { no_such_method(key) }
+            }
+            _ => no_such_method(key)
+        }
+        send_whole(client, "$answer\n")?
+    }
+}
+
+/// Serves the tools until the bot stops. One agent program at a time.
+pub fn serve_tools(listener: std.os.Fd, bot: Bot) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    let line = Line { heard: std.bytes.Bytes.new(), seen: 0, asked: 0 }
+    let desk = open_line(bot, mut line)?
+    while !std.tasks.scope_cancelled() {
+        let accepted: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept_nonblocking(listener)
+        match move accepted {
+            .Ok(client) => {
+                // The program is gone, or the browser is. The next run starts anew.
+                let _: Result<(), std.sys.IoError> = try serve_program(client, bot, mut desk, mut line)
+                std.sys.Net.close_quiet(move client)
+            }
+            .Err(error) => {
+                if !is_waiting(error) { break }
+                std.sys.Clock.sleep(std.time.millis(BRIDGE_PAUSE_MS))
+            }
+        }
+    }
+    std.sys.Net.close_quiet(move desk)
+}

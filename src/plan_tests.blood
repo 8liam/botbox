@@ -1,0 +1,31 @@
+namespace botbox
+
+priv const HALF_USED: str = """
+    {"rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":50,"resets_at":"noon"},"seven_day":{"utilization":69.5,"resets_at":"monday"},"overage":{"utilization":100,"resets_at":""}}}
+    """
+
+test "the bots stop where the person's reserve begins" {
+    let windows = plan_windows(read(HALF_USED)?) ?? []
+    assert windows.len() == 2
+    assert full_window(windows, 30) is .None
+    assert (full_window(windows, 31) ?? "").contains("seven_day")
+    assert (full_window(windows, 50) ?? "").contains("five_hour")
+}
+
+test "limits that are not known are no limits to rely on" {
+    assert plan_windows(read(HALF_USED.replace("true", "false"))?) is .None
+    assert plan_windows(read(HALF_USED.replace("five_hour", "other"))?) is .None
+    assert plan_windows(read("{\"rate_limits_available\":true}")?) is .None
+}
+
+test "paid use beyond the plan ends a run" {
+    assert !plan_is_over(read("{\"rate_limit_info\":{\"status\":\"allowed\",\"isUsingOverage\":false}}")?)
+    for bad in ["{}", "{\"rate_limit_info\":{\"status\":\"rejected\"}}", "{\"rate_limit_info\":{\"status\":\"allowed\",\"isUsingOverage\":true}}", "{\"rate_limit_info\":{\"status\":\"allowed\",\"overageInUse\":true}}"] {
+        assert plan_is_over(read(bad)?)
+    }
+}
+
+test "a run is worth its dollars rounded up" {
+    assert worth_of(0.25) == DOLLAR / 4
+    assert worth_of(-1.0) == 0
+}

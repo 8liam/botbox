@@ -11,6 +11,8 @@ pub struct Gate {
     /// meanwhile.
     trial: Vec<u16>
     gap: Gap
+    /// For the agent program on this Mac: these sites on the port of the web, and no list of the person.
+    only: Vec<str> = []
 }
 
 /// Why a program in the machine does not get its site. The program hears less than the log says,
@@ -128,6 +130,10 @@ priv fn head_of(client: std.os.Fd, mut bytes: std.bytes.Bytes, limit_ns: u64) ->
 /// Whether the host may be asked for at all. This comes before any lookup: a name is data too, and
 /// whoever owns the domain would read it.
 priv fn check_site(wanted: Wanted, gate: Gate) needs { std.sys.Fs } fails { Denial } {
+    if !gate.only.is_empty() {
+        if wanted.port == WEB_PORT && gate.only.contains(wanted.host) { return }
+        fail Denial.Site
+    }
     if gate.trial.contains(wanted.port) || gate.gap is .Sites { return }
     if !is_open_site(gate.folder, wanted.host) { fail Denial.Site }
 }
