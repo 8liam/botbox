@@ -36,7 +36,10 @@ fn draw(app: App, mut v: ui.View<Msg>) {
         if app.draws_buttons { window_buttons(mut v, kit) }
         if app.toast is .Some((text, _)) {
             let toast = botbox.widgets.Toast { text: text.clone(), tone: .Warning }
-            v.col("toast-place", ui.Box { w: .Fixed(app.size.w), h: .Fixed(app.size.h), align: .Center, justify: .End, pad: ui.Insets.all(TOAST_MARGIN) }) { mut v =>
+            // Over the message box, or it would lie on the button there.
+            let under = if app.page == .Talk && app.open != "" { layout.box_h + BOX_MARGIN + PAPER_GAP } else { 0.0 }
+            let pad = ui.Insets { left: layout.main_x, top: 0.0, right: layout.main_w - layout.paper_w, bottom: under + TOAST_MARGIN }
+            v.col("toast-place", ui.Box { w: .Fixed(app.size.w), h: .Fixed(app.size.h), align: .Center, justify: .End, pad }) { mut v =>
                 botbox.widgets.toast(mut v, kit, "toast", toast) { _event => .CloseToast }
             }
         }
