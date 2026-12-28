@@ -209,6 +209,11 @@ priv fn lay_part(part: botbox.bots.Part, index: u64, unfolded: Vec<str>, theme: 
             let height = page.height + PART_GAP + botbox.theme.CONTROL + SIGN_IN_ROOM
             ([page], height)
         }
+        .File(file) => {
+            let page = botbox.prose.plain_page(file_words(file), theme, .Body, width - 2.0 * INSET - 24.0)
+            let height = page.height + PART_GAP + botbox.theme.CONTROL + SIGN_IN_ROOM
+            ([page], height)
+        }
         .Waits(text) => {
             let page = botbox.prose.plain_page(botbox.bots.plain(text), theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
             let height = page.height + PART_GAP

@@ -22,6 +22,7 @@ takes about 15 minutes and 49 GB of free disk, of which about 8 GB stay in use.
 - Clear chat lets a bot forget. The old chat can still be read and deleted at the right.
 - Scheduled messages go out at a set time on the days you choose, while this Mac is awake. Price watches
   look at a page every few hours. Ask a bot for either in the chat, and it fills in the form for you.
+- A bot can hand you a file, such as a table of prices for a spreadsheet. You press Save and choose where.
 - Closing the window leaves the app in the Dock, and it tells you when a bot is done or needs you. Quit ends
   the app. The bots go on either way.
 - Settings has the switch for a start after a restart, and all keys.

@@ -225,3 +225,19 @@ test "after a clear the bots get a talk that they do not know" {
     // The rooms of before and after belong to the same group.
     assert group_of_room(round.room) == "abc12" && group_of_room("abc12") == "abc12"
 }
+
+test "a file that a bot offers in its turn gets into the group" {
+    let turn = Turn { bot: "w", name: "Wick", id: "2-w", room: "g" }
+    let work = "{\"kind\":\"turn\",\"id\":\"2-w\"}\n{\"kind\":\"step\",\"id\":\"s\",\"tool\":\"offer_file\",\"about\":\"{}\"}\n{\"kind\":\"answer\",\"id\":\"s\",\"wrong\":\"\",\"text\":\"kept 17-a kept b.csv 40\\nmore\"}\n{\"kind\":\"end\",\"id\":\"2-w\",\"why\":\"done\",\"text\":\"\"}\n"
+    let lines = files_of_turn(work, turn)
+    assert lines.len() == 1 && lines[0].by == .Nobody && lines[0].id == "2-w-17-a kept b.csv"
+    let text = group_line_text(lines[0], "2026-12-28T07:00:00Z")
+    assert group_lines_in(text) == lines
+    let parts = parts_of(text)
+    assert parts.len() == 1 && parts[0].by == "w" && parts[0].piece == .File { file: GivenFile { name: "a kept b.csv", place: "17-a kept b.csv", bytes: 40 } }
+    assert files_of_turn(work, Turn { id: "3-w", ..turn }).is_empty()
+    // It is nobody's turn because of it.
+    let round = Round { room: "g" }
+    round.hear(lines, [Member { id: "w", name: "Wick" }])
+    assert round.queue.is_empty()
+}

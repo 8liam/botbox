@@ -75,6 +75,7 @@ priv fn tend_group(home: Home, id: str, stands: Vec<Stand>) -> Option<str> needs
 
     // The turn that runs. Its answer is written down before the state says that it is over.
     if round.turn is .Some(turn) && how_it_ended(home, turn, members, stands) is .Some(end) {
+        add_files(home, folder, mut talk, turn)?
         if line_of(turn, end) is .Some(line) { add_group_line(folder, mut talk, line)? }
         round.finish(end.why)
         round.hear(talk, members)
@@ -83,6 +84,7 @@ priv fn tend_group(home: Home, id: str, stands: Vec<Stand>) -> Option<str> needs
     if stops {
         if round.turn is .Some(turn) {
             stop_turn(home, turn)
+            add_files(home, folder, mut talk, turn)?
             if line_of(turn, TurnEnd { why: WHY_STOPPED }) is .Some(line) { add_group_line(folder, mut talk, line)? }
         }
         round.finish(WHY_STOPPED)
@@ -195,6 +197,11 @@ priv fn save_round(folder: str, round: Round) needs { std.sys.Fs } fails { std.s
 priv fn whole_text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(path)? { return "" }
     std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+}
+
+/// Writes a line for each file that the bot has offered in this turn.
+priv fn add_files(home: Home, folder: str, mut talk: Vec<GroupLine>, turn: Turn) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    for file in files_of_turn(tail_of(room_file(home, turn), MOST_TALK_BYTES), turn) { add_group_line(folder, mut talk, file)? }
 }
 
 /// Writes a line to the end of the talk, unless it is there already.

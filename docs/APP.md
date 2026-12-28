@@ -52,6 +52,11 @@ letters for the name of a socket, and the engine keeps sockets in there.
 A bot can offer a watch or a scheduled message (`app/bots/offer.blood`). The offer stands in the talk with a
 button that opens the filled-in form. Only what the person saves there is set up. In a group no offers are shown.
 
+A bot can also offer a file, such as a table of prices (`app/bots/files.blood`). The engine checks it and keeps it
+in `files/` of the bot's folder. The talk shows its name, its size and a button that opens the panel of macOS for
+saving. The window writes the copy itself, and straight to the chosen place, because macOS lets it write only there.
+In a group the keeper writes a line for each file of a turn, before the bot's last word.
+
 Watches and the share are changed by running the engine's own commands, so its rules hold here too.
 What it says when it refuses is shown to the person.
 

@@ -22,6 +22,8 @@ pub enum Piece {
     Deeds { deeds: Vec<Deed> }
     /// The bot offers to do something again and again. `id` is that of its step.
     Offers { id: str, offer: Offer }
+    /// The bot has a file for the person.
+    File { file: GivenFile }
     /// The model's service does not answer, and the program keeps trying. Only ever the last piece.
     Waits { text: str }
     /// The run is over, and not because the bot was done.
@@ -74,7 +76,12 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
             } else { parts.push(Part { at, piece: .Deeds { deeds: [deed] } }) }
         }
         "wait" => parts.push(Part { at, by, name, piece: .Waits { text } })
-        "answer" => take_answer(mut parts, text_at(value, "id"), text, text_at(value, "wrong") == "yes")
+        "answer" => {
+            take_answer(mut parts, text_at(value, "id"), text, text_at(value, "wrong") == "yes")
+            if given_in(text) is .Some(file) && is_answer_of(parts, text_at(value, "id"), FILE_TOOL) { parts.push(Part { at, piece: .File { file } }) }
+        }
+        // In a group.
+        "file" => if given_in(text) is .Some(file) { parts.push(Part { at, by, name, piece: .File { file } }) }
         "end" => {
             let why = text_at(value, "why")
             if why != "done" { parts.push(Part { at, by, name, piece: .Ended { why, text } }) }
@@ -121,6 +128,11 @@ priv fn take_answer(mut parts: Vec<Part>, id: str, text: str, wrong: bool) {
             _ => {}
         }
     }
+}
+
+/// Whether the step with this ID was done with the tool, and went well.
+priv fn is_answer_of(parts: Vec<Part>, id: str, tool: str) -> bool {
+    parts.any({ part => part.piece is .Deeds(deeds) && deeds.any({ deed => deed.id == id && deed.tool == tool && !deed.wrong }) })
 }
 
 /// The one thing a person wants to know about a deed: the address, the words, the command.

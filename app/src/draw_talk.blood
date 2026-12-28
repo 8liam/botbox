@@ -164,6 +164,10 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
                 let taken = app.has_taken(offer)
                 v.row("take", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: if taken { OFFER_TAKEN } else { OFFER_BUTTON }, disabled: taken || app.old != "" }, .TakeOffer { offer: offer.clone() }) }
             }
+            .File(file) => v.col("file", ui.Box { h: .Hug, gap: SIGN_IN_ROOM }) { mut v =>
+                draw_ended(kit, "file", laid.pages[0], width, mut v)
+                v.row("take", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: SAVE_FILE, icon: .Some(.Download) }, .SaveFile { bot: if part.by == "" { app.open.clone() } else { part.by.clone() }, file: file.clone() }) }
+            }
             .Waits(_) => draw_ended(kit, "waits", laid.pages[0], width, mut v)
             .Watch { .. } => draw_ended(kit, "watch", laid.pages[0], width, mut v)
             .Fresh => v.row("fresh", ui.Box { h: .Fixed(FORGOT_ROW), gap: botbox.theme.GAP_3, align: .Center }) { mut v =>
@@ -217,6 +221,7 @@ fn deed_words(tool: str, running: bool) -> (str, botbox.icons.Icon) {
         "shell" => ("Ran", "Running", .Terminal)
         "read_file" => ("Read", "Reading", .FileText)
         "write_file" => ("Wrote", "Writing", .Pencil)
+        "offer_file" => ("Offered", "Offering", .FileText)
         _ => {
             let words = tool.replace("browser_", "").replace("_", " ")
             (words.clone(), words, .Wrench)
@@ -289,6 +294,7 @@ priv fn draw_ended(kit: botbox.widgets.Kit, why: str, page: botbox.prose.Page, w
         "limit" => (.Gauge, colors.warning)
         other if signed_out(other) is .Some(_) => (.Key, colors.warning)
         "watch" => (.AlarmClock, colors.dim)
+        "file" => (.FileText, colors.dim)
         "waits" => (.CircleAlert, colors.warning)
         _ => (.CircleAlert, colors.danger)
     }

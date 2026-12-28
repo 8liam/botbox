@@ -101,6 +101,8 @@ priv const PASS: str = "PASS"
 // Why a turn ended. The first two are words of the engine.
 priv const WHY_DONE: str = "done"
 pub const WHY_STOPPED: str = "stopped"
+/// Not an end: the line of a group with a file of a bot.
+priv const WHY_FILE: str = "file"
 pub const WHY_TURNS: str = "turns"
 pub const WHY_LEFT: str = "left"
 priv const WHY_LOST: str = "lost"
@@ -130,6 +132,8 @@ priv const ROOMS_FOLDER: str = "rooms"
 priv const ROOM_SIGN: str = "-"
 /// Talks that were put away, and how the names of their files end.
 priv const OLD_TALKS_FOLDER: str = "talks"
+/// Files that the bot offers.
+priv const FILES_FOLDER: str = "files"
 priv const TALK_END: str = ".jsonl"
 /// Nanoseconds since 1970 have this many digits at most.
 priv const OLD_NAME_LETTERS: u64 = 19

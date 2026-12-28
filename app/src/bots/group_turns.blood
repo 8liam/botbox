@@ -266,7 +266,7 @@ priv fn group_line_in(text: str) -> GroupLine {
 }
 
 fn group_line_text(line: GroupLine, at: str) -> str {
-    let kind = match line.by { .Person => "person", .Bot => "bot", .Nobody => "end" }
+    let kind = match line.by { .Person => "person", .Bot => "bot", .Nobody => if line.why == WHY_FILE { "file" } else { "end" } }
     let bot = if line.bot == "" { "" } else { ",\"bot\":${quote(line.bot)},\"name\":${quote(line.name)}" }
     let why = if line.why == "" { "" } else { ",\"why\":${quote(line.why)}" }
     "{\"at\":${quote(at)},\"kind\":\"$kind\",\"id\":${quote(line.id)}$bot$why,\"text\":${quote(line.text)}}\n"

@@ -1,0 +1,43 @@
+// A file that a bot offers to the person. The engine has looked at it and keeps it in the folder of the
+// bot. The window saves a copy where the person wants it.
+namespace botbox.bots
+
+@derive(Eq, Show)
+pub struct GivenFile {
+    /// What the bot called it.
+    pub name: str
+    /// Its name in the folder: a number, a dash and what the bot called it.
+    pub place: str
+    pub bytes: u64
+}
+
+/// The engine's name of the tool, and how its answer begins when it took the file.
+priv const FILE_TOOL: str = "offer_file"
+priv const KEPT: str = "kept "
+
+/// The file in an answer of the engine, or in a line of a group. None when it names no such file.
+priv fn given_in(text: str) -> Option<GivenFile> {
+    if !text.starts_with(KEPT) { return .None }
+    let words = first_line(text).split(" ")
+    if words.len() < 3 { return .None }
+    let bytes: Option<u64> = try std.text.parse_u64(words[words.len() - 1])
+    let place = std.text.join(words[1..words.len() - 1].to_vec(), " ")
+    let parts = place.split("-")
+    if bytes is .None || parts.len() < 2 || !is_old_name(parts[0]) || place.contains("/") { return .None }
+    .Some(GivenFile { name: place[parts[0].len() + 1..].clone(), place, bytes: bytes ?? 0 })
+}
+
+/// The lines that a group gets for the files of a turn.
+fn files_of_turn(talk: str, turn: Turn) -> Vec<GroupLine> {
+    let lines: Vec<GroupLine> = []
+    // Without its beginning, the end of the talk belongs to an earlier turn.
+    if !talk.contains(quote(turn.id)) { return lines }
+    for part in parts_of(std.text.join(lines_of_turn(talk, turn.id), "\n")) {
+        let .File(file) = part.piece else { continue }
+        lines.push(GroupLine { id: "${turn.id}-${file.place}", bot: turn.bot.clone(), name: turn.name.clone(), why: WHY_FILE, text: "$KEPT${file.place} ${file.bytes}" })
+    }
+    lines
+}
+
+/// Where the file lies.
+pub fn Home.given(home: Home, bot: str, place: str) -> str { "${home.bot(bot)}/$FILES_FOLDER/$place" }

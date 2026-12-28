@@ -45,7 +45,7 @@ fn kit_for(host: u64, appearance: botbox.look.Appearance) -> botbox.widgets.Kit 
 /// Opens the window and stays until it closes.
 fn run_window()
     needs {
-        ui.WindowHost, ui.desktop.Host, native.WindowSys, native.MenuSys, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock,
+        ui.WindowHost, ui.desktop.Host, native.WindowSys, native.MenuSys, native.PanelSys, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock,
         std.sys.Process, std.sys.Random, std.tasks.Tasks
     } fails { WindowFailed } {
     let home = try { botbox.bots.find_home()? } catch { trouble => fail WindowFailed { reason: trouble.text.clone() } }
@@ -66,7 +66,7 @@ fn run_window()
     let ended: Result<(), WindowFailed> = scope {
         let helping = fork { help(home, viewer, .Some(port), wish, orders, seen, newest) }
         let keeping = fork { provide { botbox.bots.Bell = Doorbell(port) } { botbox.bots.keep_shelf(home, shelf) } }
-        let result = try open_and_run(wish, orders, seen, newest, shelf, doorbell)
+        let result = try open_and_run(home, wish, orders, seen, newest, shelf, doorbell)
         std.tasks.Task.cancel(move keeping)
         std.sync.Channel.close(orders)
         std.tasks.Task.join_ok(move helping)
@@ -88,11 +88,11 @@ priv fn open_doorbell() -> std.os.Fd needs { std.sys.Net } fails { WindowFailed 
 }
 
 priv fn open_and_run(
-    wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+    home: botbox.bots.Home, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
     seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
     shelf: std.sync.Mutex<botbox.bots.Shelf>, doorbell: std.os.Fd,
 )
-    needs { ui.WindowHost, ui.desktop.Host, native.WindowSys, native.MenuSys, std.sys.Net, std.sys.Clock, std.sys.Process } fails { WindowFailed } {
+    needs { ui.WindowHost, ui.desktop.Host, native.WindowSys, native.MenuSys, native.PanelSys, std.sys.Net, std.sys.Clock, std.sys.Process } fails { WindowFailed } {
     let appearance = system_look()
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
@@ -112,15 +112,15 @@ priv fn open_and_run(
         app.recalled = false
         let _ = exchange(mut app, wish, orders, seen, newest, runner.now_ns(), host)
         let session = Session { app: move app, doorbell: doorbell.borrow().raw_fd() }
-        run_loop(mut runner, mut session, wish, orders, seen, newest, shelf, doorbell)
+        run_loop(mut runner, mut session, home, wish, orders, seen, newest, shelf, doorbell)
     }
 }
 
-priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Session, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Session, home: botbox.bots.Home, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
     seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
     shelf: std.sync.Mutex<botbox.bots.Shelf>, doorbell: std.os.Fd,
 )
-    needs { ui.WindowHost, ui.desktop.Host, native.MenuSys, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Net, std.sys.Clock } {
+    needs { ui.WindowHost, ui.desktop.Host, native.MenuSys, native.PanelSys, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Net, std.sys.Clock } {
     let host = runner.window_handle(ui.app.MAIN)
     // Something the window drew only now, and that gets the keyboard next.
     let focus: Option<ui.Id> = .None
@@ -138,6 +138,7 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
         show_calls(session.app, mut badge)
         native.allow_items(session.app.open_commands())
         if show_choices(mut session.app) { runner.wake_now() }
+        if save_wanted(mut session.app, home) { runner.wake_now() }
         if tend_dock(mut session.app, mut dock) { runner.wake_now() }
         if tell(mut session.app, mut tidings) { runner.wake_now() }
         for link in std.mem.take(mut session.app.links) { open_link(mut session.app, link) }
