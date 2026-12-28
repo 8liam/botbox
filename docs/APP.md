@@ -253,6 +253,9 @@ field it cuts, copies and pastes. On a bot or a group in the list it opens the c
 what was taken, so clearing and deleting still ask. The window stands still while such a menu is open, and
 the bots go on.
 
+**The Dock** (`app/dock.blood`): the menu of the icon names every bot and group in the order of the list, and
+says who needs input. A click brings the window up with that chat, also when it is hidden or minimized.
+
 **Closing** (`native/window.c`) hides the app, like Cmd+H, and it goes on telling the person what is new. A
 click on its icon in the Dock or on a notification shows the window again. The library ends the app
 on Close as it does on Quit, so the answer to macOS's question whether the window may close is replaced.

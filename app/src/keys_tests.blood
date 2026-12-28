@@ -160,6 +160,21 @@ test "the right button on a text field cuts, copies and pastes there" {
     }
 }
 
+test "the menu in the Dock names all in the order of the list, each by a number that stays" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        let dock = Dock {}
+        let items = dock.items(app)
+        assert items.len() == app.in_line().len() && [dock.ids[item.1].clone() for item in items] == app.in_line()
+        assert items.any({ item => item.0.ends_with("($FAILED)") })
+        let gone = app.in_line()[0].clone()
+        app.seen.bots.retain({ bot => bot.id != gone })
+        for (_, number) in dock.items(app) { assert number > 0 }
+        assert dock.ids[0] == gone && !app.open_from_outside(gone) && app.open_from_outside("idle")
+    }
+}
+
 test "no two commands have the same key" {
     let all = commands()
     for at in 0..all.len() { for other in at + 1..all.len() { assert !(all[at].key == all[other].key && all[at].shift == all[other].shift) } }

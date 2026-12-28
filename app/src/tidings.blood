@@ -58,7 +58,7 @@ priv fn asks_of(bot: botbox.bots.Bot) -> Vec<str> {
 }
 
 /// A bot or a page can have written the words, so they stay on one line and end somewhere.
-priv fn in_brief(text: str) -> str { short(botbox.bots.plain(text).replace("\n", " "), TIDING_LETTERS) }
+fn in_brief(text: str) -> str { short(botbox.bots.plain(text).replace("\n", " "), TIDING_LETTERS) }
 
 priv fn stands_in(app: App) -> Vec<Stand> {
     let stands: Vec<Stand> = []
@@ -144,9 +144,13 @@ fn tell(mut app: App, mut tidings: Tidings) -> bool needs { ui.desktop.Host } {
     if tidings.clicked == "" || app.seen.reach != .Open { return false }
     let id = std.mem.replace(mut tidings.clicked, "")
     tidings.shown.retain({ one => one != id })
-    // It can be deleted by now.
+    app.open_from_outside(id)
+}
+
+/// Opens a bot or a group that was clicked outside of the window. False when it is deleted by now.
+fn App.open_from_outside(mut app: App, id: str) -> bool {
     if !app.exists(id) { return false }
     app.inbox.push(.CloseDialog)
-    app.inbox.push(.Open { id })
+    app.inbox.push(.Open { id: id.clone() })
     true
 }

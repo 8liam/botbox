@@ -27,6 +27,10 @@ static void tell(id object, const char *message, id about) {
     ((void (*)(id, SEL, id))objc_msgSend)(object, sel_registerName(message), about);
 }
 
+static BOOL says_yes(id object, const char *message) {
+    return ((BOOL(*)(id, SEL))objc_msgSend)(object, sel_registerName(message));
+}
+
 static long number_of(id object, const char *message) {
     return ((long (*)(id, SEL))objc_msgSend)(object, sel_registerName(message));
 }
@@ -49,7 +53,7 @@ static id hearing_window(void) {
     id windows = ask(application(), "windows");
     for (long at = 0; !window && at < number_of(windows, "count"); at++) {
         id one = ((id(*)(id, SEL, long))objc_msgSend)(windows, sel_registerName("objectAtIndex:"), at);
-        if (!((BOOL(*)(id, SEL))objc_msgSend)(one, sel_registerName("isMiniaturized"))) continue;
+        if (!says_yes(one, "isMiniaturized")) continue;
         tell(one, "deminiaturize:", NULL);
         tell(one, "makeKeyAndOrderFront:", NULL);
         window = one;
@@ -57,16 +61,21 @@ static id hearing_window(void) {
     return window;
 }
 
+/* Sends a key to a window as if it was typed. */
+static void post_key(id window, id keys, unsigned long with) {
+    id event = ((id(*)(id, SEL, unsigned long, Place, unsigned long, double, long, id, id, id, BOOL, unsigned short))objc_msgSend)(
+        (id)objc_getClass("NSEvent"),
+        sel_registerName("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+        KEY_DOWN, (Place){0, 0}, with, 0, number_of(window, "windowNumber"), NULL, keys, keys, NO, NO_KEY);
+    ((void (*)(id, SEL, id, BOOL))objc_msgSend)(application(), sel_registerName("postEvent:atStart:"), event, NO);
+}
+
 static void send_keys(id self, SEL message, id item) {
     (void)self, (void)message;
     id window = hearing_window();
     if (!window) return;
     id keys = ask(item, "keyEquivalent");
-    id event = ((id(*)(id, SEL, unsigned long, Place, unsigned long, double, long, id, id, id, BOOL, unsigned short))objc_msgSend)(
-        (id)objc_getClass("NSEvent"),
-        sel_registerName("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
-        KEY_DOWN, (Place){0, 0}, (unsigned long)number_of(item, "keyEquivalentModifierMask"), 0, number_of(window, "windowNumber"), NULL, keys, keys, NO, NO_KEY);
-    ((void (*)(id, SEL, id, BOOL))objc_msgSend)(application(), sel_registerName("postEvent:atStart:"), event, NO);
+    post_key(window, keys, (unsigned long)number_of(item, "keyEquivalentModifierMask"));
 }
 
 static BOOL is_allowed(id self, SEL message, id item) {
@@ -78,9 +87,36 @@ static BOOL is_allowed(id self, SEL message, id item) {
 static id popup;
 static int32_t taken;
 
+/* The items of the app in the menu of its icon in the Dock, and what was taken from it last. */
+static id dock;
+static int32_t dock_taken = -1;
+
 static void take(id self, SEL message, id item) {
     (void)self, (void)message;
     taken = (int32_t)number_of(item, "tag");
+}
+
+/* Brings the app and its window to the front, and wakes the loop with a key that means nothing. */
+static void take_dock(id self, SEL message, id item) {
+    (void)self, (void)message;
+    dock_taken = (int32_t)number_of(item, "tag");
+    id app = application(), windows = ask(app, "windows");
+    tell(app, "unhide:", NULL);
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(app, sel_registerName("activateIgnoringOtherApps:"), YES);
+    for (long at = 0; at < number_of(windows, "count"); at++) {
+        id window = ((id(*)(id, SEL, long))objc_msgSend)(windows, sel_registerName("objectAtIndex:"), at);
+        if (!says_yes(window, "isMiniaturized") && !says_yes(window, "canBecomeMainWindow")) continue;
+        tell(window, "deminiaturize:", NULL);
+        tell(window, "makeKeyAndOrderFront:", NULL);
+        static const uint8_t f35[] = {0xEF, 0x9C, 0xA6};
+        post_key(window, text_of(f35, sizeof f35), 0);
+        return;
+    }
+}
+
+static id dock_menu(id self, SEL message, id app) {
+    (void)self, (void)message, (void)app;
+    return dock;
 }
 
 /* What the items of the app belong to. */
@@ -90,6 +126,7 @@ static id sender(void) {
         Class made = objc_allocateClassPair(objc_getClass("NSObject"), "BotboxMenuSender", 0);
         class_addMethod(made, sel_registerName("sendKeys:"), (IMP)send_keys, "v@:@");
         class_addMethod(made, sel_registerName("take:"), (IMP)take, "v@:@");
+        class_addMethod(made, sel_registerName("takeDock:"), (IMP)take_dock, "v@:@");
         class_addMethod(made, sel_registerName("validateMenuItem:"), (IMP)is_allowed, "B@:@");
         objc_registerClassPair(made);
         only = ask(ask((id)made, "alloc"), "init");
@@ -170,22 +207,30 @@ void botbox_menu_item(const uint8_t *menu_title, size_t menu_length, const uint8
 
 void botbox_menu_allow(uint64_t numbers) { allowed = numbers; }
 
+/* A menu whose items can always be clicked. */
+static id own_menu(void) {
+    id menu = ask(ask((id)objc_getClass("NSMenu"), "alloc"), "init");
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(menu, sel_registerName("setAutoenablesItems:"), NO);
+    return menu;
+}
+
+static void add_item(id menu, const uint8_t *title, size_t length, const char *message, int32_t number) {
+    id item = ((id(*)(id, SEL, id, SEL, id))objc_msgSend)(ask((id)objc_getClass("NSMenuItem"), "alloc"), sel_registerName("initWithTitle:action:keyEquivalent:"),
+                                                        text_of(title, length), sel_registerName(message), text_of(NULL, 0));
+    ask(item, "autorelease");
+    set_number(item, "setTag:", number);
+    tell(item, "setTarget:", sender());
+    insert(menu, item, number_of(menu, "numberOfItems"));
+}
+
 /* Adds an item to the menu that botbox_popup shows next. Without a title it is a line. */
 void botbox_popup_item(const uint8_t *title, size_t length, int32_t number) {
-    if (!popup) {
-        popup = ask(ask((id)objc_getClass("NSMenu"), "alloc"), "init");
-        ((void (*)(id, SEL, BOOL))objc_msgSend)(popup, sel_registerName("setAutoenablesItems:"), NO);
-    }
+    if (!popup) popup = own_menu();
     if (length == 0) {
         insert(popup, ask((id)objc_getClass("NSMenuItem"), "separatorItem"), number_of(popup, "numberOfItems"));
         return;
     }
-    id item = ((id(*)(id, SEL, id, SEL, id))objc_msgSend)(ask((id)objc_getClass("NSMenuItem"), "alloc"), sel_registerName("initWithTitle:action:keyEquivalent:"),
-                                                        text_of(title, length), sel_registerName("take:"), text_of(NULL, 0));
-    ask(item, "autorelease");
-    set_number(item, "setTag:", number);
-    tell(item, "setTarget:", sender());
-    insert(popup, item, number_of(popup, "numberOfItems"));
+    add_item(popup, title, length, "take:", number);
 }
 
 /* Shows the menu at the pointer until the person has taken an item or put it away. The number of the item,
@@ -198,4 +243,24 @@ int32_t botbox_popup(void) {
     ask(popup, "release");
     popup = NULL;
     return taken;
+}
+
+/* Begins the menu of the icon in the Dock anew. macOS adds its own items below. */
+void botbox_dock_clear(void) {
+    id listener = ask(application(), "delegate");
+    if (!listener) return;
+    class_addMethod(object_getClass(listener), sel_registerName("applicationDockMenu:"), (IMP)dock_menu, "@@:@");
+    if (dock) ask(dock, "autorelease");
+    dock = own_menu();
+}
+
+void botbox_dock_item(const uint8_t *title, size_t length, int32_t number) {
+    if (dock) add_item(dock, title, length, "takeDock:", number);
+}
+
+/* The number of the item that was taken since the last question, or -1. */
+int32_t botbox_dock_taken(void) {
+    int32_t number = dock_taken;
+    dock_taken = -1;
+    return number;
 }

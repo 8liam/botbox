@@ -126,6 +126,7 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
     let focus: Option<ui.Id> = .None
     let badge: u64 = 0
     let tidings = Tidings {}
+    let dock = Dock {}
     while runner.next(mut session, declare, draw_session, hear_session) {
         silence(doorbell)
         if focus.take() is .Some(id) { let _ = runner.send(mut session, ui.app.MAIN, .Wake, { mut _session, move _msg, mut cmds => cmds.focus(id) }) }
@@ -137,6 +138,7 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
         show_calls(session.app, mut badge)
         native.allow_items(session.app.open_commands())
         if show_choices(mut session.app) { runner.wake_now() }
+        if tend_dock(mut session.app, mut dock) { runner.wake_now() }
         if tell(mut session.app, mut tidings) { runner.wake_now() }
         for link in std.mem.take(mut session.app.links) { open_link(mut session.app, link) }
         if std.mem.replace(mut session.app.wants_settings, false) {

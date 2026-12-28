@@ -1,4 +1,4 @@
-/// Items of the app in the menu bar, and the menu under the pointer.
+/// Items of the app in the menu bar, the menu under the pointer and the one of the icon in the Dock.
 namespace native
 
 pub shareable extern service MenuSys {
@@ -7,6 +7,9 @@ pub shareable extern service MenuSys {
     priv fn allow(numbers: u64) = "botbox_menu_allow"
     priv fn popup_item(title: [u8], number: i32) = "botbox_popup_item"
     priv fn popup() -> i32 = "botbox_popup"
+    priv fn dock_clear() = "botbox_dock_clear"
+    priv fn dock_item(title: [u8], number: i32) = "botbox_dock_item"
+    priv fn dock_taken() -> i32 = "botbox_dock_taken"
 }
 
 /// A click on the item sends Command and this key to the window, which hears them as if they were typed.
@@ -38,5 +41,17 @@ pub fn allow_items(numbers: u64) needs { MenuSys } { MenuSys.allow(numbers) }
 pub fn pop_up(titles: Vec<str>) -> Option<u64> needs { MenuSys } {
     for at in 0..titles.len() { MenuSys.popup_item(std.bytes.of_str(titles[at]), at.to_i32()) }
     let taken = MenuSys.popup()
+    if taken < 0 { .None } else { .Some(taken.to_u64()) }
+}
+
+/// Puts these items into the menu of the icon in the Dock, each with a number of its own.
+pub fn fill_dock(items: Vec<(str, u64)>) needs { MenuSys } {
+    MenuSys.dock_clear()
+    for (title, number) in items { MenuSys.dock_item(std.bytes.of_str(title), number.to_i32()) }
+}
+
+/// The number of the item there that was clicked since the last call. The app is in front then.
+pub fn taken_from_dock() -> Option<u64> needs { MenuSys } {
+    let taken = MenuSys.dock_taken()
     if taken < 0 { .None } else { .Some(taken.to_u64()) }
 }
