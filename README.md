@@ -2,20 +2,23 @@
 
 A computer of its own for an AI agent that browses the web, on your Mac.
 
-The agent gets a full Linux desktop with a browser, a shell and passwordless sudo. It reaches the web sites that you open for it, one by one. `botbox check` tries to get from the machine to your files, your Mac, your home network and your tailnet, and says what it found.
+The agent runs on the Mac, on your own Claude plan or with an API key. Its tools act in a full Linux desktop with a browser, a shell and passwordless sudo. It reaches the web sites that you open for it, one by one. `botbox check` tries to get from the machine to your files, your Mac, your home network and your tailnet, and says what it found.
 
-**Status: early.** The sealed start, the proxy, the check, the broker for the API key and Claude Code in the machine work. Attacks with a made-up secret were tried, and with every site open some of them got it out. Nothing exists for signed-in sites. Do not give it a real password.
+**Status: early.** The sealed start, the proxy, the check, the broker for the API key and Claude Code in the machine work. The agent on your own plan was tested with a scripted stand-in for the model and not yet with a real one. Attacks with a made-up secret were tried, and with every site open some of them got it out. Nothing exists for signed-in sites. Do not give it a real password.
 
 ## How it works
 
 - The computer is a virtual machine that runs [T3 OS](https://github.com/pingdotgg/t3os), through the [ARM64 port](https://github.com/KeystoneScience/t3os-mac-legacy) for Apple silicon.
 - The process behind the machine runs in a macOS sandbox that denies it every outgoing connection. Root inside the machine cannot change that.
 - The one way out is a small proxy on the Mac. It serves the sites on your list, on ports 80 and 443 and at public IPv4 addresses, and refuses everything else. Every request is in a log.
-- The API key stays on the Mac, in the Keychain. The machine gets a random token that a broker on the Mac exchanges for answers of the model, and that dies with the run it was made for. The broker writes every request anew and has a limit for the day.
+- With `botbox say`, Claude Code runs on the Mac as Anthropic ships it, signed in by you with your own plan. It gets the browser, a shell and the files of the machine as tools, and nothing else: no tool of its own, no connector of your account, no setting of yours. It stands in a macOS sandbox. Your sign-in never enters the machine, and botbox does not read it.
+- Bots leave 30 percent of your plan to you, and each has a share of its own for the day. They never go on into paid use, and never change to the API key by themselves.
+- With `botbox-claude`, Claude Code runs in the machine and uses an API key. The key stays on the Mac, in the Keychain. The machine gets a random token that a broker on the Mac exchanges for answers of the model, and that dies with the run it was made for. The broker writes every request anew and has a limit for the day.
 - The agent browses with a real Chrome through its accessibility tree: names, roles and links as text. Screenshots are turned off. The tree of a page goes to a file that the agent searches, so a big page costs little.
 - When a page checks the browser, botbox waits before the agent sees it. When a site refuses, it loads the page once more and then sends the agent another way. When only a person can answer, it asks you, once an hour for each site. `botbox watch` shows the browser on a page of this Mac, and there you can take it over for a while. botbox does not disguise the browser and solves no checks.
 - A step in the browser that pays, deletes, signs in or sends a filled form waits until you have seen on that page what goes out, and allowed exactly that. An agent with a shell can go around this, so it is a brake and no wall.
 - Each run begins with the standing instructions that you allowed. What an agent changed in them is set aside, and `botbox instructions` shows it.
+- Several bots can run, each with a machine, ports, sites and a browser of its own. `botbox check beside` tries to get from one to the other.
 - Routines look at pages with prices from time to time. Plain code compares, and an agent starts only when something is new.
 - Clipboard writes, window titles and other commands to your terminal are dropped from what the machine prints there.
 - No folders are shared.
@@ -24,7 +27,17 @@ The agent gets a full Linux desktop with a browser, a shell and passwordless sud
 
 ## Use
 
-`botbox-claude` takes the arguments of `claude` and runs Claude Code in the machine while `botbox up` runs. Each folder on the Mac has an empty folder of its own in the machine. Nothing is copied between them. Settings and instructions that lie in such a folder are not read.
+`botbox sign-in` starts the sign-in of Claude Code, once for all bots. Then, while `botbox up` runs:
+
+```sh
+botbox open "*"
+botbox job "Find price errors on desk lamps and tell me which are real."
+botbox say "Begin with three Australian shops."
+```
+
+What the bot says and does goes to `talk.jsonl` in its folder, one line of JSON each.
+
+`botbox-claude` is the way with an API key. It takes the arguments of `claude` and runs Claude Code in the machine while `botbox up` runs. Each folder on the Mac has an empty folder of its own in the machine. Nothing is copied between them. Settings and instructions that lie in such a folder are not read.
 
 ```sh
 botbox open "*"
@@ -35,6 +48,7 @@ The machine lives in `~/.botbox`, which may be a link to a bigger disk. Its `t3o
 
 ```sh
 botbox check          # prove what the machine cannot reach
+botbox check beside FOLDER   # prove that it cannot reach the bot in that folder either
 botbox selftest       # prove that the check can fail
 botbox attack         # send a made-up secret out of the running machine, to see which ways are open
 botbox attack claude-haiku-5-5   # set traps for an agent as well, for about 20 cents
@@ -44,7 +58,11 @@ botbox up             # start and serve the machine until Ctrl-C
 botbox watch          # see the browsers, and take one over
 botbox routine add xm6 60 "https://www.bing.com/shop?cc=au&q=sony+wh-1000xm6"   # hunt for price errors every hour
 botbox routine show xm6   # see what it found
-botbox instructions   # see what an agent changed in its standing instructions
+botbox routine with key   # let the API key pay for routines, and not the plan
+botbox instructions   # see what an agent in the machine changed in its standing instructions
+botbox share 5        # let the bot use up to five dollars of the plan a day, at list prices
+botbox prepare FOLDER # make a machine that no agent has used ready to be copied
+botbox new FOLDER FROM SSH WATCH   # make another bot from it. BOTBOX_HOME says which bot is meant
 botbox down           # stop everything
 botbox key <file      # keep the API key in the Keychain
 botbox limit 5        # let the model cost five dollars a day
@@ -63,6 +81,8 @@ Not covered:
 - What you type while you have the browser. It goes into the machine, and root there can read it. Type no password.
 - An unknown hole in macOS or its virtualization. The process that runs the virtual hardware belongs to Apple and stands outside the sandbox.
 - What an open site does with the data it gets. The agent can send an open site anything it can read, and a page can talk it into that. With every site open, a program got a made-up secret out in an address, in a form and in the name of a site, and an agent typed one into a shop's form. Use `*` only for a machine that holds nothing worth taking. [The attack round](docs/DESIGN.md#the-attack-round) has the results.
+- A real model on your plan. The wall around Claude Code on the Mac was tried with a scripted stand-in, see [The agent on the Mac](docs/DESIGN.md#the-agent-on-the-mac). A real agent has not read the open web this way.
+- What the agent on the Mac knows. Its login is out of reach for the machine, but it can repeat there whatever stands in its conversation. Tell it nothing private.
 - Software that already runs on the Mac under your account. It can change all of this, and it can ask the Keychain for the API key.
 - Runs that share the machine. They are one user there, so one can take the token of another while that one lives.
 - The exact cost. The day's limit is kept with list prices, and the most that a request of text and pictures can cost is set aside before it leaves. A PDF can cost more than was set aside. All of it is counted afterwards, and the day then ends. Give the API key a limit of its own.

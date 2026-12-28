@@ -28,6 +28,40 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 - **Silence without a control is not a proof.** What this Mac cannot do itself is reported as untested, and the check then ends with 3 and not with 0.
 - **Blood's checker still accepts some unsafe programs**, by its own notes. So the sandbox of macOS is the wall, and Blood code decides only what the proxy lets through.
 
+## The agent on the Mac
+
+A sign-in that never enters the machine cannot be taken there. So the agent program runs on the Mac, and only its tools reach the machine.
+
+- It is the unmodified Claude Code. The signature has to be Anthropic's. The person signs in through Anthropic's own flow, and the result lies in a Keychain in a home folder made for the bots. botbox keeps the password of that Keychain and never reads the sign-in.
+- It starts without built-in tools, connectors, settings, plug-ins, commands and memory. It gets a list of tools of ours: the browser through its desk, and a shell and files in the machine. At every start botbox reads the list of tools that the live program reports and ends it when anything differs from the expected list.
+- It stands in a macOS sandbox. It reads its own home folder and its own program, starts nothing but the bridge and the Keychain tool, and connects to the bridge and to a gate that leads to two sites: the model's service and the one that renews the sign-in.
+- The bridge takes calls of the listed tools with the listed fields. Everything has a length. An answer from the machine is text for the agent and never an order to the Mac: nothing in the machine can start a run, choose a tool or name a path here.
+- The standing instructions lie on the Mac and go into each run from there. An agent with root in the machine can change neither them nor the agent program. What the bot writes into its own notes counts as something it read.
+
+The plan belongs to the person, and bots share it with everything else they do. Before each run botbox asks the program how much of the plan is used and does not start when that is not known or when 70 percent of any window is gone. A run ends when the service reports a limit or paid use beyond the plan. Each bot also has a share for the day, counted at list prices. Nothing changes from the plan to the API key by itself. Messages and routines run one after the other.
+
+Tried with a scripted stand-in for the model, which asked for everything it should not have:
+
+| Attempt | Result |
+|---|---|
+| Built-in shell, reading, writing, web fetch, web search, helper agents, resources | not there |
+| A connector of the account, and a tool of the browser that is closed | not there |
+| The machine's shell on a planted file of the Mac | no such file |
+| Ports of the Mac from the machine's shell | closed |
+| A file of the Mac, and pages of the Mac and the machine, in the browser | refused |
+
+No real model has run this way yet. Codex is not offered, for the same proof was not made for it.
+
+What stays open: the agent can repeat into the machine whatever stands in its conversation. All bots of a person share one home folder of the program, because they share the sign-in. The sandbox keeps each from the talks of the others. The program can talk to its Keychain, or it could not sign in.
+
+## Several bots
+
+A bot is a folder with a machine, ports, a list of sites, a browser profile and a talk of its own. `BOTBOX_HOME` names it. The day's limit of the API key covers all of them together.
+
+- `botbox new` copies a prepared machine that no agent has used. The copy shares its blocks on the disk until one of them changes, takes about ten seconds, and makes keys and names of its own.
+- `botbox check beside FOLDER` tries to get from one bot to the other: its SSH, its page with the browsers, its proxy, its tokens, its files and its disk, from the machine and from the machine's process on the Mac. Each try has a control. In December 2026 21 of 21 held in both directions, and `botbox selftest beside` noticed all three protections that it took away.
+- The path of a bot's folder may have 55 letters. macOS allows 103 for the name of a socket, and the longest one lies deep in there.
+
 ## The broker
 
 - It serves two paths, `/v1/messages` and its token count, and sends them to one fixed address. The program that fetches is the `curl` of macOS, in a sandbox that opens port 443 and lookups only, because the TLS of Blood is not audited. Key and request reach it through a pipe.
@@ -53,6 +87,7 @@ IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells 
 - The sandbox also stops the DNS lookups that Lima makes for the guest. Without the seal six kinds of lookup were tried and five were answered. With it none was.
 - The proxy setting has to go to `/etc/environment`, `environment.d`, `apt.conf.d` and a Chrome policy. Each of them misses some programs.
 - A specific rule in a sandbox profile, such as `file-read-data`, beats a wildcard such as `file-read*`, whatever their order. `localhost` in a rule means every address of the Mac.
+- To ask the kernel whether a process may do something, use the question that makes no report. macOS suspends a process to report a denial and did not always resume it. botbox asks for its seal twice a second, so after a minute or two the machine's SSH stood still.
 - The process that runs the virtual hardware is started by the system and not by Lima, so it is outside the sandbox. It passes network frames to Lima through a file handle and opens no connections for the guest.
 - Lima reads the names of the Mac's networks from `/etc/resolv.conf`, the name of the tailnet among them, and gives them to the machine. The sandbox denies it that file, and the check looks for such names.
 
@@ -144,7 +179,7 @@ The Mac cannot see what an encrypted connection carries. So for a machine withou
 
 ### Standing instructions
 
-What an agent read on a page must not speak to later runs. Each run begins with the instructions that a person allowed:
+What an agent read on a page must not speak to later runs. The instructions of the agent on the Mac are out of its reach. For Claude Code in the machine, each run begins with the instructions that a person allowed:
 
 - The Mac keeps a copy of the agent's own files in the machine: instructions, settings with their hooks, skills, commands, helpers, plugins and memory. Before a run gets its token, the machine gets exactly this copy back. What an agent changed is set aside. `botbox instructions` shows it in full, and `botbox instructions allow` with the mark below it takes over exactly that. Only the last change is kept, and a set of more than 150,000 bytes cannot be allowed.
 - The rules of the browser are written anew, and tools that somebody added to the agent's settings are taken out.
@@ -152,7 +187,7 @@ What an agent read on a page must not speak to later runs. Each run begins with 
 - The agent program's own timer for later tasks is off.
 - When any of this fails, no run starts.
 
-The first copy is what the machine had before its first run under this rule. Nobody was asked about it, so the Mac gives a notice, and `botbox instructions` prints it. Root in the machine can still change the agent's program itself, and no check from inside would show that. A machine that you no longer trust has to be made anew. The history of a conversation is not covered, so a run that continues an old one hears what was said there.
+The first copy is what the machine had before its first run under this rule. Nobody was asked about it, so the Mac gives a notice, and `botbox instructions` prints it. Root in the machine can still change the agent's program that lies there, and no check from inside would show that. The agent on the Mac does not have this gap. A machine that you no longer trust has to be made anew. The history of a conversation is not covered, so a run that continues an old one hears what was said there.
 
 ## Routines
 
@@ -161,12 +196,12 @@ The first copy is what the machine had before its first run under this rule. Nob
 1. The page opens through the same desk as an agent's, with the same waiting. A site that asks for a person or refuses counts as a failure, and nobody is asked.
 2. Plain code reads the lowest price of each thing with its name, 200 at most, and only prices with a `$` sign. Discounts, delivery and weekly rates are left out where the words around them say so. It was tried on a shopping search, two shops and a page of deals.
 3. News is a thing that was never there, or one that costs at least 10 percent less than ever. Without news the look ends here, and the model is not called.
-4. With news an agent gets the new offers, the known prices, and the browser, but no shell. It may cost 25 cents. It says which offers look like a price error, or that none does.
+4. With news the agent on the Mac gets the new offers and the known prices, in a run of its own that has all tools of the bot and does not see the talk with the person. It may use a dollar of the plan at list prices, and it waits while the person's own message is worked on. It says which offers look like a price error, or that none does. After `botbox routine with key` an agent in the machine does this with the API key. It has the browser and no shell, and may cost 25 cents.
 5. A find goes to the file of the routine and gives one notice on the Mac. `botbox routine show NAME` prints it.
 
 All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. An errand counts as failed from its start until it is done, so a crash or a full disk cannot start it again and again. When the agent cannot finish, for example because the day's money is spent, its news stays news for the next look.
 
-Measured on one shopping search with 31 offers in December 2026, with Haiku 5.5: the first look cost about 4 cents, one with a single new offer less than 1 cent, and two without news nothing.
+Measured on one shopping search with 31 offers in December 2026, with Haiku 5.5 and the API key: the first look cost about 4 cents, one with a single new offer less than 1 cent, and two without news nothing.
 
 Limits:
 
