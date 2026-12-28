@@ -312,7 +312,8 @@ pub fn sign_in(name: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process
     let person = person_home()
     let words: Vec<str> = match name {
         "claude" => [find_program(person)?, "auth", "login"]
-        "codex" => [find_codex(person)?, "login"]
+        // The bots use the sign-in in the file of the person's home, wherever else Codex could keep it.
+        "codex" => ["/usr/bin/env", "-u", "CODEX_HOME", find_codex(person)?, "-c", "cli_auth_credentials_store=\"file\"", "login"]
         _ => fail Problem { text: "botbox sign-in [claude|codex]" }
     }
     let command = std.sys.argv_command(words)
