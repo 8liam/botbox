@@ -44,8 +44,9 @@ What it says when it refuses is shown to the person.
 - A step that waits is shown with every field in full. "Allow once" works after all of it was on the
   screen and 1.5 seconds have passed. The answer names exactly this content, and the engine does
   nothing when the page has changed since.
-- The window never sees the person's sign-in or the API key. "Sign in with Claude Code" opens a
-  Terminal with the sign-in of Claude Code itself.
+- The window never sees the person's sign-in or the API key. The bots use the Claude Code that is
+  already signed in on this Mac. Only when it is not does the window offer "Sign in with Claude
+  Code", which opens a Terminal with the sign-in of Claude Code itself.
 - A bot's notes are shown as text and can be cleared. For the bot they are something it read, and not
   an instruction. The job is the instruction, and only the person writes it.
 - A new bot may open every public site. That is right for a machine that holds nothing worth taking.
