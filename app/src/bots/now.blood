@@ -45,14 +45,14 @@ priv fn browsers_text(browsers: Vec<Browser>) -> str {
 pub fn now_text(now: Now) -> str {
     let phase = ""
     for (one, name) in PHASES { if one == now.phase { phase = name.clone() } }
-    "{\"phase\":${quote(phase)},\"note\":${quote(now.note)},\"browsers\":${browsers_text(now.browsers)}}\n"
+    "{\"phase\":${quote(phase)},\"note\":${quote(now.note)},\"room\":${quote(now.room)},\"browsers\":${browsers_text(now.browsers)}}\n"
 }
 
 /// A file that cannot be read says that the bot rests, which is what holds without a keeper.
 pub fn now_in(text: str) -> Now {
     let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
     let .Some(value) = parsed else { return Now {} }
-    let now = Now { note: text_at(value, "note") }
+    let now = Now { note: text_at(value, "note"), room: text_at(value, "room") }
     let named = text_at(value, "phase")
     for (phase, name) in PHASES { if name == named { now.phase = phase } }
     if value.get_view("browsers") is .Some(list) { now.browsers = browsers_in(list) ?? [] }

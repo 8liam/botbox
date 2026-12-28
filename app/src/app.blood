@@ -491,6 +491,11 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
         app.leave_form()
         return
     }
+    // In a group they could not be told apart.
+    if app.page != .NewGroup && app.seen.bots.any({ bot => bot.name.trim().lower() == name.lower() && !(app.page == .Edit && bot.id == app.open) }) {
+        app.say("There is a bot with this name already.")
+        return
+    }
     let job = app.job.text().to_owned()
     if app.page == .Edit {
         let sites = match botbox.bots.sites_of(app.sites.text().to_owned()) {

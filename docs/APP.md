@@ -112,16 +112,23 @@ A group is a talk of the person with 2 to 16 bots. The keeper runs it, so it goe
 - One bot has the turn at a time. It gets every line since its last turn except its own, each with who
   said it, at most the newest 200 KB. A bot that has nothing new to read is passed over.
 - A bot that names another one puts it in line. After a message of the person there are at most 8 turns,
-  then a line says so and the group waits. A new message starts the count again.
+  or one for each bot when there are more, then a line says so and the group waits. A new message starts the count again.
 - The answer `PASS` means that a bot has nothing to add. It is not shown and nobody gets it.
 - A turn that is lost with a restart, or whose machine does not start, leaves a line, and the next bot
   goes on. The bot gets the same lines again in its next turn.
-- Stop ends the running turn and empties the line. A deleted bot is in no group any more, and what it
-  said stays. When a group is deleted, each bot deletes its side of it in `rooms/`
-  as soon as its machine is off. What the agent programs keep of it goes when the bot is deleted.
+- Stop ends the running turn and empties the line. What the bot was given in that turn it gets again in
+  its next one, with a note that the person stopped it, because nobody knows how much of it the bot read.
+- While a bot is still at its own talk, its turn waits. What it asks for then shows in its own talk only.
+- A bot that holds its lock and answers no order for two minutes hangs. The keeper ends it, so the group
+  goes on and the place of its machine is free.
+- Two bots cannot get the same name. A deleted bot is in no group any more, and what it
+  said stays. When a group is deleted or its chat cleared, each bot deletes its side of the old talk in
+  `rooms/` as soon as its machine is off. What the agent programs keep of it goes when the bot is deleted.
 
 The keeper writes the state down before it hands a turn over, and each turn and each message has a name
-that gets into the talk only once. So nothing is said twice when the keeper ends in between.
+that gets into the talk only once. So nothing is said twice when the keeper ends in between. A folder that
+is deleted gets the name `.gone-ID` first, and the next keeper goes on with it when this one ends in the
+middle.
 
 What a bot did in its turn shows while it is at work. Afterwards only its answer stays in the group. A
 step that waits is answered in the group by the same rules as in the bot's own talk. When a site wants a

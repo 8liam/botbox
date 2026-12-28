@@ -14,14 +14,19 @@ fn App.bot_named(app: App, id: str) -> Option<botbox.bots.Bot> {
 
 /// Whether the bot of the open talk, or one in the open group, is at work.
 fn App.is_working(app: App) -> bool {
-    if app.group() is .Some(group) { return group.turn is .Some(turn) && turn.handed }
+    if app.group() is .Some(group) { return group.turn is .Some(turn) && app.is_on(turn) }
     app.bot() is .Some(bot) && bot.now.phase == .Working
 }
 
 /// The group that a bot works for now, instead of its own talk.
 fn App.group_at_work(app: App, bot: str) -> Option<botbox.bots.Group> {
-    for group in app.seen.groups { if group.turn is .Some(turn) && turn.bot == bot && turn.handed { return .Some(group.clone()) } }
+    for group in app.seen.groups { if group.turn is .Some(turn) && turn.bot == bot && app.is_on(turn) { return .Some(group.clone()) } }
     .None
+}
+
+/// Whether the bot works on its turn. It has taken it, but can still be at something else.
+priv fn App.is_on(app: App, turn: botbox.bots.Turn) -> bool {
+    turn.handed && app.bot_named(turn.bot) is .Some(bot) && (bot.now.room == "" || bot.now.room == turn.room)
 }
 
 /// What the list says about a bot. Its last message has nothing to do with its work for a group.
@@ -34,7 +39,7 @@ fn App.words_about_bot(app: App, bot: botbox.bots.Bot) -> str {
 fn App.asking_in(app: App, group: botbox.bots.Group) -> Option<botbox.bots.Bot> {
     let .Some(turn) = group.turn else { return .None }
     let .Some(bot) = app.bot_named(turn.bot) else { return .None }
-    if turn.handed && bot.asks() { .Some(bot.clone()) } else { .None }
+    if app.is_on(turn) && bot.asks() { .Some(bot.clone()) } else { .None }
 }
 
 /// The names of the members, in the order in which they answer.
@@ -55,7 +60,7 @@ fn App.words_about_group(app: App, group: botbox.bots.Group) -> str {
     let said = brief(botbox.bots.plain(group.last))
     match group.last_by {
         .Bot => "${botbox.bots.plain(group.last_name)}: $said"
-        .Person => if group.turn is .Some(turn) && turn.handed { "${botbox.bots.plain(turn.name)} is at work on \"$said\"" } else { "You: $said" }
+        .Person => if group.turn is .Some(turn) && app.is_on(turn) { "${botbox.bots.plain(turn.name)} is at work on \"$said\"" } else { "You: $said" }
         .Nobody => if group.unsent.is_empty() { "waits for its first message." } else { "has your message." }
     }
 }

@@ -47,6 +47,20 @@ test "a step in a group is answered for its bot, and only after it was seen" {
     }
 }
 
+test "what a bot asks for in its own talk does not show in the group" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        // It has taken its turn, but is still at something else.
+        for (room, shown) in [(".", "doing One"), ("other", "doing One"), ("g", "head One")] {
+            let seen = seen_group()
+            seen.bots[0].now.room = room.clone()
+            app.see(seen)
+            app.turn(app.now_ns + TICK, 0)
+            assert kinds(app)[0] == shown
+        }
+    }
+}
+
 test "a bot that asks outside of its turn does not ask in the group" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = open_group()

@@ -101,7 +101,7 @@ fn Round.hear(mut round: Round, talk: Vec<GroupLine>, members: Vec<Member>) {
         if line.by == .Nobody { continue }
         let wanted = named_in(line.text, members)
         if line.by == .Person {
-            round.left = MOST_TURNS
+            round.left = std.num.max(MOST_TURNS, members.len())
             if wanted.is_empty() { wanted = [member.id.clone() for member in members] }
         }
         for bot in wanted { if bot != line.bot && !round.queue.contains(bot) { round.queue.push(bot.clone()) } }
@@ -115,7 +115,7 @@ fn Round.read_by(round: Round, bot: str) -> u64 {
 }
 
 /// What the others said since the last turn of this bot: who, or nothing for the person, and the words.
-/// Of very much only the newest.
+/// Of very much only the newest. Where the person stopped the bots, a note says so.
 fn Round.news_for(round: Round, bot: str, talk: Vec<GroupLine>, upto: u64) -> Vec<(str, str)> {
     let news: Vec<(str, str)> = []
     let room = MOST_NEWS_BYTES
@@ -123,13 +123,16 @@ fn Round.news_for(round: Round, bot: str, talk: Vec<GroupLine>, upto: u64) -> Ve
     while at > round.read_by(bot) {
         at -= 1
         let line = talk[at]
+        if line.why == WHY_STOPPED && (news.is_empty() || news[news.len() - 1].1 != STOPPED_NOTE) { news.push(("", STOPPED_NOTE)) }
         if line.by == .Nobody || line.bot == bot || line.text.trim() == "" { continue }
         let text = if line.text.len() <= MOST_NEWS_BYTES { line.text.clone() } else { "${line.text[..char_start(line.text, MOST_NEWS_BYTES)]}$NEWS_CUT" }
-        if text.len() > room && !news.is_empty() { break }
+        if text.len() > room && news.any({ one => one.1 != STOPPED_NOTE }) { break }
         room = room.saturating_sub(text.len())
         // A bot without a name must not pass for the person.
         news.push((if line.by == .Person { "" } else if line.name.trim() == "" { line.bot.clone() } else { line.name.clone() }, text))
     }
+    // With nothing above it, it says nothing.
+    while !news.is_empty() && news[news.len() - 1].1 == STOPPED_NOTE { news.truncate(news.len() - 1) }
     news.reverse()
     news
 }
@@ -161,10 +164,11 @@ fn Round.begin(mut round: Round, talk: Vec<GroupLine>, members: Vec<Member>, sta
     false
 }
 
-/// The turn is over. What a bot got in a turn that broke off, it gets again in its next one.
+/// The turn is over. What a bot got in a turn that was stopped or broke off, it gets again in its next one:
+/// nobody knows how much of it the bot has read.
 fn Round.finish(mut round: Round, why: str) {
     let .Some(turn) = round.turn.take() else { return }
-    if turn.upto == 0 || why != WHY_DONE && why != WHY_STOPPED { return }
+    if turn.upto == 0 || why != WHY_DONE { return }
     round.read.retain({ one => one.0 != turn.bot })
     round.read.push((turn.bot.clone(), turn.upto))
 }

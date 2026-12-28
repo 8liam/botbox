@@ -58,6 +58,8 @@ pub struct Now {
     /// Why it failed, or what it waits for.
     pub note: str = ""
     pub browsers: Vec<Browser> = []
+    /// The room of a group that it works in, or a dot for its own talk. Empty when nobody knows.
+    pub room: str = ""
 }
 
 /// Who said the last word in a talk.

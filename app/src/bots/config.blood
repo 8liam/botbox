@@ -58,6 +58,8 @@ priv const DAYS_TO_TRY: i64 = 8
 
 // Groups. The name, the outbox and what was read are files as those of a bot.
 priv const GROUPS_FOLDER: str = "groups"
+/// In front of the name of a folder that is being deleted. Nobody else looks at names with a dot.
+priv const TRASH_SIGN: str = ".gone-"
 /// The IDs of the bots in it, one in a line.
 priv const MEMBERS_FILE: str = "members.txt"
 /// The person ends the round.
@@ -65,7 +67,7 @@ priv const STOP_FILE: str = "stop"
 priv const CLEAR_FILE: str = "clear"
 /// Whose turn it is, and what each bot has read. The keeper writes it.
 priv const STATE_FILE: str = "state.json"
-/// Turns of bots after a message of the person. Two bots could go on for ever.
+/// Turns of bots after a message of the person, but at least one for each. Two bots could go on for ever.
 priv const MOST_TURNS: u64 = 8
 /// As many as the engine takes.
 pub const MOST_MEMBERS: u64 = 16
@@ -84,7 +86,9 @@ pub const WHY_LEFT: str = "left"
 priv const WHY_LOST: str = "lost"
 priv const WHY_NO_START: str = "no-start"
 priv const WHY_REFUSED: str = "refused"
-priv const TURNS_USED: str = "The bots took $MOST_TURNS turns. Write again and they go on."
+priv const TURNS_USED: str = "The bots have used up their turns. Write again and they go on."
+/// What a bot reads below the lines that the person has stopped before it was done with them.
+priv const STOPPED_NOTE: str = "[The person pressed Stop here. Nothing above is to be done any more, unless the person asks for it again.]"
 priv const LEFT_GROUP: str = "Is not in this group any more."
 priv const LOST_TURN: str = "Its computer was turned off in the middle of its turn."
 priv const NO_START: str = "Its computer did not start."

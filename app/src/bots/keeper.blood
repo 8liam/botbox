@@ -9,12 +9,16 @@ priv struct Kept {
     started: u64 = 0
     /// When it was sent to rest, or 0.
     leaving: u64 = 0
+    /// Since when it runs and takes no orders, or 0.
+    silent_since: u64 = 0
     /// Since when nothing happened.
     quiet_since: u64
     /// Starts that failed in a row, and when the next one may be tried.
     failures: u64 = 0
     next_try: u64 = 0
     note: str = ""
+    /// The room of a group that it works in, as the engine calls it.
+    room: str = ""
     /// What the file says now.
     told: str = ""
 }
@@ -71,10 +75,28 @@ pub fn keep(home: Home) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.P
     let taken: Result<(), std.sys.IoError> = try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)
     if taken.is_err() { return }
     let build = build_of(home)
+    sweep(home)
     let kept: Vec<Kept> = []
     while build_of(home) == build {
         keep_turn(home, mut kept)
         std.sys.Clock.sleep(std.time.millis(KEEPER_PAUSE_MS))
+    }
+}
+
+/// Deletes a folder. First it gets another name, so that a crash leaves nothing that looks like a bot or
+/// a group and is only half there.
+priv fn discard(parent: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let trash = "$parent/$TRASH_SIGN$id"
+    if is_there(trash) { std.sys.Fs.remove_tree(trash)? }
+    std.sys.Fs.rename("$parent/$id", trash)?
+    std.sys.Fs.remove_tree(trash)?
+}
+
+/// Goes on with the deleting that an earlier keeper did not finish.
+priv fn sweep(home: Home) needs { std.sys.Fs } {
+    for parent in ["${home.folder}/$BOTS_FOLDER", "${home.folder}/$GROUPS_FOLDER"] {
+        let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(parent)
+        for entry in found ?? [] { if entry.name.starts_with(TRASH_SIGN) { let _: Option<()> = try std.sys.Fs.remove_tree("$parent/${entry.name}") } }
     }
 }
 
@@ -126,6 +148,8 @@ priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) ne
             one.note = ""
             one.quiet_since = now
         } else if !locked && running_for > START_GRACE_NS || running_for > START_LIMIT_NS {
+            // One that has not even begun to take orders by now hangs.
+            one.silent_since = one.started
             one.started = 0
             let reason = last_line("$folder/$ENGINE_LOG")
             one.note = if reason == "" { "The machine did not start." } else { reason }
@@ -133,6 +157,9 @@ priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) ne
             one.failures += 1
         }
     }
+    // It holds its lock and answers nobody: it hangs, and only a new start helps.
+    if !locked || state is .Some(_) || one.started > 0 { one.silent_since = 0 } else if one.silent_since == 0 { one.silent_since = now }
+    let hangs = one.silent_since > 0 && now - one.silent_since > START_LIMIT_NS
     let gone = is_there("$folder/$GONE_FILE")
     let open = if state is .Some(_) { browsers_of(folder, KEEPER_VIEWER) ?? [] } else { [] }
     let asks = false
@@ -141,9 +168,10 @@ priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) ne
     let busy = state == .Some("busy")
     if busy || asks || due { one.quiet_since = now }
     let seen = Facts {
-        awake: locked || one.started > 0, ready: state is .Some(_), busy, asks, due, told_to_rest: gone || is_there("$folder/$REST_FILE")
+        awake: locked || one.started > 0, ready: state is .Some(_), busy, asks, due, told_to_rest: gone || hangs || is_there("$folder/$REST_FILE")
         idle_ns: now - one.quiet_since, held_back: now < one.next_try
     }
+    one.room = if busy { give_order(folder, "{\"do\":\"room\"}") ?? "" } else { "" }
     (seen, open)
 }
 
@@ -186,7 +214,7 @@ priv fn take_move(home: Home, mut one: Kept, next: Move, now: u64) needs { std.s
             if is_there("$folder/$REST_FILE") { let _: Option<()> = try std.sys.Fs.remove("$folder/$REST_FILE") }
             if is_there("$folder/$GONE_FILE") {
                 let _ = run_script(ERASE_SCRIPT, [home.engine.clone(), folder.clone(), "${home.folder}/$KEEPER_LOG"])
-                let _: Option<()> = try std.sys.Fs.remove_tree(folder)
+                let _: Option<()> = try discard("${home.folder}/$BOTS_FOLDER", one.id)
                 return
             }
             leave_rooms(home, one.id)
@@ -211,7 +239,7 @@ priv fn hand_over(folder: str) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, st
 priv fn tell(home: Home, mut one: Kept, facts: Facts, next: Move, browsers: Vec<Browser>) needs { std.sys.Fs } {
     let phase: Phase = if one.leaving > 0 { .Resting } else if one.started > 0 { .Starting } else if facts.ready { if facts.busy { .Working } else { .Ready } } else if facts.awake { .Starting }
         else if next == .Wait { .Waiting } else if one.note != "" && facts.due { .Failed } else { .Resting }
-    let text = now_text(Now { phase, note: if phase == .Failed { one.note.clone() } else { "" }, browsers: browsers.clone() })
+    let text = now_text(Now { phase, note: if phase == .Failed { one.note.clone() } else { "" }, browsers: browsers.clone(), room: if one.room == ENGINE_IS_OLD { "" } else { one.room.clone() } })
     if text == one.told { return }
     let kept: Option<()> = try std.sys.Fs.write_atomic("${home.bot(one.id)}/$NOW_FILE", text)
     if kept.is_some() { one.told = text }
