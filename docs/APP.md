@@ -27,9 +27,15 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/rest`, `gone` | window | the person wants the machine to rest, or the bot deleted |
 | `bots/ID/now.json` | keeper | what the bot does now, and what it asks |
 | `bots/ID/talk.jsonl` | engine | the conversation |
+| `bots/ID/notes.txt` | engine | what the bot wrote down for itself, copied out of its machine after each run |
+| `bots/ID/routines/` | engine | the price watches, what they know and what they found |
+| `bots/ID/plan/` | engine | the bot's share of the plan for a day, and how much of it is used |
 
 An ID is the second in which the bot was made, in six letters. It has to be short: macOS allows 103
 letters for the name of a socket, and the engine keeps sockets in there.
+
+Watches and the share are changed by running the engine's own commands, so its rules hold here too.
+What it says when it refuses is shown to the person.
 
 ## Rules for the window
 
@@ -38,7 +44,10 @@ letters for the name of a socket, and the engine keeps sockets in there.
 - A step that waits is shown with every field in full. "Allow once" works after all of it was on the
   screen and 1.5 seconds have passed. The answer names exactly this content, and the engine does
   nothing when the page has changed since.
-- The window never sees the person's sign-in or the API key.
+- The window never sees the person's sign-in or the API key. "Sign in with Claude Code" opens a
+  Terminal with the sign-in of Claude Code itself.
+- A bot's notes are shown as text and can be cleared. For the bot they are something it read, and not
+  an instruction. The job is the instruction, and only the person writes it.
 - A new bot may open every public site. That is right for a machine that holds nothing worth taking.
   A bot that gets to hold something must not have the rule `*`. The engine does not enforce this yet.
 
