@@ -51,7 +51,7 @@ priv fn draw_part(app: App, key: str, bots: Vec<botbox.bots.Bot>, mut v: ui.View
     v.col(key, ui.Box { h: .Hug, gap: LINE_SPACE }) { mut v => for bot in bots { draw_bot(app, bot, mut v) } }
 }
 
-priv fn App.bots_at(app: App, place: Place) -> Vec<botbox.bots.Bot> { [bot.clone() for bot in app.seen.bots if place_of_bot(bot, app.read_at(bot)) == place] }
+fn App.bots_at(app: App, place: Place) -> Vec<botbox.bots.Bot> { [bot.clone() for bot in app.seen.bots if place_of_bot(bot, app.read_at(bot)) == place] }
 
 priv fn App.is_open(app: App, id: str) -> bool { id == app.open && !(app.page is .New | .NewGroup) }
 

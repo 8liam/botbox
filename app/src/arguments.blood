@@ -28,7 +28,7 @@ enum Doing {
     Click { x: f32, y: f32 }
     Wheel { x: f32, y: f32, down: f32 }
     Type { text: str }
-    Press { key: ui.KeyIn }
+    Press { key: ui.KeyIn, mods: ui.Mods }
     /// Lets the bots work for this many seconds.
     Wait { seconds: u64 }
 }
@@ -62,7 +62,7 @@ priv fn parse_picture(arguments: Vec<str>) -> PictureRequest fails { BadArgument
                 match option {
                     "--open" => request.steps.push(.Open { id: value })
                     "--type" => request.steps.push(.Type { text: value })
-                    "--press" => request.steps.push(.Press { key: key_of(value)? })
+                    "--press" => request.steps.push(press_of(value)?)
                     "--wait" => request.steps.push(.Wait { seconds: std.num.parse_u64(value) ?? fail BadArguments { text: "\"$value\" is no number" } })
                     "--size" => {
                         let numbers = numbers_of(value, 2)?
@@ -99,6 +99,20 @@ priv fn numbers_of(value: str, count: u64) -> Vec<f32> fails { BadArguments } {
     numbers
 }
 
+/// Such as `escape`, `cmd+n` or `cmd+shift+]`.
+priv fn press_of(name: str) -> Doing fails { BadArguments } {
+    let parts = name.split("+")
+    let mods = ui.Mods {}
+    for part in parts[..parts.len() - 1] {
+        match part {
+            "cmd" => mods.cmd = true
+            "shift" => mods.shift = true
+            _ => fail BadArguments { text: "\"$part\" is no key to hold" }
+        }
+    }
+    .Press { key: key_of(parts[parts.len() - 1])?, mods }
+}
+
 priv fn key_of(name: str) -> ui.KeyIn fails { BadArguments } {
     match name {
         "enter" => .Enter
@@ -107,6 +121,10 @@ priv fn key_of(name: str) -> ui.KeyIn fails { BadArguments } {
         "backspace" => .Backspace
         "up" => .Up
         "down" => .Down
-        _ => fail BadArguments { text: "\"$name\" is no key" }
+        _ => {
+            let letters = [letter for letter in name.chars()]
+            if letters.len() != 1 { fail BadArguments { text: "\"$name\" is no key" } }
+            .Char { ch: letters[0] }
+        }
     }
 }

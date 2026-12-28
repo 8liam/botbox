@@ -1,0 +1,64 @@
+// Texts that were typed and not sent, and the bot or group that was open: how they come back at the
+// next start, and what is written down for it.
+namespace botbox
+
+/// The text in the message box waits for its bot or group to be opened again.
+fn App.put_draft_away(mut app: App) {
+    if app.open == "" { return }
+    app.drafts.retain({ draft => draft.0 != app.open })
+    if app.text.text() != "" { app.drafts.push((app.open.clone(), app.text.text().to_owned())) }
+}
+
+fn App.draft_for(app: App, id: str) -> str {
+    for (one, text) in app.drafts { if one == id { return text.clone() } }
+    ""
+}
+
+/// What the window knew when it closed.
+fn App.recall(mut app: App, kept: botbox.bots.Memory) needs { botbox.input.Glyphs } {
+    app.drafts = [(draft.id.clone(), draft.text.clone()) for draft in kept.drafts]
+    app.last_open = kept.open.clone()
+    app.recalled = true
+    app.open_first()
+}
+
+/// Without an open bot the last one opens, or else the first in line.
+fn App.open_first(mut app: App) needs { botbox.input.Glyphs } {
+    if !app.recalled || app.seen.reach != .Open || app.open != "" || app.page != .Talk { return }
+    if app.exists(app.last_open) { app.show(app.last_open.clone()) }
+    else if !app.seen.bots.is_empty() { app.show(app.seen.bots[0].id.clone()) }
+    else if !app.seen.groups.is_empty() { app.show(app.seen.groups[0].id.clone()) }
+    else {
+        app.page = .New
+        app.focus = .Some(name_id())
+    }
+}
+
+/// Whether there is a bot or a group with this ID.
+fn App.exists(app: App, id: str) -> bool { app.seen.bots.any({ bot => bot.id == id }) || app.seen.groups.any({ group => group.id == id }) }
+
+/// What the next start has to know. A deleted bot takes its text along.
+fn App.kept(app: App) -> botbox.bots.Memory {
+    let kept = botbox.bots.Memory { open: if app.open == "" { app.last_open.clone() } else { app.open.clone() }, drafts: [] }
+    for (id, text) in app.drafts { if id != app.open && (app.seen.reach != .Open || app.exists(id)) { kept.drafts.push(botbox.bots.Draft { id: id.clone(), text: text.clone() }) } }
+    if app.open != "" && app.text.text() != "" { kept.drafts.push(botbox.bots.Draft { id: app.open.clone(), text: app.text.text().to_owned() }) }
+    kept
+}
+
+/// Takes what the file said. True when that has just come.
+fn take_found(mut app: App, shelf: std.sync.Mutex<botbox.bots.Shelf>) -> bool needs { botbox.input.Glyphs } {
+    let found = std.sync.Mutex.with(shelf) { mut place => place.found.take() }
+    let .Some(kept) = found else { return false }
+    app.recall(kept)
+    app.written = kept
+    true
+}
+
+/// Has it written down when something is new. Before the file was read nothing may take its place.
+fn put_wanted(mut app: App, shelf: std.sync.Mutex<botbox.bots.Shelf>) {
+    if !app.recalled { return }
+    let kept = app.kept()
+    if kept == app.written { return }
+    std.sync.Mutex.with(shelf) { mut place => place.wanted = .Some(kept.clone()) }
+    app.written = kept
+}

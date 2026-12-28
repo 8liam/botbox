@@ -1,0 +1,135 @@
+// Tests of what the person is told while the window is not in front.
+namespace botbox
+
+priv fn one_bot(phase: botbox.bots.Phase, last_at: i64) -> botbox.bots.Seen {
+    let now = botbox.bots.Now { phase }
+    botbox.bots.Seen { bots: [botbox.bots.Bot { id: "a", name: "Wick", job: "", model: "", sites: [], now, unsent: [], last: "Found\u{202e} one.", last_by: .Bot, last_at }] }
+}
+
+priv fn one_group(turn: bool, last_at: i64) -> botbox.bots.Seen {
+    let seen = one_bot(.Ready, 1)
+    let now: Option<botbox.bots.Turn> = if turn { .Some(botbox.bots.Turn { bot: "a", name: "Wick", room: "g", id: "1", handed: true }) } else { .None }
+    seen.groups = [botbox.bots.Group { id: "g", name: "Trip", members: ["a"], last: "At nine.", last_by: .Bot, last_name: "Wick", last_at, turn: now }]
+    seen
+}
+
+/// The app sees this at that second. Returns whose tidings come.
+priv fn after(mut app: App, mut tidings: Tidings, second: u64, move seen: botbox.bots.Seen) -> Vec<str> needs { botbox.input.Glyphs } {
+    app.see(seen)
+    app.now_ns = second * SECOND_NS
+    ["${tiding.title}: ${tiding.body}" for tiding in tidings.hear(app)]
+}
+
+test "a bot that is done is told of once, after it rests" {
+    provide { botbox.input.Glyphs.Columns(8.0) } {
+        let app = test_app()
+        app.in_front = false
+        let tidings = Tidings {}
+        // Old when the window opens.
+        assert after(mut app, mut tidings, 1, one_bot(.Resting, 5)).is_empty()
+        assert after(mut app, mut tidings, 9, one_bot(.Resting, 5)).is_empty()
+        assert after(mut app, mut tidings, 10, one_bot(.Working, 6)).is_empty()
+        // Its keeper starts anew.
+        assert after(mut app, mut tidings, 11, one_bot(.Resting, 6)).is_empty()
+        assert tidings.wait_ns(12 * SECOND_NS) == 2 * SECOND_NS
+        assert after(mut app, mut tidings, 12, one_bot(.Working, 6)).is_empty()
+        assert after(mut app, mut tidings, 20, one_bot(.Ready, 7)).is_empty()
+        assert after(mut app, mut tidings, 23, one_bot(.Ready, 7)) == ["Wick: Found[U+202E] one."]
+        assert after(mut app, mut tidings, 30, one_bot(.Resting, 7)).is_empty()
+    }
+}
+
+test "what happens in front of the person is not told later" {
+    provide { botbox.input.Glyphs.Columns(8.0) } {
+        let app = test_app()
+        let tidings = Tidings {}
+        let _ = after(mut app, mut tidings, 1, one_bot(.Working, 5))
+        assert after(mut app, mut tidings, 2, one_bot(.Ready, 6)).is_empty()
+        assert after(mut app, mut tidings, 3, bot_that_asks("a lamp")).is_empty()
+        app.in_front = false
+        assert after(mut app, mut tidings, 9, one_bot(.Ready, 6)).is_empty()
+        assert after(mut app, mut tidings, 20, bot_that_asks("a lamp")).is_empty()
+    }
+}
+
+test "a bot that needs input is told of at once, without what it wants to send" {
+    provide { botbox.input.Glyphs.Columns(8.0) } {
+        let app = test_app()
+        app.in_front = false
+        let tidings = Tidings {}
+        let calm = bot_that_asks("a lamp")
+        calm.bots[0].now.browsers = []
+        let _ = after(mut app, mut tidings, 1, calm)
+        assert after(mut app, mut tidings, 2, bot_that_asks("a secret")) == ["One: wants to press a button at shop.example."]
+        assert after(mut app, mut tidings, 3, bot_that_asks("a secret")).is_empty()
+        // The keeper is gone for a moment.
+        let gone = bot_that_asks("a secret")
+        gone.bots[0].now = botbox.bots.Now {}
+        assert after(mut app, mut tidings, 4, gone).is_empty()
+        assert after(mut app, mut tidings, 5, bot_that_asks("a secret")).is_empty()
+        let next = bot_that_asks("a secret")
+        next.bots[0].now.browsers[0].step = .None
+        next.bots[0].now.browsers[0].asked = .Some("shop.example")
+        assert after(mut app, mut tidings, 6, next) == ["One: needs you at shop.example."]
+    }
+}
+
+test "a group is told of when the whole round is over" {
+    provide { botbox.input.Glyphs.Columns(8.0) } {
+        let app = test_app()
+        app.in_front = false
+        let tidings = Tidings {}
+        let _ = after(mut app, mut tidings, 1, one_group(true, 5))
+        assert after(mut app, mut tidings, 2, one_group(true, 6)).is_empty()
+        // Between two turns.
+        assert after(mut app, mut tidings, 6, one_group(false, 6)).is_empty()
+        assert after(mut app, mut tidings, 7, one_group(true, 6)).is_empty()
+        assert after(mut app, mut tidings, 20, one_group(false, 7)).is_empty()
+        assert after(mut app, mut tidings, 23, one_group(false, 7)) == ["Trip: Wick: At nine."]
+        assert after(mut app, mut tidings, 40, one_group(false, 7)).is_empty()
+    }
+}
+
+test "a click opens the bot, and one that is in front leaves the list of macOS" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0), ui.desktop.Host.Memory } {
+        let app = test_app()
+        app.in_front = false
+        let tidings = Tidings {}
+        app.see(one_group(true, 5))
+        assert app.open == "a" && !tell(mut app, mut tidings)
+        for second in [20u64, 23] {
+            app.see(one_group(false, 7))
+            app.now_ns = second * SECOND_NS
+            let _ = tell(mut app, mut tidings)
+        }
+        assert ui.desktop.MemoryDesktopCtrl.notifications() == [ui.desktop.Notification { title: "Trip", body: "Wick: At nine.", identifier: .Some("g") }]
+        app.in_front = true
+        app.deleting = true
+        ui.desktop.MemoryDesktopCtrl.push_notification_click("g")
+        assert tell(mut app, mut tidings)
+        app.turn(24 * SECOND_NS, 0)
+        assert app.open == "g" && !app.deleting && tidings.shown.is_empty()
+        // Of a bot that is deleted by now.
+        ui.desktop.MemoryDesktopCtrl.push_notification_click("gone")
+        assert !tell(mut app, mut tidings)
+        tidings.shown = ["g"]
+        let _ = tell(mut app, mut tidings)
+        assert ui.desktop.MemoryDesktopCtrl.dismissed_notifications() == ["g"]
+    }
+}
+
+test "without a bundle nothing is said about it" {
+    provide { botbox.input.Glyphs.Columns(8.0), ui.desktop.Host.Memory } {
+        let app = test_app()
+        app.in_front = false
+        let tidings = Tidings {}
+        let calm = bot_that_asks("a lamp")
+        calm.bots[0].now.browsers = []
+        app.see(calm)
+        let _ = tell(mut app, mut tidings)
+        app.see(bot_that_asks("a lamp"))
+        ui.desktop.MemoryDesktopCtrl.set_next_error(.Some(.Failed { message: "no bundle" }))
+        assert !tell(mut app, mut tidings)
+        assert app.toast is .None && tidings.shown.is_empty()
+    }
+}

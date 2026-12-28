@@ -80,6 +80,8 @@ enum Msg {
 struct App {
     kit: botbox.widgets.Kit
     size: Room
+    /// The window has the keyboard. Else the person is told what happens.
+    in_front: bool = true
     now_ns: u64 = 0
     /// The time of day, in nanoseconds since 1970.
     wall_ns: i64 = 0
@@ -108,6 +110,12 @@ struct App {
     hushed: Option<u64> = .None
     /// Texts that were typed for bots that are not open now.
     drafts: Vec<(str, str)> = []
+    /// The bot or group that opens as soon as it is there.
+    last_open: str = ""
+    /// False until the file of the last start was read. Then nothing opens yet.
+    recalled: bool = true
+    /// What that file says now, or will in a moment.
+    written: botbox.bots.Memory
     /// What the person has read since the window opened, and the character of each bot.
     read: Vec<(str, i64)> = []
     looks: Vec<(str, u64)> = []
@@ -166,6 +174,7 @@ fn App.new(kit: botbox.widgets.Kit, size: Room) -> App needs { botbox.input.Glyp
     App {
         kit, size, text: botbox.input.Field.new("", box_shape(kit, 400.0)), name: botbox.widgets.one_line(""), job: botbox.widgets.many_lines("", FORM), sites: botbox.widgets.one_line("")
         share: botbox.widgets.one_line(""), watch_name: botbox.widgets.one_line(""), watch_page: botbox.widgets.one_line("")
+        written: botbox.bots.Memory.new()
     }
 }
 
@@ -242,13 +251,13 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.seen.parts = if known { parts } else { [] }
         app.seen.more = if known { more } else { botbox.bots.More {} }
     }
-    if app.seen.reach == .Open && app.open == "" && app.page == .Talk {
-        if !app.seen.bots.is_empty() { app.show(app.seen.bots[0].id.clone()) } else if !app.seen.groups.is_empty() { app.show(app.seen.groups[0].id.clone()) } else {
-            app.page = .New
-            app.focus = .Some(name_id())
-        }
+    if app.open != "" && !app.exists(app.open) && !app.was_just_made() {
+        app.put_draft_away()
+        app.text.set_text("")
+        app.last_open = app.open.clone()
+        app.open = ""
     }
-    if app.open != "" && app.bot() is .None && app.group() is .None && !app.was_just_made() { app.open = "" }
+    app.open_first()
     if app.control {
         if app.browser() is .Some(browser) && browser.mine { app.held_ns = app.now_ns }
         if app.now_ns > app.held_ns + CONTROL_LIMIT_NS {
@@ -265,18 +274,15 @@ priv fn App.was_just_made(app: App) -> bool {
 
 fn App.say(mut app: App, text: str) { app.toast = .Some((text.clone(), app.now_ns)) }
 
-priv fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
+fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     if id == app.open {
         app.page = .Talk
         app.read_talk("")
         return
     }
     app.leave_bot()
-    app.drafts.retain({ draft => draft.0 != app.open })
-    if app.text.text() != "" { app.drafts.push((app.open.clone(), app.text.text().to_owned())) }
-    let draft = ""
-    for (bot, text) in app.drafts { if bot == id { draft = text.clone() } }
-    app.text.set_text(draft)
+    app.put_draft_away()
+    app.text.set_text(app.draft_for(id))
     app.open = id.clone()
     app.page = .Talk
     app.control = false
@@ -309,7 +315,10 @@ priv fn App.read_talk(mut app: App, name: str) {
 priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.input.Clipboard } {
     match msg {
         .Wake => {}
-        .Window(info) => app.size = Room { w: info.w, h: info.h }
+        .Window(info) => {
+            app.size = Room { w: info.w, h: info.h }
+            app.in_front = info.focused
+        }
         .Open(id) => app.show(id)
         .New => {
             app.leave_bot()

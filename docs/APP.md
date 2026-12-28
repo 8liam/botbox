@@ -35,6 +35,7 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/rooms/GROUP/talk.jsonl` | engine | the bot's side of a group: its turns, and what it did in them |
 | `bots/ID/routines/` | engine | the price watches, what they know and what they found |
 | `bots/ID/plan/` | engine | the bot's share of the plan for a day, and how much of it is used |
+| `window.json` | window | texts that were typed and not sent, and which bot or group was open |
 | `groups/ID/name.txt`, `members.txt` | window | what the group is called, and the IDs of its bots in the order in which they answer |
 | `groups/ID/outbox/`, `read.txt`, `times/`, `gone` | window | as for a bot |
 | `groups/ID/stop`, `clear` | window | the person ends the round, or clears the chat |
@@ -134,6 +135,48 @@ Two risks come with groups, and nothing stops them yet:
 - A bot that may open only a few sites can tell something to one that has the rule `*`, and that one can
   send it anywhere. So a group is as open as its most open bot. A bot that holds something worth taking
   does not belong in a group with such a one.
+
+## A window like others on the Mac
+
+**Typed texts** (`app/drafts.blood`, `app/bots/memory.blood`). Each bot and each group keeps the text that
+was typed for it and not sent. These texts and the open bot or group come back at the next start. The
+file is written when something changed, at most once a second, and once more when the window closes. A
+sent message takes its text out, and so does deleting the bot. Nothing is written before the file was
+read, so a drive that macOS has closed loses nothing. Texts in the forms are not kept.
+
+**The number in the Dock** (`app/badge.blood`) counts the bots with "Needs input" or "Failed". A bot that
+asks in a group counts once.
+
+**Notifications** (`app/tidings.blood`) come only while the window is open and not in front:
+
+- A bot needs input. That is told at once, in the bot's name, also when it asks in a group.
+- A bot is done and said something new, or a group has answered and its round is over. That is told after
+  3 seconds in which nobody was at work, because between two turns, or while the keeper starts anew, all
+  seem to be done.
+- Each thing is told once. What was so already when the window opened, or happened in front of the
+  person, is not told.
+- The words are those of the list, with hidden signs as numbers and at most 160 letters. For a step that
+  waits they name the site and nothing of the form.
+- A click opens the bot or the group. Without a bundle or the permission nothing is shown and nothing said.
+
+macOS asks for the permission at the first notification.
+
+**Keys** (`app/keys.blood`):
+
+| Key | Does |
+|---|---|
+| Cmd+N | new bot |
+| Cmd+1 to 9 | opens a bot or a group, in the order of the list from the top, with the sentence last |
+| Cmd+Shift+] and [ | the next one and the one before |
+| Cmd+, | edits the open bot or group |
+| Cmd+. | the same as Stop |
+| Escape | closes a question, a menu, an earlier chat or a form |
+| Cmd+W | closes the window, and the app with it. The bots go on |
+
+While a question such as "Delete bot" is open, only Escape works. While the person has the mouse of a
+bot's browser, the other keys go there. The library makes the menu bar and takes no items from an app, so
+only Close is in a menu. It also tells the app the same for Close and for Quit and passes no click on the
+Dock icon on, so closing the window cannot leave the app in the Dock yet.
 
 ## Rules for the window
 

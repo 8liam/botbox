@@ -1,0 +1,86 @@
+// Tests of the keys that work anywhere in the window.
+namespace botbox
+
+priv fn standing(id: str, phase: botbox.bots.Phase, last_at: i64, next: Option<i64> = .None) -> botbox.bots.Bot {
+    botbox.bots.Bot { id: id.clone(), name: id.clone(), job: "", model: "", sites: [], now: botbox.bots.Now { phase }, unsent: [], last: "Done.", last_by: .Bot, last_at, read_at: 5, next }
+}
+
+priv fn full_list() -> botbox.bots.Seen {
+    let bots: Vec<botbox.bots.Bot> = [standing("idle", .Resting, 1), standing("late", .Resting, 1, .Some(9_000)), standing("soon", .Resting, 1, .Some(5_000)), standing("busy", .Working, 9), standing("news", .Resting, 9), standing("failed", .Failed, 1)]
+    botbox.bots.Seen { bots, groups: [botbox.bots.Group { id: "trip", name: "Trip", members: ["idle", "busy"] }] }
+}
+
+/// What a key does in the window as it is.
+priv fn press(mut app: App, key: ui.KeyIn, mods: ui.Mods) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    let scene = ui.Scene.open_in<Msg>(WINDOW_ID, NODES, WIDTH, HEIGHT)
+    defer scene.close()
+    let screen = ui.FakeShell {}
+    let _ = scene.step_with(app, mut screen, ui.OutlineText {}, draw_keys_only)
+    scene.input_with(mut app, .Key { key, mods }, draw_keys_only, { mut app, move msg, move cmds =>
+        app.inbox.push(msg)
+        cmds
+    })
+    app.turn(app.now_ns + 1, 0)
+}
+
+priv fn draw_keys_only(app: App, mut v: ui.View<Msg>) { v.stack("window", ui.Box {}) { mut v => hear_keys(app, mut v) } }
+
+test "the keys go by the order of the list" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        assert app.in_line() == ["failed", "news", "busy", "trip", "soon", "late", "idle"]
+        press(mut app, .Char { ch: '4' }, ui.Mods { cmd: true })
+        assert app.open == "trip"
+        press(mut app, .Char { ch: ']' }, ui.Mods { cmd: true, shift: true })
+        assert app.open == "soon"
+        press(mut app, .Char { ch: '[' }, ui.Mods { cmd: true, shift: true })
+        assert app.open == "trip"
+        press(mut app, .Char { ch: '9' }, ui.Mods { cmd: true })
+        assert app.open == "trip"
+    }
+}
+
+test "after the last one comes the first" {
+    let ids: Vec<str> = ["a", "b"]
+    assert neighbour(ids, "b", true) == .Some("a") && neighbour(ids, "a", false) == .Some("b")
+    assert neighbour(ids, "", true) == .Some("a") && neighbour(ids, "", false) == .Some("b")
+    assert neighbour([], "a", true) == .None
+}
+
+test "keys for editing, stopping and leaving" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        let command = ui.Mods { cmd: true }
+        press(mut app, .Char { ch: '1' }, command)
+        app.orders = []
+        // Nothing runs there.
+        press(mut app, .Char { ch: '.' }, command)
+        assert app.orders.is_empty()
+        press(mut app, .Char { ch: '3' }, command)
+        press(mut app, .Char { ch: '.' }, command)
+        assert app.orders == [botbox.bots.Order.Stop { id: "busy" }]
+        press(mut app, .Char { ch: ',' }, command)
+        assert app.page == .Edit
+        press(mut app, .Escape, ui.Mods {})
+        assert app.page == .Talk
+        press(mut app, .Char { ch: 'n' }, command)
+        app.name.set_text("Wick")
+        press(mut app, .Char { ch: 'n' }, command)
+        assert app.page == .New && app.name.text() == "Wick"
+    }
+}
+
+test "while a question is there only Escape works" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        let open = app.open.clone()
+        app.deleting = true
+        press(mut app, .Char { ch: '4' }, ui.Mods { cmd: true })
+        assert app.open == open && app.deleting
+        press(mut app, .Escape, ui.Mods {})
+        assert !app.deleting
+    }
+}

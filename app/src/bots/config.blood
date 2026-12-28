@@ -9,6 +9,10 @@ priv const HOME_VARIABLE: str = "BOTBOX_APP_HOME"
 priv const ENGINE_VARIABLE: str = "BOTBOX_ENGINE"
 priv const ENGINE_NAME: str = "botbox"
 
+/// What the window keeps for its next start, and the least time between two writes of it.
+priv const KEPT_FILE: str = "window.json"
+priv const KEEP_PAUSE_NS: u64 = 1_000_000_000
+
 /// A machine that no agent has used. New bots get a copy of it.
 priv const PREPARED_FOLDER: str = "prepared"
 priv const BOTS_FOLDER: str = "bots"

@@ -150,6 +150,16 @@ const SECOND_NS: u64 = 1_000_000_000
 
 const FRAME_MS: i64 = 8
 
+/// The first bots and groups of the list have the keys from 1 on.
+const NUMBER_KEYS: u64 = 9
+
+// What macOS tells the person while the window is not in front.
+const TIDING_LETTERS: u64 = 160
+/// A bot or a group counts as done after nobody was at work for this long.
+const REST_NS: u64 = 3_000_000_000
+/// How long after the window came to the front a click on a tiding can still arrive.
+const CLICK_NS: u64 = 3_000_000_000
+
 const NEW_BOT: str = "New bot"
 const NEEDS_INPUT: str = "Needs input"
 const FAILED: str = "Failed"

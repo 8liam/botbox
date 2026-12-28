@@ -93,6 +93,8 @@ test "options" {
     assert (try parse_arguments(["keeper"])) == .Ok(.Keeper)
     assert (try parse_arguments(["keeper", "now"])).is_err()
     assert (try parse_arguments(["picture"])).is_err()
+    assert (try parse_arguments(["picture", "a.png", "--press", "cmd+shift+]"])) == .Ok(.Picture(PictureRequest { file: "a.png", steps: [.Press { key: .Char { ch: ']' }, mods: ui.Mods { cmd: true, shift: true } }] }))
+    assert (try parse_arguments(["picture", "a.png", "--press", "fn+a"])).is_err() && (try parse_arguments(["picture", "a.png", "--press", "cmd+"])).is_err()
     assert (try parse_arguments(["picture", "a.png", "--click", "1x2", "--light"])) == .Ok(.Picture(PictureRequest { file: "a.png", light: true, steps: [.Click { x: 1.0, y: 2.0 }] }))
 }
 

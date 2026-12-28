@@ -19,14 +19,15 @@ fn save_picture(request: PictureRequest)
     defer window.close()
     scope {
         let helping = fork { help(home, viewer, .None, wish, orders, seen, newest) }
-        act_out(mut window, request, wish, orders, seen, newest)
+        act_out(mut window, request, botbox.bots.load_kept(home) ?? botbox.bots.Memory.new(), wish, orders, seen, newest)
         std.sync.Channel.close(orders)
         std.tasks.Task.join_ok(move helping)
     }
     if !window.screenshot(request.file) { fail WindowFailed { reason: "could not write ${request.file}" } }
 }
 
-priv fn act_out(mut window: ui.Window, request: PictureRequest, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
+/// `kept` is what the window kept. A picture shows it and leaves the file alone.
+priv fn act_out(mut window: ui.Window, request: PictureRequest, kept: botbox.bots.Memory, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
     seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
 ) needs { ui.WindowHost, std.sys.Clock } {
     let host = window.host_handle()
@@ -35,6 +36,7 @@ priv fn act_out(mut window: ui.Window, request: PictureRequest, wish: std.sync.M
     provide { botbox.input.Glyphs.Window(host, kit.theme.font(.Body)), botbox.input.Clipboard.Memory, botbox.prose.Letters.Window(host) } {
         let app = App.new(kit, Room { w: request.width, h: request.height })
         app.draws_buttons = true
+        app.recall(kept)
         let scene = ui.Scene.open_in<Msg>(WINDOW_ID, NODES, request.width, request.height)
         defer scene.close()
         show_for(mut scene, mut app, mut window, wish, orders, seen, newest, SECOND_NS)
@@ -59,7 +61,7 @@ priv fn inputs_of(step: Doing) -> Vec<ui.Input> {
         .Click { x, y } => [.Move { x, y }, .Down { x, y }, .Up { x, y }]
         .Wheel { x, y, down } => [.Move { x, y }, .Wheel { x, y, dy: down }]
         .Type(text) => [.Commit { text: text.clone() }]
-        .Press(key) => [.Key { key, mods: ui.Mods {} }]
+        .Press { key, mods } => [.Key { key, mods }]
         .Open(_) | .New | .NewGroup | .Wait(_) => []
     }
 }

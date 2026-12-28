@@ -1,0 +1,51 @@
+// The keys that work anywhere in the window. The library makes the menu bar itself and takes no items
+// from an app, so these keys stand in no menu. Close, Quit and Minimize are in its menus.
+namespace botbox
+
+/// The bots and groups in the order in which the list names them, from the top to the bottom.
+fn App.in_line(app: App) -> Vec<str> {
+    let ids: Vec<str> = []
+    for place in [Place.Calls, Place.News, Place.Busy] { for bot in app.bots_at(place) { ids.push(bot.id.clone()) } }
+    for group in app.seen.groups { ids.push(group.id.clone()) }
+    for part in away_words(app.bots_at(.Away), app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead) { if part is .Name { id, .. } { ids.push(id.clone()) } }
+    ids
+}
+
+/// The one after the open one, or before it. After the last comes the first.
+fn neighbour(ids: Vec<str>, open: str, after: bool) -> Option<str> {
+    if ids.is_empty() { return .None }
+    let last = ids.len() - 1
+    let next = if ids.find_index({ id => id == open }) is .Some(at) { if after { if at == last { 0 } else { at + 1 } } else if at == 0 { last } else { at - 1 } } else if after { 0 } else { last }
+    .Some(ids[next].clone())
+}
+
+/// Whether the open bot or group has something that Stop ends.
+fn App.can_stop(app: App) -> bool {
+    // Under an earlier chat there is no button for it either.
+    if app.old != "" { return false }
+    if app.group() is .Some(group) { return group.turn is .Some(_) || !group.unsent.is_empty() }
+    app.bot() is .Some(bot) && (bot.now.phase == .Working || !bot.unsent.is_empty() && bot.now.phase != .Making)
+}
+
+fn App.can_edit(app: App) -> bool { app.group() is .Some(_) || app.bot() is .Some(bot) && bot.now.phase != .Making }
+
+fn hear_keys(app: App, mut v: ui.View<Msg>) {
+    let none = ui.Mods {}
+    // A question comes first: nothing else may open while it is there.
+    if app.deleting || app.clearing {
+        v.key(.Escape, none, .CloseDialog)
+        return
+    }
+    if app.mention() is .Some(_) { v.key(.Escape, none, .Menu { event: .Close }) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
+    let command = ui.Mods { cmd: true }
+    // In the form itself it would wipe out what was typed.
+    if app.page != .New { v.key(.Char { ch: 'n' }, command, .New) }
+    let ids = app.in_line()
+    for at in 0..std.num.min(ids.len(), NUMBER_KEYS) { v.key(.Char { ch: '1' + at.to_u32() }, command, .Open { id: ids[at].clone() }) }
+    let shifted = ui.Mods { cmd: true, shift: true }
+    if neighbour(ids, app.open, true) is .Some(id) { v.key(.Char { ch: ']' }, shifted, .Open { id }) }
+    if neighbour(ids, app.open, false) is .Some(id) { v.key(.Char { ch: '[' }, shifted, .Open { id }) }
+    if app.page != .Talk { return }
+    if app.can_edit() { v.key(.Char { ch: ',' }, command, .Edit) }
+    if app.can_stop() { v.key(.Char { ch: '.' }, command, .Stop) }
+}

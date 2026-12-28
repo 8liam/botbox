@@ -30,8 +30,8 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
     }
     botbox.widgets.at(mut v, "box-place", layout.box_x, TOPBAR + layout.chat_h, layout.box_w, layout.box_h) { mut v =>
         if app.old != "" { draw_old_bar(app, layout, mut v) }
-        else if group is .Some(one) { draw_box(app, one.name, one.turn is .Some(_) || !one.unsent.is_empty(), .None, layout, mut v) }
-        else if bot is .Some(one) { draw_box(app, one.name, one.now.phase == .Working || !one.unsent.is_empty() && one.now.phase != .Making, .Some(one.model.clone()), layout, mut v) }
+        else if group is .Some(one) { draw_box(app, one.name, app.can_stop(), .None, layout, mut v) }
+        else if bot is .Some(one) { draw_box(app, one.name, app.can_stop(), .Some(one.model.clone()), layout, mut v) }
     }
     if group is .Some(one) {
         if app.old == "" { draw_mentions(app, layout, mut v) }
@@ -50,7 +50,7 @@ priv fn draw_bar(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<
         v.spacer("space", .Fill, .Fixed(0.0))
         if app.old == "" && !app.seen.parts.is_empty() { botbox.widgets.icon_button(mut v, kit, "clear", botbox.widgets.IconButton { icon: .RotateCcw, tip: .BelowEnd }, CLEAR, .AskClear) }
         if bot.now.phase is .Ready | .Working { botbox.widgets.icon_button(mut v, kit, "rest", botbox.widgets.IconButton { icon: .Moon, tip: .BelowEnd }, REST_NOW, .Rest) }
-        botbox.widgets.icon_button(mut v, kit, "edit", botbox.widgets.IconButton { icon: .Pencil, tip: .BelowEnd, disabled: bot.now.phase == .Making }, EDIT, .Edit)
+        botbox.widgets.icon_button(mut v, kit, "edit", botbox.widgets.IconButton { icon: .Pencil, tip: .BelowEnd, disabled: !app.can_edit() }, EDIT, .Edit)
         if bot.now.phase != .Making { botbox.widgets.icon_button(mut v, kit, "delete", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, DELETE, .AskDelete) }
         if !app.control { botbox.widgets.icon_button(mut v, kit, "side", botbox.widgets.IconButton { icon: .PanelRight, tip: .BelowEnd }, if app.solo { SHOW_SIDE } else { HIDE_SIDE }, .Solo) }
     }
