@@ -97,3 +97,10 @@ test "the right button offers the message, and a link in it" {
         assert titles(app, x + 60.0 + 200.0, row_y(app, 1)) == "$COPY,$COPY_MESSAGE" && titles(app, x, app.lane.shown + 5_000.0) == COPY
     }
 }
+
+test "lines that a bot wrote under each other stay lines" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_talk(["one line each", "Lamp: no.\nKettle: yes."])
+        assert app.rows[1].pages[0].all_text() == "Lamp: no.\nKettle: yes."
+    }
+}

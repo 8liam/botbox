@@ -194,7 +194,7 @@ priv fn lay_part(part: botbox.bots.Part, index: u64, unfolded: Vec<str>, theme: 
             (pages, height + if brief is .Some(_) { DEED } else { 0.0 })
         }
         .Bot(text) => {
-            let page = botbox.prose.page_of(botbox.bots.plain(text), theme, width - 2.0 * INSET)
+            let page = botbox.prose.typed_page(botbox.bots.plain(text), theme, width - 2.0 * INSET)
             let height = page.height + PART_GAP
             ([page], height)
         }

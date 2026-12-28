@@ -92,7 +92,7 @@ pub fn page_of(markdown: str, theme: botbox.theme.Theme, width: f32, ink: Ink = 
     page
 }
 
-/// What a person typed. A new line stays a new line there, which markdown alone would not do.
+/// What a person or a bot wrote in a chat. A new line stays a new line there, which markdown alone would not do.
 pub fn typed_page(text: str, theme: botbox.theme.Theme, width: f32) -> Page needs { Letters } { page_of(with_breaks(text), theme, width) }
 
 /// Two spaces at the end of a line are a break in markdown. In a block of code they would be part of it.
