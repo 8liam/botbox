@@ -199,7 +199,8 @@ priv fn show_parts(folder: str, message: std.json.Value) -> Option<str> needs { 
     for at in 0..parts.len() {
         let .Some(part) = parts.at_view(at) else { continue }
         match text_at(part, "type") {
-            "text" => record(folder, "bot", [("text", short_text(text_at(part, "text"), MOST_ANSWER_BYTES))])?
+            // The program also writes notes of its own to the model, for example that a run was stopped.
+            "text" => if text_at(message, "type") == "assistant" { record(folder, "bot", [("text", short_text(text_at(part, "text"), MOST_ANSWER_BYTES))])? }
             "tool_use" => {
                 let name = text_at(part, "name")
                 if !tool_names().contains(name) { return .Some(name) }
