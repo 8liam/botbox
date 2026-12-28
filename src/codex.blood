@@ -25,6 +25,8 @@ priv const CODEX_SIGNATURE: str = "=anchor apple generic and certificate leaf[su
 pub const CODEX_SITES: [str; 2] = ["chatgpt.com", "auth.openai.com"]
 priv const CODEX_SERVICE: str = "https://chatgpt.com/backend-api/codex"
 priv const CODEX_LOGIN: str = ".codex/auth.json"
+/// The link to it in the home of a Bot.
+pub const CODEX_LOGIN_LINK: str = "auth.json"
 /// How a rehearsal and the plan are called in the program's settings.
 pub const REHEARSAL: str = "rehearsal"
 pub const PLAN_SERVICE: str = "plan"
@@ -44,7 +46,7 @@ pub fn codex_price(model: str) -> Option<u64> {
 
 /// Files in its home that would tell the program what to do or start. It writes none of them. The
 /// link to the sign-in counts too, or the program could put a copy in its place.
-priv const CODEX_ORDER_FILES: [str; 10] = ["config.toml", "AGENTS.md", "AGENTS.override.md", "hooks.json", "skills", "plugins", "rules", "prompts", "auth.json", "$CATALOGUE_FILE"]
+priv const CODEX_ORDER_FILES: [str; 10] = ["config.toml", "AGENTS.md", "AGENTS.override.md", "hooks.json", "skills", "plugins", "rules", "prompts", "$CODEX_LOGIN_LINK", "$CATALOGUE_FILE"]
 priv const CATALOGUE_FILE: str = "catalogue.json"
 
 /// The Codex of a Bot, before anybody looked for the program.
@@ -287,6 +289,6 @@ pub fn ready_codex(codex: Codex) -> Codex needs { std.sys.Fs, std.sys.Process } 
     let program = find_signed(codex.person, CODEX_PLACES.to_vec(), CODEX_SIGNATURE, "Codex as OpenAI signed it")?
     try { for part in ["work", "tmp"] { std.sys.Fs.make_dir_all("${codex.home}/$part")? } } catch { error => fail problem_of("the home folder of Codex", error) }
     do_here(["/bin/chmod", "700", codex.home.clone()])?
-    if codex.stand_in is .None { do_here(["/bin/ln", "-sfn", login, "${codex.home}/auth.json"])? }
+    if codex.stand_in is .None { do_here(["/bin/ln", "-sfn", login, "${codex.home}/$CODEX_LOGIN_LINK"])? }
     Codex { program, ..codex.clone() }
 }

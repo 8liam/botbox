@@ -283,13 +283,15 @@ priv fn account_name() -> str needs { std.sys.Process } fails { Problem } {
     output.stdout.trim().clone()
 }
 
+/// The empty folder in which the program runs for this Bot.
+fn work_of(bot: Bot) -> str { "${bot.purse}/$AGENT_HOME/work/${hex(digest_of(bot.folder))[0..WORK_NAME_LETTERS]}" }
+
 /// Gives the Bot its own empty folder in that home.
 pub fn desk_of(bot: Bot, person: str, gate_port: u16, stand_in: Option<u16>) -> Desk needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let home = "${bot.purse}/$AGENT_HOME"
     let keychain = "$person/$LOGIN_KEYCHAIN"
     if !is_safe_path(keychain) { fail Problem { text: "your home folder has a character that the sandbox cannot take" } }
-    let work = "$home/work/${hex(digest_of(bot.folder))[0..WORK_NAME_LETTERS]}"
-    let desk = Desk { home, user: account_name()?, keychain, program: find_program(person)?, work, socket: "${bot.folder}/$TOOLS_SOCKET", gate_port, stand_in }
+    let desk = Desk { home, user: account_name()?, keychain, program: find_program(person)?, work: work_of(bot), socket: "${bot.folder}/$TOOLS_SOCKET", gate_port, stand_in }
     // The sandbox keeps the program from making these itself.
     for one in [desk.clone(), limits_desk(desk)] {
         prepare_home(one.home, one.keychain)?

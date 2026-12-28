@@ -276,6 +276,7 @@ priv fn do_codex_work(unready: Codex, bot: Bot, work: Work, model: str, price: u
     let command = codex_command(codex, features)
     let system = system_of(bot, work)
     if rehearse(codex, command, listener, bot, model, system)? is .Some(early) { return early }
+    if wants_stop(talk) { return ending("stopped", "", 0) }
     let reader = Reader { bytes: std.bytes.Bytes.new(), seen: 0 }
     let child = start_codex(command, mut reader)?
     let end = try {

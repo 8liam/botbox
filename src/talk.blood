@@ -496,6 +496,8 @@ priv fn do_work(desk: Desk, codex: Codex, bot: Bot, work: Work, talk: std.sync.M
     let stand_in = desk.stand_in is .Some(_)
     let address = ""
     if !stand_in && prepare_plan(desk, bot, mut address)? is .Some(early) { return early }
+    // The look at the plan takes a few seconds, and the person may have said stop.
+    if wants_stop(talk) { return ending("stopped", "", 0) }
     let reader = Reader { bytes: std.bytes.Bytes.new(), seen: 0 }
     let (child, hello) = start_program(program_command(desk, system_of(bot, work), model, dollars(left), kept_talk(desk, bot, work)?), mut reader)?
     let end = try {

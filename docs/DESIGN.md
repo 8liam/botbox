@@ -104,7 +104,7 @@ An order for a turn holds what was said since the last one, each entry with its 
 - A bot with a short list of sites can tell a bot that has `*`, and that one can send it anywhere. So in a group the widest list counts for what all of them know.
 - Approvals do not change. A step that sends, buys or deletes waits for the person, whoever wished for it.
 
-`botbox clear` puts a talk away: the bot forgets it, and its file moves to `talks/`. The agent program's own record of it stays in its home folder. Claude Code would delete a talk after 30 days without use, and the bot would forget it. botbox sets that to ten years. When the record is gone all the same, the talk begins anew and says so.
+`botbox clear` puts a talk away: the bot forgets it, and its file moves to `talks/`. The agent program's own record of it stays in its home folder until `botbox erase` deletes all talks of the bot, there too. Whoever deletes a bot does that first. Claude Code would delete a talk after 30 days without use, and the bot would forget it. botbox sets that to ten years. When the record is gone all the same, the talk begins anew and says so.
 
 Tried in December 2026 with the scripted stand-in: two rooms and the direct talk at the same time, stopping one of them, the same turn sent twice, a restart, a lost session, and clearing with the machine on and off.
 
