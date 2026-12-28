@@ -1,0 +1,34 @@
+// A bot only works when a message comes. What it would do again and again it offers, and the person
+// sets that up: these tools change nothing.
+namespace botbox
+
+pub const WATCH_TOOL: str = "offer_watch"
+pub const MESSAGE_TOOL: str = "offer_message"
+
+/// An offer has to stand whole in the talk, because the person decides by what it says.
+priv const MOST_OFFER_BYTES: u64 = 2_000
+priv const MOST_OFFER_NAME_BYTES: u64 = 60
+
+/// What is wrong with an offer. None when the person can see it.
+fn wrong_with_offer(tool: str, arguments: std.json.Value) -> Option<str> {
+    if arguments.encode().len() > MOST_OFFER_BYTES { return .Some("This is too long for an offer.") }
+    if tool == WATCH_TOOL {
+        let name = text_at(arguments, "name").trim()
+        if name == "" || name.len() > MOST_OFFER_NAME_BYTES { return .Some("Give it a short name.") }
+        if !text_at(arguments, "page").starts_with("https://") { return .Some("The page needs its whole address with https.") }
+        return .None
+    }
+    if text_at(arguments, "text").trim() == "" { return .Some("The message has no text.") }
+    if !is_clock(text_at(arguments, "time")) { return .Some("Write the time as in 08:30.") }
+    .None
+}
+
+priv fn is_clock(text: str) -> bool {
+    let parts = text.split(":")
+    if parts.len() != 2 || parts[0].len() != 2 || parts[1].len() != 2 { return false }
+    let hour: Option<u64> = try std.text.parse_u64(parts[0])
+    let minute: Option<u64> = try std.text.parse_u64(parts[1])
+    (hour ?? 24) < 24 && (minute ?? 60) < 60
+}
+
+priv const OFFERED: str = "The person sees this offer with a button. Nothing is set up until they press it. Say in one short sentence what you offered, and do not offer it again."

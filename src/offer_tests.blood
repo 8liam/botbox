@@ -1,0 +1,14 @@
+namespace botbox
+
+priv fn offered(tool: str, text: str) -> bool {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    wrong_with_offer(tool, parsed ?? std.json.Value.Null) is .None
+}
+
+test "an offer says all that the person has to know" {
+    assert offered(WATCH_TOOL, "{\"name\":\"Mouse prices\",\"page\":\"https://shop.example/search?q=mouse\",\"hours\":3}")
+    assert !offered(WATCH_TOOL, "{\"name\":\"\",\"page\":\"https://shop.example/\"}")
+    assert !offered(WATCH_TOOL, "{\"name\":\"a\",\"page\":\"file:///etc/hosts\"}")
+    assert offered(MESSAGE_TOOL, "{\"text\":\"Any price errors?\",\"time\":\"08:30\"}")
+    for time in ["8:30", "24:00", "08:60", "aa:bb", ""] { assert !offered(MESSAGE_TOOL, "{\"text\":\"a\",\"time\":\"$time\"}") }
+}

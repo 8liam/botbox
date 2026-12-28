@@ -52,6 +52,8 @@ priv fn toolbox() -> Vec<Tool> {
         tool(PERSON_TOOL, "Asks the person at the Mac to answer the check on the current page, and waits until it opens. Only for a page whose state is check, and only when no public interface, feed, shopping search or other shop gives what the task needs. Once for each site.", [])
         tool(SHELL_TOOL, "Runs a command with bash in your machine and answers with what it printed.", [needs_field("command", .Text, "The command"), may_field("seconds", .Number, "How long it may run, 120 if you do not say, $MOST_SHELL_SECONDS at most")])
         tool(WRITE_TOOL, "Writes a text file in your machine.", [needs_field("path", .Text, "The file. Without a / in front it lies in your work folder"), needs_field("text", .Text, "All of its text")])
+        tool(WATCH_TOOL, "Offers the person a price watch: a page with a list of prices is read every few hours, and you hear of new offers. The person sets it up with one click, or does not.", [needs_field("name", .Text, "A short name for it"), needs_field("page", .Text, "The address of the list, such as the results of a search in a shop"), may_field("hours", .Number, "How often: 1, 3, 12 or 24")])
+        tool(MESSAGE_TOOL, "Offers the person a message to you that goes out by itself at a set time. The person sets it up with one click, or does not.", [needs_field("text", .Text, "The message, in the words of the person"), needs_field("time", .Text, "The time of day, as in 08:30"), may_field("days", .Texts, "Monday, Tuesday and so on. Every day if you do not say")])
     ]
 }
 
