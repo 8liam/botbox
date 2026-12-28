@@ -4,7 +4,7 @@ namespace botbox
 
 /// The folders in the shared home folders that belong to this Bot alone.
 pub fn own_records(bot: Bot) -> Vec<str> {
-    let desk = Desk { home: "${bot.purse}/$AGENT_HOME", user: "", keychain: "", program: "", work: work_of(bot), socket: "", gate_port: 0, stand_in: .None }
+    let desk = desk_of(bot, "", 0, .None)
     let places = [mine.clone() for (_, mine) in own_folders(desk)]
     for (_, mine) in own_folders(limits_desk(desk)) { places.push(mine.clone()) }
     places.push(codex_of(bot, "", 0, .None).home.clone())

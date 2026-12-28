@@ -1,6 +1,6 @@
 namespace botbox
 
-priv fn a_desk(stand_in: Option<u16>) -> Desk { Desk { home: "/bots/agent", user: "me", keychain: "/Users/me.x/Library/Keychains/login.keychain-db", program: "/opt/claude", work: "/bots/agent/work/ab12", socket: "/bots/one/tools.sock", gate_port: 5000, stand_in } }
+priv fn a_desk(stand_in: Option<u16>) -> Desk { Desk { home: "/bots/agent", person: "/Users/me.x", user: "me", keychain: "/Users/me.x/Library/Keychains/login.keychain-db", program: "/opt/claude", work: "/bots/agent/work/ab12", socket: "/bots/one/tools.sock", gate_port: 5000, stand_in } }
 
 /// What the program reports when all is well, with one part of it changed.
 priv fn a_report(from: str, to: str) -> std.json.Value fails { Problem } {

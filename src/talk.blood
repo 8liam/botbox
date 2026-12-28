@@ -475,7 +475,7 @@ fn leave_talk(folder: str, name: str) needs { std.sys.Fs, std.sys.Clock } fails 
 }
 
 /// Does one piece of work, and counts what it was worth.
-priv fn do_work(desk: Desk, codex: Codex, bot: Bot, work: Work, talk: std.sync.Mutex<Talk>, till: std.sync.Mutex<bool>) -> Ending needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { Problem } {
+priv fn do_work(unready: Desk, codex: Codex, bot: Bot, work: Work, talk: std.sync.Mutex<Talk>, till: std.sync.Mutex<bool>) -> Ending needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { Problem } {
     let share = "${bot.folder}/$PLAN_FOLDER"
     try { std.sys.Fs.make_dir_all(share)? } catch { error => fail problem_of("the bot's share of the plan", error) }
     let limit = day_limit(share)?
@@ -493,6 +493,7 @@ priv fn do_work(desk: Desk, codex: Codex, bot: Bot, work: Work, talk: std.sync.M
         meter.count(till, end.worth)?
         return end
     }
+    let desk = ready_desk(unready)?
     let stand_in = desk.stand_in is .Some(_)
     let address = ""
     if !stand_in && prepare_plan(desk, bot, mut address)? is .Some(early) { return early }
@@ -693,7 +694,7 @@ pub fn serve_agent_on_mac(bot: Bot, person: str, stand_in: Option<u16>, errand: 
     let gate_listener = listen_to_viewers(0)?
     defer std.sys.Net.close_quiet(move gate_listener)
     let port = try { std.sys.Net.local_port(gate_listener)? } catch { error => fail problem_of("the way to the model's service", error) }
-    let desk = desk_of(bot, person, port, stand_in)?
+    let desk = desk_of(bot, person, port, stand_in)
     let tools_listener = listen_at(bot, TOOLS_SOCKET)?
     defer std.sys.Net.close_quiet(move tools_listener)
     let order_listener = listen_at(bot, TALK_SOCKET)?
