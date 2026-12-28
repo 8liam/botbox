@@ -13,6 +13,8 @@ pub struct Facts {
     pub asks: bool = false
     /// It has something to do: a message, or a routine whose time has come.
     pub due: bool = false
+    /// It is next in a group. Its machine starts early when nobody else needs the room.
+    pub soon: bool = false
     /// The person wants it to rest.
     pub told_to_rest: bool = false
     /// Nothing happened for this long.
@@ -39,6 +41,7 @@ pub fn moves_for(bots: Vec<Facts>, taken: u64, most: u64) -> Vec<Move> {
     for bot in bots { if bot.awake { running += 1 } }
     let moves: Vec<Move> = []
     let crowded = false
+    let early = false
     let leaving = false
     for bot in bots {
         let next: Move = if bot.awake {
@@ -53,17 +56,25 @@ pub fn moves_for(bots: Vec<Facts>, taken: u64, most: u64) -> Vec<Move> {
         leaving = leaving || next == .Rest
         moves.push(next)
     }
-    if crowded && !leaving && longest_idle(bots) is .Some(at) { moves[at] = .Rest }
+    for at in 0..bots.len() {
+        let bot = bots[at]
+        if !bot.soon || bot.awake || moves[at] != .Nothing || bot.told_to_rest || bot.held_back { continue }
+        if running < most {
+            running += 1
+            moves[at] = .Start
+        } else { early = true }
+    }
+    if (crowded || early) && !leaving && longest_idle(bots, !crowded) is .Some(at) { moves[at] = .Rest }
     moves
 }
 
 priv fn may_rest(bot: Facts) -> bool { bot.ready && !bot.busy && !bot.asks && !bot.due }
 
-/// The one that makes room.
-priv fn longest_idle(bots: Vec<Facts>) -> Option<u64> {
+/// The one that makes room. One that comes next itself is spared when nobody else has work.
+priv fn longest_idle(bots: Vec<Facts>, spares_soon: bool) -> Option<u64> {
     let found: Option<u64> = .None
     for at in 0..bots.len() {
-        if !bots[at].awake || !may_rest(bots[at]) || bots[at].idle_ns < YIELD_AFTER_NS { continue }
+        if !bots[at].awake || !may_rest(bots[at]) || bots[at].idle_ns < YIELD_AFTER_NS || spares_soon && bots[at].soon { continue }
         if found is .None || found is .Some(before) && bots[before].idle_ns < bots[at].idle_ns { found = .Some(at) }
     }
     found

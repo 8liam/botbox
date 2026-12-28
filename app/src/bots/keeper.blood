@@ -124,8 +124,9 @@ priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.N
         browsers.push(open)
     }
     let stands = [Stand { id: kept[at].id.clone(), facts: facts[at], note: kept[at].note.clone() } for at in 0..kept.len()]
-    let turns = tend_groups(home, stands)
+    let (turns, next) = tend_groups(home, stands)
     for at in 0..kept.len() {
+        facts[at].soon = next.contains(kept[at].id)
         if !turns.contains(kept[at].id) { continue }
         facts[at].due = true
         kept[at].quiet_since = now

@@ -293,7 +293,8 @@ of the person says "You" first.
 ## Machines at once
 
 Two. The others wait in line, and the window says so. An idle machine rests after 20 minutes, or
-after 30 seconds when another bot waits. Measured on a Mac with 32 GB:
+after 5 seconds when another bot waits. The machine of the bot that is next in a group starts while the one
+before it still answers, if there is room. Measured on a Mac with 32 GB:
 
 | What | Measured |
 |---|---|

@@ -44,32 +44,36 @@ priv fn members_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
 /// The bot's side of the turn.
 priv fn room_file(home: Home, turn: Turn) -> str { "${home.bot(turn.bot)}/$ROOMS_FOLDER/${turn.room}/$TALK_FILE" }
 
-/// Goes on with every group. Returns the bots that have a turn, whose machines have to run.
-priv fn tend_groups(home: Home, stands: Vec<Stand>) -> Vec<str> needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+/// Goes on with every group. Returns the bots that have a turn, whose machines have to run, and those that
+/// come next.
+priv fn tend_groups(home: Home, stands: Vec<Stand>) -> (Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
     let due: Vec<str> = []
+    let soon: Vec<str> = []
     for id in names_in("${home.folder}/$GROUPS_FOLDER") {
-        let done: Result<Option<str>, std.sys.IoError> = try tend_group(home, id, stands)
+        let done: Result<Vec<str>, std.sys.IoError> = try tend_group(home, id, stands)
         // One whose files cannot be written waits for the next look.
-        if done is .Ok(.Some(bot)) && !due.contains(bot) { due.push(bot.clone()) }
+        let .Ok(bots) = done else { continue }
+        if bots.len() > 0 { due.push(bots[0].clone()) }
+        if bots.len() > 1 { soon.push(bots[1].clone()) }
     }
-    due
+    (due, soon)
 }
 
-/// One step further with a group. Returns the bot that has the turn.
-priv fn tend_group(home: Home, id: str, stands: Vec<Stand>) -> Option<str> needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } fails { std.sys.IoError } {
+/// One step further with a group. Returns the bot that has the turn, and then the next one in line.
+priv fn tend_group(home: Home, id: str, stands: Vec<Stand>) -> Vec<str> needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } fails { std.sys.IoError } {
     let folder = home.group(id)
     // The window writes the name last.
-    if !is_there("$folder/$NAME_FILE") { return .None }
+    if !is_there("$folder/$NAME_FILE") { return [] }
     let round = round_of(folder, id)?
     if is_there("$folder/$GONE_FILE") {
         if round.turn is .Some(turn) { stop_turn(home, turn) }
         discard("${home.folder}/$GROUPS_FOLDER", id)?
-        return .None
+        return []
     }
     let messages = names_in("$folder/$OUTBOX")
     let clears = is_there("$folder/$CLEAR_FILE")
     let stops = clears || is_there("$folder/$STOP_FILE")
-    if round.turn is .None && round.queue.is_empty() && messages.is_empty() && !stops { return .None }
+    if round.turn is .None && round.queue.is_empty() && messages.is_empty() && !stops { return [] }
     let members = members_of(home, folder, stands)
     let talk = group_lines_in(whole_text("$folder/$TALK_FILE")?)
 
@@ -119,7 +123,10 @@ priv fn tend_group(home: Home, id: str, stands: Vec<Stand>) -> Option<str> needs
     }
     if round != before { save_round(folder, round)? }
     if round.turn.clone() is .Some(turn) && !turn.handed { hand_turn(home, id, mut round, turn, talk, members, stands)? }
-    if round.turn is .Some(turn) { .Some(turn.bot.clone()) } else { .None }
+    let .Some(turn) = round.turn else { return [] }
+    let bots: Vec<str> = [turn.bot.clone()]
+    if !round.queue.is_empty() { bots.push(round.queue[0].clone()) }
+    bots
 }
 
 /// The members that exist. A deleted bot is in no group any more.

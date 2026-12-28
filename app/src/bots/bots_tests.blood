@@ -88,6 +88,19 @@ test "a bot rests after a while, or when it is told to" {
     assert moves_for([Facts { due: true, ..idle }], 0, 2) == [.Hand]
 }
 
+test "the machine of the next one in a group starts early, but never before one that has work" {
+    let off = Facts { awake: false }
+    let (due, soon) = (Facts { due: true, ..off }, Facts { soon: true, ..off })
+    let idle = Facts { awake: true, ready: true, idle_ns: YIELD_AFTER_NS }
+    let busy = Facts { busy: true, idle_ns: 0, ..idle }
+    assert moves_for([busy, soon], 0, 2) == [.Nothing, .Start]
+    assert moves_for([soon, due, busy], 0, 2) == [.Nothing, .Start, .Nothing]
+    assert moves_for([idle, busy, soon], 0, 2) == [.Rest, .Nothing, .Nothing]
+    assert moves_for([Facts { soon: true, ..idle }, busy, due], 0, 2) == [.Rest, .Nothing, .Wait]
+    assert moves_for([Facts { soon: true, ..idle }, busy, soon], 0, 2) == [.Nothing, .Nothing, .Nothing]
+    assert moves_for([Facts { held_back: true, ..soon }], 0, 2) == [.Nothing]
+}
+
 test "ports are found by their name" {
     assert port_in("ssh 60800\nwatch 60801\npurse /a", "watch") == .Some(60_801)
     assert port_in("watch no", "watch") is .None

@@ -176,8 +176,9 @@ priv const STARTED_FILE: str = "started"
 pub const MOST_AWAKE: u64 = 2
 /// A machine rests after this long without anything to do.
 priv const REST_AFTER_NS: u64 = 1_200_000_000_000
-/// And after this long when another bot waits for the room.
-priv const YIELD_AFTER_NS: u64 = 30_000_000_000
+/// And after this long when another bot waits for the room. That one has work, and this one has none. It
+/// only takes long enough for the bot to get the next message of a talk that goes on.
+priv const YIELD_AFTER_NS: u64 = 5_000_000_000
 /// How long a start may take. It is about five seconds.
 priv const START_LIMIT_NS: u64 = 120_000_000_000
 priv const MAKE_LIMIT_NS: u64 = 300_000_000_000
