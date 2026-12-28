@@ -263,7 +263,8 @@ priv fn show_parts(folder: str, message: std.json.Value) -> Option<str> needs { 
         let .Some(part) = parts.at_view(at) else { continue }
         match text_at(part, "type") {
             // The program also writes notes of its own to the model, for example that a run was stopped.
-            "text" => if text_at(message, "type") == "assistant" { record(folder, "bot", [("text", short_text(text_at(part, "text"), MOST_ANSWER_BYTES))])? }
+            // A failed request comes as such a text too, and once more as the end of the run.
+            "text" => if text_at(message, "type") == "assistant" && text_at(message, "error") == "" { record(folder, "bot", [("text", short_text(text_at(part, "text"), MOST_ANSWER_BYTES))])? }
             "tool_use" => {
                 let name = text_at(part, "name")
                 if !tool_names().contains(name) { return .Some(name) }
@@ -305,6 +306,7 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
     std.sys.IoChild.write_all(mut child, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":${quote(work.message)}}}\n")?
     let asked_to_stop: Option<u64> = .None
     let reported = false
+    let waiting = Waiting {}
     let last = std.sys.Clock.now()
     while !std.tasks.scope_cancelled() {
         if wanted is .None && work.routine != "" && std.sys.Clock.now() - begun > ROUTINE_LIMIT_NS { wanted = .Some(ending("limit", "The routine took too long.", 0)) }
@@ -328,6 +330,7 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
         last = std.sys.Clock.now()
         match text_at(said, "type") {
             "system" => {
+                if text_at(said, "subtype") == "api_retry" { hear_retry(mut waiting, folder, CLAUDE_SERVICE, number_at(said, "attempt"), trouble_of(number_at(said, "error_status")))? }
                 if text_at(said, "subtype") != "init" { continue }
                 reported = true
                 if wrong_with_run(said, stand_in) is .Some(wrong) { return ending("wall", "The run was ended: $wrong.", LOST_WORTH) }
@@ -351,7 +354,7 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
                 let worth = worth_of(dollars)
                 if wanted is .Some(end) { return Ending { worth, ..end.clone() } }
                 return match text_at(said, "subtype") {
-                    "success" => if flag_at(said, "is_error") { ending("broken", short_text(text_at(said, "result"), SHOWN_STEP_BYTES), worth) } else { Ending { why: "done", text: "", worth, said: text_at(said, "result") } }
+                    "success" => if flag_at(said, "is_error") { ending("broken", claude_gave_up(waiting, text_at(said, "result")), worth) } else { Ending { why: "done", text: "", worth, said: text_at(said, "result") } }
                     "error_max_budget_usd" => ending("limit", "The bot has used up its own share of the day.", worth)
                     _ => ending("broken", "The agent program ended the run: ${short_text(text_at(said, "subtype"), MAX_NAME_BYTES)}.", worth)
                 }
