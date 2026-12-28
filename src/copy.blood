@@ -112,6 +112,7 @@ priv fn renew(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seat
 pub fn make_bot(from: Bot, folder: str, ssh_port: u16, watch_port: u16, purse: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
     let places = "ssh $ssh_port\nwatch $watch_port\npurse $purse\n"
     if !is_safe_path(folder) || read_places(places) is .None { fail Problem { text: "a new Bot needs a full path without odd characters, and two ports of its own" } }
+    if folder.len() > LONGEST_FOLDER { fail Problem { text: "$folder is too long a name for a Bot folder: macOS allows $LONGEST_FOLDER letters here, because sockets lie in it" } }
     let there: Option<bool> = try std.sys.Fs.exists(folder)
     if there != .Some(false) { fail Problem { text: "$folder is there already" } }
     let lock = take_lock(from)?

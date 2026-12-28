@@ -88,6 +88,9 @@ pub const PROCESS_PROGRAM: str = "/bin/ps"
 pub const PLAIN_PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
 pub const START_LIMIT_NS: u64 = 240 * SECOND_NS
 pub const STOP_LIMIT_NS: u64 = 200 * SECOND_NS
+/// The longest name of a Bot's folder. macOS allows 103 letters for a socket, and the longest one in
+/// there is that of the machine's ssh: `/t3os/.local/lima/t3os/ssh.sock.` and 16 letters more.
+pub const LONGEST_FOLDER: u64 = 55
 /// How long one part of a new Bot may take to copy.
 pub const COPY_LIMIT_NS: u64 = 120 * SECOND_NS
 /// How long a machine that hangs may take to end once it was killed.
