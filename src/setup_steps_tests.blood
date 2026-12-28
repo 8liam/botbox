@@ -1,0 +1,68 @@
+namespace botbox
+
+test "the lines of the port's setup move it from step to step" {
+    let progress = Progress { step: .Tools }
+    let lines: [(str, SetupStep); 11] = [
+        ("Host 373.35 GB free", .Tools)
+        ("Ready for dev/guest bootstrap. One 22 GiB VM.", .Tools)
+        ("Host 373.30 GB free", .System)
+        ("Downloading the image (ubuntu.img)", .System)
+        ("Host 369.81 GB free", .Start)
+        ("setup of something else", .Start)
+        ("setup $PORT_COMMIT", .Programs)
+        ("Host 369.54 GB free", .Programs)
+        ("Unpacking shellcheck (0.11.0-2) ...", .Programs)
+        ("Setting up shellcheck (0.11.0-2) ...", .Programs)
+        ("verify $PORT_COMMIT", .Tests)
+    ]
+    for (line, step) in lines {
+        hear_line(mut progress, line)
+        assert progress.step == step
+        if line.starts_with("Setting up") { assert progress.done == 2 }
+    }
+    assert progress.done == 0
+}
+
+test "the percent never goes back and never reaches the next step early" {
+    let last: u64 = 0
+    for step in [SetupStep.Check, SetupStep.Code, SetupStep.Tools, SetupStep.System, SetupStep.Start, SetupStep.Programs, SetupStep.Tests, SetupStep.Browser, SetupStep.Finish] {
+        let begun = percent_of(Progress { step })
+        assert begun >= last
+        last = percent_of(Progress { step, done: 1_000_000_000_000 })
+        assert last >= begun && last < 100
+    }
+    assert percent_of(Progress { step: .System, done: IMAGE_BYTES / 2 }) == 14
+}
+
+test "a full disk is said before anything else" {
+    let progress = Progress { step: .Programs }
+    hear_line(mut progress, "Host storage limit. Pause work.")
+    assert broken_text(progress) == "the disk ran full"
+}
+
+test "only a known stage of this commit goes on" {
+    for stage in [Stage.Begun, Stage.Built, Stage.Browsed] { assert stage_in(stage_text(stage)) == stage }
+    for text in ["", "built", "built 0000000000000000000000000000000000000000\n"] { assert stage_in(text) == .Begun }
+}
+
+test "the free room is read from df" {
+    assert free_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk1s1   999999792 648339376 351455944    65%    /Volumes/a b\n") == .Some(359_890_886_656)
+    for text in ["", "one line", "a\nb c d"] { assert free_in(text) is .None }
+    assert room_problem(SETUP_BYTES, SETUP_BYTES) is .None
+    assert room_problem(SETUP_BYTES - 1, SETUP_BYTES) == .Some("the disk needs 49 GB free to begin, and it has 48 GB")
+}
+
+test "a version is read by its first number" {
+    assert major_of("15.6.1\n") == 15
+    assert major_of("") == 0
+}
+
+test "only programs of this checkout are strays" {
+    let answer = "  501 /a/t3os/.local/tools/bin/limactl hostagent\n  502 python3 /a/t3os/dev/guest bootstrap\n  503 /ab/t3os/.local/tools/bin/limactl\n  504 botbox setup /a 1 2\n  505 vim /a/t3os/README.md\n  506 /other/a/t3os/.local/tools/bin/limactl hostagent\n  507 tail -f /a/t3os/.local/lima/t3os/serial.log\n  508 ssh: /a/t3os/.local/lima/t3os/ssh.sock [mux]\n  509 /usr/bin/ssh -F /a/t3os/.local/lima/t3os/ssh.config lima\n  510 ssh: /other/a/t3os/.local/lima/t3os/ssh.sock [mux]\n"
+    assert strays_in(answer, "/a/t3os") == [501, 502, 508, 509]
+}
+
+test "only the note of a setup makes a folder its own" {
+    assert is_setup_note(stage_text(.Begun)) && is_setup_note(stage_text(.Browsed)) && is_setup_note("built ${std.text.repeat("0a", 20)}\n")
+    for other in ["", "begun\n", "begun of my notes\n", "mine $PORT_COMMIT\n", "begun $PORT_COMMIT", "begun ${std.text.repeat("zz", 20)}\n"] { assert !is_setup_note(other) }
+}

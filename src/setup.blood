@@ -1,0 +1,302 @@
+// Makes the first machine: one that no agent has used, ready to be copied. It downloads the port of
+// T3 OS, lets the port's own program build and test the machine, and cleans it for the copies.
+namespace botbox
+
+/// Why a setup ended. `clean` means that the program it ran ended by itself, so the machine can still
+/// be shut down well.
+priv struct Broke {
+    text: str
+    clean: bool = true
+}
+
+priv fn broke_of(problem: Problem) -> Broke { Broke { text: problem.text.clone() } }
+
+/// What a short program of macOS answers, or none when it fails.
+priv fn mac_answer(words: Vec<str>) -> Option<str> needs { std.sys.Process } {
+    let command = std.sys.argv_command(words)
+    command.stdout = .Capture
+    std.sys.timeout(mut command, QUICK_LIMIT_NS)
+    command.env = .Some(["HOME=/var/empty", "PATH=$PLAIN_PATH"])
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    if ran is .Some(output) && output.status == .Code(0) { .Some(output.stdout.clone()) } else { .None }
+}
+
+/// Everything that this Mac lacks, in words for the person. Nothing is downloaded before.
+priv fn missing_here(folder: str, needed: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let missing: Vec<str> = []
+    if mac_answer([SYSTEM_PROGRAM, "-n", "hw.optional.arm64", "kern.hv_support"]) != .Some("1\n1\n") {
+        missing.push("a sealed machine needs a Mac with Apple silicon")
+    }
+    if major_of(mac_answer([VERSION_PROGRAM, "-productVersion"]) ?? "") < LEAST_MACOS { missing.push("this needs macOS $LEAST_MACOS or newer") }
+    // Without Apple's tools the other two are stand-ins that open a window, so they are asked last.
+    if mac_answer([DEVELOPER_PROGRAM, "-p"]) is .None {
+        missing.push("Apple's command line tools are missing. Type xcode-select --install in Terminal to get them")
+    } else if mac_answer([GIT_PROGRAM, "--version"]) is .None || mac_answer([PYTHON_PROGRAM, "-c", "import sys; sys.exit(sys.version_info < (3, 9))"]) is .None {
+        missing.push("Apple's command line tools are there and do not work. Type git --version in Terminal, and it says why")
+    }
+    let free = free_in(mac_answer([ROOM_PROGRAM, "-k", "-P", folder.clone()]) ?? "")
+    if free is .Some(bytes) {
+        let pretended: Option<u64> = try std.text.parse_u64(std.sys.Env.var_non_empty(FREE_VARIABLE) ?? "")
+        let believed = if pretended is .Some(less) && less < bytes { less } else { bytes }
+        if room_problem(believed, needed) is .Some(text) { missing.push(text) }
+    } else { missing.push("the free room on the disk cannot be read") }
+    missing
+}
+
+/// Says where the setup is, when that is news.
+priv fn tell_step(progress: Progress, mut told: str) needs { std.sys.Stdio } {
+    let line = "step ${step_name(progress.step)} ${percent_of(progress)}"
+    if line == told { return }
+    say(line)
+    told = line
+}
+
+/// How much of Ubuntu is here. Lima gives the file its last name when all of it is.
+priv fn downloaded(bot: Bot) -> u64 needs { std.sys.Fs } {
+    let most: u64 = 0
+    let places = "${bot.local}/$LIMA_DOWNLOADS"
+    let folders: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(places)
+    for folder in folders ?? [] {
+        let files: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list("$places/${folder.name}")
+        for file in files ?? [] {
+            if !file.name.starts_with("data") { continue }
+            let known: Option<std.sys.Stat> = try std.sys.Fs.stat("$places/${folder.name}/${file.name}")
+            if known is .Some(stat) && stat.len > most { most = stat.len }
+        }
+    }
+    most
+}
+
+/// The log of the programs, read while they write it.
+priv struct LogReading {
+    at: u64
+    rest: str = ""
+}
+
+priv fn read_log(bot: Bot, mut reading: LogReading, mut progress: Progress) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open("${bot.folder}/$SETUP_LOG", .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let bytes = std.bytes.Bytes.new()
+    while std.sys.Fs.read_at(file, reading.at, COPY_BYTES, mut bytes)? > 0 {
+        reading.at += bytes.len()
+        let lines = "${reading.rest}${std.text.from_utf8_lossy(bytes)}".split("\n")
+        reading.rest = lines[lines.len() - 1].clone()
+        for line in lines[..lines.len() - 1] { hear_line(mut progress, line) }
+        bytes = std.bytes.Bytes.new()
+    }
+}
+
+/// What a setup carries from step to step.
+priv struct Run {
+    bot: Bot
+    checkout: str
+    progress: Progress
+    told: str = ""
+}
+
+/// Tells how far the program is until it ends, or none when a person stops the setup before.
+priv fn follow_setup(mut child: std.sys.IoChild, mut run: Run, mut reading: LogReading, signals: std.sys.SignalWatcher) -> Option<std.sys.Exit> needs { std.sys.Fs, std.sys.Signals, std.sys.Stdio } fails { std.sys.IoError } {
+    loop {
+        if std.sys.Signals.wait(signals, .Some(LOOK_NS))? is .Some(_) { return .None }
+        // Looked at first, so that nothing it wrote before its end is missed.
+        let ended = std.sys.IoChild.try_wait(mut child)?
+        read_log(run.bot, mut reading, mut run.progress)?
+        if run.progress.step == .System { run.progress.done = downloaded(run.bot) }
+        tell_step(run.progress, mut run.told)
+        if ended is .Some(_) { return ended }
+    }
+}
+
+/// Runs one program to its end. Its words go to the log.
+priv fn run_logged(mut run: Run, signals: std.sys.SignalWatcher, words: Vec<str>) needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Broke } {
+    let log = "${run.bot.folder}/$SETUP_LOG"
+    let all: Vec<str> = [AWAKE_PROGRAM, "-i"]
+    for word in words { all.push(word.clone()) }
+    let command = std.sys.argv_command(all)
+    std.sys.in_dir(mut command, run.checkout)
+    command.env = .Some(["HOME=${run.bot.local}", "PATH=$PLAIN_PATH", "USER=$PROGRAM_NAME", "PYTHONUNBUFFERED=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0"])
+    let known: Option<std.sys.Stat> = try std.sys.Fs.stat(log)
+    let reading = LogReading { at: if known is .Some(stat) { stat.len } else { 0 } }
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: log, append: true }, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+    let child = try { std.sys.spawn_io(command, options)? } catch { error => fail broke_of(problem_of("a program of the setup", error)) }
+    tell_step(run.progress, mut run.told)
+    let done: Result<Option<std.sys.Exit>, std.sys.IoError> = try follow_setup(mut child, mut run, mut reading, signals)
+    // The machine that it started stays: Lima gives it a group of its own.
+    std.sys.IoChild.abort(move child)
+    match done {
+        .Ok(.Some(exit)) => if exit != .Code(0) { fail Broke { text: broken_text(run.progress) } }
+        .Ok(.None) => fail Broke { text: "the setup was stopped", clean: false }
+        .Err(error) => fail Broke { text: problem_of("a program of the setup", error).text, clean: false }
+    }
+}
+
+/// Runs the port's own program. By its full path, so that a later try finds it when it was left behind.
+priv fn run_port(mut run: Run, signals: std.sys.SignalWatcher, action: str) needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Broke } {
+    run_logged(mut run, signals, ["${run.checkout}/$PORT_PROGRAM", action.clone()])?
+}
+
+/// Ends what an earlier try left running. Whoever holds the lock of the folder owns all of it.
+priv fn end_strays(checkout: str) needs { std.sys.Process, std.sys.Clock } fails { Problem } {
+    let started = std.sys.Clock.now()
+    loop {
+        let .Some(answer) = mac_answer([PROCESS_PROGRAM, "-axww", "-o", "pid=,command="]) else { fail Problem { text: "the running programs cannot be listed" } }
+        let strays = strays_in(answer, checkout)
+        if strays.is_empty() { return }
+        if std.sys.Clock.now() - started > KILL_LIMIT_NS { fail Problem { text: "a program of an earlier try does not end: process ${strays[0]}" } }
+        for pid in strays { let _: Result<(), std.os.Errno> = try std.sys.Process.kill(pid, SIGNAL_KILL) }
+        std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
+    }
+}
+
+/// Clears the folder for a new beginning. What Lima downloaded stays, for it compares the hashes. The
+/// port's tools are small and it does not mend them. Lima does not mend its unpacked image either.
+priv fn clear_try(run: Run) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    try {
+        std.sys.Fs.make_dir_all(run.bot.local)?
+        for entry in std.sys.Fs.list(run.checkout)? { if entry.name != ".local" { std.sys.Fs.remove_tree("${run.checkout}/${entry.name}")? } }
+        for entry in std.sys.Fs.list(run.bot.local)? { if entry.name != LIMA_CACHE { std.sys.Fs.remove_tree("${run.bot.local}/${entry.name}")? } }
+        let downloads = "${run.bot.local}/$LIMA_DOWNLOADS"
+        if std.sys.Fs.exists(downloads)? {
+            for entry in std.sys.Fs.list(downloads)? { if std.sys.Fs.exists("$downloads/${entry.name}/$LIMA_UNPACKED")? { std.sys.Fs.remove_tree("$downloads/${entry.name}/$LIMA_UNPACKED")? } }
+        }
+    } catch { error => fail problem_of("what an earlier try left", error) }
+    do_here(["/bin/chmod", "700", run.bot.local.clone()])?
+}
+
+priv fn keep_stage(bot: Bot, stage: Stage) needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.write_atomic("${bot.folder}/$STAGE_FILE", stage_text(stage))? } catch { error => fail problem_of("the note on the setup", error) }
+}
+
+/// From nothing to a tested machine that is shut down.
+priv fn build(mut run: Run, signals: std.sys.SignalWatcher) needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Broke } {
+    try { clear_try(run)? } catch { problem => fail broke_of(problem) }
+    move_on(mut run.progress, .Code)
+    // A download that stands still ends after half a minute.
+    let git: Vec<str> = [GIT_PROGRAM, "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"]
+    let orders: Vec<Vec<str>> = [["init", "-q"], ["fetch", "-q", "--no-tags", "--depth=1", PORT_ADDRESS, PORT_COMMIT], ["checkout", "-q", "--detach", PORT_COMMIT]]
+    for words in orders {
+        let all = git.clone()
+        for word in words { all.push(word.clone()) }
+        run_logged(mut run, signals, all)?
+    }
+    move_on(mut run.progress, .Tools)
+    let built: Result<(), Broke> = try run_port(mut run, signals, "bootstrap")
+    if built is .Err(broke) {
+        // All of Ubuntu is here and Lima does not take it, so the next try begins without it.
+        if run.progress.step == .System && !run.progress.full && run.progress.done >= IMAGE_BYTES { let _: Result<(), std.sys.IoError> = try std.sys.Fs.remove_tree("${run.bot.local}/$LIMA_CACHE") }
+        fail Broke { text: broke.text.clone(), clean: broke.clean }
+    }
+    run_port(mut run, signals, "stop")?
+}
+
+priv fn install_browser(mut run: Run, signals: std.sys.SignalWatcher) needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Broke } {
+    move_on(mut run.progress, .Browser)
+    run_port(mut run, signals, "chrome")?
+    run_port(mut run, signals, "stop")?
+}
+
+/// Cleans the machine for its copies, under the seal, and drops the downloads.
+priv fn finish(mut run: Run) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Broke } {
+    move_on(mut run.progress, .Finish)
+    tell_step(run.progress, mut run.told)
+    try {
+        // An earlier try can have written another port into them.
+        do_here([COPY_PROGRAM, "${run.checkout}/$REVIEWED_SETTINGS", "${run.bot.machine}/lima.yaml"])?
+        run_once(run.bot, PREPARE_SCRIPT)?
+        do_here([REMOVE_PROGRAM, "-rf", "${run.bot.local}/$LIMA_CACHE"])?
+    } catch { problem => fail broke_of(problem) }
+}
+
+/// Does what is left from this stage on. While a step has the machine running, the note says `begun`:
+/// whoever cuts the power then gets a new machine and not a damaged one.
+priv fn go_on(mut run: Run, signals: std.sys.SignalWatcher, from: Stage)
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Signals, std.sys.Stdio, Seatbelt } fails { Broke } {
+    let stage = from
+    loop {
+        try { keep_stage(run.bot, .Begun)? } catch { problem => fail broke_of(problem) }
+        let done: Result<(), Broke> = try {
+            match stage {
+                .Begun => build(mut run, signals)?
+                .Built => install_browser(mut run, signals)?
+                .Browsed => finish(mut run)?
+            }
+        }
+        if done is .Err(broke) {
+            if broke.clean && stage != .Begun {
+                let stopped: Result<(), Broke> = try run_port(mut run, signals, "stop")
+                if stopped.is_ok() { let _: Result<(), Problem> = try keep_stage(run.bot, stage) }
+            }
+            fail Broke { text: broke.text.clone(), clean: broke.clean }
+        }
+        stage = match stage { .Begun => .Built, .Built => .Browsed, .Browsed => return }
+        try { keep_stage(run.bot, stage)? } catch { problem => fail broke_of(problem) }
+    }
+}
+
+/// A setup empties these folders, so they have to be where they seem to be.
+priv fn refuse_links(places: Vec<str>) needs { std.sys.Fs } fails { Problem } {
+    for place in places {
+        let there: Option<str> = try std.sys.Fs.resolve(place)
+        if there is .Some(real) && real != place { fail Problem { text: "$place is a link, and a setup does not empty another folder" } }
+    }
+}
+
+/// Ends what a killed setup left running. The folder stays as it is for the next try.
+pub fn end_setup(folder: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem } {
+    let kept: Option<str> = try std.sys.Fs.read_text("$folder/$STAGE_FILE")
+    if !is_setup_note(kept ?? "") { fail Problem { text: "$folder is not the folder of a setup" } }
+    let real = try { std.sys.Fs.resolve(folder)? } catch { error => fail problem_of("the folder of the setup", error) }
+    let lock = take_lock(bot_at(real)?)?
+    defer std.sys.Fs.close_quiet(move lock)
+    end_strays("$real/$CHECKOUT")?
+}
+
+/// Makes the folder, or goes on with one that a setup began. The places are written last, so a folder
+/// without them is one that broke off, and `botbox new` is not for it.
+pub fn set_up(folder: str, ssh_port: u16, watch_port: u16) -> u8
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Signals, std.sys.Stdio, Seatbelt } fails { Problem } {
+    let places = "ssh $ssh_port\nwatch $watch_port\n"
+    if !is_safe_path(folder) || read_places(places) is .None { fail Problem { text: "the new machine needs a full path without odd characters, and two ports of its own" } }
+    let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(folder)
+    let kept: Option<str> = try std.sys.Fs.read_text("$folder/$STAGE_FILE")
+    let ours = is_setup_note(kept ?? "")
+    if !ours && !(found ?? []).is_empty() { fail Problem { text: "$folder is there already" } }
+    let real = try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.resolve(folder)?
+    } catch { error => fail problem_of("the new folder", error) }
+    if real.len() > LONGEST_FOLDER { fail Problem { text: "$real is too long a name for a Bot folder: macOS allows $LONGEST_FOLDER letters here, because sockets lie in it" } }
+    do_here(["/bin/chmod", "700", real.clone()])?
+    let checkout = "$real/$CHECKOUT"
+    let local = "$checkout/.local"
+    refuse_links([checkout.clone(), local.clone()])?
+    let bot = Bot { folder: real.clone(), machine: "$local/lima/$MACHINE", limactl: "$local/tools/bin/limactl", local, ssh_port, watch_port, purse: real.clone() }
+    if !ours { keep_stage(bot, .Begun)? }
+    let lock = take_lock(bot)?
+    defer std.sys.Fs.close_quiet(move lock)
+    // Read under the lock: another setup can have ended a moment ago.
+    let ready: Option<bool> = try std.sys.Fs.exists("$real/$PLACES_FILE")
+    let note: Option<str> = try std.sys.Fs.read_text("$real/$STAGE_FILE")
+    if ready != .Some(false) {
+        say("$folder is ready to be copied")
+        return 0
+    }
+    let from = stage_in(note ?? "")
+    say("step ${step_name(.Check)} 0")
+    let missing = missing_here(real, if from == .Begun { SETUP_BYTES } else { GO_ON_BYTES })
+    if !missing.is_empty() {
+        std.sys.Stdio.eprintln("botbox: ${std.text.join(missing, ". Also, ")}")
+        return EXIT_MISSING
+    }
+    let signals = watch_signals()?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    end_strays(checkout)?
+    let run = Run { bot: bot.clone(), checkout: checkout.clone(), progress: Progress {} }
+    let done: Result<(), Broke> = try go_on(mut run, signals, from)
+    // After a step that broke off, nothing of it goes on in the dark.
+    end_strays(checkout)?
+    if done is .Err(broke) { fail Problem { text: "${broke.text} (${bot.folder}/$SETUP_LOG has the details)" } }
+    try { std.sys.Fs.write_atomic("${bot.folder}/$PLACES_FILE", places)? } catch { error => fail problem_of("the places of the new machine", error) }
+    say("$folder is ready to be copied")
+    0
+}

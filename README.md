@@ -44,7 +44,14 @@ botbox open "*"
 botbox-claude -p "Compare the price of a Sony WH-1000XM6 at three Australian shops"
 ```
 
-The machine lives in `~/.botbox`, which may be a link to a bigger disk. Its `t3os` folder is a checkout of the port with a machine that its own `./dev/guest bootstrap` has set up.
+The machine lives in `~/.botbox`, which may be a link to a bigger disk. Its `t3os` folder is a checkout of the port with a machine in it. `botbox setup` makes such a folder from nothing, ready to be copied:
+
+```sh
+botbox setup ~/botbox-first 60622 60630        # once, about 15 minutes
+BOTBOX_HOME=~/botbox-first botbox new ~/.botbox ~/botbox-first 60624 60632
+```
+
+It needs Apple silicon, macOS 13, Apple's command line tools (`xcode-select --install`), 49 GB of free disk to begin and no Homebrew. About 8 GB stay in use. It says what is missing before it downloads anything, and ends with 4 then. A line such as `step programs 41` says how far it is, in percent of the whole. When it breaks off, the last line says why, and the same command goes on.
 
 ```sh
 botbox check          # prove what the machine cannot reach
@@ -61,6 +68,7 @@ botbox routine show xm6   # see what it found
 botbox routine with key   # let the API key pay for routines, and not the plan
 botbox instructions   # see what an agent in the machine changed in its standing instructions
 botbox share 5        # let the bot use up to five dollars of the plan a day, at list prices
+botbox setup FOLDER SSH WATCH   # make a machine that no agent has used, from nothing
 botbox prepare FOLDER # make a machine that no agent has used ready to be copied
 botbox new FOLDER FROM SSH WATCH   # make another bot from it. BOTBOX_HOME says which bot is meant
 botbox down           # stop everything

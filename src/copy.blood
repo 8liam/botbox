@@ -88,6 +88,9 @@ priv fn run_once(bot: Bot, script: str) needs { std.sys.Fs, std.sys.Process, std
 priv fn refuse_used(from: Bot) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let used: Option<bool> = try std.sys.Fs.exists("${from.folder}/$HOME_FILE")
     if used != .Some(false) { fail Problem { text: "the machine in ${from.folder} was used by a Bot, so a copy would carry what that one knows" } }
+    let begun: Option<bool> = try std.sys.Fs.exists("${from.folder}/$STAGE_FILE")
+    let ready: Option<bool> = try std.sys.Fs.exists("${from.folder}/$PLACES_FILE")
+    if begun != .Some(false) && ready != .Some(true) { fail Problem { text: "the setup of the machine in ${from.folder} did not end. Run it once more" } }
     if machine_state(from)? != .Stopped { fail Problem { text: "the prepared machine in ${from.folder} is not stopped" } }
 }
 

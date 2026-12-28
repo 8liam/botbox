@@ -105,6 +105,43 @@ pub const NEEDED_SETTINGS: [str; 4] = ["plain: true", "mounts: []", "  hostLoopb
 /// Below the checkout: the settings of the machine as they were read before its first start.
 pub const REVIEWED_SETTINGS: str = "dev/ubuntu-arm64.yaml"
 
+/// The setup of a machine that no agent has used. The port is taken at one commit, which was
+/// tried and names its downloads by their hashes.
+pub const PORT_ADDRESS: str = "https://github.com/KeystoneScience/t3os-mac"
+pub const PORT_COMMIT: str = "2de8746b7dfc1a0155db368d1ddc8791d4b48ec1"
+/// Below the checkout: the port's own program for its machine.
+pub const PORT_PROGRAM: str = "dev/guest"
+/// Of the image of Ubuntu that this commit downloads, and how often it says that a package goes in.
+pub const IMAGE_BYTES: u64 = 929_249_792
+pub const PACKAGE_LINES: u64 = 1_596
+/// Below the port's local folder: what Lima downloaded, and where in there.
+pub const LIMA_CACHE: str = "Library"
+/// Beside a download: what Lima made of it.
+pub const LIMA_UNPACKED: str = "imgconv"
+pub const LIMA_DOWNLOADS: str = "Library/Caches/lima/download/by-url-sha256"
+/// In the new folder: how far the setup is, and all that its programs printed.
+pub const STAGE_FILE: str = "setup.txt"
+pub const SETUP_LOG: str = "setup.log"
+/// How the program ends when this Mac lacks something. Nothing was downloaded then.
+pub const EXIT_MISSING: u8 = 4
+pub const GIGABYTE: u64 = 1_000_000_000
+/// The port begins with this much: a disk of 22 GiB that may fill up, 5 GB beside it, and 20 GB that
+/// stay free. A machine that is there already needs less.
+pub const SETUP_BYTES: u64 = 25 * GIGABYTE + 22 * 1_073_741_824
+pub const GO_ON_BYTES: u64 = 30 * GIGABYTE
+/// For tests: pretends that no more than this many bytes are free. It cannot add any.
+pub const FREE_VARIABLE: str = "BOTBOX_TEST_FREE"
+/// Lima's way to Apple's virtual machines needs it.
+pub const LEAST_MACOS: u64 = 13
+pub const SYSTEM_PROGRAM: str = "/usr/sbin/sysctl"
+pub const VERSION_PROGRAM: str = "/usr/bin/sw_vers"
+pub const DEVELOPER_PROGRAM: str = "/usr/bin/xcode-select"
+pub const GIT_PROGRAM: str = "/usr/bin/git"
+pub const PYTHON_PROGRAM: str = "/usr/bin/python3"
+pub const ROOM_PROGRAM: str = "/bin/df"
+/// Keeps this Mac awake while the program that it starts runs.
+pub const AWAKE_PROGRAM: str = "/usr/bin/caffeinate"
+
 /// The sites that are open, one rule in a line.
 pub const SITES_FILE: str = "sites.txt"
 pub const LOG_FILE: str = "botbox.log"
