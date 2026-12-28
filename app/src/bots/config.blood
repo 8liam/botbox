@@ -19,6 +19,11 @@ priv const BOTS_FOLDER: str = "bots"
 /// Bots that the keeper still has to make.
 priv const MAKING_FOLDER: str = "making"
 priv const KEEPER_LOCK: str = "keeper.lock"
+
+/// Where macOS looks for programs to start at login, and the name of the keeper there.
+priv const LOGIN_FOLDER: str = "Library/LaunchAgents"
+priv const BUNDLE: str = "io.github.8liam.botbox-app"
+priv const LOGIN_LABEL: str = "io.github.8liam.botbox-app.keeper"
 priv const KEEPER_LOG: str = "keeper.log"
 
 // Files of a bot that the window writes.

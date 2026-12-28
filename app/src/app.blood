@@ -9,7 +9,7 @@ struct Room {
 
 /// What stands in the middle.
 @derive(Copy, Eq, Show)
-enum Page { Talk, New, Edit, Watch, Timed, NewGroup, EditGroup }
+enum Page { Talk, New, Edit, Watch, Timed, NewGroup, EditGroup, Settings }
 
 enum Msg {
     /// Only wakes the window.
@@ -25,6 +25,8 @@ enum Msg {
     /// The names behind an `@`.
     Menu { event: botbox.widgets.MenuEvent }
     ClosePage
+    Settings
+    AtLogin { on: bool }
     Name { heard: botbox.input.Heard }
     Job { heard: botbox.input.Heard }
     Sites { heard: botbox.input.Heard }
@@ -353,6 +355,11 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.focus = .Some(name_id())
         }
         .ClosePage => app.leave_form()
+        .Settings => {
+            app.leave_bot()
+            app.page = .Settings
+        }
+        .AtLogin(on) => app.orders.push(.AtLogin { on })
         .Name(heard) => if app.name.receive(heard) == .Submitted { app.save_form() }
         .Job(heard) => if app.job.receive(heard) == .Submitted { app.save_form() }
         .Sites(heard) => if app.sites.receive(heard) == .Submitted { app.save_form() }

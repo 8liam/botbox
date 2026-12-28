@@ -61,8 +61,12 @@ test "keys for editing, stopping and leaving" {
         press(mut app, .Char { ch: '3' }, command)
         press(mut app, .Char { ch: '.' }, command)
         assert app.orders == [botbox.bots.Order.Stop { id: "busy" }]
-        press(mut app, .Char { ch: ',' }, command)
+        press(mut app, .Char { ch: 'e' }, command)
         assert app.page == .Edit
+        press(mut app, .Escape, ui.Mods {})
+        assert app.page == .Talk
+        press(mut app, .Char { ch: ',' }, command)
+        assert app.page == .Settings
         press(mut app, .Escape, ui.Mods {})
         assert app.page == .Talk
         press(mut app, .Char { ch: 'n' }, command)

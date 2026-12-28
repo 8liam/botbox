@@ -160,6 +160,18 @@ const REST_NS: u64 = 3_000_000_000
 /// How long after the window came to the front a click on a tiding can still arrive.
 const CLICK_NS: u64 = 3_000_000_000
 
+const SETTINGS: str = "Settings"
+const SETTINGS_SPACE: f32 = 28.0
+const DONE: str = "Done"
+const AT_LOGIN: str = "Go on after a restart"
+const AT_LOGIN_HELP: str = "When you log in to this Mac, scheduled messages and price watches go on without Botbox being opened. macOS lists it in System Settings under Login Items."
+const KEYS: str = "Keys"
+const KEY_WORDS: [(str, str); 10] = [
+    ("\u{2318}N", "New bot"), ("\u{2318}1 to \u{2318}9", "Open a bot or group of the list"), ("\u{21e7}\u{2318}]", "Next in the list")
+    ("\u{21e7}\u{2318}[", "Previous in the list"), ("Return", "Send"), ("\u{21e7}Return", "New line"), ("\u{2318}.", "Stop")
+    ("\u{2318}E", "Edit the open bot or group"), ("\u{2318},", "Settings"), ("Esc", "Close")
+]
+
 const NEW_BOT: str = "New bot"
 const NEEDS_INPUT: str = "Needs input"
 const FAILED: str = "Failed"

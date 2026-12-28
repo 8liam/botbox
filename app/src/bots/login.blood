@@ -1,0 +1,44 @@
+// The keeper at login: a file that tells macOS to start it, so that bots go on after a restart of the
+// Mac before anybody opens the window. The person turns it on, and macOS lists it under Login Items.
+namespace botbox.bots
+
+/// What macOS reads. A drive can appear after the login, so each new drive is another try. A second
+/// keeper ends at once.
+priv fn login_text(program: str) -> str {
+    """
+    <?xml version="1.0" encoding="UTF-8"?>
+    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+    <plist version="1.0">
+    <dict>
+      <key>Label</key><string>$LOGIN_LABEL</string>
+      <key>AssociatedBundleIdentifiers</key><string>$BUNDLE</string>
+      <key>ProgramArguments</key><array><string>${in_xml(program)}</string><string>keeper</string></array>
+      <key>RunAtLoad</key><true/>
+      <key>StartOnMount</key><true/>
+      <key>AbandonProcessGroup</key><true/>
+      <key>ProcessType</key><string>Interactive</string>
+    </dict>
+    </plist>
+
+    """
+}
+
+priv fn in_xml(text: str) -> str { text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+
+/// None when this app cannot do it, as with a folder of its own for tests.
+fn starts_at_login(home: Home) -> Option<bool> needs { std.sys.Fs } { if home.login == "" { .None } else { .Some(is_there(home.login)) } }
+
+fn start_at_login(home: Home, on: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if home.login == "" { return }
+    if !on {
+        if is_there(home.login) { std.sys.Fs.remove(home.login)? }
+        return
+    }
+    std.sys.Fs.make_dir_all(folder_of(home.login))?
+    std.sys.Fs.write_atomic(home.login, login_text(home.own))?
+}
+
+/// The app can have moved since the person turned it on.
+fn renew_login(home: Home) needs { std.sys.Fs } {
+    if starts_at_login(home) == .Some(true) && word_in(home.login) != login_text(home.own).trim() { let _: Option<()> = try start_at_login(home, true) }
+}

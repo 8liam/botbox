@@ -22,6 +22,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
                     .NewGroup | .EditGroup => draw_group_form(app, layout, mut v)
                     .Watch => draw_watch_form(app, layout, mut v)
                     .Timed => draw_timed_form(app, layout, mut v)
+                    .Settings => draw_settings(app, layout, mut v)
                 } }
             }
         }

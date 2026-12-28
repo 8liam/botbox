@@ -1,0 +1,7 @@
+namespace botbox.bots
+
+test "the file for macOS holds the path of the program, whatever it is called" {
+    let text = login_text("/Apps & more/<Botbox>.app/botbox-app")
+    assert text.contains("<string>/Apps &amp; more/&lt;Botbox&gt;.app/botbox-app</string><string>keeper</string>")
+    assert text.starts_with("<?xml") && text.ends_with("</plist>\n")
+}

@@ -53,7 +53,7 @@ priv fn draw_part(app: App, key: str, bots: Vec<botbox.bots.Bot>, mut v: ui.View
 
 fn App.bots_at(app: App, place: Place) -> Vec<botbox.bots.Bot> { [bot.clone() for bot in app.seen.bots if place_of_bot(bot, app.read_at(bot)) == place] }
 
-priv fn App.is_open(app: App, id: str) -> bool { id == app.open && !(app.page is .New | .NewGroup) }
+priv fn App.is_open(app: App, id: str) -> bool { id == app.open && !(app.page is .New | .NewGroup | .Settings) }
 
 fn App.hue_of(app: App, id: str) -> ui.Color { botbox.icons.hue(app.look_of(id), app.kit.theme.is_dark()) }
 
@@ -119,6 +119,11 @@ priv fn draw_plans(app: App, mut v: ui.View<Msg>) {
                 v.spacer("space", .Fill, .Fixed(0.0))
                 botbox.widgets.line(mut v, kit, "used", "${plan.percent}% used", look)
             }
+        }
+        let bright = app.page == .Settings || v.hover_within(v.scope_id().child("settings"))
+        v.row("settings", ui.Box { h: .Hug }) { mut v =>
+            v.on_click(.Settings)
+            botbox.widgets.line(mut v, kit, "name", SETTINGS, botbox.widgets.Line { color: if bright { kit.colors().ink } else { kit.colors().dim }, ..look })
         }
     }
 }

@@ -50,6 +50,8 @@ pub enum Order {
     LookNow { id: str, name: str }
     Unwatch { id: str, name: str }
     ForgetNotes { id: str }
+    /// Whether macOS starts the keeper at login.
+    AtLogin { on: bool }
     SignIn { id: str }
     /// Yes or no to a step that waits.
     Answer { id: str, browser: str, step: str, yes: bool }
@@ -91,6 +93,8 @@ pub struct Seen {
     pub more: More = More {}
     /// How full the plans are, as the bots last heard of them.
     pub plans: Vec<PlanLevel> = []
+    /// Whether the keeper starts at login. None when that cannot be set.
+    pub at_login: Option<bool> = .None
     /// How many seconds the clock on this Mac is ahead of universal time.
     pub ahead: i64 = 0
     /// Something that did not work.
@@ -122,6 +126,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
     let shown: Option<Seen> = .None
     let last_look: u64 = 0
     let zone = own_zone()
+    renew_login(home)
     loop {
         let trouble = ""
         match orders.recv_timeout(LOOK_PAUSE_NS) {
@@ -138,6 +143,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
         let now = std.sync.Mutex.with(wish) { mut wanted => wanted.clone() }
         let look = look_around(home, viewer, now, mut known)
         look.trouble = trouble
+        look.at_login = starts_at_login(home)
         look.ahead = zone.offset_at_timestamp(std.sys.Clock.wall()).offset_secs.to_i64()
         // A keeper could not read the files either.
         if look.reach == .Open { wake_keeper(home) }
@@ -382,6 +388,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
                 // The keeper begins when it sees the name.
                 std.sys.Fs.write_atomic("$place/$NAME_FILE", "${name.trim()}\n")?
             }
+            .AtLogin(on) => start_at_login(home, on)?
             .Forget(id) => std.sys.Fs.remove_tree(home.making(id))?
             .Say { id, text } => {
                 let place = if is_there(home.making(id)) { home.making(id) } else { folder_of_talk(home, id) }
