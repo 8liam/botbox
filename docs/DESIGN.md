@@ -268,6 +268,10 @@ The first copy is what the machine had before its first run under this rule. Nob
 
 A bot cannot make a routine. With the tools `offer_watch` and `offer_message` it can offer one, or a message at a set time. They change nothing: the offer stands in `talk.jsonl` as a step, and whoever shows the talk lets the person set it up. A page that talks a bot into an offer still needs that yes.
 
+### Files for the person
+
+With `offer_file` a bot offers a file from its machine. This is the only way for a file from the machine to the Mac, so it is narrow. The name may hold letters, digits, spaces, `-`, `_` and dots, and has to end in `.csv`, `.txt`, `.md` or `.json`. The file has to be plain text of 2 MB at most. A `.csv` with a cell that begins like a formula is refused, because a page could have written that cell and a program for tables would run it. The engine writes what passes to `files/` in the folder of the bot and says so in its answer. Whoever shows the talk lets the person save a copy. After 200 files a bot can offer no more. Nothing deletes old ones by itself.
+
 All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. An errand counts as failed from its start until it is done, so a crash or a full disk cannot start it again and again. When the agent cannot finish, for example because the day's money is spent, its news stays news for the next look.
 
 Measured on one shopping search with 31 offers in December 2026, with Haiku 5.5 and the API key: the first look cost about 4 cents, one with a single new offer less than 1 cent, and two without news nothing.
