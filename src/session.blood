@@ -85,6 +85,7 @@ priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sy
     needs { std.sys.Process, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
     std.sys.Stdio.eprintln("The machine is ready. Ctrl-C stops it.")
     let looked = std.sys.Clock.now()
+    let ticked = std.sys.Clock.wall().ns
     loop {
         if std.sys.Clock.now() - looked > HOME_LOOK_NS {
             looked = std.sys.Clock.now()
@@ -93,6 +94,12 @@ priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sy
         }
         let signal = try { std.sys.Signals.wait(signals, .Some(LOOK_NS))? } catch { error => fail problem_of("the signals", error) }
         if signal is .Some(_) { return }
+        let passed = std.sys.Clock.wall().ns - ticked
+        if passed.abs() > CLOCK_JUMP_NS.to_i64() {
+            let set: Result<(), Problem> = try set_guest_clock(bot)
+            std.sys.Stdio.eprintln(if set is .Err(problem) { "botbox: ${problem.text}" } else { "The clock of the machine was set, for ${passed / SECOND_NS.to_i64()} seconds passed since the last look." })
+        }
+        ticked = std.sys.Clock.wall().ns
         if proxy_ended.load(.Acquire) { fail Problem { text: "a part of botbox broke down, so the machine was stopped" } }
         if !is_sealed(bot) { fail Problem { text: "the machine ended or lost its seal, so it was stopped" } }
         let ended: Option<Option<std.sys.Exit>> = try std.sys.IoChild.try_wait(mut tunnel)
