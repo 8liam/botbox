@@ -47,6 +47,9 @@ pub const WORKERS: u64 = 160
 /// Chrome counts all sites behind a proxy as one and opens 32 connections in total by itself. A shop
 /// with its trackers uses that up, and the next page waits. This is the most that Chrome takes.
 pub const BROWSER_CONNECTIONS: u64 = 99
+/// Chrome's word for "never, and do not ask". Its question whether a site may know the location lies over
+/// the page.
+pub const BROWSER_PLACE: u64 = 2
 pub const WAITING_CONNECTIONS: u64 = 64
 /// Enough for three files for each of these connections, and all else that is open.
 pub const WANTED_FILES: u64 = 4_096
