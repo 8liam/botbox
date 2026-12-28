@@ -196,7 +196,7 @@ priv fn install_browser(mut run: Run, signals: std.sys.SignalWatcher) needs { st
 }
 
 /// Cleans the machine for its copies, under the seal, and drops the downloads.
-priv fn finish(mut run: Run) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Broke } {
+priv fn finish(mut run: Run) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Stdio, Seatbelt } fails { Broke } {
     move_on(mut run.progress, .Finish)
     tell_step(run.progress, mut run.told)
     try {
@@ -210,7 +210,7 @@ priv fn finish(mut run: Run) needs { std.sys.Fs, std.sys.Process, std.sys.Clock,
 /// Does what is left from this stage on. While a step has the machine running, the note says `begun`:
 /// whoever cuts the power then gets a new machine and not a damaged one.
 priv fn go_on(mut run: Run, signals: std.sys.SignalWatcher, from: Stage)
-    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Signals, std.sys.Stdio, Seatbelt } fails { Broke } {
+    needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio, Seatbelt } fails { Broke } {
     let stage = from
     loop {
         try { keep_stage(run.bot, .Begun)? } catch { problem => fail broke_of(problem) }
@@ -254,7 +254,7 @@ pub fn end_setup(folder: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock
 /// Makes the folder, or goes on with one that a setup began. The places are written last, so a folder
 /// without them is one that broke off, and `botbox new` is not for it.
 pub fn set_up(folder: str, ssh_port: u16, watch_port: u16) -> u8
-    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Signals, std.sys.Stdio, Seatbelt } fails { Problem } {
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.tasks.Tasks, std.sys.Signals, std.sys.Stdio, Seatbelt } fails { Problem } {
     let places = "ssh $ssh_port\nwatch $watch_port\n"
     if !is_safe_path(folder) || read_places(places) is .None { fail Problem { text: "the new machine needs a full path without odd characters, and two ports of its own" } }
     let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(folder)

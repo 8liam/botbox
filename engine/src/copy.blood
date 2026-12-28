@@ -3,7 +3,7 @@
 namespace botbox
 
 /// What a machine must not share with the one it was copied from. Lima makes the files again.
-priv const OWN_FILES: [str; 9] = ["ssh.config", "ssh.known_hosts", "vz-identifier", "cidata.iso", "cloud-config.yaml", "serialv.log", "boot-session.tmp", "ha.stdout.log", "ha.stderr.log"]
+priv const OWN_FILES: [str; 9] = ["ssh.config", "ssh.known_hosts", "vz-identifier", "cidata.iso", "cloud-config.yaml", CONSOLE_FILE, "boot-session.tmp", "ha.stdout.log", "ha.stderr.log"]
 priv const COPY_PROGRAM: str = "/bin/cp"
 priv const REMOVE_PROGRAM: str = "/bin/rm"
 priv const KEY_PROGRAM: str = "/usr/bin/ssh-keygen"
@@ -73,7 +73,7 @@ priv fn copy_parts(from: Bot, folder: str) needs { std.sys.Fs, std.sys.Process }
 }
 
 /// Starts a machine that is to be copied or was, sealed and without any way out, for one script.
-priv fn run_once(bot: Bot, script: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+priv fn run_once(bot: Bot, script: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
     start_machine(bot, .None, FIRST_BOOT_WAIT_SEC)?
     let ran: Result<std.sys.Output, Problem> = try run_in_guest(bot, script, QUICK_LIMIT_NS)
     stop_machine(bot)?
@@ -95,7 +95,7 @@ priv fn refuse_used(from: Bot) needs { std.sys.Fs, std.sys.Process } fails { Pro
 }
 
 /// Makes a machine ready to be copied. After this it is started no more, only its copies are.
-pub fn prepare(from: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+pub fn prepare(from: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
     let lock = take_lock(from)?
     defer std.sys.Fs.close_quiet(move lock)
     refuse_used(from)?
@@ -103,7 +103,7 @@ pub fn prepare(from: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Se
 }
 
 /// Lets the copy make keys of its own.
-priv fn renew(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+priv fn renew(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
     let key = try { std.sys.Fs.read_text("${bot.local}/lima/_config/user.pub")? } catch { _ => fail Problem { text: "the new key cannot be read" } }
     run_once(bot, renew_script(key.trim().clone()))?
     // Lima learns the new one at the next start.
@@ -112,7 +112,7 @@ priv fn renew(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seat
 
 /// Makes a Bot folder from the prepared one. Its places are written last, so a folder without them is
 /// one that broke off.
-pub fn make_bot(from: Bot, folder: str, ssh_port: u16, watch_port: u16, purse: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+pub fn make_bot(from: Bot, folder: str, ssh_port: u16, watch_port: u16, purse: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
     let places = "ssh $ssh_port\nwatch $watch_port\npurse $purse\n"
     if !is_safe_path(folder) || read_places(places) is .None { fail Problem { text: "a new Bot needs a full path without odd characters, and two ports of its own" } }
     if folder.len() > LONGEST_FOLDER { fail Problem { text: "$folder is too long a name for a Bot folder: macOS allows $LONGEST_FOLDER letters here, because sockets lie in it" } }
