@@ -173,6 +173,19 @@ priv fn first_line(text: str) -> str {
     lines[0].trim().clone()
 }
 
+/// The notes of a bot as plain lines. Items of a list keep their sign.
+fn plain_notes(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in text.trim().split("\n") {
+        let words = bare(line)
+        // One empty line parts as well as three.
+        if words == "" && (lines.is_empty() || lines[lines.len() - 1] == "") { continue }
+        let is_item = LIST_SIGNS.any({ sign => line.trim().starts_with(sign) })
+        lines.push(if is_item { "- $words" } else { words })
+    }
+    std.text.join(lines, "\n")
+}
+
 /// Without the signs that only make sense where the text is laid out.
 priv fn bare(line: str) -> str {
     let text = line.trim().clone()

@@ -157,7 +157,7 @@ pub fn plan_in(talk: str) -> Vec<PlanUse> {
 }
 
 priv fn more_of(folder: str, plan: Vec<PlanUse>) -> More needs { std.sys.Fs, std.sys.Clock } {
-    let more = More { plan: plan.clone(), times: times_in(folder), notes: word_in("$folder/$NOTES_FILE") }
+    let more = More { plan: plan.clone(), times: times_in(folder), notes: plain_notes(word_in("$folder/$NOTES_FILE")) }
     for file in names_in("$folder/$ROUTINES_FOLDER") {
         if !file.ends_with(ROUTINE_END) { continue }
         let name = file[0..file.len() - ROUTINE_END.len()].clone()

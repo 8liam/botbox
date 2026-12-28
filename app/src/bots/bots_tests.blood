@@ -37,6 +37,11 @@ test "the last word of a bot has no signs of its layout" {
     assert bare("a](b [c](d") == "a](b [c](d"
 }
 
+test "notes are plain lines, and a list stays one" {
+    assert plain_notes("## Shops\n\n\n- [JB](https://jb.example/a) has **36** offers\n* Kogan refuses\n") == "Shops\n\n- JB has 36 offers\n- Kogan refuses"
+    assert plain_notes("") == ""
+}
+
 test "that a service does not answer shows until something else is said" {
     let wait = "{\"kind\":\"person\",\"text\":\"hello\"}\n{\"kind\":\"wait\",\"text\":\"Claude is busy.\"}"
     let parts = parts_of(wait)
