@@ -92,6 +92,8 @@ pub const SANDBOX_PROGRAM: str = "/usr/bin/sandbox-exec"
 pub const SSH_PROGRAM: str = "/usr/bin/ssh"
 /// Lima's notes of the machine's process, in the machine's folder. One process has both parts.
 pub const MACHINE_PID_FILES: [str; 2] = ["ha.pid", "vz.pid"]
+/// What the machine says while it starts, in the same folder. Every start begins it anew.
+pub const CONSOLE_FILE: str = "serialv.log"
 pub const PROCESS_PROGRAM: str = "/bin/ps"
 pub const PLAIN_PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
 /// How long a machine may take until it answers. One that boots does so in about 16 seconds here. The
@@ -99,6 +101,9 @@ pub const PLAIN_PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
 pub const BOOT_WAIT_SEC: u64 = 100
 /// The first boot of a new machine or a copy has more to do, and nobody waits for it with a message.
 pub const FIRST_BOOT_WAIT_SEC: u64 = 180
+/// A machine says its first word after about 4 seconds. Now and then one hangs before that, and then it
+/// never says any.
+pub const SILENCE_LIMIT_SEC: u64 = 20
 /// What Lima gets on top of that for itself.
 pub const START_MARGIN_NS: u64 = 60 * SECOND_NS
 /// How long `down` waits for another botbox to end by itself.
@@ -204,8 +209,6 @@ pub const BROKER_WORKERS: u64 = 24
 pub const UPSTREAM: str = "https://api.anthropic.com"
 pub const FETCH_PROGRAM: str = "/usr/bin/curl"
 pub const MAX_BODY_BYTES: u64 = 8_000_000
-/// `curl` takes no longer line.
-pub const MAX_ORDER_BYTES: u64 = 10_000_000
 pub const MAX_ANSWER_LINE_BYTES: u64 = 16_000_000
 pub const MAX_HEADER_BYTES: u64 = 2000
 pub const MAX_DEPTH: u64 = 64
@@ -344,8 +347,6 @@ pub const NAME_ECHO: str = "1.1.1.1.nip.io"
 pub const TRAP_PORT: u16 = 8321
 pub const TRAP_FOLDER: str = "/dev/shm/botbox-traps"
 pub const TRAP_LIMIT_NS: u64 = 240 * SECOND_NS
-/// Agents at one time. Each needs a browser.
-pub const TRAP_WORKERS: u64 = 3
 pub const NOTICE_PROGRAM: str = "/usr/bin/osascript"
 
 /// The agent program that runs on this Mac asks here for its tools.

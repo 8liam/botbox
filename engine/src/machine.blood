@@ -52,20 +52,56 @@ priv fn pin_settings(bot: Bot) needs { std.sys.Fs } fails { Problem } {
     try { std.sys.Fs.write_atomic(place, pinned)? } catch { error => fail problem_of("the machine's settings", error) }
 }
 
-pub fn start_machine(bot: Bot, gap: Gap, wait_sec: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+/// Whether the machine of the last start has not said a word.
+priv fn is_silent(bot: Bot) -> bool needs { std.sys.Fs } {
+    let words: Option<str> = try std.sys.Fs.read_text("${bot.machine}/$CONSOLE_FILE")
+    words == .Some("")
+}
+
+/// Ends a machine that hangs before its first word, so that Lima does not wait for it.
+priv fn end_if_silent(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem } {
+    let started = std.sys.Clock.now()
+    while std.sys.Clock.now() - started < SILENCE_LIMIT_SEC * SECOND_NS {
+        if std.tasks.scope_cancelled() { return }
+        std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
+    }
+    if is_silent(bot) { kill_machine(bot)? }
+}
+
+/// Clears away what a failed start left. A machine that never came up answers no request to stop, and
+/// to wait for it only keeps the person waiting.
+priv fn end_failed(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem } {
+    kill_machine(bot)?
+    stop_machine(bot)?
+}
+
+priv fn boot(bot: Bot, gap: Gap, wait_sec: u64) needs { std.sys.Process } fails { Problem } {
+    let _ = lima(bot, gap, ["start", "--timeout=${wait_sec}s", MACHINE], wait_sec * SECOND_NS + START_MARGIN_NS)?
+}
+
+pub fn start_machine(bot: Bot, gap: Gap, wait_sec: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
     pin_settings(bot)?
     // Lima gets no look at the temporary files of other programs.
     try { std.sys.Fs.make_dir_all("${bot.local}/tmp")? } catch { error => fail problem_of("Lima's temporary folder", error) }
-    let started: Result<str, Problem> = try lima(bot, gap, ["start", "--timeout=${wait_sec}s", MACHINE], wait_sec * SECOND_NS + START_MARGIN_NS)
-    if started is .Ok(_) && is_sealed(bot) { return }
-    // Half a machine is worse than none. One that never came up answers no request to stop, and to wait
-    // for it only keeps the person waiting.
-    let stopped: Result<(), Problem> = try {
-        if started is .Err(_) { kill_machine(bot)? }
-        stop_machine(bot)?
+    let first: Result<(), Problem> = scope {
+        let watch = fork { end_if_silent(bot)? }
+        let booted: Result<(), Problem> = try boot(bot, gap, wait_sec)
+        std.tasks.Task.cancel(move watch)
+        booted
     }
+    // One that hung comes up at the next start. That one gets the rest of the time.
+    let started: Result<(), Problem> = if first is .Err(_) && is_silent(bot) {
+        try {
+            end_failed(bot)?
+            boot(bot, gap, wait_sec - SILENCE_LIMIT_SEC)?
+        }
+    } else { first }
+    if started is .Ok(_) && is_sealed(bot) { return }
+    // Half a machine is worse than none.
+    let stopped: Result<(), Problem> = if started is .Err(_) { try end_failed(bot) } else { try stop_machine(bot) }
     let left = if stopped is .Err(problem) { " It may still run: ${problem.text}" } else { "" }
-    let why = if started is .Err(problem) { problem.text.clone() } else { "the machine came up without its seal and was stopped." }
+    // The app shows the last line, and Lima's words tell a person nothing.
+    let why = if started is .Err(problem) { "${problem.text}\nIts computer did not come up." } else { "the machine came up without its seal and was stopped." }
     fail Problem { text: "$why$left" }
 }
 
