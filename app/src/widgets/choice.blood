@@ -13,7 +13,7 @@ pub fn blocked_if(blocked: bool) -> Access { if blocked { .Blocked } else { .Ope
 pub fn switch<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, name: str, on: bool, move msg: Msg, access: Access = .Open) {
     let disabled = access == .Blocked
     let colors = kit.colors()
-    let curve: ui.Transition = .Curve(ui.motion.SNAP.enter)
+    let curve: ui.Transition = .Curve(motion.SNAP.enter)
     let off_fill = colors.field_edge
     let track = v.style(ui.Style {
         corners: .Capsule, bg: .Some(if on { colors.primary } else { off_fill }), transition: curve
