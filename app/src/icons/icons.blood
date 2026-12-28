@@ -77,7 +77,7 @@ priv const DOT: f32 = 0.05
 /// The marks of one theme, on the graphics card of one window.
 @derive(Copy)
 pub struct Marks {
-    images: [ui.ImageId; 4] = [ui.ImageId.none(); 4]
+    images: [ui.ImageId; 3] = [ui.ImageId.none(); 3]
 }
 
 /// Uploads the marks in the given colours. `host` is the handle of the window.
@@ -105,7 +105,7 @@ pub fn mark<Msg>(mut v: ui.View<Msg>, key: str, marks: Marks, mark: Mark, size: 
 }
 
 priv fn place_of(mark: Mark) -> u64 {
-    match mark { .Claude => 0, .OpenAi => 1, .GitHub => 2, .Botbox => 3 }
+    match mark { .Claude => 0, .OpenAi => 1, .Botbox => 2 }
 }
 
 /// Straight RGBA. `None` only when a path is broken, which the tests rule out.

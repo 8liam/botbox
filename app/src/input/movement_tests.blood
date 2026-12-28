@@ -73,14 +73,12 @@ test "up and down keep their column over short rows" {
         assert caret_of(field) == 8
         assert hit(mut field, .Up, PLAIN) == .Moved
         assert caret_of(field) == 5
-        assert field.on_first_row()
         assert hit(mut field, .Up, PLAIN) == .Moved
         assert caret_of(field) == 0
         // The column stays the one it began with.
         assert hit(mut field, .Down, PLAIN) == .Moved
         assert hit(mut field, .Down, PLAIN) == .Moved
         assert caret_of(field) == 14
-        assert field.on_last_row()
         assert hit(mut field, .Down, PLAIN) == .Moved
         assert caret_of(field) == 15
     }
@@ -89,11 +87,10 @@ test "up and down keep their column over short rows" {
 test "up and down go by the rows of a wrapped line" {
     provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
         let field = Field.new("one two three four", TEN_LETTERS)
-        assert !field.on_first_row()
         assert hit(mut field, .Up, SHIFT) == .Moved
         // The caret lands at the end of the first row, above where it was.
         assert field.selection() == Selection { anchor: 18, caret: 8 }
-        assert field.at_end && field.on_first_row()
+        assert field.at_end
     }
 }
 

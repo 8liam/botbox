@@ -8,8 +8,6 @@ pub enum Access {
     Blocked
 }
 
-pub fn blocked_if(blocked: bool) -> Access { if blocked { .Blocked } else { .Open } }
-
 pub fn switch<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, name: str, on: bool, move msg: Msg, access: Access = .Open) {
     let disabled = access == .Blocked
     let colors = kit.colors()

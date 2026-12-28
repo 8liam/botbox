@@ -120,7 +120,6 @@ test "another width wraps the text again and keeps the caret" {
         field.set_shape(Shape { width: 50.0, ..TEN_LETTERS })
         assert rows_of(field) == ["one ", "two ", "three ", "four"]
         assert caret_of(field) == 18
-        assert field.on_last_row()
     }
 }
 

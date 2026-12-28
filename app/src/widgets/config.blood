@@ -44,8 +44,6 @@ priv const SEGMENT_SPACE: f32 = 10.0
 
 priv const BADGE_HEIGHT: f32 = 18.0
 priv const BADGE_PAD: f32 = 5.0
-priv const MONOGRAM_FONT_SHARE: f32 = 0.52
-priv const MONOGRAM_WASH: f32 = 0.14
 
 priv const TOAST_WIDTH: f32 = 360.0
 priv const EMPTY_WIDTH: f32 = 380.0
@@ -59,20 +57,10 @@ priv const SCROLLBAR_MIN: f32 = 28.0
 pub const EDGE_GRIP: f32 = 8.0
 /// A lane this close to its end counts as being there.
 priv const END_SLACK: f32 = 2.0
-/// The longer side of a small picture, enough for 120 points on a sharp screen.
-priv const THUMB_PIXELS: u64 = 256
 
-/// The widest column of a page with settings.
-priv const PAGE_WIDTH: f32 = 896.0
-priv const PAGE_PAD: f32 = 24.0
-priv const PAGE_TOP: f32 = 24.0
-priv const PAGE_BOTTOM: f32 = 48.0
-priv const SECTION_GAP: f32 = 28.0
 priv const HEADING_GAP: f32 = 10.0
 priv const SETTING_PAD: f32 = 16.0
 priv const SETTING_PAD_Y: f32 = 12.0
-/// A title is never cut to less than this.
-priv const TITLE_MIN: f32 = 60.0
 priv const SELECT_WIDTH: f32 = 180.0
 priv const SELECT_MENU_MAX: f32 = 300.0
 priv const TICK_SIZE: f32 = 16.0

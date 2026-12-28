@@ -7,12 +7,6 @@ pub fn divider<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str) {
     v.decorative()
 }
 
-pub fn upright_divider<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str) {
-    let style = v.style(ui.Style { bg: .Some(kit.colors().edge) })
-    v.rect(key, ui.Box { style, w: .Fixed(botbox.theme.HAIRLINE), h: .Fill })
-    v.decorative()
-}
-
 /// A card in the conversation or on a settings page.
 @inline
 pub fn card<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, pad: f32, gap: f32, body: |mut ui.View<Msg>| -> ()) {
