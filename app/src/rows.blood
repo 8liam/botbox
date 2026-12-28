@@ -26,25 +26,40 @@ struct Laid {
     height: f32
 }
 
+priv fn Laid.fits(laid: Laid, row: Row, unfolded: Vec<str>, width: f32) -> bool { laid.row == row && laid.width == width && laid.unfolded == unfolded }
+
 fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters } {
     if app.toast is .Some((_, since)) && app.now_ns >= since + TOAST_NS { app.toast = .None }
     let layout = app.layout()
     app.text.set_shape(box_shape(app.kit, layout.chat_w))
     let wanted = app.wanted_rows()
     let before = std.mem.take(mut app.rows)
-    let rows: Vec<Laid> = []
-    for row in wanted {
-        let unfolded = app.unfolded_in(row)
-        let known = before.find({ one => one.row == row && one.width == layout.chat_w && one.unfolded == unfolded })
-        rows.push(if known is .Some(one) { one.clone() } else { lay(row, unfolded, app.kit.theme, layout.chat_w) })
-    }
-    app.rows = rows
+    // In most frames nothing is new, and a long talk would take long to go through piece by piece.
+    app.rows = if app.are_laid(before, wanted, layout.chat_w) { before } else { app.lay_again(before, wanted, layout.chat_w) }
     let heights: Vec<f32> = [CHAT_TOP]
     for row in app.rows { heights.push(row.height) }
     heights.push(CHAT_BOTTOM)
     app.lane.set(heights, layout.chat_h, .None)
     app.mark_rows()
     app.look_at_steps()
+}
+
+priv fn App.are_laid(app: App, rows: Vec<Laid>, wanted: Vec<Row>, width: f32) -> bool {
+    if rows.len() != wanted.len() { return false }
+    for at in 0..rows.len() { if !rows[at].fits(wanted[at], app.unfolded_in(wanted[at]), width) { return false } }
+    true
+}
+
+/// Only what is new is laid out. Most rows stand where they stood, and the others are looked for.
+priv fn App.lay_again(app: App, before: Vec<Laid>, wanted: Vec<Row>, width: f32) -> Vec<Laid> needs { botbox.prose.Letters } {
+    let rows: Vec<Laid> = []
+    for at in 0..wanted.len() {
+        let unfolded = app.unfolded_in(wanted[at])
+        let same = at < before.len() && before[at].fits(wanted[at], unfolded, width)
+        let place: Option<u64> = if same { .Some(at) } else { before.find_index({ one => one.fits(wanted[at], unfolded, width) }) }
+        rows.push(if place is .Some(known) { before[known].clone() } else { lay(wanted[at], unfolded, app.kit.theme, width) })
+    }
+    rows
 }
 
 /// A new step comes into sight, from its top when it is longer than the window: the buttons are
