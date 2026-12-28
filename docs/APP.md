@@ -248,6 +248,7 @@ nobody is signed in there, it says so and has the button for it.
 | Cmd+E | edits the open bot or group |
 | Cmd+O | puts the text of a file into the message box |
 | Cmd+F | finds words in the open chat. Return or Cmd+G goes on, with Shift back |
+| Up | in an empty message box: brings back what the person wrote last |
 | Cmd+, | the settings |
 | Cmd+. | the same as Stop |
 | Cmd+C | copies what is marked in the talk, else what is marked in the message box |

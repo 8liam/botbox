@@ -111,6 +111,13 @@ fn App.mention(app: App) -> Option<Mention> {
 
 fn mention_rows(mention: Mention) -> Vec<botbox.widgets.MenuRow> { [botbox.widgets.MenuRow.Item(botbox.widgets.MenuItem { label: botbox.bots.plain(name) }) for name in mention.names] }
 
+/// What the person wrote last in the open chat.
+fn App.last_written(app: App) -> Option<str> {
+    let last: Option<str> = .None
+    for part in app.seen.parts { if part.piece is .Person(text) { last = .Some(text.clone()) } }
+    last
+}
+
 /// The menu takes some keys before the message box hears them.
 fn App.hear_text(mut app: App, heard: botbox.input.Heard) needs { botbox.input.Glyphs, botbox.input.Clipboard } {
     if app.mention() is .Some(mention) {
@@ -124,6 +131,10 @@ fn App.hear_text(mut app: App, heard: botbox.input.Heard) needs { botbox.input.G
         }
     }
     if heard.event is .Press { .. } { app.selecting = .None }
+    if heard.event is .Do(.Move { motion: .Up, extend: false }) && app.text.text() == "" && app.last_written() is .Some(text) {
+        let _ = app.text.replace(0, 0, text)
+        return
+    }
     match app.text.receive(heard) {
         .Submitted => app.send()
         .Changed => {
