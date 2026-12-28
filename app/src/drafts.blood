@@ -22,6 +22,18 @@ fn App.recall(mut app: App, kept: botbox.bots.Memory) needs { botbox.input.Glyph
     app.open_first()
 }
 
+/// A message that could not be sent goes back into its message box, over what was written since.
+fn App.give_back(mut app: App) needs { botbox.input.Glyphs } {
+    for (id, text) in std.mem.take(mut app.seen.unsaid) {
+        let since = if id == app.open { app.text.text().to_owned() } else { app.draft_for(id) }
+        let whole = if since == "" { text.clone() } else { "$text\n\n$since" }
+        if id == app.open { app.text.set_text(whole) } else {
+            app.drafts.retain({ draft => draft.0 != id })
+            app.drafts.push((id.clone(), whole))
+        }
+    }
+}
+
 /// Without an open bot the last one opens, or else the first in line.
 fn App.open_first(mut app: App) needs { botbox.input.Glyphs } {
     if !app.recalled || app.seen.reach != .Open || app.open != "" || app.page != .Talk { return }

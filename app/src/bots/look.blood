@@ -106,6 +106,8 @@ pub struct Seen {
     pub ahead: i64 = 0
     /// Something that did not work.
     pub trouble: str = ""
+    /// Messages that could not be written down, each with its bot or group.
+    pub unsaid: Vec<(str, str)> = []
 }
 
 /// The files of a talk only grow, so they are read again when their length has changed.
@@ -136,10 +138,14 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
     renew_login(home)
     loop {
         let trouble = ""
+        let unsaid: Vec<(str, str)> = []
         match orders.recv_timeout(LOOK_PAUSE_NS) {
             .Ok(order) => {
                 let done: Result<(), Trouble> = try obey(home, viewer, order)
-                if done is .Err(wrong) { trouble = wrong.text.clone() }
+                if done is .Err(wrong) {
+                    trouble = wrong.text.clone()
+                    if order is .Say { id, text } { unsaid.push((id.clone(), text.clone())) }
+                }
                 // The hand has to feel light, so looking has to wait for a while.
                 if order is .Hands { .. } && std.sys.Clock.now() - last_look < LOOK_PAUSE_NS { continue }
             }
@@ -150,6 +156,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
         let now = std.sync.Mutex.with(wish) { mut wanted => wanted.clone() }
         let look = look_around(home, viewer, now, mut known)
         look.trouble = trouble
+        look.unsaid = unsaid
         look.at_login = starts_at_login(home)
         look.ahead = zone.offset_at_timestamp(std.sys.Clock.wall()).offset_secs.to_i64()
         // A keeper could not read the files either.
@@ -463,9 +470,16 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .Give { id, browser } => { let _ = act_on(home.bot(id), viewer, "give", browser, "") }
         }
     } catch {
-        std.sys.IoError { path, .. } => fail Trouble { text: "That did not work: $path." }
+        std.sys.IoError { kind, path } => fail Trouble { text: why_not_saved(kind, path) }
         Trouble { text } => fail Trouble { text }
     }
+}
+
+/// The two things that a person can do something about, and the words of macOS for the rest.
+fn why_not_saved(kind: std.sys.IoKind, path: str) -> str {
+    if kind == (.Other { code: std.os.ENOSPC }) { "The disk is full, so nothing was saved." }
+    else if kind is .Denied | .NotPermitted { "macOS does not let Botbox write to $path." }
+    else { "That did not work: ${kind.message()} ($path)." }
 }
 
 /// Keeps the control of the browser on the screen for as long as the person wants it: the engine

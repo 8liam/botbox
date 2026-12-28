@@ -72,3 +72,19 @@ test "a deleted bot takes its text along, and one that cannot be seen does not" 
         assert app.open == "a" && app.kept() == kept("a", [("a", "one")])
     }
 }
+
+test "a message that could not be sent is in the box again" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        let seen = bot_that_asks("a lamp")
+        seen.unsaid = [("one", "Find a boat"), ("two", "And a train")]
+        app.see(bot_that_asks("a lamp"))
+        app.show("one")
+        app.text.set_text("Hello")
+        app.see(seen)
+        assert app.text.text() == "Find a boat\n\nHello" && app.draft_for("two") == "And a train"
+        // Only once.
+        app.see(bot_that_asks("a lamp"))
+        assert app.text.text() == "Find a boat\n\nHello"
+    }
+}

@@ -276,6 +276,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.last_open = app.open.clone()
         app.open = ""
     }
+    app.give_back()
     app.open_first()
     if app.control {
         if app.browser() is .Some(browser) && browser.mine { app.held_ns = app.now_ns }

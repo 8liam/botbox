@@ -145,3 +145,9 @@ test "a talk that was put away and its line in the list" {
     assert day_words(talk.at, talk.at + 5 * hour, 36_000) == "Yesterday"
     assert day_words(talk.at, talk.at + 72 * hour, 0) == "27 December"
 }
+
+test "a full disk has plain words" {
+    assert why_not_saved(.Other { code: std.os.ENOSPC }, "/a") == "The disk is full, so nothing was saved."
+    assert why_not_saved(.NotPermitted, "/a") == "macOS does not let Botbox write to /a."
+    assert why_not_saved(.NotFound, "/a") == "That did not work: No such file or directory (/a)."
+}
