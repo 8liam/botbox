@@ -18,6 +18,23 @@ test "limits that are not known are no limits to rely on" {
     assert plan_windows(read("{\"rate_limits_available\":true}")?) is .None
 }
 
+test "a run ends on its way when the person's reserve begins" {
+    let message = "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"limits\",\"response\":$HALF_USED}}"
+    assert full_in(read(message)?, 30) is .None
+    assert full_in(read(message)?, 31) is .Some(_)
+    // One without an answer changes nothing. The next look comes a minute later.
+    assert full_in(read("{\"response\":{\"subtype\":\"error\"}}")?, 31) is .None
+}
+
+test "a run is counted message by message" {
+    let meter = Meter { share: "" }
+    let parts: [(str, u64); 4] = [("a", 1), ("a", 100), ("b", 10), ("b", 10)]
+    for (id, output) in parts {
+        hear_worth(mut meter, read("{\"id\":\"$id\",\"model\":\"claude-sonnet-5-6\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":$output}}")?)
+    }
+    assert meter.before + meter.now == 2 * 1_000 * 2_000 + 110 * 10_000
+}
+
 test "paid use beyond the plan ends a run" {
     assert !plan_is_over(read("{\"rate_limit_info\":{\"status\":\"allowed\",\"isUsingOverage\":false}}")?)
     for bad in ["{}", "{\"rate_limit_info\":{\"status\":\"rejected\"}}", "{\"rate_limit_info\":{\"status\":\"allowed\",\"isUsingOverage\":true}}", "{\"rate_limit_info\":{\"status\":\"allowed\",\"overageInUse\":true}}"] {

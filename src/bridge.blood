@@ -173,8 +173,18 @@ priv fn serve_program(client: std.os.Fd, bot: Bot, mut desk: std.os.Fd, mut line
     }
 }
 
+/// The errand of a routine gets a browser of its own, which ends with it. What it opened does not lie
+/// before the agent when the person speaks next.
+priv fn serve_errand(client: std.os.Fd, bot: Bot) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let line = Line { heard: std.bytes.Bytes.new(), seen: 0, asked: 0 }
+    let desk = open_line(bot, mut line)?
+    let served: Result<(), std.sys.IoError> = try serve_program(client, bot, mut desk, mut line)
+    std.sys.Net.close_quiet(move desk)
+    if served is .Err(error) { fail error }
+}
+
 /// Serves the tools until the bot stops. One agent program at a time.
-pub fn serve_tools(listener: std.os.Fd, bot: Bot) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+pub fn serve_tools(listener: std.os.Fd, bot: Bot, errand: std.sync.Mutex<Errand>) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(listener, true)?
     let line = Line { heard: std.bytes.Bytes.new(), seen: 0, asked: 0 }
     let desk = open_line(bot, mut line)?
@@ -183,7 +193,8 @@ pub fn serve_tools(listener: std.os.Fd, bot: Bot) needs { std.sys.Net, std.sys.U
         match move accepted {
             .Ok(client) => {
                 // The program is gone, or the browser is. The next run starts anew.
-                let _: Result<(), std.sys.IoError> = try serve_program(client, bot, mut desk, mut line)
+                let apart = std.sync.Mutex.with(errand) { mut now => now.working }
+                let _: Result<(), std.sys.IoError> = try { if apart { serve_errand(client, bot)? } else { serve_program(client, bot, mut desk, mut line)? } }
                 std.sys.Net.close_quiet(move client)
             }
             .Err(error) => {

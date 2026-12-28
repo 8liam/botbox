@@ -268,6 +268,8 @@ pub const NEWS_PERCENT: u64 = 10
 pub const ROUTINE_AGENT_FILE: str = "routine-agent.txt"
 /// What one errand may be worth on the plan, and how long it waits until the person's own messages are done.
 pub const ERRAND_WORTH: u64 = DOLLAR
+/// Routines begin nothing once this part of the bot's day is used. The rest is for the person.
+pub const ROUTINE_PERCENT: u64 = 50
 pub const ERRAND_WAIT_NS: u64 = 1_800 * SECOND_NS
 pub const ROUTINE_MODEL: str = "claude-haiku-5-5"
 pub const ROUTINE_DOLLARS: str = "0.25"
@@ -297,10 +299,11 @@ pub const DESK_FOLDER: str = "desk"
 pub const SHELL_SECONDS: u64 = 120
 pub const MOST_SHELL_SECONDS: u64 = 600
 /// More output than this is cut in the middle, already in the machine.
-pub const MOST_SHELL_BYTES: u64 = 60_000
+pub const MOST_SHELL_BYTES: u64 = 40_000
 pub const HALF_SHELL_BYTES: u64 = MOST_SHELL_BYTES / 2
-/// And whatever the machine says, no answer to the agent is longer than this.
-pub const MOST_ANSWER_BYTES: u64 = 80_000
+/// And whatever the machine says, no answer to the agent is longer than this. The agent program puts
+/// one of more than about 50,000 into a file on the Mac, which the agent cannot read.
+pub const MOST_ANSWER_BYTES: u64 = 45_000
 pub const MAX_COMMAND_BYTES: u64 = 200_000
 /// A step can wait for the person, so it gets longer than they have.
 pub const STEP_LIMIT_NS: u64 = PERSON_LIMIT_NS + 120 * SECOND_NS
@@ -336,7 +339,11 @@ pub const RESERVE_FILE: str = "reserve.txt"
 pub const PLAN_RESERVE: u64 = 30
 /// The bot's own share of the plan each day, counted at list prices. Same files as for money.
 pub const PLAN_FOLDER: str = "plan"
-/// Counted for a run that ended without saying what it was worth.
+/// How often a run looks at what is left of the plan.
+pub const LIMITS_PAUSE_NS: u64 = 60 * SECOND_NS
+/// Names of messages that are remembered, so that one sent twice is done once.
+pub const MOST_KNOWN: u64 = 100
+/// Counted at least for a run that ended without saying what it was worth.
 pub const LOST_WORTH: u64 = DOLLAR / 2
 pub const PROGRAM_STARTS: u64 = 2
 pub const BRIDGE_LOOKS: u64 = 50

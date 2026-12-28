@@ -21,7 +21,15 @@ test "the agent program reaches the bridge and the gate only" {
 test "the agent program sees the talks of its own Bot only" {
     let profile = program_profile(a_desk(.None))
     assert profile.contains("(deny file-read-data file-write* (with no-report) (subpath \"/bots/agent/.claude/projects\"))\n(allow file-read-data file-write* (subpath \"/bots/agent/.claude/projects/-bots-agent-work-ab12\"))")
+    assert profile.contains("(allow file-read-data file-write* (subpath \"/bots/agent/tmp/-bots-agent-work-ab12\"))")
     assert profile.contains("(deny process-exec* (with no-report))")
+}
+
+test "the agent program leaves no orders for the next one" {
+    let profile = program_profile(a_desk(.None))
+    let parts = profile.split("(allow file-read-data file-write* (subpath \"/bots/agent\"))")
+    // In a sandbox the later rule counts.
+    assert parts.len() == 2 && parts[1].contains("(deny file-write* (with no-report) (subpath \"/bots/agent/.claude/settings.json\"))")
 }
 
 test "a key takes part only in a test" {

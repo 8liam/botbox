@@ -45,15 +45,22 @@ priv fn talk_folder(work: str) -> str {
     std.text.from_utf8_lossy(name)
 }
 
-/// Three places in the shared home where each Bot has a folder of its own, and that folder.
+/// Files in `.claude` that would tell the program what to do or start. It writes none of them, and
+/// the sign-in runs without a sandbox in the same home.
+priv const ORDER_FILES: [str; 9] = ["settings.json", "settings.local.json", "CLAUDE.md", "plugins", "skills", "agents", "commands", "hooks", "rules"]
+
+/// The places in the shared home where each Bot has a folder of its own, and that folder.
 priv fn own_folders(desk: Desk) -> Vec<(str, str)> {
     let own = talk_folder(desk.work)
     [
         ("${desk.home}/work", desk.work.clone())
+        ("${desk.home}/tmp", own_tmp(desk))
         ("${desk.home}/.claude/projects", "${desk.home}/.claude/projects/$own")
         ("${desk.home}/Library/Caches/claude-cli-nodejs", "${desk.home}/Library/Caches/claude-cli-nodejs/$own")
     ]
 }
+
+priv fn own_tmp(desk: Desk) -> str { "${desk.home}/tmp/${talk_folder(desk.work)}" }
 
 pub fn program_profile(desk: Desk) -> str {
     let rules = COMMON_RULES.clone()
@@ -63,6 +70,9 @@ pub fn program_profile(desk: Desk) -> str {
     for (all, mine) in own_folders(desk) {
         rules.push("(deny file-read-data file-write* (with no-report) (subpath \"$all\"))\n(allow file-read-data file-write* (subpath \"$mine\"))\n")
     }
+    // Its folder itself too, or it could be moved away and made anew.
+    rules.push("(deny file-write* (with no-report) (literal \"${desk.home}/.claude\"))\n")
+    for name in ORDER_FILES { rules.push("(deny file-write* (with no-report) (subpath \"${desk.home}/.claude/$name\"))\n") }
     rules.push("(allow file-read-data (literal \"${desk.program}\"))\n")
     rules.push("(allow process-exec* (literal \"${desk.program}\") (literal \"$BRIDGE_PROGRAM\") (literal \"$KEYCHAIN_PROGRAM\"))\n")
     rules.push("(allow network-outbound (literal \"${desk.socket}\") (remote tcp \"localhost:${desk.gate_port}\"))\n")
@@ -113,8 +123,8 @@ priv fn program_env(desk: Desk) -> Vec<str> {
     let all: Vec<str> = [
         "HOME=${desk.home}"
         "PATH=/usr/bin:/bin"
-        "TMPDIR=${desk.home}/tmp"
-        "CLAUDE_CODE_TMPDIR=${desk.home}/tmp"
+        "TMPDIR=${own_tmp(desk)}"
+        "CLAUDE_CODE_TMPDIR=${own_tmp(desk)}"
         "USER=$PROGRAM_NAME"
         "HTTPS_PROXY=$gate"
         "HTTP_PROXY=$gate"
