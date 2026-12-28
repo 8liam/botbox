@@ -20,6 +20,31 @@ pub struct Watch {
 pub struct PlanUse {
     pub name: str
     pub percent: u64
+    /// When it starts again at nothing, in nanoseconds since 1970. 0 when nobody said.
+    pub until: i64 = 0
+}
+
+/// How full the plan of one service is.
+@derive(Eq, Show)
+pub struct PlanLevel {
+    pub service: Service
+    pub percent: u64
+}
+
+/// Whose plan a model works on.
+@derive(Copy, Eq, Show)
+pub enum Service { Claude, ChatGpt }
+
+pub fn service_of(model: str) -> Service { if model.starts_with(GPT_MODELS) { .ChatGpt } else { .Claude } }
+
+/// The fuller of the limits that still hold. A limit whose time is over has started again at nothing.
+pub fn level_of(plan: Vec<PlanUse>, now: i64) -> Option<u64> {
+    let most: Option<u64> = .None
+    for one in plan {
+        let percent = if one.until > 0 && one.until <= now { 0 } else { one.percent }
+        most = .Some(std.num.max(most ?? 0, percent))
+    }
+    most
 }
 
 @derive(Eq, Show)
@@ -52,16 +77,20 @@ pub fn used_on(day: str, text: str) -> u64 {
 pub fn plan_in(talk: str) -> Vec<PlanUse> {
     let uses: Vec<PlanUse> = []
     for line in talk.lines() {
-        if !line.contains("\"kind\":\"plan\"") { continue }
+        // A talk that begins anew can be with the other service.
+        if !line.contains("\"kind\":\"plan\"") && !line.contains("\"kind\":\"fresh\"") { continue }
         let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
         let .Some(value) = parsed else { continue }
-        if text_at(value, "kind") != "plan" { continue }
+        let kind = text_at(value, "kind")
+        if kind != "plan" && kind != "fresh" { continue }
         uses = []
+        if kind == "fresh" { continue }
         for window in text_at(value, "windows").lines() {
             let words = window.split(" ")
             if words.len() < 2 { continue }
             let percent: Option<u64> = try std.text.parse_u64(words[1])
-            if percent is .Some(share) { uses.push(PlanUse { name: words[0].clone(), percent: share }) }
+            let ends: Option<std.time.Timestamp> = if words.len() > 2 { try std.time.parse_rfc3339(words[2]) } else { .None }
+            if percent is .Some(share) { uses.push(PlanUse { name: words[0].clone(), percent: share, until: if ends is .Some(time) { time.ns } else { 0 } }) }
         }
     }
     uses

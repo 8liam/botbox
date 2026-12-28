@@ -104,8 +104,14 @@ test "a price watch and what it says" {
 test "the plan and the share of a day" {
     assert used_on("2026-12-28", "2026-12-28 27500001") == 27_500_001
     assert used_on("2026-12-29", "2026-12-28 27500001") == 0
-    let talk = "{\"kind\":\"plan\",\"windows\":\"five_hour 20 x\"}\n{\"kind\":\"plan\",\"windows\":\"five_hour 23 x\\nseven_day 4 y\"}"
-    assert plan_in(talk) == [PlanUse { name: "five_hour", percent: 23 }, PlanUse { name: "seven_day", percent: 4 }]
+    let talk = "{\"kind\":\"plan\",\"windows\":\"five_hour 20 x\"}\n{\"kind\":\"plan\",\"windows\":\"five_hour 23 x\\nseven_day 4 2026-12-30T03:00:00+00:00\"}"
+    assert plan_in(talk) == [PlanUse { name: "five_hour", percent: 23 }, PlanUse { name: "seven_day", percent: 4, until: 1_798_599_600_000_000_000 }]
+    // Another service begins anew.
+    assert plan_in("$talk\n{\"kind\":\"fresh\"}") == []
+    assert level_of(plan_in(talk), 0) == .Some(23)
+    assert level_of([PlanUse { name: "five_hour", percent: 90, until: 7 }, PlanUse { name: "seven_day", percent: 4 }], 8) == .Some(4)
+    assert level_of([], 0) is .None
+    assert service_of("gpt-6-luna") == .ChatGpt && service_of("") == .Claude
 }
 
 test "what the engine says when it refuses reaches the person" {

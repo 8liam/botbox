@@ -26,6 +26,9 @@ priv const REST_FILE: str = "rest"
 /// The person deletes the bot.
 priv const GONE_FILE: str = "gone"
 
+/// The last word that the person has had on the screen, in nanoseconds since 1970.
+priv const READ_FILE: str = "read.txt"
+
 /// The rule that opens every public site. A new bot starts with it: it is there to look around, and
 /// its machine holds nothing of the person.
 pub const EVERY_SITE: str = "*"
@@ -59,6 +62,11 @@ pub const DAY_SHARE: u64 = 5 * DOLLAR
 /// Opened in a Terminal for the sign-in.
 priv const SIGN_IN_FILE: str = "sign-in.command"
 priv const BOT_VARIABLE: str = "BOTBOX_HOME"
+
+/// The names of the models that run on the ChatGPT plan start like this.
+priv const GPT_MODELS: str = "gpt-"
+/// Says how far this Mac is from universal time.
+priv const ZONE_FILE: str = "/etc/localtime"
 
 // Files of a bot in the making.
 priv const MAKING_LOG: str = "log.txt"

@@ -28,6 +28,8 @@ pub enum Order {
     /// Ends the run and drops the messages that wait.
     Stop { id: str }
     Fresh { id: str }
+    /// The person has had the last word on the screen that was said at this time.
+    Read { id: str, at: i64 }
     Rest { id: str }
     Delete { id: str }
     /// The share is in dollars.
@@ -66,6 +68,10 @@ pub struct Seen {
     pub talk_of: str = ""
     pub parts: Vec<Part> = []
     pub more: More = More {}
+    /// How full the plans are, as the bots last heard of them.
+    pub plans: Vec<PlanLevel> = []
+    /// How many seconds the clock on this Mac is ahead of universal time.
+    pub ahead: i64 = 0
     /// Something that did not work.
     pub trouble: str = ""
 }
@@ -76,6 +82,9 @@ priv struct Known {
     size: u64
     parts: Vec<Part>
     plan: Vec<PlanUse>
+    /// The files of its price watches as they were when `next` was read from them.
+    watches: Vec<(str, i64)> = []
+    next: Option<i64> = .None
 }
 
 /// Names that sort by time.
@@ -87,6 +96,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
     let known: Vec<Known> = []
     let shown: Option<Seen> = .None
     let last_look: u64 = 0
+    let zone = own_zone()
     loop {
         let trouble = ""
         match orders.recv_timeout(LOOK_PAUSE_NS) {
@@ -103,12 +113,20 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
         let now = std.sync.Mutex.with(wish) { mut wanted => wanted.clone() }
         let look = look_around(home, viewer, now, mut known)
         look.trouble = trouble
+        look.ahead = zone.offset_at_timestamp(std.sys.Clock.wall()).offset_secs.to_i64()
         // A keeper could not read the files either.
         if look.reach == .Open { wake_keeper(home) }
         if shown is .Some(before) && before == look { continue }
         shown = .Some(look.clone())
         if seen.try_send(look).is_ok() { Bell.ring() }
     }
+}
+
+/// Universal time when the file is not there.
+priv fn own_zone() -> time.TimeZone needs { std.sys.Fs } {
+    let bytes: Option<Vec<u8>> = try std.sys.Fs.read(ZONE_FILE)
+    let zone: Option<time.TimeZone> = if bytes is .Some(found) { try time.TimeZone.parse(found.view_of()) } else { .None }
+    zone ?? time.TimeZone.utc()
 }
 
 priv const LOOK_PAUSE_NS: u64 = 250_000_000
@@ -134,11 +152,15 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
             now: Now { phase: if failed { .Failed } else { .Making }, note: if failed { last_line("$place/$MAKING_LOG") } else { "" } }
         })
     }
+    let plans: Vec<(Service, i64, Vec<PlanUse>)> = []
     for id in names_in("${home.folder}/$BOTS_FOLDER") {
         let folder = home.bot(id)
         if !is_there("$folder/$NAME_FILE") || is_there("$folder/$GONE_FILE") { continue }
         let (parts, plan) = read_talk(folder, id, mut known)
-        let (last, last_at) = last_word(parts)
+        let (last, last_by, last_at) = last_word(parts)
+        let read_at: Option<i64> = try std.text.parse_i64(word_in("$folder/$READ_FILE"))
+        let model = word_in("$folder/$MODEL_FILE")
+        plans.push((service_of(model), last_at, plan.clone()))
         // What a keeper said that is gone does not hold.
         let now = if has_keeper { now_in(word_in("$folder/$NOW_FILE")) } else { Now {} }
         if id == wish.bot {
@@ -147,11 +169,20 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
             seen.more = more_of(folder, plan)
         }
         seen.bots.push(Bot {
-            id: id.clone(), name: word_in("$folder/$NAME_FILE"), job: word_in("$folder/$JOB_FILE"), model: word_in("$folder/$MODEL_FILE"), sites: sites_in(folder), now, unsent: unsent_in(folder), last
+            id: id.clone(), name: word_in("$folder/$NAME_FILE"), job: word_in("$folder/$JOB_FILE"), model, sites: sites_in(folder), now, unsent: unsent_in(folder), last, last_by
+            read_at: read_at ?? 0, next: next_look(folder, id, mut known)
             last_at: if last_at > 0 { last_at } else { time_of(id) }
         })
     }
     seen.bots.sort_by_key({ one => -one.last_at })
+    plans.sort_by_key({ one => -one.1 })
+    let now = std.sys.Clock.wall().ns
+    for service in [Service.Claude, Service.ChatGpt] {
+        for (one, _, plan) in plans {
+            if one != service || seen.plans.any({ level => level.service == service }) { continue }
+            if level_of(plan, now) is .Some(percent) { seen.plans.push(PlanLevel { service, percent }) }
+        }
+    }
     seen
 }
 
@@ -219,6 +250,29 @@ priv fn read_talk(folder: str, id: str, mut known: Vec<Known>) -> (Vec<Part>, Ve
     (one.parts, one.plan)
 }
 
+/// When the first of the bot's price watches looks. Its files are only read again when they changed.
+priv fn next_look(folder: str, id: str, mut known: Vec<Known>) -> Option<i64> needs { std.sys.Fs } {
+    let watches: Vec<(str, i64)> = []
+    for file in names_in("$folder/$ROUTINES_FOLDER") {
+        if !file.ends_with(ROUTINE_END) { continue }
+        let stat: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$ROUTINES_FOLDER/$file")
+        if stat is .Some(found) { watches.push((file.clone(), found.modified.ns)) }
+    }
+    for at in 0..known.len() {
+        if known[at].id != id { continue }
+        if known[at].watches != watches {
+            let next: Option<i64> = .None
+            for (file, _) in watches {
+                if watch_in(file, word_in("$folder/$ROUTINES_FOLDER/$file")) is .Some(watch) { next = .Some(std.num.min(next ?? watch.next, watch.next)) }
+            }
+            known[at].next = next
+            known[at].watches = watches.clone()
+        }
+        return known[at].next
+    }
+    .None
+}
+
 pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { Trouble } {
     try {
         match order {
@@ -246,6 +300,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
                 let said = give_order(home.bot(id), "{\"do\":\"fresh\"}")
                 if said != .Some("fresh") { fail std.sys.io(.Invalid, "the bot has to be awake, and not in the middle of something") }
             }
+            .Read { id, at } => if is_there(home.bot(id)) { std.sys.Fs.write_atomic("${home.bot(id)}/$READ_FILE", "$at\n")? }
             .Rest(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$REST_FILE", "")?
             .Delete(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$GONE_FILE", "")?
             .Describe { id, name, job, model, sites, share } => {

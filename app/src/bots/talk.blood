@@ -145,18 +145,18 @@ priv fn bare(line: str) -> str {
     text
 }
 
-/// What was said last, on one line, and when.
-pub fn last_word(parts: Vec<Part>) -> (str, i64) {
+/// What was said last, on one line, by whom, and when. Why a run broke off counts as a word of the bot.
+pub fn last_word(parts: Vec<Part>) -> (str, Speaker, i64) {
     let at = parts.len()
     while at > 0 {
         at -= 1
-        let text = match parts[at].piece {
-            .Person { text } => text.clone()
-            .Bot { text } => text.clone()
-            .Ended { text, .. } => text.clone()
+        let (text, by): (str, Speaker) = match parts[at].piece {
+            .Person { text } => (text.clone(), .Person)
+            .Bot { text } => (text.clone(), .Bot)
+            .Ended { text, .. } => (text.clone(), .Bot)
             _ => continue
         }
-        if text.trim() != "" { return (bare(first_line(text)), parts[at].at) }
+        if text.trim() != "" { return (bare(first_line(text)), by, parts[at].at) }
     }
-    ("", 0)
+    ("", .Nobody, 0)
 }

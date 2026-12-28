@@ -60,6 +60,10 @@ pub struct Now {
     pub browsers: Vec<Browser> = []
 }
 
+/// Who said the last word in a talk.
+@derive(Copy, Eq, Show)
+pub enum Speaker { Nobody, Person, Bot }
+
 @derive(Eq, Show)
 pub struct Bot {
     pub id: str
@@ -74,8 +78,13 @@ pub struct Bot {
     pub unsent: Vec<str>
     /// What was said last, on one line.
     pub last: str
+    pub last_by: Speaker = .Nobody
     /// When that was, in nanoseconds since 1970. 0 when nothing was said.
     pub last_at: i64
+    /// The last word that the person has had on the screen, on the same clock.
+    pub read_at: i64 = 0
+    /// When its next price watch looks, in seconds since 1970. None without a watch.
+    pub next: Option<i64> = .None
 }
 
 /// Whether the person is asked for something.
