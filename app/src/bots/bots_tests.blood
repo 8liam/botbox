@@ -23,6 +23,13 @@ test "a run that broke off is shown, and forgetting twice counts once" {
     assert parts[0].piece == .Ended { why: "limit", text: "used up" }
 }
 
+test "a pattern is told in its plain words" {
+    assert words_of_pattern("/Master 3S|\\$\\d/i") == "Master 3S"
+    assert words_of_pattern("price|Add to cart") == "price, Add to cart"
+    assert words_of_pattern("/a/b|c d e/") == "a/b, c d e"
+    assert words_of_pattern("/\\$\\d+/") == ""
+}
+
 test "that a service does not answer shows until something else is said" {
     let wait = "{\"kind\":\"person\",\"text\":\"hello\"}\n{\"kind\":\"wait\",\"text\":\"Claude is busy.\"}"
     let parts = parts_of(wait)

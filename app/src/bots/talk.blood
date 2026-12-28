@@ -125,8 +125,28 @@ priv fn about_deed(tool: str, about: str) -> str {
     let .Some(value) = parsed else { return about_cut_deed(about) }
     // The text of a file is long, and its name says more.
     if tool.ends_with("_file") { return first_line(text_at(value, "path")) }
+    if text_at(value, "regex") != "" { return words_of_pattern(text_at(value, "regex")) }
     for key in TELLING { if text_at(value, key) != "" { return first_line(text_at(value, key)) } }
     ""
+}
+
+/// The shortest piece of a pattern that still says something to a person.
+priv const MIN_PATTERN_WORD: u64 = 3
+priv const PATTERN_SIGNS: [str; 12] = ["\\", "^", "$$", "*", "+", "?", "(", ")", "[", "]", "{", "}"]
+
+/// What a bot looks for with a pattern such as `/Master 3S|\$\d/i`: the plain words in it.
+priv fn words_of_pattern(pattern: str) -> str {
+    let parts = pattern.split("/")
+    // Between two strokes, with letters behind the second one that say how to look.
+    let inner = if parts.len() > 2 && parts[0] == "" { std.text.join(parts[1..parts.len() - 1].to_vec(), "/") } else { pattern.clone() }
+    let words: Vec<str> = []
+    for piece in inner.split("|") { if piece.trim().len() >= MIN_PATTERN_WORD && is_plain(piece) { words.push(piece.trim().clone()) } }
+    std.text.join(words, ", ")
+}
+
+priv fn is_plain(piece: str) -> bool {
+    for sign in PATTERN_SIGNS { if piece.contains(sign) { return false } }
+    true
 }
 
 /// The engine cuts a long input, and what is left of it is no JSON any more.
