@@ -136,6 +136,7 @@ fn App.hear_text(mut app: App, heard: botbox.input.Heard) needs { botbox.input.G
 }
 
 fn App.hear_menu(mut app: App, event: botbox.widgets.MenuEvent) needs { botbox.input.Glyphs } {
+    if app.choosing { return app.hear_models(event) }
     let .Some(mention) = app.mention() else { return }
     match event {
         .Mark(row) => app.marked = row

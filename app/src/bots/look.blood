@@ -42,6 +42,7 @@ pub enum Order {
     Rest { id: str }
     /// The share is in dollars.
     Describe { id: str, name: str, job: str, model: str, sites: Vec<str>, share: u64 }
+    UseModel { id: str, model: str }
     /// A message at a set time, a new one or another text or time for one.
     Schedule { id: str, timed: Timed }
     Unschedule { id: str, name: str }
@@ -431,6 +432,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
                 std.sys.Fs.write_atomic("$folder/$NAME_FILE", "${name.trim()}\n")?
                 ask_engine(home, id, ["share", "$share"])?
             }
+            .UseModel { id, model } => std.sys.Fs.write_atomic("${home.bot(id)}/$MODEL_FILE", "$model\n")?
             .Schedule { id, timed } => keep_timed(folder_of_talk(home, id), timed)?
             .Unschedule { id, name } => drop_timed(folder_of_talk(home, id), name)?
             .Watch { id, name, address, minutes } => ask_engine(home, id, ["routine", "add", name.clone(), "$minutes", address.clone()])?

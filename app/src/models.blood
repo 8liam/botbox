@@ -1,0 +1,62 @@
+// The menu with the models, over the message box. What is chosen counts from the next message on.
+namespace botbox
+
+fn App.can_choose_model(app: App) -> bool { app.page == .Talk && app.old == "" && app.bot() is .Some(_) && app.can_edit() }
+
+/// The models under the plan that pays for them. A talk cannot go from one plan to the other, and the
+/// menu says so before.
+fn model_rows(present: str) -> Vec<botbox.widgets.MenuRow> {
+    let rows: Vec<botbox.widgets.MenuRow> = []
+    for at in 0..MODELS.len() {
+        let model = MODELS[at]
+        let same = present == "" || is_gpt(model) == is_gpt(present)
+        if at % MODELS_IN_ROW == 0 { rows.push(.Heading("${if is_gpt(model) { CHATGPT_PLAN } else { CLAUDE_PLAN }}${if same { "" } else { NEW_TALK }}")) }
+        rows.push(.Item(botbox.widgets.MenuItem { label: model_name(model), mark: .Some(if is_gpt(model) { .OpenAi } else { .Claude }), chosen: model == present }))
+    }
+    rows
+}
+
+/// The place of a model among those rows, and back.
+priv fn row_of(at: u64) -> u64 { at + at / MODELS_IN_ROW + 1 }
+
+priv fn at_row(row: u64) -> Option<u64> { if row % (MODELS_IN_ROW + 1) == 0 { .None } else { .Some(row - row / (MODELS_IN_ROW + 1) - 1) } }
+
+fn App.open_models(mut app: App) {
+    let .Some(bot) = app.bot() else { return }
+    if !app.can_choose_model() { return }
+    app.choosing = !app.choosing
+    app.marked = row_of(MODELS.find_index({ one => one == bot.model }) ?? 0)
+}
+
+fn App.hear_models(mut app: App, event: botbox.widgets.MenuEvent) {
+    match event {
+        .Mark(row) => {
+            app.marked = row
+            return
+        }
+        .Choose(row) => if at_row(row) is .Some(at) && at < MODELS.len() && app.bot() is .Some(bot) && app.can_choose_model() && bot.model != MODELS[at] {
+            app.orders.push(.UseModel { id: bot.id.clone(), model: MODELS[at].clone() })
+        }
+        .Close => {}
+    }
+    app.choosing = false
+    app.focus = .Some(box_id())
+}
+
+fn draw_models(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
+    if !app.choosing || !app.can_choose_model() { return }
+    let rows = model_rows(bot.model)
+    let height = botbox.widgets.menu_height(rows)
+    let bottom = TOPBAR + layout.chat_h + layout.box_h - BOX_BAR - BOX_BAR_PAD - botbox.theme.GAP_2
+    v.scope("models", |move event: botbox.widgets.MenuEvent| -> Msg { .Menu { event } }) { mut v =>
+        botbox.widgets.dismiss_layer(mut v, "away", .Close)
+        botbox.widgets.at(mut v, "place", layout.box_x, std.num.max<f32>(bottom - height, 0.0), MODELS_MENU, height) { mut v =>
+            let style = v.style(botbox.widgets.panel_style(app.kit, botbox.theme.RADIUS, botbox.widgets.MENU_PAD))
+            v.col("panel", ui.Box { style, w: .Fixed(MODELS_MENU), h: .Hug }) { mut v =>
+                botbox.widgets.menu_rows(mut v, app.kit, "rows", rows, .Some(app.marked), MODELS_MENU - 2.0 * botbox.widgets.MENU_PAD, height)
+                // The layer takes the keys from all that lies under it, so they have to be in the panel.
+                botbox.widgets.menu_keys(mut v, rows, .Some(app.marked))
+            }
+        }
+    }
+}

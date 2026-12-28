@@ -179,6 +179,9 @@ messages as it passes. Two clicks take a word, three a paragraph, and Shift move
 the lines of the steps and the cards, is left out. A plain click puts the caret back into the message box.
 Another talk begins without a marking.
 
+**The model** (`app/models.blood`): a click on its name in the message box opens the menu. The choice is written into
+`model.txt` and counts from the next message on. The menu says when it is the other plan and starts a new chat.
+
 **Keys** (`app/keys.blood`):
 
 | Key | Does |

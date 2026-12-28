@@ -69,6 +69,8 @@ enum Msg {
     Rest
     AskClear
     Clear
+    /// Opens the menu with the models, or closes it.
+    Models
     /// Opens a talk that was put away.
     OpenOld { name: str }
     /// Goes back to the talk of today.
@@ -113,6 +115,8 @@ struct App {
     /// The row of the names behind an `@`, and the `@` whose names were put away.
     marked: u64 = 0
     hushed: Option<u64> = .None
+    /// The menu with the models is open.
+    choosing: bool = false
     /// Texts that were typed for bots that are not open now.
     drafts: Vec<(str, str)> = []
     /// The bot or group that opens as soon as it is there.
@@ -289,6 +293,7 @@ fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
         return
     }
     app.leave_bot()
+    app.choosing = false
     app.put_draft_away()
     app.text.set_text(app.draft_for(id))
     app.open = id.clone()
@@ -346,6 +351,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         }
         .Pick(id) => app.pick(id)
         .Menu(event) => app.hear_menu(event)
+        .Models => app.open_models()
         .Edit => if app.group() is .Some(group) {
             app.page = .EditGroup
             app.name.set_text(group.name)
@@ -450,6 +456,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .CloseDialog => {
             app.deleting = false
             app.clearing = false
+            if app.old == "" { app.focus = .Some(box_id()) }
         }
         .Remove(id) => app.orders.push(.Forget { id: id.clone() })
         .CloseToast => app.toast = .None

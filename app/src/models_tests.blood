@@ -1,0 +1,31 @@
+// Tests of the menu with the models.
+namespace botbox
+
+test "a model is chosen over the message box" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        let seen = bot_that_asks("a lamp")
+        seen.bots[0].model = MODELS[2].clone()
+        app.see(seen)
+        app.inbox.push(.Models)
+        app.turn(1, 0)
+        assert app.choosing && botbox.widgets.next_row(model_rows(MODELS[2]), .Some(app.marked), true) == .Some(5)
+        app.inbox.push(.Menu { event: .Choose { row: 5 } })
+        app.turn(2, 0)
+        assert !app.choosing && app.orders == [botbox.bots.Order.UseModel { id: "one", model: MODELS[3].clone() }]
+        app.orders = []
+        // The one it has now is no change, and words on the menu are nothing to choose.
+        for row in [3u64, 4] {
+            app.inbox.push(.Models)
+            app.inbox.push(.Menu { event: .Choose { row } })
+        }
+        app.turn(3, 0)
+        assert !app.choosing && app.orders.is_empty()
+    }
+}
+
+test "the menu tells which plan starts a new talk" {
+    let rows = model_rows(MODELS[3])
+    assert rows.len() == 8 && rows[0] == .Heading("$CLAUDE_PLAN$NEW_TALK") && rows[4] == .Heading(CHATGPT_PLAN)
+    assert rows[5] is .Item(item) && item.chosen
+}

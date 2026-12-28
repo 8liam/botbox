@@ -32,10 +32,7 @@ fn App.can_edit(app: App) -> bool { app.group() is .Some(_) || app.bot() is .Som
 fn hear_keys(app: App, mut v: ui.View<Msg>) {
     let none = ui.Mods {}
     // A question comes first: nothing else may open while it is there.
-    if app.deleting || app.clearing {
-        v.key(.Escape, none, .CloseDialog)
-        return
-    }
+    if app.deleting || app.clearing { return }
     if app.mention() is .Some(_) { v.key(.Escape, none, .Menu { event: .Close }) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page == .Settings || app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
     let command = ui.Mods { cmd: true }
     // In the form itself it would wipe out what was typed.

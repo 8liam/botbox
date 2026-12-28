@@ -42,7 +42,10 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
     if group is .Some(one) {
         if app.old == "" { draw_mentions(app, layout, mut v) }
         if layout.side_w > 0.0 { draw_members(app, one, layout, mut v) }
-    } else if bot is .Some(one) && layout.side_w > 0.0 { draw_side(app, one, layout, mut v) }
+    } else if bot is .Some(one) {
+        if layout.side_w > 0.0 { draw_side(app, one, layout, mut v) }
+        draw_models(app, one, layout, mut v)
+    }
 }
 
 priv fn draw_bar(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
@@ -89,8 +92,14 @@ priv fn draw_box(app: App, name: str, working: bool, model: Option<str>, layout:
         }
         v.row("under", ui.Box { h: .Fixed(BOX_BAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: BOX_PAD_X, top: 0.0, right: BOX_BAR_PAD, bottom: 0.0 } }) { mut v =>
             if model is .Some(one) {
-                botbox.icons.mark(mut v, "mark", kit.marks, if is_gpt(one) { .OpenAi } else { .Claude }, botbox.theme.ICON)
-                botbox.widgets.line(mut v, kit, "model", model_name(one), botbox.widgets.Line { text: .Small, color: colors.dim })
+                let hot = app.can_choose_model() && (app.choosing || v.hover_within(v.scope_id().child("model")))
+                v.row("model", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
+                    if app.can_choose_model() { v.on_click(.Models) }
+                    botbox.icons.mark(mut v, "mark", kit.marks, if is_gpt(one) { .OpenAi } else { .Claude }, botbox.theme.ICON)
+                    botbox.widgets.line(mut v, kit, "name", model_name(one), botbox.widgets.Line { text: .Small, color: if hot { colors.ink } else { colors.dim } })
+                    if hot { botbox.icons.icon(mut v, "arrow", .ChevronDown, botbox.theme.ICON_SMALL, colors.ink) }
+                }
+                v.describe(0, "$MODEL_LABEL: ${model_name(one)}")
             }
             v.spacer("space", .Fill, .Fixed(0.0))
             if working { box_button(kit, "stop", .Square, STOP, false, .Stop, mut v) }
@@ -111,7 +120,7 @@ priv fn box_button(kit: botbox.widgets.Kit, key: str, icon: botbox.icons.Icon, n
     v.describe(0, name)
 }
 
-priv fn is_gpt(model: str) -> bool { model.starts_with("gpt-") }
+fn is_gpt(model: str) -> bool { model.starts_with("gpt-") }
 
 fn model_name(model: str) -> str {
     if model == "" { return OWN_MODEL }

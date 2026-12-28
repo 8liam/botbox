@@ -57,6 +57,8 @@ priv fn about(title: str, detail: str) -> botbox.widgets.Dialog { botbox.widgets
 /// Asks once more before something is gone.
 priv fn draw_question(key: str, about: botbox.widgets.Dialog, action: str, msg: Msg, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
     botbox.widgets.dialog(mut v, kit, key, about, .CloseDialog, { mut v => v.spacer("none", .Fill, .Fixed(0.0)) }) { mut v =>
+        // Here and not with the other keys: only what is in the panel hears them while it is open.
+        v.key(.Escape, ui.Mods {}, .CloseDialog)
         botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: CANCEL }, .CloseDialog)
         botbox.widgets.button(mut v, kit, "go", botbox.widgets.Button { label: action.clone(), kind: .Danger }, msg.clone())
     }

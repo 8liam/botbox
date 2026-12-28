@@ -8,7 +8,7 @@ priv const TIP_GAP: f32 = 6.0
 priv const TIP_HEIGHT: f32 = 26.0
 priv const TIP_PAD: f32 = 8.0
 
-priv const MENU_PAD: f32 = 4.0
+pub const MENU_PAD: f32 = 4.0
 priv const MENU_ROW: f32 = 28.0
 priv const MENU_DETAIL_ROW: f32 = 44.0
 priv const MENU_ROW_PAD: f32 = 8.0

@@ -10,20 +10,18 @@ priv fn full_list() -> botbox.bots.Seen {
     botbox.bots.Seen { bots, groups: [botbox.bots.Group { id: "trip", name: "Trip", members: ["idle", "busy"] }] }
 }
 
-/// What a key does in the window as it is.
+/// What a key does in the window as it is. All of it is drawn: what lies on top takes the keys.
 priv fn press(mut app: App, key: ui.KeyIn, mods: ui.Mods) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
     let scene = ui.Scene.open_in<Msg>(WINDOW_ID, NODES, WIDTH, HEIGHT)
     defer scene.close()
     let screen = ui.FakeShell {}
-    let _ = scene.step_with(app, mut screen, ui.OutlineText {}, draw_keys_only)
-    scene.input_with(mut app, .Key { key, mods }, draw_keys_only, { mut app, move msg, move cmds =>
+    let _ = scene.step_with(app, mut screen, ui.OutlineText {}, draw)
+    scene.input_with(mut app, .Key { key, mods }, draw, { mut app, move msg, move cmds =>
         app.inbox.push(msg)
         cmds
     })
     app.turn(app.now_ns + 1, 0)
 }
-
-priv fn draw_keys_only(app: App, mut v: ui.View<Msg>) { v.stack("window", ui.Box {}) { mut v => hear_keys(app, mut v) } }
 
 test "the keys go by the order of the list" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
@@ -86,5 +84,23 @@ test "while a question is there only Escape works" {
         assert app.open == open && app.deleting
         press(mut app, .Escape, ui.Mods {})
         assert !app.deleting
+    }
+}
+
+test "the menu with the models hears the keys, and the message box under it does not" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        app.inbox.push(.Open { id: "idle" })
+        app.inbox.push(.Models)
+        app.turn(app.now_ns + 1, 0)
+        app.orders = []
+        press(mut app, .Up, ui.Mods {})
+        press(mut app, .Enter, ui.Mods {})
+        assert !app.choosing && app.orders == [botbox.bots.Order.UseModel { id: "idle", model: MODELS[5].clone() }]
+        app.inbox.push(.Models)
+        app.turn(app.now_ns + 1, 0)
+        press(mut app, .Escape, ui.Mods {})
+        assert !app.choosing && app.page == .Talk
     }
 }
