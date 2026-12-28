@@ -63,6 +63,8 @@ enum Msg {
     Point { pointing: Pointing }
     CopySelected
     OpenFind
+    /// More of the open talk, before what is shown.
+    Earlier
     Find { event: botbox.widgets.FindEvent }
     Thumb { drag: botbox.widgets.ThumbDrag }
     /// Puts the column at the right away, or back.
@@ -160,6 +162,10 @@ struct App {
     toast: Option<(str, u64)> = .None
     /// When the run ended that the person asked for again last.
     asked_again: i64 = -1
+    /// How many times the person asked for what was before in the open talk.
+    earlier: u64 = 0
+    /// The next rows have more before the ones of now.
+    grows_up: bool = false
     orders: Vec<botbox.bots.Order> = []
     links: Vec<str> = []
     /// The page of the system settings with the permissions for drives is wanted.
@@ -223,7 +229,7 @@ fn App.browser(app: App) -> Option<botbox.bots.Browser> {
 /// What the tasks beside the window have to look after.
 fn App.wish(app: App) -> botbox.bots.Wish {
     let browser = if app.browser() is .Some(found) { found.name.clone() } else { "" }
-    botbox.bots.Wish { bot: app.open.clone(), old: app.old.clone(), control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front }
+    botbox.bots.Wish { bot: app.open.clone(), old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front }
 }
 
 /// Two bots can have steps with the same name.
@@ -268,12 +274,20 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
     let ours = seen.talk_of == app.open && seen.old == app.old
     let parts = std.mem.take(mut app.seen.parts)
     let more = app.seen.more.clone()
+    let from = app.seen.from
+    // The numbers of the parts are other ones now.
+    if ours && app.seen.talk_of == app.open && app.seen.old == app.old && seen.from != from {
+        app.grows_up = true
+        app.unfolded = []
+        app.selecting = .None
+    }
     app.seen = seen
     app.looks = looks_of(app.seen.bots)
     // The look began before another bot was opened.
     if !ours {
         let known = app.seen.talk_of == app.open && app.seen.old == app.old
         app.seen.parts = if known { parts } else { [] }
+        app.seen.from = if known { from } else { 0 }
         app.seen.more = if known { more } else { botbox.bots.More {} }
     }
     if app.open != "" && !app.exists(app.open) && !app.was_just_made() {
@@ -314,6 +328,8 @@ fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.page = .Talk
     app.control = false
     app.old = ""
+    app.earlier = 0
+    app.seen.from = 0
     app.seen.parts = []
     app.seen.more = botbox.bots.More {}
     app.seen.talk_of = ""
@@ -332,7 +348,9 @@ fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
 priv fn App.read_talk(mut app: App, name: str) {
     if name == app.old { return }
     app.old = name.clone()
+    app.earlier = 0
     app.control = false
+    app.seen.from = 0
     app.seen.parts = []
     app.seen.talk_of = ""
     app.rows = []
@@ -371,6 +389,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Menu(event) => app.hear_menu(event)
         .Models => app.open_models()
         .OpenFind => app.open_find()
+        .Earlier => app.earlier += 1
         .Find(event) => app.hear_find(event)
         .Edit => if app.group() is .Some(group) {
             app.page = .EditGroup

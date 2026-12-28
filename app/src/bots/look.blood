@@ -14,6 +14,8 @@ pub struct Wish {
     pub bot: str = ""
     /// The name of a talk that was put away and that the person reads now. Empty for the talk of today.
     pub old: str = ""
+    /// How many times the person asked for what was before in the open talk.
+    pub earlier: u64 = 0
     /// The browser on the screen. Empty when none is.
     pub browser: str = ""
     /// The person has the mouse and the keyboard of that browser.
@@ -99,6 +101,8 @@ pub struct Seen {
     /// The one that was put away, when the person reads such a one.
     pub old: str = ""
     pub parts: Vec<Part> = []
+    /// Where they begin in the file of the talk. Above zero there is more before them.
+    pub from: u64 = 0
     pub more: More = More {}
     /// Whose programs are on this Mac.
     pub services: Vec<Service> = [.Claude, .ChatGpt]
@@ -120,6 +124,9 @@ pub struct Seen {
 priv struct Known {
     id: str
     size: u64
+    /// Where the parts begin. It stays there while the talk grows, so a part keeps its number.
+    from: u64
+    earlier: u64
     parts: Vec<Part>
     plan: Vec<PlanUse>
     /// The files of its price watches as they were when `next` was read from them.
@@ -129,6 +136,8 @@ priv struct Known {
     old: Vec<(str, Option<OldTalk>)> = []
     open_old: str = ""
     old_parts: Vec<Part> = []
+    old_from: u64 = 0
+    old_earlier: u64 = 0
 }
 
 /// Names that sort by time.
@@ -218,7 +227,7 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
     for id in names_in("${home.folder}/$BOTS_FOLDER") {
         let folder = home.bot(id)
         if !is_there("$folder/$NAME_FILE") || is_there("$folder/$GONE_FILE") { continue }
-        let (parts, plan) = read_talk(folder, id, mut known)
+        let (parts, plan) = read_talk(folder, id, wish, mut known)
         let (last, last_by, last_at) = last_word(parts)
         let read_at: Option<i64> = try std.text.parse_i64(word_in("$folder/$READ_FILE"))
         let model = word_in("$folder/$MODEL_FILE")
@@ -228,7 +237,7 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
         if id == wish.bot {
             if now.phase.is_awake() && now.phase != .Starting && browsers_of(folder, viewer) is .Some(open) { now.browsers = open }
             seen.more = more_of(folder, plan)
-            read_old(folder, id, wish.old, mut known)
+            read_old(folder, id, wish, mut known)
             show_talk(id, wish.old, parts, known, mut seen)
         }
         seen.bots.push(Bot {
@@ -256,6 +265,7 @@ priv fn show_talk(id: str, old: str, parts: Vec<Part>, known: Vec<Known>, mut se
         if one.id != id { continue }
         for (_, talk) in one.old { if talk is .Some(there) { seen.more.old.push(there.clone()) } }
         seen.parts = if old == "" { parts.clone() } else { one.old_parts.clone() }
+        seen.from = if old == "" { one.from } else { one.old_from }
     }
 }
 
@@ -265,7 +275,7 @@ priv fn look_at_groups(home: Home, wish: Wish, has_keeper: bool, mut seen: Seen,
         let folder = home.group(id)
         if !is_there("$folder/$NAME_FILE") || is_there("$folder/$GONE_FILE") { continue }
         let state: Option<Round> = if has_keeper { round_in(word_in("$folder/$STATE_FILE")) } else { .None }
-        let (parts, _) = read_talk(folder, id, mut known)
+        let (parts, _) = read_talk(folder, id, wish, mut known)
         let group = Group { id: id.clone(), name: word_in("$folder/$NAME_FILE"), members: [bot.clone() for bot in members_in(folder) if seen.bots.any({ one => one.id == bot })], unsent: unsent_in(folder), last_at: time_of(id) }
         if state is .Some(round) { group.turn = round.turn.clone() }
         if last_said(parts) is .Some((at, text, by)) {
@@ -278,7 +288,7 @@ priv fn look_at_groups(home: Home, wish: Wish, has_keeper: bool, mut seen: Seen,
         group.read_at = read_at ?? 0
         if id == wish.bot {
             seen.more.times = times_in(folder)
-            read_old(folder, id, wish.old, mut known)
+            read_old(folder, id, wish, mut known)
             show_talk(id, wish.old, parts, known, mut seen)
             if wish.old == "" && group.turn is .Some(turn) && turn.handed { seen.parts.append_cloned(work_of(tail_of(room_file(home, turn), MOST_TALK_BYTES), turn)) }
         }
@@ -347,33 +357,52 @@ priv fn look_in(folder: str) -> Option<u64> needs { std.sys.Fs } { try std.text.
 
 priv fn unsent_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [word_in("$folder/$OUTBOX/$name") for name in names_in("$folder/$OUTBOX")] }
 
-priv fn read_talk(folder: str, id: str, mut known: Vec<Known>) -> (Vec<Part>, Vec<PlanUse>) needs { std.sys.Fs } {
-    let stat: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$TALK_FILE")
+priv fn read_talk(folder: str, id: str, wish: Wish, mut known: Vec<Known>) -> (Vec<Part>, Vec<PlanUse>) needs { std.sys.Fs } {
+    let path = "$folder/$TALK_FILE"
+    let stat: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
     let size = if stat is .Some(found) { found.len } else { 0 }
-    for at in 0..known.len() {
-        if known[at].id != id { continue }
-        if known[at].size != size {
-            let text = tail_of("$folder/$TALK_FILE", MOST_TALK_BYTES)
-            known[at].parts = parts_of(text)
-            known[at].plan = plan_in(text)
-            known[at].size = size
-        }
-        return (known[at].parts.clone(), known[at].plan.clone())
-    }
-    let text = if size == 0 { "" } else { tail_of("$folder/$TALK_FILE", MOST_TALK_BYTES) }
-    let one = Known { id: id.clone(), size, parts: parts_of(text), plan: plan_in(text) }
-    known.push(one.clone())
-    (one.parts, one.plan)
+    let earlier = if wish.bot == id && wish.old == "" { wish.earlier } else { 0 }
+    let place = known.find_index({ one => one.id == id })
+    if place is .Some(at) && known[at].size == size && known[at].earlier == earlier { return (known[at].parts.clone(), known[at].plan.clone()) }
+    let (before, asked): (u64, u64) = if place is .Some(at) { (known[at].from, known[at].earlier) } else { (0, 0) }
+    let (from, text) = lines_from(path, begin_of(size, if place is .Some(_) { .Some(before) } else { .None }, asked, earlier))
+    let at = place ?? known.len()
+    if place is .None { known.push(Known { id: id.clone(), size, from, earlier, parts: [], plan: [] }) }
+    known[at].size = size
+    known[at].from = from
+    known[at].earlier = earlier
+    known[at].parts = parts_of(text)
+    known[at].plan = plan_in(text)
+    (known[at].parts.clone(), known[at].plan.clone())
+}
+
+/// Where to begin in a talk of this size. `before` is where it began at the last look, when the person
+/// had asked `asked` times for more.
+priv fn begin_of(size: u64, before: Option<u64>, asked: u64, earlier: u64) -> u64 {
+    let room = MOST_TALK_BYTES * (earlier + 1)
+    let from = if size > room { size - room } else { 0 }
+    let .Some(before) = before else { return from }
+    if earlier > asked { return std.num.min(from, if before > MOST_TALK_BYTES { before - MOST_TALK_BYTES } else { 0 }) }
+    // It begins further on only when it has grown a lot, or when the person has left it.
+    if earlier == asked && before <= size && size - before <= room + MOST_TALK_BYTES { before } else { from }
 }
 
 /// Brings the list of the talks that were put away up to date, and reads the one that is wished for.
-priv fn read_old(folder: str, id: str, open: str, mut known: Vec<Known>) needs { std.sys.Fs } {
+priv fn read_old(folder: str, id: str, wish: Wish, mut known: Vec<Known>) needs { std.sys.Fs } {
+    let open = wish.old.clone()
     for at in 0..known.len() {
         if known[at].id != id { continue }
         known[at].old = old_talks_in(folder, known[at].old)
-        if known[at].open_old == open { continue }
+        if known[at].open_old == open && known[at].old_earlier == wish.earlier { continue }
         known[at].open_old = open.clone()
-        known[at].old_parts = if is_old_name(open) { parts_of(tail_of(old_place(folder, open), MOST_TALK_BYTES)) } else { [] }
+        known[at].old_earlier = wish.earlier
+        known[at].old_parts = []
+        known[at].old_from = 0
+        if !is_old_name(open) { continue }
+        let path = old_place(folder, open)
+        let (from, text) = lines_from(path, before_end(path, MOST_TALK_BYTES * (wish.earlier + 1)))
+        known[at].old_parts = parts_of(text)
+        known[at].old_from = from
     }
 }
 

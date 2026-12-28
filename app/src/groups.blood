@@ -154,6 +154,7 @@ fn App.hear_menu(mut app: App, event: botbox.widgets.MenuEvent) needs { botbox.i
 fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
     let rows: Vec<Row> = []
     let speaker = ""
+    if app.seen.from > 0 { rows.push(.Earlier) }
     if app.seen.talk_of == app.open && app.seen.old == app.old {
         for index in 0..app.seen.parts.len() {
             let part = app.seen.parts[index]

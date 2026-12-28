@@ -75,19 +75,31 @@ priv fn last_line(path: str) -> str needs { std.sys.Fs } {
 }
 
 /// The end of a file that may be long, from the start of a line on.
-priv fn tail_of(path: str, most: u64) -> str needs { std.sys.Fs } {
-    let read: Option<str> = try {
+priv fn tail_of(path: str, most: u64) -> str needs { std.sys.Fs } { lines_from(path, before_end(path, most)).1 }
+
+/// The place in a file that is this many bytes before its end.
+priv fn before_end(path: str, most: u64) -> u64 needs { std.sys.Fs } {
+    let stat: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+    if stat is .Some(found) && found.len > most { found.len - most } else { 0 }
+}
+
+/// The whole lines from this place on, and where the first of them begins.
+priv fn lines_from(path: str, place: u64) -> (u64, str) needs { std.sys.Fs } {
+    // The sign before it says whether a line begins there.
+    let from = if place == 0 { 0 } else { place - 1 }
+    let read: Option<(u64, str)> = try {
         let file = std.sys.Fs.open(path, .Read)?
         defer std.sys.Fs.close_quiet(move file)
-        let size = std.sys.Fs.size(file)?
-        let from = if size > most { size - most } else { 0 }
+        let size = std.num.max(std.sys.Fs.size(file)?, from)
         let bytes = std.bytes.Bytes.new()
         while bytes.len() < size - from { if std.sys.Fs.read_at(file, from + bytes.len(), size - from - bytes.len(), mut bytes)? == 0 { break } }
         let text = std.text.from_utf8_lossy(bytes)
-        if from == 0 { text } else {
+        if from == 0 { (0, text) } else {
             let cut: Option<u64> = try text.find("\n")
-            if cut is .Some(at) { text[at + 1..].clone() } else { "" }
+            let lines = if cut is .Some(at) { text[at + 1..].clone() } else { "" }
+            // Counted from the end: at the front a letter may be cut in two.
+            (from + bytes.len() - lines.len(), lines)
         }
     }
-    read ?? ""
+    read ?? (0, "")
 }

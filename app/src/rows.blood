@@ -5,6 +5,8 @@ namespace botbox
 /// What a row shows.
 @derive(Eq)
 enum Row {
+    /// The talk began before what is shown.
+    Earlier
     /// `again` is what the button under a run that broke off sends. Empty without one.
     Said { part: botbox.bots.Part, index: u64, again: str }
     Unsent { text: str }
@@ -41,7 +43,10 @@ fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters }
     let heights: Vec<f32> = [CHAT_TOP]
     for row in app.rows { heights.push(row.height) }
     heights.push(CHAT_BOTTOM)
+    let below = app.lane.total() - app.lane.offset
     app.lane.set(heights, layout.chat_h, .None)
+    // What the person looks at stays where it is when something is put before it.
+    if std.mem.replace(mut app.grows_up, false) { app.lane.scroll_to(app.lane.total() - below) }
     if anew { app.look_for_words() }
     app.mark_rows()
     app.look_at_steps()
@@ -100,6 +105,7 @@ priv fn App.wanted_rows(app: App) -> Vec<Row> {
     if app.group() is .Some(group) { return app.group_rows(group) }
     let rows: Vec<Row> = []
     let .Some(bot) = app.bot() else { return rows }
+    if app.seen.from > 0 { rows.push(.Earlier) }
     if app.seen.talk_of == app.open && app.seen.old == app.old { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index, again: app.words_again(index) }) } }
     if app.old != "" { return rows }
     for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
@@ -139,6 +145,7 @@ priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32)
             let (pages, height) = lay_part(part, index, unfolded, theme, width)
             (pages, height + if again != "" && !has_sign_in(part) { botbox.theme.CONTROL + SIGN_IN_ROOM } else { 0.0 })
         }
+        .Earlier => (Vec.new<botbox.prose.Page>(), botbox.theme.CONTROL + PART_GAP)
         .Unsent(text) => lay_person(text, theme, width)
         .Step { step, .. } => lay_step(step, theme, width)
         .Doing { phase, note, .. } => {

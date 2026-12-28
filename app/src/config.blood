@@ -315,6 +315,7 @@ const DAY_NAME_LETTERS: u64 = 3
 const TIMED_BUTTONS: f32 = 48.0
 const ABOUT: str = "About"
 const NOTES: str = "Its notes"
+const SHOW_EARLIER: str = "Show earlier messages"
 const FORGET_NOTES: str = "Clear the notes"
 const SIGN_IN_CLAUDE: str = "Sign in with Claude Code"
 const SIGN_IN_CODEX: str = "Sign in with Codex"

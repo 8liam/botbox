@@ -23,7 +23,7 @@ priv fn open_group() -> App needs { botbox.input.Glyphs, botbox.input.Clipboard,
     app
 }
 
-priv fn kinds(app: App) -> Vec<str> { [match laid.row { .Head { name, .. } => "head $name", .Said { .. } => "said", .Unsent(_) => "unsent", .Step { bot, .. } => "step $bot", .Check { bot, .. } => "check $bot", .Doing { name, .. } => "doing $name" } for laid in app.rows] }
+priv fn kinds(app: App) -> Vec<str> { [match laid.row { .Earlier => "earlier", .Head { name, .. } => "head $name", .Said { .. } => "said", .Unsent(_) => "unsent", .Step { bot, .. } => "step $bot", .Check { bot, .. } => "check $bot", .Doing { name, .. } => "doing $name" } for laid in app.rows] }
 
 priv fn said(by: str) -> botbox.bots.Part { botbox.bots.Part { at: 1, by: by.clone(), name: by.clone(), piece: if by == "" { .Person { text: "a" } } else { .Bot { text: "b" } } } }
 

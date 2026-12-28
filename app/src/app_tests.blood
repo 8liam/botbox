@@ -134,3 +134,36 @@ test "a step that is not over yet is told as going on" {
     assert deed_words("browser_click", false).0 == "Pressed"
     assert deed_words("browser_resize", true).0 == "resize"
 }
+
+priv fn lines_since(first: i64) -> Vec<botbox.bots.Part> { [botbox.bots.Part { at, piece: .Bot { text: "Line $at" } } for at in first..80] }
+
+test "what the person looks at stays there when earlier messages come before it" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        let look = bot_that_asks("x")
+        look.bots[0].now = botbox.bots.Now {}
+        look.parts = lines_since(40)
+        look.from = 500
+        // The first look opens the bot, and the second one brings its talk.
+        app.see(look.clone())
+        app.see(look.clone())
+        app.turn(app.now_ns + 1, 0)
+        assert app.rows[0].row is .Earlier && app.rows.len() == 41
+        app.lane.scroll_to(0.0)
+        app.lane.follows = false
+        app.unfolded = ["3"]
+        app.inbox.push(.Earlier)
+        app.turn(app.now_ns + 1, 0)
+        assert app.wish().earlier == 1
+        let below = app.lane.total() - app.lane.offset
+        look.parts = lines_since(0)
+        look.from = 0
+        app.see(look)
+        app.turn(app.now_ns + 1, 0)
+        assert !(app.rows[0].row is .Earlier) && app.rows.len() == 80 && app.unfolded.is_empty()
+        assert app.lane.offset > 0.0 && app.lane.total() - app.lane.offset == below
+        app.inbox.push(.Settings)
+        app.show("other")
+        assert app.wish().earlier == 0
+    }
+}

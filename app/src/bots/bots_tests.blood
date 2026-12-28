@@ -182,3 +182,18 @@ test "only a clear answer means that nobody is signed in" {
     assert says_signed_out(.ChatGpt, "", "Not logged in\n") && says_signed_out(.ChatGpt, "", "Logged in using an API key - sk-***\n")
     for errors in ["Logged in using ChatGPT\n", "", "error: unrecognized subcommand"] { assert !says_signed_out(.ChatGpt, "", errors) }
 }
+
+test "a long talk begins at the same place until it has grown a lot" {
+    let room = MOST_TALK_BYTES
+    assert begin_of(room, .None, 0, 0) == 0
+    assert begin_of(3 * room, .None, 0, 0) == 2 * room
+    // It grew by a little, and then by too much.
+    assert begin_of(3 * room + 9, .Some(2 * room), 0, 0) == 2 * room
+    assert begin_of(4 * room + 9, .Some(2 * room), 0, 0) == 3 * room + 9
+    // The person wants more, wants it again, and goes away.
+    assert begin_of(3 * room + 9, .Some(2 * room), 0, 1) == room
+    assert begin_of(3 * room + 9, .Some(room), 1, 2) == 0
+    assert begin_of(3 * room + 9, .Some(0), 2, 0) == 2 * room + 9
+    // The talk was cleared.
+    assert begin_of(100, .Some(2 * room), 0, 0) == 0
+}

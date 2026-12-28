@@ -211,7 +211,11 @@ Another talk begins without a marking.
 
 **Finding** (`app/finding.blood`): Cmd+F opens a bar over the buttons of the chat. It looks through the words of the
 person and the bots, the newest find first, and marks one at a time, so Cmd+C copies it. The steps are left out.
-Of a long chat only the last megabyte is in the window, and only that is looked through.
+Only what is in the window is looked through.
+
+**Long chats** (`begin_of` in `app/bots/look.blood`): of a long chat the window shows the last megabyte. "Show earlier
+messages" at its top puts one more before it, and what the person looks at stays where it is. The window
+goes on from the same line while the chat grows, and begins later only when a megabyte has come to it.
 
 **The model** (`app/models.blood`): a click on its name in the message box opens the menu. The choice is written into
 `model.txt` and counts from the next message on. The menu says when it is the other plan and starts a new chat.
