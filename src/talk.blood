@@ -606,17 +606,20 @@ priv fn take_message(bot: Bot, id: str, work: Work, talk: std.sync.Mutex<Talk>) 
     "taken"
 }
 
-/// Ends the run and drops what waits: all of it, or only what belongs to the room that the order names.
-priv fn stop_talk(bot: Bot, order: std.json.Value, talk: std.sync.Mutex<Talk>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    let only = text_at(order, "room")
+/// Ends the run and drops what waits: all of it, or only what belongs to one room. The direct talk is
+/// the room without a name.
+priv fn stop_talk(bot: Bot, only: Option<str>, talk: std.sync.Mutex<Talk>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let dropped = std.sync.Mutex.with(talk) { mut now =>
-        let gone = [work.clone() for work in now.waiting if only == "" || work.room.id == only]
-        now.waiting.retain({ work => only != "" && work.room.id != only })
-        if only == "" || now.busy && now.room == only { now.stop = true }
+        let gone = [work.clone() for work in now.waiting if is_meant(work.room.id, only)]
+        now.waiting.retain({ work => !is_meant(work.room.id, only) })
+        // Without a room, for a routine too: that is not busy with a message. The next piece of work begins anew.
+        if is_meant(now.room, only) { now.stop = true }
         gone
     }
     for work in dropped { if work.room.id != "" { record_end(bot, work, ending("stopped", "", 0))? } }
 }
+
+priv fn is_meant(room: str, only: Option<str>) -> bool { if only is .Some(one) { room == one } else { true } }
 
 /// Takes one order of the person's app or command line: a line of JSON. Nothing in the machine can
 /// reach this socket.
@@ -630,7 +633,13 @@ priv fn obey_person(order: std.json.Value, bot: Bot, talk: std.sync.Mutex<Talk>,
             take_message(bot, text_at(order, "id"), work, talk)?
         }
         "stop" => {
-            stop_talk(bot, order, talk)?
+            let room = text_at(order, "room")
+            stop_talk(bot, if room == "" { .None } else { .Some(room) }, talk)?
+            "stopping"
+        }
+        // The rooms go on.
+        "stop-own" => {
+            stop_talk(bot, .Some(""), talk)?
             "stopping"
         }
         "clear" => {
