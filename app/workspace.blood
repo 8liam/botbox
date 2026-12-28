@@ -1,5 +1,5 @@
-/// The window for botbox. docs/DESIGN.md says what is where.
+/// The window. ../docs/APP.md says what is where.
 Workspace {
-    members: ["native", "app", "app/*"]
+    members: ["native", "src", "src/*"]
     toolchain: "0.0.26"
 }

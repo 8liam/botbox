@@ -1,7 +1,7 @@
-# Design
+# The app
 
 A window on this Mac for several bots. Each bot has a sealed machine of its own, made and guarded by
-the engine, [botbox](https://github.com/8liam/botbox). The name `Botbox` for the app is a working name.
+the [engine](ENGINE.md).
 
 ## Who does what
 
@@ -49,10 +49,10 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 An ID is the second in which the bot or the group was made, in six letters. It has to be short: macOS allows 103
 letters for the name of a socket, and the engine keeps sockets in there.
 
-A bot can offer a watch or a scheduled message (`app/bots/offer.blood`). The offer stands in the talk with a
+A bot can offer a watch or a scheduled message (`app/src/bots/offer.blood`). The offer stands in the talk with a
 button that opens the filled-in form. Only what the person saves there is set up. In a group no offers are shown.
 
-A bot can also offer a file, such as a table of prices (`app/bots/files.blood`). The engine checks it and keeps it
+A bot can also offer a file, such as a table of prices (`app/src/bots/files.blood`). The engine checks it and keeps it
 in `files/` of the bot's folder. The talk shows its name, its size and a button that opens the panel of macOS for
 saving. The window writes the copy itself, and straight to the chosen place, because macOS lets it write only there.
 In a group the keeper writes a line for each file of a turn, before the bot's last word.
@@ -69,10 +69,10 @@ What it says when it refuses is shown to the person.
 ## The first start
 
 Without `prepared/` no bot can be made. Then a page stands in the place of the form for a new bot
-(`app/setup.blood`). It says what will be made, how much disk and time that takes, and has one button.
+(`app/src/setup.blood`). It says what will be made, how much disk and time that takes, and has one button.
 
 - The keeper starts the engine's `setup` as it starts `new`, apart from itself, so the setup goes on when
-  the window closes or the keeper starts anew. `app/bots/setup.blood` has both sides.
+  the window closes or the keeper starts anew. `app/src/bots/setup.blood` has both sides.
 - The machine is made in `setup/machine`. The engine ends well, then the keeper gives the folder its name
   `prepared` as the last step. So bots are never copied from half a machine.
 - The engine holds the lock of that folder while it works. No lock and no `done.txt` means that the Mac was
@@ -186,16 +186,16 @@ Two risks come with groups, and nothing stops them yet:
 
 ## A window like others on the Mac
 
-**Typed texts** (`app/drafts.blood`, `app/bots/memory.blood`). Each bot and each group keeps the text that
+**Typed texts** (`app/src/drafts.blood`, `app/src/bots/memory.blood`). Each bot and each group keeps the text that
 was typed for it and not sent. These texts and the open bot or group come back at the next start. The
 file is written when something changed, at most once a second, and once more when the window closes. A
 sent message takes its text out, and so does deleting the bot. Nothing is written before the file was
 read, so a drive that macOS has closed loses nothing. Texts in the forms are not kept.
 
-**The number in the Dock** (`app/badge.blood`) counts the bots with "Needs input" or "Failed". A bot that
+**The number in the Dock** (`app/src/badge.blood`) counts the bots with "Needs input" or "Failed". A bot that
 asks in a group counts once.
 
-**Notifications** (`app/tidings.blood`) come only while the app runs and its window is not in front, so also after the window was closed:
+**Notifications** (`app/src/tidings.blood`) come only while the app runs and its window is not in front, so also after the window was closed:
 
 - A bot needs input. That is told at once, in the bot's name, also when it asks in a group.
 - A bot is done and said something new, or a group has answered and its round is over. That is told after
@@ -209,35 +209,35 @@ asks in a group counts once.
 
 macOS asks for the permission at the first notification.
 
-**Settings** (`app/settings.blood`): "Go on after a restart" writes a launch agent of the person's account,
+**Settings** (`app/src/settings.blood`): "Go on after a restart" writes a launch agent of the person's account,
 `~/Library/LaunchAgents/io.github.8liam.botbox-app.keeper.plist`, and turning it off deletes it. macOS reads
 it at the next login and starts the keeper. When the drive with the app appears later, macOS tries again. It is
 off until the person turns it on. The window writes the file anew when the app has moved. With
 `BOTBOX_APP_HOME` set there is no such switch.
 
-**A new build** (`open_again` in `app/bots/keeper.blood`): when the program in the bundle is another one than at the
+**A new build** (`open_again` in `app/src/bots/keeper.blood`): when the program in the bundle is another one than at the
 start of the window, "Restart to update" stands above the plans. A click writes the drafts down, ends the window
 and opens the bundle again. The bots go on meanwhile, and the keeper changes to the new build by itself.
 
-**Marking text** (`app/selecting.blood`): a drag marks the words of the person and the bots, over as many
+**Marking text** (`app/src/selecting.blood`): a drag marks the words of the person and the bots, over as many
 messages as it passes. Two clicks take a word, three a paragraph, and Shift moves the end. What lies between, such as
 the lines of the steps and the cards, is left out. A plain click puts the caret back into the message box.
 Another talk begins without a marking.
 
-**Finding** (`app/finding.blood`): Cmd+F opens a bar over the buttons of the chat. It looks through the words of the
+**Finding** (`app/src/finding.blood`): Cmd+F opens a bar over the buttons of the chat. It looks through the words of the
 person and the bots, the newest find first, and marks one at a time, so Cmd+C copies it. The steps are left out.
 Only what is in the window is looked through.
 
-**Long chats** (`begin_of` in `app/bots/look.blood`): of a long chat the window shows the last megabyte. "Show earlier
+**Long chats** (`begin_of` in `app/src/bots/look.blood`): of a long chat the window shows the last megabyte. "Show earlier
 messages" at its top puts one more before it, and what the person looks at stays where it is. The window
 goes on from the same line while the chat grows, and begins later only when a megabyte has come to it.
 
-**The model** (`app/models.blood`): a click on its name in the message box opens the menu. The choice is written into
+**The model** (`app/src/models.blood`): a click on its name in the message box opens the menu. The choice is written into
 `model.txt` and counts from the next message on. The menu says when it is the other plan and starts a new chat.
 The form of a new bot has the same choice and begins with a plan whose program is on this Mac. When
 nobody is signed in there, it says so and has the button for it.
 
-**Keys** (`app/keys.blood`):
+**Keys** (`app/src/keys.blood`):
 
 | Key | Does |
 |---|---|
@@ -258,21 +258,21 @@ nobody is signed in there, it says so and has the button for it.
 While a question such as "Delete bot" is open, only Escape works. While the person has the mouse of a
 bot's browser, the other keys go there. The settings list the keys.
 
-**Menus** (`app/menus.blood`, `native/menu.c`): the library makes the menu bar and takes no items from an app, so
+**Menus** (`app/src/menus.blood`, `app/native/menu.c`): the library makes the menu bar and takes no items from an app, so
 the app puts its own in with AppKit. An item only shows a key, and a click on it sends that key to the
 window. The keys themselves pass by the menus. So `App.message_of` alone says what a command does and
 whether it can do anything now, and an item that cannot is grey.
 
-**The menu under the pointer** (`app/choices.blood`, `native/menu.c`): the right button, or Ctrl and a click,
+**The menu under the pointer** (`app/src/choices.blood`, `app/native/menu.c`): the right button, or Ctrl and a click,
 shows a menu of macOS. Over a message it copies the marked words, the message or a link in it. In a text
 field it cuts, copies and pastes. On a bot or a group in the list it opens the chat first and then does
 what was taken, so clearing and deleting still ask. The window stands still while such a menu is open, and
 the bots go on.
 
-**The Dock** (`app/dock.blood`): the menu of the icon names every bot and group in the order of the list, and
+**The Dock** (`app/src/dock.blood`): the menu of the icon names every bot and group in the order of the list, and
 says who needs input. A click brings the window up with that chat, also when it is hidden or minimized.
 
-**Closing** (`native/window.c`) hides the app, like Cmd+H, and it goes on telling the person what is new. A
+**Closing** (`app/native/window.c`) hides the app, like Cmd+H, and it goes on telling the person what is new. A
 click on its icon in the Dock or on a notification shows the window again. The library ends the app
 on Close as it does on Quit, so the answer to macOS's question whether the window may close is replaced.
 

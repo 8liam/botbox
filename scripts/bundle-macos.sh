@@ -8,8 +8,7 @@ IDENTIFIER=io.github.8liam.botbox-app
 VERSION=0.1.0
 # The window, and the engine with its helper. The app looks for them beside itself.
 BINARIES=(botbox-app botbox botbox-claude)
-ENGINE="${ENGINE:-../botbox}"
-LOGO=assets/logo.svg
+LOGO=app/assets/logo.svg
 OLDEST_MACOS=15.0
 
 if [ "$(uname)" != Darwin ]; then
@@ -18,10 +17,6 @@ if [ "$(uname)" != Darwin ]; then
 fi
 cd "$(dirname "$0")/.."
 blood="${BLOOD:-blood}"
-if [ ! -f "$ENGINE/src/main.blood" ]; then
-  echo "The engine is not in $ENGINE. ENGINE names another folder." >&2
-  exit 1
-fi
 
 target=build
 mkdir -p "$target"
@@ -30,9 +25,12 @@ trap 'rm -rf "$work"' EXIT
 app="$work/$NAME.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 programs="$PWD/$app/Contents/MacOS"
-"$blood" build botbox.main --release -o "$programs/${BINARIES[0]}" >&2
 (
-  cd "$ENGINE"
+  cd app
+  "$blood" build botbox.main --release -o "$programs/${BINARIES[0]}" >&2
+)
+(
+  cd engine
   "$blood" build botbox.main --release -o "$programs/${BINARIES[1]}" >&2
   "$blood" build botbox.claude.main --release -o "$programs/${BINARIES[2]}" >&2
 )

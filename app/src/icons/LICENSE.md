@@ -1,5 +1,9 @@
 # Licences
 
+The marks in `marks.blood` are the logos of Claude, OpenAI and GitHub. They belong to their owners and
+stand only for the agent or the service itself. Their paths come from T3 Code (MIT, Copyright (c) 2026 T3 Tools Inc., the same text as below). The Botbox logo is
+our own.
+
 The outlines in `lucide.blood` are from Lucide 1.26 (https://lucide.dev).
 
 ISC License

@@ -1,4 +1,4 @@
-/// Only names what a plain `blood build` makes: the app in app. It holds no code.
+/// Only names what a plain `blood build` makes: the app in src. It holds no code.
 Package {
     name: "botbox-app"
     entry: "botbox.main"

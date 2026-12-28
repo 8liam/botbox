@@ -1,5 +1,6 @@
 // Outlines from Lucide 1.26, under the ISC licence in LICENSE.md, as paths in a 24 by 24 box. Circles,
-// rectangles and lines are written as paths too. README.md says how to add one.
+// rectangles and lines are written as paths too. Each path
+// starts with a capital M. A circle is `Mx-r ya r r 0 1 0 2r 0a r r 0 1 0 -2r 0`, a line `Mx1 y1Lx2 y2`.
 namespace botbox.icons
 
 @derive(Copy, Eq, Show)
