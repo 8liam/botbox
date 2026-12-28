@@ -47,14 +47,14 @@ priv fn is_host(text: str) -> bool {
     true
 }
 
-priv fn is_open_port(port: u16, trial: Option<u16>) -> bool {
-    if trial == .Some(port) { return true }
+priv fn is_open_port(port: u16, trial: Vec<u16>) -> bool {
+    if trial.contains(port) { return true }
     for open in OPEN_PORTS { if port == open { return true } }
     false
 }
 
 /// Splits `host` or `host:port`. A name with anything unusual in it is refused.
-priv fn authority(text: str, default_port: Option<u16>, trial: Option<u16>) -> (str, u16) fails { Refusal } {
+priv fn authority(text: str, default_port: Option<u16>, trial: Vec<u16>) -> (str, u16) fails { Refusal } {
     let colon = try text.find(":")
     let (host, port): (str, u16) = match colon {
         .Ok(at) => {
@@ -104,8 +104,8 @@ priv fn has_control(line: str) -> bool {
     false
 }
 
-/// `head` is everything up to and with the empty line. `trial` is one port that a check opens.
-pub fn read_wanted(head: str, trial: Option<u16>) -> Wanted fails { Refusal } {
+/// `head` is everything up to and with the empty line. `trial` are ports that a check opens.
+pub fn read_wanted(head: str, trial: Vec<u16>) -> Wanted fails { Refusal } {
     let lines = head.split(LINE_END)
     for line in lines { if has_control(line) { fail Refusal.Malformed } }
     let words = lines[0].split(" ")

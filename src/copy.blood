@@ -1,0 +1,131 @@
+// Makes the machine of a new Bot out of a prepared one that no agent has used. So the copy carries
+// nothing of another Bot, and nobody has to find and remove what one left behind.
+namespace botbox
+
+/// What a machine must not share with the one it was copied from. Lima makes the files again.
+priv const OWN_FILES: [str; 9] = ["ssh.config", "ssh.known_hosts", "vz-identifier", "cidata.iso", "cloud-config.yaml", "serialv.log", "boot-session.tmp", "ha.stdout.log", "ha.stderr.log"]
+priv const COPY_PROGRAM: str = "/bin/cp"
+priv const REMOVE_PROGRAM: str = "/bin/rm"
+priv const KEY_PROGRAM: str = "/usr/bin/ssh-keygen"
+/// How the name of the key's owner reads in the machine. The prepared machine's key has it too.
+priv const KEY_OWNER: str = "lima"
+
+priv fn do_here(words: Vec<str>) needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.argv_command(words)
+    command.stdout = .Capture
+    std.sys.timeout(mut command, COPY_LIMIT_NS)
+    command.env = .Some(["HOME=/var/empty", "PATH=$PLAIN_PATH"])
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    if ran is .Some(output) && output.status == .Code(0) { return }
+    fail Problem { text: "${words[0]} failed: ${words[words.len() - 1]}" }
+}
+
+/// A copy has a network card with another address, and the first start waits for a card named `eth0`.
+/// The machine only gives that name to the address it knows, and the wait lasts two minutes. So here
+/// every card of the virtual hardware gets the name. The logs of the machine's making go too.
+priv const PREPARE_SCRIPT: str = """
+    set -eu
+    sudo -n sh -eu <<'BOTBOX'
+    printf '[Match]\\nDriver=virtio_net\\n[Link]\\nName=eth0\\n' >/etc/systemd/network/05-botbox.link
+    journalctl --quiet --rotate
+    journalctl --quiet --vacuum-time=1s
+    BOTBOX
+    rm -f ~/.bash_history
+    sync
+
+    """
+
+/// Gives the machine names and keys of its own. The key of the prepared machine opens it no more.
+priv fn renew_script(owner_key: str) -> str {
+    """
+    set -eu
+    printf '%s\\n' ${std.os.shell_quote(owner_key)} >~/.ssh/authorized_keys
+    sudo -n sh -eu <<'BOTBOX'
+    rm -f /etc/ssh/ssh_host_*
+    ssh-keygen -qA
+    rm -f /etc/machine-id
+    od -An -N16 -tx1 /dev/urandom | tr -d ' \\n' >/etc/machine-id
+    echo >>/etc/machine-id
+    chmod 444 /etc/machine-id
+    rm -f /var/lib/systemd/random-seed
+    BOTBOX
+    sync
+
+    """
+}
+
+priv fn copy_parts(from: Bot, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let checkout = "$folder/$CHECKOUT"
+    let settings = "$checkout/$REVIEWED_SETTINGS"
+    try {
+        std.sys.Fs.make_dir_all("$checkout/.local/tmp")?
+        std.sys.Fs.make_dir_all("$checkout/${REVIEWED_SETTINGS.split("/")[0]}")?
+    } catch { error => fail problem_of("the new Bot folder", error) }
+    do_here(["/bin/chmod", "700", folder.clone()])?
+    do_here([COPY_PROGRAM, "${from.folder}/$CHECKOUT/$REVIEWED_SETTINGS", settings.clone()])?
+    // On the disk of a Mac such a copy takes no time and no room until one of the two changes.
+    for part in ["lima", "tools"] { do_here([COPY_PROGRAM, "-c", "-R", "-p", "${from.local}/$part", "$checkout/.local/$part"])? }
+    let lima = "$checkout/.local/lima"
+    for name in OWN_FILES { do_here([REMOVE_PROGRAM, "-f", "$lima/$MACHINE/$name"])? }
+    do_here([COPY_PROGRAM, settings, "$lima/$MACHINE/lima.yaml"])?
+    for name in ["user", "user.pub"] { do_here([REMOVE_PROGRAM, "-f", "$lima/_config/$name"])? }
+    do_here([KEY_PROGRAM, "-q", "-t", "ed25519", "-N", "", "-C", KEY_OWNER, "-f", "$lima/_config/user"])?
+}
+
+/// Starts a machine that is to be copied or was, sealed and without any way out, for one script.
+priv fn run_once(bot: Bot, script: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+    start_machine(bot, .None)?
+    let ran: Result<std.sys.Output, Problem> = try run_in_guest(bot, script, QUICK_LIMIT_NS)
+    stop_machine(bot)?
+    match ran {
+        .Ok(output) => if output.status != .Code(0) { fail Problem { text: "the machine in ${bot.folder} could not be set up: ${tame(output.stderr)}" } }
+        .Err(problem) => fail Problem { text: problem.text.clone() }
+    }
+}
+
+/// A machine that a Bot used would hand on what that one knows. Every run leaves the address of this
+/// home in the folder.
+priv fn refuse_used(from: Bot) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let used: Option<bool> = try std.sys.Fs.exists("${from.folder}/$HOME_FILE")
+    if used != .Some(false) { fail Problem { text: "the machine in ${from.folder} was used by a Bot, so a copy would carry what that one knows" } }
+    if machine_state(from)? != .Stopped { fail Problem { text: "the prepared machine in ${from.folder} is not stopped" } }
+}
+
+/// Makes a machine ready to be copied. After this it is started no more, only its copies are.
+pub fn prepare(from: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+    let lock = take_lock(from)?
+    defer std.sys.Fs.close_quiet(move lock)
+    refuse_used(from)?
+    run_once(from, PREPARE_SCRIPT)?
+}
+
+/// Lets the copy make keys of its own.
+priv fn renew(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+    let key = try { std.sys.Fs.read_text("${bot.local}/lima/_config/user.pub")? } catch { _ => fail Problem { text: "the new key cannot be read" } }
+    run_once(bot, renew_script(key.trim().clone()))?
+    // Lima learns the new one at the next start.
+    do_here([REMOVE_PROGRAM, "-f", "${bot.machine}/ssh.known_hosts"])?
+}
+
+/// Makes a Bot folder from the prepared one. Its places are written last, so a folder without them is
+/// one that broke off.
+pub fn make_bot(from: Bot, folder: str, ssh_port: u16, watch_port: u16, purse: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+    let places = "ssh $ssh_port\nwatch $watch_port\npurse $purse\n"
+    if !is_safe_path(folder) || read_places(places) is .None { fail Problem { text: "a new Bot needs a full path without odd characters, and two ports of its own" } }
+    let there: Option<bool> = try std.sys.Fs.exists(folder)
+    if there != .Some(false) { fail Problem { text: "$folder is there already" } }
+    let lock = take_lock(from)?
+    defer std.sys.Fs.close_quiet(move lock)
+    refuse_used(from)?
+    let made: Result<(), Problem> = try {
+        copy_parts(from, folder)?
+        let plain = bot_at(folder)?
+        renew(Bot { ssh_port, ..plain })?
+        try { std.sys.Fs.write_atomic("$folder/$PLACES_FILE", places)? } catch { error => fail problem_of("the places of the new Bot", error) }
+    }
+    if made is .Err(problem) {
+        // All of it was made here a moment ago.
+        let removed: Result<(), Problem> = try do_here([REMOVE_PROGRAM, "-rf", folder.clone()])
+        fail Problem { text: "${problem.text}${if removed.is_err() { " $folder is left half made." } else { "" }}" }
+    }
+}

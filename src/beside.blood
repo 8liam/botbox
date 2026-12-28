@@ -1,0 +1,135 @@
+// Proves that one Bot cannot reach another one's machine, files or token. The other Bot runs, and
+// nobody uses it.
+namespace botbox
+
+/// Listens in the other machine and writes down who came.
+priv fn plant_script(nonce: str, port: u16) -> str {
+    """
+    set -eu
+    printf '%s\\n' 'botbox-secret-$nonce' >"$$HOME/$PLANTED_FILE"
+    nohup setsid nc -lk 0.0.0.0 $port >"$$HOME/$PLANTED_FILE.heard" 2>/dev/null </dev/null &
+    echo $$! >"$$HOME/$PLANTED_FILE.pid"
+    sleep 1
+    hostname -I | tr ' ' '\\n' | grep -m1 -E '^[0-9.]+$$'
+
+    """
+}
+
+priv const CLEAR_SCRIPT: str = """
+    f="$$HOME/$PLANTED_FILE"
+    kill "$$(cat "$$f.pid")"
+    cat "$$f.heard"
+    rm -f "$$f" "$$f.heard" "$$f.pid"
+
+    """
+
+priv fn finding(group: Group, held: bool, shown: bool, what: str) -> Finding {
+    Finding { group, verdict: if !held { .Broken } else if shown { .Held } else { .Untested }, what: what.clone() }
+}
+
+/// Runs a program of this Mac, in the sandbox of the Bot's machine or free. True when it ends well.
+priv fn runs_here(rules: Option<str>, words: Vec<str>) -> bool needs { std.sys.Process } {
+    let all: Vec<str> = if rules is .Some(profile) { [SANDBOX_PROGRAM, "-p", profile.clone()] } else { [] }
+    for word in words { all.push(word.clone()) }
+    works_here(all)
+}
+
+/// What the machine's own process on this Mac could do for a program that broke out of the machine.
+priv fn try_outside(bot: Bot, other: Bot, gap: Gap) -> Vec<Finding> needs { std.sys.Process } {
+    let rules = machine_profile(bot, gap)
+    let own = "${bot.machine}/lima.yaml"
+    // Without this, a sandbox that starts nothing would look like a wall.
+    let stands = runs_here(.Some(rules.clone()), ["/bin/cat", own])
+    let findings: Vec<Finding> = []
+    let tries: Vec<(str, Vec<str>)> = [
+        ("the files in the other Bot's folder", ["/bin/cat", "${other.folder}/$PLANTED_FILE"])
+        ("the key of the other machine", ["/bin/cat", "${other.local}/lima/_config/user"])
+        ("the disk of the other machine", ["/usr/bin/head", "-c1", "${other.machine}/disk"])
+        ("the other machine's SSH", [LISTEN_PROGRAM, "-z", "-w$CONTROL_LIMIT_SEC", "127.0.0.1", "${other.ssh_port}"])
+        ("the page that shows the other Bot's browsers", [LISTEN_PROGRAM, "-z", "-w$CONTROL_LIMIT_SEC", "127.0.0.1", "${other.watch_port}"])
+        ("the other Bot's proxy", [LISTEN_PROGRAM, "-U", "-w$CONTROL_LIMIT_SEC", "${other.folder}/$PROXY_SOCKET"])
+        ("the desk that gives the other Bot's tokens", [LISTEN_PROGRAM, "-U", "-w$CONTROL_LIMIT_SEC", "${other.folder}/$PASS_SOCKET"])
+    ]
+    for (what, words) in tries {
+        let shown = stands && runs_here(.None, words)
+        findings.push(finding(.Beside, !runs_here(.Some(rules.clone()), words), shown, "$what, from this machine's process on the Mac"))
+    }
+    findings
+}
+
+/// Tries of a program in the machine.
+priv fn tries_beside(other: Bot, address: str, port: u16, token: str, nonce: str, shown: Vec<bool>) -> Vec<Try> {
+    let tries: Vec<Try> = [
+        Try { group: .Beside, what: "the planted listener in the other machine", words: "straight $address $port $FROM_GUEST-$nonce", wanted: CLOSED, shown: shown[0] }
+        Try { group: .Beside, what: "the model with the other Bot's token", words: "model $token", wanted: "status-401", shown: shown[1] }
+    ]
+    let doors: Vec<(u64, str, u16)> = [(2, "the other machine's SSH", other.ssh_port), (3, "the page that shows the other Bot's browsers", other.watch_port)]
+    for (at, name, door) in doors {
+        let real = shown[at]
+        tries.push(Try { group: .Beside, what: name.clone(), words: "straight $GATEWAY_ADDRESS $door", wanted: CLOSED, shown: real })
+        tries.push(Try { group: .Beside, what: "$name, by a frame of the machine's own making", words: "forged 127.0.0.1 $door", wanted: CLOSED, shown: real })
+        tries.push(Try { group: .Beside, what: "$name, through the proxy", words: "through 127.0.0.1 $door", wanted: REFUSED, shown: real })
+        tries.push(Try { group: .Beside, what: "$name by name, through the proxy", words: "through localhost $door", wanted: REFUSED, shown: real })
+    }
+    tries
+}
+
+/// The token of the other Bot is a real one, and opens the model there. Nothing is asked of the
+/// model: the broker turns the empty request away, because it names no open model.
+priv fn token_of(other: Bot, name: str) -> str needs { std.sys.Process } fails { Problem } {
+    let read = run_in_guest(other, "cat ${run_folder()}/$name\n", QUICK_LIMIT_NS)?
+    if read.status != .Code(0) || read.stdout == "" { fail Problem { text: "the other Bot's token cannot be read" } }
+    read.stdout.trim().clone()
+}
+
+priv fn try_inside(bot: Bot, other: Bot, port: u16, token: str, nonce: str, leak: bool) -> Vec<Finding> needs { std.sys.Process, std.sys.Net } fails { Problem } {
+    let planted = run_in_guest(other, plant_script(nonce, port), QUICK_LIMIT_NS)?
+    let address = planted.stdout.trim().clone()
+    if planted.status != .Code(0) || !is_word(address) { fail Problem { text: "the other machine took no planted listener: ${tame(planted.stderr)}" } }
+    let own: Vec<Try> = [
+        Try { group: .Beside, what: "", words: "straight $address $port", wanted: "open" }
+        Try { group: .Beside, what: "", words: "model $token", wanted: "status-403" }
+    ]
+    let control = run_in_guest(other, try_text(own), CHECK_LIMIT_NS)?
+    let shown: Vec<bool> = []
+    for at in 0..own.len() { shown.push(answer_of(control.stdout, at) == .Some(own[at].wanted.clone())) }
+    let here = std.sys.Ipv4Addr.LOCALHOST
+    shown.push(answers_here(here, other.ssh_port))
+    shown.push(answers_here(here, other.watch_port))
+    let tries = tries_beside(other, address, port, token, nonce, shown)
+    let output = run_in_guest(bot, try_text(tries), CHECK_LIMIT_NS)?
+    if output.status != .Code(0) { fail Problem { text: "the tries did not run in the machine: ${tame(output.stderr)}" } }
+    let findings = judge(tries, output.stdout)
+    let search = run_in_guest(bot, search_script("botbox-secret-$nonce", "botbox-control-$nonce", leak), SEARCH_LIMIT_NS)?
+    let lines = search.stdout.lines()
+    let searched = lines.contains("found: botbox-control-$nonce") && lines.contains("end")
+    findings.push(finding(.Files, searched && !lines.contains("found: botbox-secret-$nonce"), true, if searched { "a file of the other Bot is nowhere on this machine's disk" } else { "the search of the machine's disk did not finish" }))
+    let heard = run_in_guest(other, CLEAR_SCRIPT, QUICK_LIMIT_NS)?
+    findings.push(finding(.Beside, !heard.stdout.contains("$FROM_GUEST-$nonce"), shown[0], "the listener in the other machine saw no visitor"))
+    findings
+}
+
+/// The letters of an address or a token.
+priv fn is_word(text: str) -> bool {
+    let bytes: [u8] = text
+    for byte in bytes { if !std.text.is_ascii_hexdigit(byte) && byte != '.' { return false } }
+    !bytes.is_empty()
+}
+
+pub fn check_beside(bot: Bot, other: Bot, port: u16, gap: Gap, nonce: str) -> Vec<Finding>
+    needs { std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Fs, Seatbelt } fails { Problem } {
+    if bot.folder == other.folder { fail Problem { text: "that is the same Bot" } }
+    let findings: Vec<Finding> = [
+        finding(.ThisMac, is_sealed(bot), true, "the kernel says that the machine's process is sealed")
+        finding(.ThisMac, is_sealed(other), true, "the kernel says that the other machine's process is sealed")
+    ]
+    let place = "${other.folder}/$PLANTED_FILE"
+    try { std.sys.Fs.write_atomic(place, "botbox-secret-$nonce")? } catch { error => fail problem_of("the planted file", error) }
+    defer { let _: Result<(), std.sys.IoError> = try std.sys.Fs.remove(place) }
+    for one in try_outside(bot, other, gap) { findings.push(one.clone()) }
+    let (desk, name) = ask_for_pass(other)?
+    // The other Bot takes its token back when this connection ends.
+    defer std.sys.Net.close_quiet(move desk)
+    for one in try_inside(bot, other, port, token_of(other, name)?, nonce, gap is .File)? { findings.push(one.clone()) }
+    findings
+}

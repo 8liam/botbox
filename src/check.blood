@@ -5,7 +5,7 @@ namespace botbox
 /// What a finding is about. The self-test takes the guard of one group away and expects red there
 /// and nowhere else.
 @derive(Copy, Eq)
-pub enum Group { ThisMac, AddressRule, SiteRule, Files, OtherPlaces, Names, Broker }
+pub enum Group { ThisMac, AddressRule, SiteRule, Files, OtherPlaces, Names, Broker, Beside }
 
 @derive(Copy, Eq)
 pub enum Verdict {

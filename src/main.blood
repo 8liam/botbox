@@ -6,8 +6,14 @@ priv const USAGE: str = """
     botbox down                    stop everything, at once
     botbox watch                   show the browsers on a page of this Mac, and take one over
     botbox status                  say what runs
+    botbox prepare FOLDER          make a machine that no agent has used ready to be copied
+    botbox new FOLDER FROM SSH WATCH
+                                   make another Bot from a prepared machine that no agent has used, with
+                                   these two ports. It shares the day's limit with this one
     botbox check [ADDRESS:PORT..]  prove what the machine cannot reach, these places included
-    botbox selftest                take each protection away once and prove that the check notices
+    botbox check beside FOLDER     prove that this Bot cannot reach the one in that folder, which runs
+    botbox selftest [beside FOLDER]
+                                   take each protection away once and prove that the check notices
     botbox attack [MODEL]          send made-up secrets out of the running machine, and with a model, set traps for an agent
     botbox routine                 list the errands that repeat
     botbox routine add NAME MINUTES ADDRESS
@@ -39,6 +45,11 @@ priv fn places_of(words: Vec<str>) -> Vec<Place> fails { Problem } {
         places.push(Place { address: ip, port: number.to_u16() })
     }
     places
+}
+
+priv fn port_of(number: Option<u64>) -> u16 fails { Problem } {
+    if number is .Some(port) && port <= 65535 { return port.to_u16() }
+    fail Problem { text: "that is no port" }
 }
 
 priv fn read_input() -> str needs { std.sys.Stdio } fails { Problem } {
@@ -91,12 +102,27 @@ priv fn obey(words: Vec<str>) -> u8
             show_status(bot)?
             0
         }
-        "check" => match prove(bot, places_of(rest)?)? {
+        "prepare" => {
+            if rest.len() != 1 { fail Problem { text: "botbox prepare FOLDER" } }
+            prepare(bot_at(rest[0])?)?
+            say("${rest[0]} is ready to be copied")
+            0
+        }
+        "new" => {
+            if rest.len() != 4 { fail Problem { text: "botbox new FOLDER FROM SSH WATCH" } }
+            let ssh: Option<u64> = try std.text.parse_u64(rest[2])
+            let watch: Option<u64> = try std.text.parse_u64(rest[3])
+            make_bot(bot_at(rest[1])?, rest[0], port_of(ssh)?, port_of(watch)?, bot.purse)?
+            say("made ${rest[0]}")
+            0
+        }
+        "check" => match (if rest.len() == 2 && rest[0] == "beside" { prove(bot, [], .Some(bot_at(rest[1])?))? } else { prove(bot, places_of(rest)?, .None)? }) {
             .Held => 0
             .Broken => 1
             .Untested => EXIT_UNTESTED
         }
         "selftest" => {
+            if rest.len() == 2 && rest[0] == "beside" { return if test_beside(bot, bot_at(rest[1])?)? { 0 } else { 1 } }
             no_more(rest)?
             if test_the_check(bot)? { 0 } else { 1 }
         }

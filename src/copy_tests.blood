@@ -1,0 +1,14 @@
+namespace botbox
+
+test "a copy makes keys of its own and trusts one key" {
+    let script = renew_script("ssh-ed25519 AAAA lima")
+    assert script.contains("'ssh-ed25519 AAAA lima' >~/.ssh/authorized_keys")
+    assert script.contains("ssh-keygen -qA")
+    assert script.contains("/etc/machine-id")
+}
+
+test "a token goes into a script only when it is one" {
+    assert is_word("192.168.5.2")
+    assert is_word("ab12")
+    for bad in ["", "a b", "$(id)", "x'"] { assert !is_word(bad) }
+}

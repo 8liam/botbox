@@ -15,7 +15,7 @@ priv fn answer_to(request: str) -> str needs { std.sys.Net, std.sys.Poll, std.sy
     let served: Result<(), std.sys.IoError> = try {
         std.sys.Net.send(program, std.bytes.of_str(request))?
         std.sys.Net.shutdown_write(program)?
-        serve_client(client, Gate { folder: "/bot", trial: .None, gap: .None })?
+        serve_client(client, Gate { folder: "/bot", trial: [], gap: .None })?
     }
     std.sys.Net.close_quiet(move client)
     if served is .Err(error) { fail error }
@@ -107,8 +107,8 @@ test "the end of a head can lie across two reads" {
     assert head_end(std.bytes.Bytes.from_vec(std.bytes.of_str("GET / HTTP/1.1\r\n\r")), 10) is .None
 }
 
-priv fn check_of(host: str, port: u16, trial: Option<u16>, gap: Gap) -> str needs { std.sys.Fs } {
-    let checked: Result<(), Denial> = try check_site(Wanted { host: host.clone(), port, opening: "" }, Gate { folder: "/bot", trial, gap })
+priv fn check_of(host: str, port: u16, trial: Vec<u16>, gap: Gap) -> str needs { std.sys.Fs } {
+    let checked: Result<(), Denial> = try check_site(Wanted { host: host.clone(), port, opening: "" }, Gate { folder: "/bot", trial: trial.clone(), gap })
     match checked {
         .Ok(_) => "open"
         .Err(denial) => denial.reason()
@@ -117,17 +117,17 @@ priv fn check_of(host: str, port: u16, trial: Option<u16>, gap: Gap) -> str need
 
 test "a site that nobody opened is refused before it is looked up" {
     provide { std.sys.MemFs } {
-        assert check_of("site.example", 443, .None, .None) == "not an open site"
-        assert check_of("site.example", 4000, .Some(4000), .None) == "open"
-        assert check_of("site.example", 443, .Some(4000), .None) == "not an open site"
-        assert check_of("site.example", 443, .None, .Sites) == "open"
+        assert check_of("site.example", 443, [], .None) == "not an open site"
+        assert check_of("site.example", 4000, [4000], .None) == "open"
+        assert check_of("site.example", 443, [4000], .None) == "not an open site"
+        assert check_of("site.example", 443, [], .Sites) == "open"
     }
 }
 
 test "without a log nothing is let out" {
     provide { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Dns.Memory, std.sys.MemFs } {
         // The folder is missing, so the log cannot be written.
-        let connected: Result<std.os.Fd, Denial> = try connect_site(Wanted { host: "site.example", port: 4000, opening: "" }, Gate { folder: "/gone", trial: .Some(4000), gap: .None })
+        let connected: Result<std.os.Fd, Denial> = try connect_site(Wanted { host: "site.example", port: 4000, opening: "" }, Gate { folder: "/gone", trial: [4000], gap: .None })
         match move connected {
             .Ok(site) => {
                 std.sys.Net.close_quiet(move site)

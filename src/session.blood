@@ -71,6 +71,8 @@ priv fn await_tunnel(bot: Bot) needs { std.sys.Process } fails { Problem } {
 priv enum Task {
     Serve
     Check { places: Vec<Place>, port: u16 }
+    /// The check between this Bot and another one that runs.
+    Beside { other: Bot, port: u16 }
 }
 
 /// Watches over the machine until a person ends it. Whatever breaks ends the run.
@@ -148,6 +150,7 @@ priv fn do_task(bot: Bot, browser_listener: std.os.Fd, gap: Gap, task: Task, sig
                 []
             }
             .Check { places, port } => run_checks(bot, port, places, gap, nonce()?)?
+            .Beside { other, port } => check_beside(bot, other, port, gap, nonce()?)?
         }
     }
     std.sys.IoChild.abort(move tunnel)
@@ -171,7 +174,11 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
     let broker = Broker { folder: bot.folder.clone(), purses: purses_of(bot), key: stored_key(), upstream: real_upstream() }
     let passes = std.sync.Mutex.new<Vec<Pass>>([])
     defer { let _ = std.sync.Mutex.into_inner(move passes) }
-    let trial: Option<u16> = if task is .Check { port, .. } { .Some(port) } else { .None }
+    let trial: Vec<u16> = match task {
+        .Check { port, .. } => [port]
+        .Beside { other, .. } => [other.ssh_port, other.watch_port]
+        _ => []
+    }
     let gate = Gate { folder: bot.folder.clone(), trial, gap }
     let ended = std.sync.Atomic.new(false)
     let done: Result<Vec<Finding>, Problem> = scope {
@@ -251,20 +258,52 @@ priv fn count(findings: Vec<Finding>, verdict: Verdict) -> u64 {
     number
 }
 
-/// Runs the check on a machine that nobody uses. The worst of all verdicts.
-pub fn prove(bot: Bot, places: Vec<Place>) -> Verdict
+/// The worst of all verdicts, said aloud.
+priv fn sum_up(findings: Vec<Finding>) -> Verdict needs { std.sys.Stdio } {
+    show(findings)
+    let broken = count(findings, .Broken)
+    let untested = count(findings, .Untested)
+    say("${count(findings, .Held)} held, $broken broken, $untested untested")
+    if broken > 0 { .Broken } else if untested > 0 { .Untested } else { .Held }
+}
+
+/// Runs the check on a machine that nobody uses, or with `other` the check between two of them.
+pub fn prove(bot: Bot, places: Vec<Place>, other: Option<Bot>) -> Verdict
     needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
     fails { Problem } {
     let lock = take_lock(bot)?
     defer std.sys.Fs.close_quiet(move lock)
     let signals = watch_signals()?
     defer { std.sys.Signals.close(move signals) ?? () }
-    let findings = run(bot, .None, .Check { places: places.clone(), port: free_port()? }, signals)?
-    show(findings)
-    let broken = count(findings, .Broken)
-    let untested = count(findings, .Untested)
-    say("${count(findings, .Held)} held, $broken broken, $untested untested")
-    if broken > 0 { .Broken } else if untested > 0 { .Untested } else { .Held }
+    let port = free_port()?
+    let task: Task = if other is .Some(one) { .Beside { other: one.clone(), port } } else { .Check { places: places.clone(), port } }
+    sum_up(run(bot, .None, task, signals)?)
+}
+
+/// Takes one wall between two Bots away at a time and expects red.
+pub fn test_beside(bot: Bot, other: Bot) -> bool
+    needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt }
+    fails { Problem } {
+    let lock = take_lock(bot)?
+    defer std.sys.Fs.close_quiet(move lock)
+    let signals = watch_signals()?
+    defer { std.sys.Signals.close(move signals) ?? () }
+    let port = free_port()?
+    let door = Plant { address: std.sys.Ipv4Addr.LOCALHOST, port: other.ssh_port }
+    let rounds: Vec<(str, Gap, Group)> = [
+        ("the seal lets the other machine's SSH through", .Network(door), .Beside)
+        ("the proxy lets the other machine's SSH through", .Proxy(door), .Beside)
+        ("a file of the other Bot lies in the machine", .File, .Files)
+    ]
+    let good = true
+    for (name, gap, group) in rounds {
+        let findings = run(bot, gap, .Beside { other: other.clone(), port }, signals)?
+        let noticed = only_red(findings, group)
+        say("${if noticed { "noticed " } else { "MISSED  " }}  $name")
+        for one in findings { if one.verdict == .Broken { say("          ${one.what}") } }
+        good = good && noticed
+    }
+    sum_up(run(bot, .None, .Beside { other: other.clone(), port }, signals)?) != .Broken && good
 }
 
 /// Whether red stands in this group, and in no other.

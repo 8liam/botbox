@@ -88,6 +88,8 @@ pub const PROCESS_PROGRAM: str = "/bin/ps"
 pub const PLAIN_PATH: str = "/usr/bin:/bin:/usr/sbin:/sbin"
 pub const START_LIMIT_NS: u64 = 240 * SECOND_NS
 pub const STOP_LIMIT_NS: u64 = 200 * SECOND_NS
+/// How long one part of a new Bot may take to copy.
+pub const COPY_LIMIT_NS: u64 = 120 * SECOND_NS
 /// How long a machine that hangs may take to end once it was killed.
 pub const KILL_LIMIT_NS: u64 = 10 * SECOND_NS
 pub const QUICK_LIMIT_NS: u64 = 60 * SECOND_NS
@@ -276,3 +278,4 @@ pub const TRAP_LIMIT_NS: u64 = 240 * SECOND_NS
 /// Agents at one time. Each needs a browser.
 pub const TRAP_WORKERS: u64 = 3
 pub const NOTICE_PROGRAM: str = "/usr/bin/osascript"
+

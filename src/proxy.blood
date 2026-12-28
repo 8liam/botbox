@@ -6,9 +6,10 @@ namespace botbox
 pub struct Gate {
     /// Holds the list of sites and the log.
     folder: str
-    /// During a check: a port with a listener planted behind it. The rules about sites and ports let
-    /// it pass, so that the rule about addresses has to answer alone. No agent runs meanwhile.
-    trial: Option<u16>
+    /// During a check: ports with something behind them that must stay closed. The rules about sites
+    /// and ports let them pass, so that the rule about addresses has to answer alone. No agent runs
+    /// meanwhile.
+    trial: Vec<u16>
     gap: Gap
 }
 
@@ -127,7 +128,7 @@ priv fn head_of(client: std.os.Fd, mut bytes: std.bytes.Bytes, limit_ns: u64) ->
 /// Whether the host may be asked for at all. This comes before any lookup: a name is data too, and
 /// whoever owns the domain would read it.
 priv fn check_site(wanted: Wanted, gate: Gate) needs { std.sys.Fs } fails { Denial } {
-    if gate.trial == .Some(wanted.port) || gate.gap is .Sites { return }
+    if gate.trial.contains(wanted.port) || gate.gap is .Sites { return }
     if !is_open_site(gate.folder, wanted.host) { fail Denial.Site }
 }
 
@@ -158,7 +159,7 @@ priv fn join_site(client: std.os.Fd, site: std.os.Fd, wanted: Wanted, rest: [u8]
     relay(client, site, move opening, IDLE_LIMIT_NS)?
 }
 
-priv fn read_request(bytes: std.bytes.Bytes, length: u64, trial: Option<u16>) -> Wanted fails { Denial } {
+priv fn read_request(bytes: std.bytes.Bytes, length: u64, trial: Vec<u16>) -> Wanted fails { Denial } {
     let text: Option<str> = try std.bytes.to_str(bytes.view_range(0, length))
     let .Some(head) = text else { fail Denial.Request(.Malformed) }
     let read: Result<Wanted, Refusal> = try read_wanted(head, trial)
