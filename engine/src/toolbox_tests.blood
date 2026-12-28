@@ -20,6 +20,18 @@ test "a call keeps only what the list allows" {
     assert clean_call(SHELL_TOOL, read("{\"command\":\"ls\",\"cwd\":\"/\"}")?) == .Some("{\"command\":\"ls\"}")
 }
 
+test "a target under its other name counts, and never beside the right one" {
+    assert clean_call("browser_type", read("{\"ref\":\"e49\",\"text\":\"a\"}")?) == .Some("{\"target\":\"e49\",\"text\":\"a\"}")
+    assert clean_call("browser_hover", read("{\"ref\":\"e1\",\"target\":\"e2\"}")?) == .Some("{\"target\":\"e2\"}")
+    assert clean_call("browser_hover", read("{\"ref\":7}")?) is .None
+}
+
+test "an agent hears what its call lacks" {
+    assert wrong_with_call("browser_navigate", read("{}")?).starts_with("browser_navigate needs \"url\"")
+    assert wrong_with_call("browser_navigate", read("{\"url\":1}")?) == "\"url\" of browser_navigate has the wrong type."
+    assert wrong_with_call("Bash", read("{}")?) == "There is no tool with this name."
+}
+
 test "a call that does not fit is no call" {
     for (name, arguments) in [("browser_navigate", "{}"), ("browser_navigate", "{\"url\":1}"), ("browser_run_code", "{}"), ("Bash", "{\"command\":\"ls\"}"), (WRITE_TOOL, "{\"path\":\"a\"}")] {
         assert clean_call(name, read(arguments)?) is .None
