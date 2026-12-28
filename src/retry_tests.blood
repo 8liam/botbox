@@ -1,0 +1,21 @@
+namespace botbox
+
+test "the words for a wait name the service and what is wrong" {
+    assert waiting_words("Claude", trouble_of(0)).contains("internet")
+    assert waiting_words("Claude", trouble_of(529)) == "Claude is busy. The bot keeps trying."
+    assert waiting_words("ChatGPT", trouble_of(500)) == "ChatGPT has a problem. The bot keeps trying."
+    assert gave_up_words("Claude", trouble_of(0)).contains("did not answer")
+}
+
+priv fn trouble_in(text: str) -> Trouble {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    codex_trouble(parsed ?? std.json.Value.Null)
+}
+
+test "a trouble of Codex is read from the kind of its error" {
+    assert trouble_in("{\"codexErrorInfo\":{\"responseStreamDisconnected\":{\"httpStatusCode\":503}}}") == Trouble.Busy
+    assert trouble_in("{\"codexErrorInfo\":{\"httpConnectionFailed\":{\"httpStatusCode\":null}}}") == Trouble.Silent
+    assert trouble_in("{\"codexErrorInfo\":\"serverOverloaded\"}") == Trouble.Busy
+    assert trouble_in("{\"codexErrorInfo\":\"other\"}") == Trouble.Broken
+    assert trouble_in("{}") == Trouble.Broken
+}

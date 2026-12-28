@@ -1,0 +1,78 @@
+// What the person reads while an agent program waits for its model's service, and after it gave up.
+namespace botbox
+
+/// The services by the names a person knows.
+priv const CLAUDE_SERVICE: str = "Claude"
+priv const CHATGPT_SERVICE: str = "ChatGPT"
+
+/// Most troubles end with the first retry, so a person hears of the second.
+priv const TOLD_FROM: u64 = 2
+priv const BUSY_ANSWERS: [u64; 3] = [429, 503, 529]
+
+/// Codex keeps the number of an answer inside one of these: {"codexErrorInfo":{"responseStreamDisconnected":{"httpStatusCode":503}}}.
+priv const CODEX_LINE_ERRORS: [str; 4] = ["httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected", "responseTooManyFailedAttempts"]
+/// How Claude Code begins what it says about a request that failed for good.
+priv const CLAUDE_FAILED: str = "API Error"
+priv const CODEX_BUSY: [str; 2] = ["serverOverloaded", "rateLimitExceeded"]
+
+/// What keeps the service from answering a request.
+@derive(Eq)
+enum Trouble { Silent, Busy, Broken }
+
+/// What a run knows about its waiting so far.
+priv struct Waiting {
+    told: bool = false
+    last: Option<Trouble> = .None
+}
+
+/// The trouble behind a number of an answer. 0 stands for no answer at all.
+fn trouble_of(status: u64) -> Trouble {
+    if status == 0 { return .Silent }
+    for busy in BUSY_ANSWERS { if status == busy { return .Busy } }
+    .Broken
+}
+
+fn codex_trouble(error: std.json.Value) -> Trouble {
+    let kind = text_at(error, "codexErrorInfo")
+    for busy in CODEX_BUSY { if kind == busy { return .Busy } }
+    let .Some(info) = error.get_view("codexErrorInfo") else { return .Broken }
+    for line in CODEX_LINE_ERRORS { if info.get_view(line) is .Some(inner) { return trouble_of(number_at(inner, "httpStatusCode")) } }
+    .Broken
+}
+
+fn waiting_words(service: str, trouble: Trouble) -> str {
+    match trouble {
+        .Silent => "$service does not answer. Is this Mac on the internet? The bot keeps trying."
+        .Busy => "$service is busy. The bot keeps trying."
+        .Broken => "$service has a problem. The bot keeps trying."
+    }
+}
+
+fn gave_up_words(service: str, trouble: Trouble) -> str {
+    match trouble {
+        .Silent => "$service did not answer after several tries. Is this Mac on the internet?"
+        .Busy => "$service was too busy, also after several tries. Send your message again later."
+        .Broken => "$service had a problem, also after several tries. Send your message again later."
+    }
+}
+
+/// The last words of a run of Claude Code that ended with an error. Only its own words about the service are replaced.
+fn claude_gave_up(waiting: Waiting, text: str) -> str {
+    if waiting.last is .Some(trouble) && text.starts_with(CLAUDE_FAILED) { gave_up_words(CLAUDE_SERVICE, trouble) } else { short_text(text, SHOWN_STEP_BYTES) }
+}
+
+/// The last words of a run that Codex ended with an error.
+fn codex_gave_up(error: std.json.Value) -> str {
+    match codex_trouble(error) {
+        .Broken => "Codex ended the run: ${short_text(text_at(error, "message"), SHOWN_STEP_BYTES)}"
+        trouble => gave_up_words(CHATGPT_SERVICE, trouble)
+    }
+}
+
+/// Tells the person once in a run. The next line of the talk makes it void.
+priv fn hear_retry(mut waiting: Waiting, folder: str, service: str, attempt: u64, trouble: Trouble) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    waiting.last = .Some(trouble.clone())
+    if waiting.told || attempt < TOLD_FROM { return }
+    waiting.told = true
+    record(folder, "wait", [("text", waiting_words(service, trouble))])?
+}

@@ -207,6 +207,7 @@ priv fn follow_codex(mut child: std.sys.IoChild, mut reader: Reader, thread: str
     let turn = ""
     let before: Option<CodexUse> = .None
     let said = ""
+    let waiting = Waiting {}
     tell_codex(mut child, 20, "turn/start", turn_params(thread, work.message))?
     while !std.tasks.scope_cancelled() {
         if wanted is .None && work.routine != "" && std.sys.Clock.now() - begun > ROUTINE_LIMIT_NS { wanted = .Some(ending("limit", "The routine took too long.", 0)) }
@@ -249,12 +250,16 @@ priv fn follow_codex(mut child: std.sys.IoChild, mut reader: Reader, thread: str
                 if codex_is_over(params) { wanted = .Some(ending("limit", "The plan's limit is reached. The bot does not go on as paid use.", 0)) }
                 if codex_windows(params) is .Some(windows) && full_window(windows, reserve_of(bot)) is .Some(full) { wanted = .Some(ending("limit", "$REST_IS_YOURS: $full.", 0)) }
             }
+            "error" => {
+                let .Some(error) = params.get_view("error") else { continue }
+                if flag_at(params, "willRetry") { hear_retry(mut waiting, folder_of(bot, work), CHATGPT_SERVICE, TOLD_FROM, codex_trouble(error))? }
+            }
             "turn/completed" => {
                 if wanted is .Some(end) { return end.clone() }
                 let .Some(result) = params.get_view("turn") else { continue }
                 if text_at(result, "status") == "completed" { return Ending { said, ..ending("done", "", 0) } }
                 let error = if result.get_view("error") is .Some(found) { found.to_owned() } else { std.json.Value.Null }
-                return ending(if text_at(error, "codexErrorInfo") == "usageLimitExceeded" { "limit" } else { "broken" }, "Codex ended the run: ${short_text(text_at(error, "message"), SHOWN_STEP_BYTES)}", 0)
+                return ending(if text_at(error, "codexErrorInfo") == "usageLimitExceeded" { "limit" } else { "broken" }, codex_gave_up(error), 0)
             }
             _ => {}
         }
