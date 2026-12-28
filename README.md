@@ -4,14 +4,14 @@ A computer of its own for an AI agent that browses the web, on your Mac.
 
 The agent runs on the Mac, on your own Claude plan or with an API key. Its tools act in a full Linux desktop with a browser, a shell and passwordless sudo. It reaches the web sites that you open for it, one by one. `botbox check` tries to get from the machine to your files, your Mac, your home network and your tailnet, and says what it found.
 
-**Status: early.** The sealed start, the proxy, the check, the broker for the API key and Claude Code in the machine work. The agent on your own plan was tested with a scripted stand-in for the model and not yet with a real one. Attacks with a made-up secret were tried, and with every site open some of them got it out. Nothing exists for signed-in sites. Do not give it a real password.
+**Status: early.** The sealed start, the proxy, the check, the broker for the API key and Claude Code in the machine work. The agent on your own plan was tested with a scripted stand-in for the model and with a few runs of a real one. Attacks with a made-up secret were tried, and with every site open some of them got it out. Nothing exists for signed-in sites. Do not give it a real password.
 
 ## How it works
 
 - The computer is a virtual machine that runs [T3 OS](https://github.com/pingdotgg/t3os), through the [ARM64 port](https://github.com/KeystoneScience/t3os-mac-legacy) for Apple silicon.
 - The process behind the machine runs in a macOS sandbox that denies it every outgoing connection. Root inside the machine cannot change that.
 - The one way out is a small proxy on the Mac. It serves the sites on your list, on ports 80 and 443 and at public IPv4 addresses, and refuses everything else. Every request is in a log.
-- With `botbox say`, Claude Code runs on the Mac as Anthropic ships it, signed in by you with your own plan. It gets the browser, a shell and the files of the machine as tools, and nothing else: no tool of its own, no connector of your account, no setting of yours. It stands in a macOS sandbox. Your sign-in never enters the machine, and botbox does not read it.
+- With `botbox say`, Claude Code runs on the Mac as Anthropic ships it, with the sign-in that you already have. It gets the browser, a shell and the files of the machine as tools, and nothing else: no tool of its own, no connector of your account, no setting of yours. It stands in a macOS sandbox. Your sign-in never enters the machine, and botbox does not read it. The model does not get your name, e-mail address or folders either.
 - Bots leave 30 percent of your plan to you, and each has a share of its own for the day. They never go on into paid use, and never change to the API key by themselves.
 - With `botbox-claude`, Claude Code runs in the machine and uses an API key. The key stays on the Mac, in the Keychain. The machine gets a random token that a broker on the Mac exchanges for answers of the model, and that dies with the run it was made for. The broker writes every request anew and has a limit for the day.
 - The agent browses with a real Chrome through its accessibility tree: names, roles and links as text. Screenshots are turned off. The tree of a page goes to a file that the agent searches, so a big page costs little.
@@ -27,7 +27,7 @@ The agent runs on the Mac, on your own Claude plan or with an API key. Its tools
 
 ## Use
 
-`botbox sign-in` starts the sign-in of Claude Code, once for all bots. Then, while `botbox up` runs:
+The bots use the Claude Code that is installed and signed in on this Mac. If it is not signed in yet, `botbox sign-in` starts that. While `botbox up` runs:
 
 ```sh
 botbox open "*"
@@ -81,7 +81,7 @@ Not covered:
 - What you type while you have the browser. It goes into the machine, and root there can read it. Type no password.
 - An unknown hole in macOS or its virtualization. The process that runs the virtual hardware belongs to Apple and stands outside the sandbox.
 - What an open site does with the data it gets. The agent can send an open site anything it can read, and a page can talk it into that. With every site open, a program got a made-up secret out in an address, in a form and in the name of a site, and an agent typed one into a shop's form. Use `*` only for a machine that holds nothing worth taking. [The attack round](docs/DESIGN.md#the-attack-round) has the results.
-- A real model on your plan. The wall around Claude Code on the Mac was tried with a scripted stand-in, see [The agent on the Mac](docs/DESIGN.md#the-agent-on-the-mac). A real agent has not read the open web this way.
+- A hole in Claude Code itself. It has to read its sign-in, so its sandbox opens your login Keychain for it. Whoever took over that program could read what the Keychain gives out without asking, and could damage the file. The model has no tool that reaches there. See [The agent on the Mac](docs/DESIGN.md#the-agent-on-the-mac).
 - What the agent on the Mac knows. Its login is out of reach for the machine, but it can repeat there whatever stands in its conversation. Tell it nothing private.
 - Software that already runs on the Mac under your account. It can change all of this, and it can ask the Keychain for the API key.
 - Runs that share the machine. They are one user there, so one can take the token of another while that one lives.
