@@ -579,6 +579,11 @@ priv fn is_at(room: str, talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Erra
     std.sync.Mutex.with(talk) { mut now => now.busy && now.room == room || now.waiting.any({ work => work.room.id == room }) } || room == "" && std.sync.Mutex.with(errand) { mut now => now.routine != "" }
 }
 
+/// The room of the message that is worked on now, or a sign that is no room.
+priv fn room_at_work(talk: std.sync.Mutex<Talk>) -> str {
+    std.sync.Mutex.with(talk) { mut now => if now.busy && now.room != "" { now.room.clone() } else { NO_ROOM_SIGN } }
+}
+
 /// Puts a message in line. Who sends it can miss the answer and send it again. All orders come one
 /// after the other.
 priv fn take_message(bot: Bot, id: str, work: Work, talk: std.sync.Mutex<Talk>) -> str needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
@@ -650,6 +655,7 @@ priv fn obey_person(order: std.json.Value, bot: Bot, talk: std.sync.Mutex<Talk>,
             "forgotten"
         }
         "state" => if is_busy(talk, errand) { "busy" } else { "idle" }
+        "room" => room_at_work(talk)
         _ => "unknown"
     }
 }

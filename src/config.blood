@@ -345,6 +345,8 @@ pub const ROOMS_FOLDER: str = "rooms"
 pub const OLD_TALKS_FOLDER: str = "talks"
 /// What a bot answers in a group when it has nothing to add.
 pub const ROOM_PASS: str = "PASS"
+/// Stands for the direct talk and for no work. No room can have this name.
+const NO_ROOM_SIGN: str = "."
 pub const MOST_MEMBERS: u64 = 16
 pub const MOST_MEMBER_NAME_BYTES: u64 = 200
 /// What the person made the bot for, and the model it uses.
