@@ -94,6 +94,20 @@ The other limits are those of Claude Code: a hole in Codex itself could read the
 
 What stays open: the agent can repeat into the machine whatever stands in its conversation. All bots of a person share one home folder of the program, because they share the sign-in. The sandbox keeps each from the talks of the others. The program can talk to its Keychain, or it could not sign in.
 
+## Talks and groups
+
+The direct talk with the person lies in the bot's folder. A bot can also take part in groups with other bots. Whoever runs a group hands each bot its turns, and botbox keeps the bot's side of it in `rooms/NAME`: a session of the agent program and a `talk.jsonl` of its own, so a group knows nothing of the direct talk and nothing of another group. All talks of a bot share its machine, its notes, its limits and its share of the day, and are worked on one after the other.
+
+An order for a turn holds what was said since the last one, each entry with its speaker. The agent gets it as one JSON object in a line. A bot's text cannot leave its own line, so it cannot pass for the person's. The standing text of a turn says that only the person's lines are instructions and that other bots are read like a page. That is a request to a model and no wall. What follows from it:
+
+- A page that talks one bot into something can speak through it to every bot of its groups.
+- A bot with a short list of sites can tell a bot that has `*`, and that one can send it anywhere. So in a group the widest list counts for what all of them know.
+- Approvals do not change. A step that sends, buys or deletes waits for the person, whoever wished for it.
+
+`botbox clear` puts a talk away: the bot forgets it, and its file moves to `talks/`. The agent program's own record of it stays in its home folder. Claude Code would delete a talk after 30 days without use, and the bot would forget it. botbox sets that to ten years. When the record is gone all the same, the talk begins anew and says so.
+
+Tried in December 2026 with the scripted stand-in: two rooms and the direct talk at the same time, stopping one of them, the same turn sent twice, a restart, a lost session, and clearing with the machine on and off.
+
 ## Several bots
 
 A bot is a folder with a machine, ports, a list of sites, a browser profile and a talk of its own. `BOTBOX_HOME` names it. The day's limit of the API key covers all of them together.

@@ -336,6 +336,17 @@ pub const TALK_NAME_FILE: str = "talk.txt"
 /// The same for Codex, which does not know the talks of the other program.
 pub const CODEX_TALK_FILE: str = "codex-talk.txt"
 pub const TALK_NAME_BYTES: u64 = 36
+/// For how many days the agent program keeps a talk that nobody goes on with. Its own rule is 30, and
+/// a bot would forget.
+pub const KEPT_TALK_DAYS: u64 = 3650
+/// The bot's side of each group it is in, one folder for each.
+pub const ROOMS_FOLDER: str = "rooms"
+/// Talks that the person put away.
+pub const OLD_TALKS_FOLDER: str = "talks"
+/// What a bot answers in a group when it has nothing to add.
+pub const ROOM_PASS: str = "PASS"
+pub const MOST_MEMBERS: u64 = 16
+pub const MOST_MEMBER_NAME_BYTES: u64 = 200
 /// What the person made the bot for, and the model it uses.
 pub const JOB_FILE: str = "job.txt"
 pub const MODEL_FILE: str = "model.txt"

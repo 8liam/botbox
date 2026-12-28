@@ -35,7 +35,7 @@ botbox job "Find price errors on desk lamps and tell me which are real."
 botbox say "Begin with three Australian shops."
 ```
 
-What the bot says and does goes to `talk.jsonl` in its folder, one line of JSON each.
+What the bot says and does goes to `talk.jsonl` in its folder, one line of JSON each. `botbox clear` puts the talk away in `talks/` and begins a new one. [Groups of several bots](docs/DESIGN.md#talks-and-groups) have talks of their own.
 
 `botbox-claude` is the way with an API key. It takes the arguments of `claude` and runs Claude Code in the machine while `botbox up` runs. Each folder on the Mac has an empty folder of its own in the machine. Nothing is copied between them. Settings and instructions that lie in such a folder are not read.
 
