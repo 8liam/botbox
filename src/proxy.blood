@@ -138,6 +138,13 @@ priv fn check_site(wanted: Wanted, gate: Gate) needs { std.sys.Fs } fails { Deni
     if !is_open_site(gate.folder, wanted.host) { fail Denial.Site }
 }
 
+/// A page that hangs is often one slow site. The log then says which one, and what took so long.
+fn note_slow(gate: Gate, wanted: Wanted, began: u64, what: str) needs { std.sys.Fs, std.sys.Clock } {
+    let waited = std.sys.Clock.now() - began
+    if waited < SLOW_SITE_NS { return }
+    let _: Result<(), std.sys.IoError> = try note(gate.folder, "slow to $what ${wanted.host}:${wanted.port}, ${waited / SECOND_NS} s")
+}
+
 priv fn connect_site(wanted: Wanted, gate: Gate) -> std.os.Fd needs { std.sys.Dns, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Denial } {
     check_site(wanted, gate)?
     if (try note(gate.folder, "open ${wanted.host}:${wanted.port}")).is_err() { fail Denial.Log }
@@ -145,9 +152,14 @@ priv fn connect_site(wanted: Wanted, gate: Gate) -> std.os.Fd needs { std.sys.Dn
     if gate.gap is .Proxy(plant) && wanted.host == plant.address.text() && wanted.port == plant.port { planted = .Some(plant.address) }
     // The router may answer from inside at the address that the internet sees this home at.
     let .Some(home) = kept_home(gate.folder) else { fail Denial.Address }
-    let ip = if planted is .Some(address) { address } else { find_site(wanted.host, home)? }
+    let began = std.sys.Clock.now()
+    let found: Result<std.sys.Ipv4Addr, Denial> = if planted is .Some(address) { .Ok(address) } else { try find_site(wanted.host, home) }
+    note_slow(gate, wanted, began, "look up")
+    let ip = found?
     let limit = std.os.Timespec { sec: CONNECT_LIMIT_SEC, nsec: 0 }
+    let looked = std.sys.Clock.now()
     let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip, port: wanted.port }, .Some(limit))
+    note_slow(gate, wanted, looked, "reach")
     match move connected {
         .Ok(site) => site
         .Err(_) => fail Denial.Silent
