@@ -145,8 +145,9 @@ pub const WATCH_SCRIPT: str = """
       at("proposal").hidden = !id;
       if (!id) return;
       const { site, to, act, fields, hidden } = proposal.shown;
-      at("what").textContent = "The agent wants to press \\u201c" + plain(act.trim() || "a button without words") + "\\u201d at " + (site || "a page without an address") + (to === site ? "" : ", which sends it to " + (to || "an unknown address"));
-      at("fields").replaceChildren(...fields.flatMap(([name, value]) => {
+      // The words of the page never stand in this sentence, for they could end it and name another site.
+      at("what").textContent = "The agent wants to press a button at " + (site || "a page without an address") + (to === site ? "" : ", which sends it to " + (to || "an unknown address")) + ".";
+      at("fields").replaceChildren(...[["Button", act.trim() || "a button without words"], ...fields].flatMap(([name, value]) => {
         const term = document.createElement("dt");
         const text = document.createElement("dd");
         term.textContent = plain(name);
