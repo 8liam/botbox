@@ -1,6 +1,6 @@
 namespace botbox
 
-priv fn a_desk(stand_in: Option<u16>) -> Desk { Desk { home: "/bots/agent", program: "/opt/claude", work: "/bots/agent/work/ab12", socket: "/bots/one/tools.sock", gate_port: 5000, stand_in } }
+priv fn a_desk(stand_in: Option<u16>) -> Desk { Desk { home: "/bots/agent", user: "me", keychain: "/Users/me.x/Library/Keychains/login.keychain-db", program: "/opt/claude", work: "/bots/agent/work/ab12", socket: "/bots/one/tools.sock", gate_port: 5000, stand_in } }
 
 /// What the program reports when all is well, with one part of it changed.
 priv fn a_report(from: str, to: str) -> std.json.Value fails { Problem } {
@@ -16,6 +16,12 @@ test "the agent program reaches the bridge and the gate only" {
     assert profile.split(NETWORK_OUT).len() == 2
     assert profile.contains("$NETWORK_OUT (literal \"/bots/one/tools.sock\") (remote tcp \"localhost:5000\"))")
     assert program_profile(a_desk(.Some(5001))).contains("localhost:5001")
+}
+
+test "the agent program reaches one Keychain, and none in a test" {
+    let profile = program_profile(a_desk(.None))
+    assert profile.contains("(allow file-read-data file-write* (literal \"/Users/me.x/Library/Keychains/login.keychain-db\") (regex #\"^/Users/me\\.x/Library/Keychains/(login\\.keychain-db\\.sb-[^/]*|\\.fl[0-9A-F]+)$$\"))")
+    assert !program_profile(a_desk(.Some(5001))).contains("/Users/me.x")
 }
 
 test "the agent program sees the talks of its own Bot only" {
@@ -58,4 +64,40 @@ test "a run with anything but the listed tools is refused" {
 test "the name of a talk is no option" {
     assert is_talk_name("01234567-89ab-cdef-0123-456789abcdef")
     for bad in ["", "--continue", "../../etc/passwd", "01234567-89ab-cdef-0123-456789abcdeg"] { assert !is_talk_name(bad) }
+}
+
+priv const KNOWN_ACCOUNT: str = """
+    {"seen":3,"oauthAccount":{"accountUuid":"a-1","emailAddress":"someone@example.com","displayName":"Some One","seatTier":null,"profileFetchedAt":7}}
+    """
+
+test "the program of a run does not know who the person is" {
+    let state = nameless_state("{\"theme\":{\"a\":[1]},\"oauthAccount\":{\"accountUuid\":\"old\",\"emailAddress\":\"old@example.com\"}}", KNOWN_ACCOUNT) ?? ""
+    assert !state.contains("example.com") && !state.contains("Some One") && !state.contains("old")
+    assert address_in(state) == "" && address_in(KNOWN_ACCOUNT) == "someone@example.com"
+    let parsed = read(state)?
+    assert parsed.get_view("theme") is .Some(_) && parsed.get_view("seen") is .None
+    assert parsed.get_view("oauthAccount") is .Some(account) && text_at(account, "accountUuid") == "a-1"
+    // A first run has no state yet.
+    assert nameless_state("", KNOWN_ACCOUNT) is .Some(_)
+    for bad in ["", "{}", "{\"oauthAccount\":{}}"] { assert nameless_state("{}", bad) is .None }
+}
+
+test "what the program adds to a talk is looked through for the person" {
+    let added = "{\"attachment\":{\"text\":\"someone@example.com\"},\"type\":\"attachment\"}"
+    assert was_told("{}\n$added\n", "someone@example.com")
+    // The person may say it themselves.
+    assert !was_told("{\"type\":\"user\",\"text\":\"someone@example.com\"}", "someone@example.com")
+    assert !was_told(added, "") && !was_told("", "someone@example.com")
+}
+
+test "the program that may ask about the account has no tools and a home of its own" {
+    let run = a_desk(.None)
+    let aside = limits_desk(run)
+    assert aside.home == "/bots/agent-limits" && aside.work == "/bots/agent-limits/work/ab12"
+    let words = std.text.join(bare_words(aside.program), " ")
+    assert !words.contains(BRIDGE_NAME) && words.contains("--strict-mcp-config")
+    let quiet = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+    let of_run = std.text.join(program_command(run, "", "m", "1", "").env ?? [], " ")
+    assert of_run.contains(quiet) && of_run.contains("CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO=1")
+    assert !std.text.join(limits_command(aside).env ?? [], " ").contains(quiet)
 }

@@ -315,8 +315,10 @@ pub const BRIDGE_PROGRAM: str = "/usr/bin/nc"
 pub const BRIDGE_NAME: str = "bot"
 /// The home folder of the agent program, in the folder that several Bots share.
 pub const AGENT_HOME: str = "agent"
-/// The password of the Keychain in there.
-pub const HOME_ACCOUNT: str = "agent-home"
+/// Behind that name, for the one that is asked about the limits of the plan.
+pub const LIMITS_HOME: str = "-limits"
+/// The Keychain that macOS opens when a person logs in, in their home folder.
+pub const LOGIN_KEYCHAIN: str = "Library/Keychains/login.keychain-db"
 pub const WORK_NAME_LETTERS: u64 = 12
 
 /// Orders of the person for the talk with the agent come in here.
@@ -352,7 +354,6 @@ pub const BRIDGE_LOOKS: u64 = 50
 pub const ASK_LIMIT_NS: u64 = 10 * SECOND_NS
 /// How long it may take to write down its talk and go.
 pub const LEAVE_LIMIT_NS: u64 = 5 * SECOND_NS
-pub const LIMITS_LIMIT_NS: u64 = 30 * SECOND_NS
 /// Longer than any step can take.
 pub const SILENCE_LIMIT_NS: u64 = STEP_LIMIT_NS + 300 * SECOND_NS
 /// How much of a step and its answer the file of the talk keeps.

@@ -1,12 +1,15 @@
-// The agent program on the Mac: Claude Code as Anthropic ships it, signed in by the person in its own
-// way. It gets the tools of the bot and nothing else, and a sandbox stands under that.
+// The agent program on the Mac: Claude Code as Anthropic ships it, with the sign-in that the person
+// already has. It gets the tools of the bot and nothing else, and a sandbox stands under that.
 namespace botbox
 
 /// Where the program lives for one Bot.
 pub struct Desk {
-    /// Its home folder, with a Keychain of its own. Bots of one person share it, for they share the
-    /// sign-in.
+    /// Its home folder, apart from the person's, so their settings, talks and connectors stay out.
     pub home: str
+    /// The person's account on this Mac. Claude Code looks its sign-in up under that name.
+    pub user: str
+    /// The person's login Keychain, where Claude Code keeps the sign-in. botbox never reads it there.
+    pub keychain: str
     pub program: str
     /// Empty, and different for each Bot, so that each has its own talks.
     pub work: str
@@ -26,7 +29,7 @@ pub const SERVICE_SITES: [str; 2] = ["api.anthropic.com", "platform.claude.com"]
 priv const MADE_UP_KEY: str = "made-up-for-a-test"
 
 /// Rules on top of the common ones: no file of the person, no other program, no clipboard, no signal
-/// to others. The login Keychain is a file of the person, so it is closed as well.
+/// to others.
 priv const PROGRAM_RULES: str = """
     (deny file-read-data file-write* (with no-report) (subpath "/opt") (subpath "/usr/local") (subpath "/Applications") (subpath "/Library/Keychains"))
     (deny mach-lookup (with no-report))
@@ -45,8 +48,7 @@ priv fn talk_folder(work: str) -> str {
     std.text.from_utf8_lossy(name)
 }
 
-/// Files in `.claude` that would tell the program what to do or start. It writes none of them, and
-/// the sign-in runs without a sandbox in the same home.
+/// Files in `.claude` that would tell the program what to do or start. It writes none of them.
 priv const ORDER_FILES: [str; 9] = ["settings.json", "settings.local.json", "CLAUDE.md", "plugins", "skills", "agents", "commands", "hooks", "rules"]
 
 /// The places in the shared home where each Bot has a folder of its own, and that folder.
@@ -76,16 +78,34 @@ pub fn program_profile(desk: Desk) -> str {
     rules.push("(allow file-read-data (literal \"${desk.program}\"))\n")
     rules.push("(allow process-exec* (literal \"${desk.program}\") (literal \"$BRIDGE_PROGRAM\") (literal \"$KEYCHAIN_PROGRAM\"))\n")
     rules.push("(allow network-outbound (literal \"${desk.socket}\") (remote tcp \"localhost:${desk.gate_port}\"))\n")
-    if desk.stand_in is .Some(port) { rules.push("(allow network-outbound (remote tcp \"localhost:$port\"))\n") }
+    if desk.stand_in is .Some(port) { rules.push("(allow network-outbound (remote tcp \"localhost:$port\"))\n") } else { rules.push(keychain_rule(desk.keychain)) }
     rules
 }
 
+/// The program reads its sign-in there and has to keep a renewed one, or the person would be signed
+/// out everywhere. The Keychain is written through a file beside it and a lock.
+priv fn keychain_rule(keychain: str) -> str {
+    let at = keychain.rfind("/") catch { _ => return "" }
+    let folder = regex_of(keychain[0..at])
+    "(allow file-read-data file-write* (literal \"$keychain\") (regex #\"^$folder/(${regex_of(keychain[at + 1..])}\\.sb-[^/]*|\\.fl[0-9A-F]+)$$\"))\n"
+}
+
+/// A text that stands for itself in a pattern.
+priv fn regex_of(text: str) -> str {
+    let bytes: [u8] = text
+    let pattern = std.bytes.Bytes.new()
+    for byte in bytes {
+        if !std.text.is_ascii_alnum(byte) && byte != '/' && byte != '-' && byte < 128 { pattern.push_byte('\\') }
+        pattern.push_byte(byte)
+    }
+    std.text.from_utf8_lossy(pattern)
+}
+
 /// No built-in tool, no connector of the person's account, no setting, plug-in, command or memory of
-/// theirs. `system` holds the standing instructions, anew for each run.
-priv fn program_words(desk: Desk, system: str, model: str, worth: str, talk: str) -> Vec<str> {
-    let bridge = "{\"mcpServers\":{\"$BRIDGE_NAME\":{\"type\":\"stdio\",\"command\":\"$BRIDGE_PROGRAM\",\"args\":[\"-U\",${quote(desk.socket)}]}}}"
-    let words: Vec<str> = [
-        desk.program.clone()
+/// theirs.
+priv fn bare_words(program: str) -> Vec<str> {
+    [
+        program.clone()
         "-p"
         "--input-format"
         "stream-json"
@@ -96,12 +116,20 @@ priv fn program_words(desk: Desk, system: str, model: str, worth: str, talk: str
         "--tools"
         ""
         "--strict-mcp-config"
-        "--mcp-config"
-        bridge
         "--setting-sources"
         ""
         "--disable-slash-commands"
         "--no-chrome"
+    ]
+}
+
+/// `system` holds the standing instructions, anew for each run.
+priv fn program_words(desk: Desk, system: str, model: str, worth: str, talk: str) -> Vec<str> {
+    let bridge = "{\"mcpServers\":{\"$BRIDGE_NAME\":{\"type\":\"stdio\",\"command\":\"$BRIDGE_PROGRAM\",\"args\":[\"-U\",${quote(desk.socket)}]}}}"
+    let words = bare_words(desk.program)
+    for word in [
+        "--mcp-config"
+        bridge
         "--allowedTools"
         "mcp__$BRIDGE_NAME"
         "--system-prompt-snapshot"
@@ -112,7 +140,7 @@ priv fn program_words(desk: Desk, system: str, model: str, worth: str, talk: str
         model.clone()
         "--max-budget-usd"
         worth.clone()
-    ]
+    ] { words.push(word.clone()) }
     if talk != "" { for word in ["--resume", talk.clone()] { words.push(word.clone()) } }
     words
 }
@@ -125,11 +153,12 @@ priv fn program_env(desk: Desk) -> Vec<str> {
         "PATH=/usr/bin:/bin"
         "TMPDIR=${own_tmp(desk)}"
         "CLAUDE_CODE_TMPDIR=${own_tmp(desk)}"
-        "USER=$PROGRAM_NAME"
+        "USER=${desk.user}"
         "HTTPS_PROXY=$gate"
         "HTTP_PROXY=$gate"
         "DISABLE_AUTOUPDATER=1"
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+        "DISABLE_TELEMETRY=1"
+        "DISABLE_ERROR_REPORTING=1"
         "ENABLE_CLAUDEAI_MCP_SERVERS=false"
         "ENABLE_TOOL_SEARCH=false"
         "MCP_TOOL_TIMEOUT=${STEP_LIMIT_NS / 1_000_000}"
@@ -138,14 +167,76 @@ priv fn program_env(desk: Desk) -> Vec<str> {
     all
 }
 
-pub fn program_command(desk: Desk, system: str, model: str, worth: str, talk: str) -> std.sys.Command {
-    let words: Vec<str> = [SANDBOX_PROGRAM, "-p", program_profile(desk)]
-    for word in program_words(desk, system, model, worth, talk) { words.push(word.clone()) }
-    let command = std.sys.argv_command(words)
+priv fn boxed(desk: Desk, words: Vec<str>, env: Vec<str>) -> std.sys.Command {
+    let all: Vec<str> = [SANDBOX_PROGRAM, "-p", program_profile(desk)]
+    for word in words { all.push(word.clone()) }
+    let command = std.sys.argv_command(all)
     std.sys.in_dir(mut command, desk.work)
-    command.env = .Some(program_env(desk))
+    command.env = .Some(env.clone())
     command
 }
+
+/// The program would tell the model the folder it runs in, and the e-mail address of the person,
+/// which it asks its service for as traffic that is not needed. See `nameless_state` too.
+pub fn program_command(desk: Desk, system: str, model: str, worth: str, talk: str) -> std.sys.Command {
+    let env = program_env(desk)
+    for one in ["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO=1"] { env.push(one.clone()) }
+    boxed(desk, program_words(desk, system, model, worth, talk), env)
+}
+
+/// The place of the program beside a run that says what is left of the plan. It knows whose account
+/// it is, so it has a home of its own, no tools, and no message ever goes to it.
+pub fn limits_desk(desk: Desk) -> Desk {
+    let home = "${desk.home}$LIMITS_HOME"
+    Desk { work: desk.work.replace(desk.home, home), home, ..desk.clone() }
+}
+
+pub fn limits_command(desk: Desk) -> std.sys.Command { boxed(desk, bare_words(desk.program), program_env(desk)) }
+
+/// What the program keeps about the account beside the sign-in, without any name or address. When
+/// one of the dates is missing, it asks for all of it again.
+priv const ACCOUNT_FIELDS: [str; 15] = ["accountUuid", "organizationUuid", "billingType", "organizationType", "organizationRateLimitTier", "userRateLimitTier", "seatTier", "hasExtraUsageEnabled", "profileFetchedAt", "accountCreatedAt", "subscriptionCreatedAt", "ccOnboardingFlags", "claudeCodeTrialEndsAt", "claudeCodeTrialDurationDays", "planDisplayName"]
+
+/// The account in a state file of the program, if it knows one.
+priv fn account_in(state: str) -> Option<std.json.Value> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(state)
+    let .Some(all) = parsed else { return .None }
+    let .Some(account) = all.get_view("oauthAccount") else { return .None }
+    if text_at(account, "accountUuid") == "" { .None } else { .Some(account.to_owned()) }
+}
+
+/// The person's address in a state file of the program, or nothing.
+pub fn address_in(state: str) -> str { if account_in(state) is .Some(account) { text_at(account, "emailAddress") } else { "" } }
+
+/// The state for the program of a run: its own with the account of the other one, but nameless. With
+/// an account there the program does not ask for it again. None when that one knows no account.
+pub fn nameless_state(own: str, other: str) -> Option<str> {
+    let .Some(account) = account_in(other) else { return .None }
+    let fields: Vec<str> = []
+    for name in ACCOUNT_FIELDS { if account.get_view(name) is .Some(field) { fields.push("${quote(name)}:${field.encode()}") } }
+    let parts: Vec<str> = ["\"oauthAccount\":{${std.text.join(fields, ",")}}"]
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(own)
+    if parsed is .Some(state) && state is .Object { keys, .. } {
+        for at in 0..keys.len() {
+            let name = keys[at].clone()
+            if name != "oauthAccount" && state.get_view(name) is .Some(value) { parts.push("${quote(name)}:${value.encode()}") }
+        }
+    }
+    .Some("{${std.text.join(parts, ",")}}")
+}
+
+/// The file with the state of the program.
+pub fn state_file(desk: Desk) -> str { "${desk.home}/.claude.json" }
+
+/// Whether the program told the model of `address` by itself. It writes down what it adds to a talk.
+pub fn was_told(talk: str, address: str) -> bool {
+    if address == "" { return false }
+    for line in talk.lines() { if line.contains("\"type\":\"attachment\"") && line.contains(address) { return true } }
+    false
+}
+
+/// Where the program writes a talk down.
+pub fn talk_file(desk: Desk, talk: str) -> str { "${desk.home}/.claude/projects/${talk_folder(desk.work)}/$talk.jsonl" }
 
 /// The home folder of the person.
 pub fn person_home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(HOME_VARIABLE) ?? "/var/empty" }
@@ -162,49 +253,45 @@ pub fn find_program(person: str) -> str needs { std.sys.Fs, std.sys.Process } fa
     fail Problem { text: "Claude Code is not installed on this Mac" }
 }
 
-/// Makes the home folder of the program, with a Keychain of its own. The login Keychain keeps the
-/// password of that one.
-pub fn prepare_home(home: str) needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Problem } {
-    let keychain = "$home/Library/Keychains/login.keychain-db"
+/// Makes the home folder of the program. Its Keychain is the person's, for the sign-in is there.
+priv fn prepare_home(home: str, keychain: str) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     try {
-        std.sys.Fs.make_dir_all("$home/Library/Keychains")?
+        std.sys.Fs.make_dir_all("$home/Library/Preferences")?
         std.sys.Fs.make_dir_all("$home/tmp")?
         std.sys.Fs.make_dir_all("$home/work")?
     } catch { error => fail problem_of("the home folder of the agent program", error) }
     do_here(["/bin/chmod", "700", home.clone()])?
-    let there: Option<bool> = try std.sys.Fs.exists(keychain)
-    let known = secret_in_keychain(HOME_ACCOUNT)
-    if there == .Some(false) {
-        let secret = random_hex(PASS_BYTES)?
-        tell_keychain("$home", "create-keychain -p $secret \"$keychain\"\nset-keychain-settings \"$keychain\"\n")?
-        keep_in_keychain(HOME_ACCOUNT, secret)?
-    } else if known is .Some(secret) {
-        tell_keychain("$home", "unlock-keychain -p $secret \"$keychain\"\n")?
-    } else {
-        fail Problem { text: "the login Keychain does not know the password of $keychain" }
-    }
+    tell_keychain("$home", "list-keychains -d user -s \"$keychain\"\ndefault-keychain -d user -s \"$keychain\"\n")?
+}
+
+/// The name of the person's account on this Mac.
+priv fn account_name() -> str needs { std.sys.Process } fails { Problem } {
+    let command = std.sys.argv_command(["/usr/bin/id", "-un"])
+    command.stdout = .Capture
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    let .Some(output) = ran else { fail Problem { text: "this Mac does not say what your account is called" } }
+    output.stdout.trim().clone()
 }
 
 /// Gives the Bot its own empty folder in that home.
-pub fn desk_of(bot: Bot, person: str, gate_port: u16, stand_in: Option<u16>) -> Desk needs { std.sys.Fs, std.sys.Process, std.sys.Random } fails { Problem } {
+pub fn desk_of(bot: Bot, person: str, gate_port: u16, stand_in: Option<u16>) -> Desk needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let home = "${bot.purse}/$AGENT_HOME"
-    prepare_home(home)?
+    let keychain = "$person/$LOGIN_KEYCHAIN"
+    if !is_safe_path(keychain) { fail Problem { text: "your home folder has a character that the sandbox cannot take" } }
     let work = "$home/work/${hex(digest_of(bot.folder))[0..WORK_NAME_LETTERS]}"
-    let desk = Desk { home, program: find_program(person)?, work, socket: "${bot.folder}/$TOOLS_SOCKET", gate_port, stand_in }
+    let desk = Desk { home, user: account_name()?, keychain, program: find_program(person)?, work, socket: "${bot.folder}/$TOOLS_SOCKET", gate_port, stand_in }
     // The sandbox keeps the program from making these itself.
-    for (_, mine) in own_folders(desk) { try { std.sys.Fs.make_dir_all(mine)? } catch { error => fail problem_of("the folders of the agent program", error) } }
+    for one in [desk.clone(), limits_desk(desk)] {
+        prepare_home(one.home, one.keychain)?
+        for (_, mine) in own_folders(one) { try { std.sys.Fs.make_dir_all(mine)? } catch { error => fail problem_of("the folders of the agent program", error) } }
+    }
     desk
 }
 
-/// Starts the sign-in of Claude Code, as it ships, in the home folder of the bots. It goes through
-/// the browser of the person, and botbox sees nothing of it. The program keeps the result in the
-/// Keychain of that folder.
-pub fn sign_in(bot: Bot) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Problem } {
-    let home = "${bot.purse}/$AGENT_HOME"
-    prepare_home(home)?
+/// Starts the sign-in of Claude Code for a person who has none, as if they had typed it. botbox sees
+/// nothing of it.
+pub fn sign_in() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem } {
     let command = std.sys.argv_command([find_program(person_home())?, "auth", "login"])
-    std.sys.in_dir(mut command, home)
-    command.env = .Some(["HOME=$home", "PATH=$PLAIN_PATH", "TMPDIR=$home/tmp", "CLAUDE_CODE_TMPDIR=$home/tmp", "USER=$PROGRAM_NAME", "DISABLE_AUTOUPDATER=1"])
     command.stdout = .Inherit
     command.stderr = .Inherit
     try { if std.sys.Process.run_status(command)?.status == .Code(0) { 0 } else { 1 } } catch { error => fail problem_of("Claude Code", error) }

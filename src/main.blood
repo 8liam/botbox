@@ -5,7 +5,7 @@ priv const USAGE: str = """
     botbox up                      start the machine under the seal and serve it until Ctrl-C
     botbox down                    stop everything, at once
     botbox watch                   show the browsers on a page of this Mac, and take one over
-    botbox sign-in                 sign Claude Code in for the bots, with your own plan
+    botbox sign-in                 sign Claude Code in on this Mac, if it is not yet
     botbox say WORDS               tell the bot something. What it says and does goes to talk.jsonl
     botbox stop | fresh | state    end its run, begin a new talk, or ask whether it is busy
     botbox job|model [WORDS]       show or set what the bot is for, and its model
@@ -96,7 +96,7 @@ priv fn obey(words: Vec<str>) -> u8
         }
         "sign-in" => {
             no_more(rest)?
-            sign_in(bot)?
+            sign_in()?
         }
         "say" => {
             say(give_order(bot, "{\"do\":\"say\",\"text\":${quote(std.text.join(rest, " "))}}")?)
