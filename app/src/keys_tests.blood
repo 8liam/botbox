@@ -134,6 +134,32 @@ test "the right button on the list opens the bot and asks before anything is gon
     }
 }
 
+test "the right button on a text field cuts, copies and pastes there" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        app.text.set_text("two lamps")
+        let menu: Msg = .Text { heard: botbox.input.Heard { event: .Menu { x: 32.0, y: 4.0 }, rect: ui.Rect.zero() } }
+        app.inbox.push(menu.clone())
+        app.turn(app.now_ns + 1, 0)
+        assert [choice.title.clone() for choice in app.choices] == [SELECT_ALL]
+        for msg in app.choices[0].does { app.inbox.push(msg.clone()) }
+        app.inbox.push(menu.clone())
+        app.turn(app.now_ns + 1, 0)
+        assert [choice.title.clone() for choice in app.choices] == [CUT, COPY, "", SELECT_ALL]
+        for msg in app.choices[0].does { app.inbox.push(msg.clone()) }
+        app.turn(app.now_ns + 1, 0)
+        assert app.text.text() == "" && botbox.input.Clipboard.read() == .Some("two lamps")
+        app.text.set_text("red blue")
+        app.inbox.push(menu)
+        app.turn(app.now_ns + 1, 0)
+        assert [choice.title.clone() for choice in app.choices] == [PASTE, "", SELECT_ALL]
+        for msg in app.choices[0].does { app.inbox.push(msg.clone()) }
+        app.turn(app.now_ns + 1, 0)
+        assert app.text.text() == "redtwo lamps blue"
+    }
+}
+
 test "no two commands have the same key" {
     let all = commands()
     for at in 0..all.len() { for other in at + 1..all.len() { assert !(all[at].key == all[other].key && all[at].shift == all[other].shift) } }

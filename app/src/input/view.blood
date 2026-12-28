@@ -76,9 +76,9 @@ priv fn paint_dots<Msg>(mut v: ui.View<Msg>, field: Field, text: str, index: u64
 /// What an event of the window means here. `None` leaves it to the window.
 pub fn hear(field: Field, event: ui.InputEvent, return_key: ReturnKey) -> Option<Heard> {
     let meaning: Event = match event.kind {
-        // Control with a click is for a menu, as the right button is.
+        .Down { button: .Right, .. } => .Menu { x: event.x, y: event.y }
         .Down { button: .Left, clicks } => {
-            if event.mods.ctrl { return .None }
+            if event.mods.ctrl { return .Some(Heard { event: .Menu { x: event.x, y: event.y }, rect: event.rect }) }
             .Press { x: event.x, y: event.y, clicks, extend: event.mods.shift }
         }
         .Move => {

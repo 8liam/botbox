@@ -41,9 +41,11 @@ test "what is not for the input stays with the window" {
         assert !send_event(mut field, .Move, PLAIN)
         // There is nothing to scroll.
         assert !send_event(mut field, .Wheel { dx: 0.0, dy: 5.0, precise: true }, PLAIN)
-        // Both open menus.
-        assert !send_event(mut field, .Down { button: .Right, clicks: 1 }, PLAIN)
-        assert !send_event(mut field, .Down { button: .Left, clicks: 1 }, CONTROL)
+        // Both open a menu of the caller, and the text stays.
+        for (button, mods) in [(ui.Button.Right, PLAIN), (ui.Button.Left, CONTROL)] {
+            assert hear(field, window_event(.Down { button, clicks: 1 }, mods), .Submits) is .Some(heard) && heard.event == .Menu { x: 16.0, y: 5.0 }
+            assert send_event(mut field, .Down { button, clicks: 1 }, mods)
+        }
         assert field.selection() == Selection.at(2)
     }
 }

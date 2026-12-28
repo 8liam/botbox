@@ -381,6 +381,7 @@ priv fn App.read_talk(mut app: App, name: str) {
 }
 
 priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    if app.wants_field_menu(msg) { return }
     match msg {
         .Wake => {}
         .Window(info) => {

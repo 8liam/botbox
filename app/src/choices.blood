@@ -33,6 +33,73 @@ fn App.choices_for(app: App, id: str) -> Vec<Choice> {
     ]
 }
 
+/// Takes a click with the right button on a text field, and puts the menu for it there.
+fn App.wants_field_menu(mut app: App, msg: Msg) -> bool needs { botbox.input.Clipboard } {
+    let .Some(heard) = heard_in(msg) else { return false }
+    let .Menu { x, y } = heard.event else { return false }
+    let (some, all) = app.marked_in(msg)
+    let choices: Vec<Choice> = []
+    if some {
+        choices.push(Choice { title: CUT, does: [with_event(msg, .Do { action: .Cut })] })
+        choices.push(Choice { title: COPY, does: [with_event(msg, .Do { action: .Copy })] })
+    }
+    if botbox.input.Clipboard.read() is .Some(_) {
+        // Without marked words it goes where the click was.
+        let click: Vec<Msg> = if some { [] } else { [with_event(msg, .Press { x, y, clicks: 1, extend: false }), with_event(msg, .Release)] }
+        click.push(with_event(msg, .Do { action: .Paste }))
+        choices.push(Choice { title: PASTE, does: click })
+    }
+    if all {
+        if !choices.is_empty() { choices.push(Choice {}) }
+        choices.push(Choice { title: SELECT_ALL, does: [with_event(msg, .Do { action: .SelectAll })] })
+    }
+    app.choices = choices
+    true
+}
+
+/// What a text field heard, when the message comes from one.
+priv fn heard_in(msg: Msg) -> Option<botbox.input.Heard> {
+    match msg {
+        .Text(heard) | .Name(heard) | .Job(heard) | .Sites(heard) | .Share(heard) | .WatchName(heard) | .WatchPage(heard) => .Some(heard.clone())
+        .Find(event) => if event is .Typed(heard) { .Some(heard.clone()) } else { .None }
+        _ => .None
+    }
+}
+
+/// The same message with another event for its field.
+priv fn with_event(msg: Msg, event: botbox.input.Event) -> Msg {
+    let .Some(before) = heard_in(msg) else { return msg.clone() }
+    let heard = botbox.input.Heard { event: event.clone(), rect: before.rect }
+    match msg {
+        .Text(_) => .Text { heard }
+        .Name(_) => .Name { heard }
+        .Job(_) => .Job { heard }
+        .Sites(_) => .Sites { heard }
+        .Share(_) => .Share { heard }
+        .WatchName(_) => .WatchName { heard }
+        .WatchPage(_) => .WatchPage { heard }
+        .Find(_) => .Find { event: .Typed(heard) }
+        _ => msg.clone()
+    }
+}
+
+/// Whether words are marked in the field that this message comes from, and whether there are any.
+priv fn App.marked_in(app: App, msg: Msg) -> (bool, bool) {
+    match msg {
+        .Text(_) => marks_in(app.text)
+        .Name(_) => marks_in(app.name)
+        .Job(_) => marks_in(app.job)
+        .Sites(_) => marks_in(app.sites)
+        .Share(_) => marks_in(app.share)
+        .WatchName(_) => marks_in(app.watch_name)
+        .WatchPage(_) => marks_in(app.watch_page)
+        .Find(_) => if app.finding is .Some(finding) { marks_in(finding.field) } else { (false, false) }
+        _ => (false, false)
+    }
+}
+
+priv fn marks_in(field: botbox.input.Field) -> (bool, bool) { (!field.selection().is_empty(), !field.text().is_empty()) }
+
 /// Shows the menu that was asked for, and waits until it is gone. True when something was taken from it.
 fn show_choices(mut app: App) -> bool needs { native.MenuSys } {
     let choices = std.mem.take(mut app.choices)

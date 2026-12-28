@@ -50,6 +50,8 @@ pub enum Event {
     Drag { x: f32, y: f32 }
     Release
     Scroll { down: f32 }
+    /// The right button went down. The caller shows a menu, the input changes nothing.
+    Menu { x: f32, y: f32 }
     Focus
     Blur
 }

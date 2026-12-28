@@ -128,7 +128,7 @@ pub struct LineToCaret {
 pub fn Field.apply(mut field: Field, event: Event) -> Outcome needs { Glyphs, Clipboard } {
     field.blink.wake()
     // Whatever is not the input method's own ends what it has so far.
-    if !(event is .Composing { .. } | .Typed { .. } | .Release | .Scroll { .. } | .Focus) {
+    if !(event is .Composing { .. } | .Typed { .. } | .Release | .Scroll { .. } | .Menu { .. } | .Focus) {
         let ended = finish_marked(mut field.content, .None)
         follow(mut field, ended)
     }
@@ -146,6 +146,7 @@ pub fn Field.apply(mut field: Field, event: Event) -> Outcome needs { Glyphs, Cl
         .Drag { x, y } => drag(mut field, x, y)
         .Release => { field.grip = .None; .Nothing }
         .Scroll { down } => scroll(mut field, down)
+        .Menu { .. } => .Nothing
         .Focus => { field.focused = true; .Nothing }
         .Blur => { field.focused = false; field.grip = .None; .Nothing }
     }
