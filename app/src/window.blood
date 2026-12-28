@@ -26,7 +26,7 @@ priv fn declare(session: Session, mut shell: ui.app.Shell<ui.app.Main, Msg>) {
 priv fn window_spec(theme: ui.tokens.Theme) -> ui.app.WindowSpec {
     ui.app.WindowSpec {
         kind: .Standard {
-            initial_size: ui.app.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.app.Size { w: MIN_WIDTH, h: MIN_HEIGHT })
+            initial_size: ui.Size { w: WIDTH, h: HEIGHT }, min: .Some(ui.Size { w: MIN_WIDTH, h: MIN_HEIGHT })
             toolbar: .Unified { sidebar_w: 0.0 }
         }
         theme, capacity: NODES

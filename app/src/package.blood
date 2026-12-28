@@ -14,6 +14,7 @@ Package {
         Dep { name: "native", allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "ui.desktop", source: .Blood, allow_ffi: true }
     ]
     // Nothing of its own. The field allows `main` to provide the layers of the window.
