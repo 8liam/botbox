@@ -306,11 +306,17 @@ pub fn ready_desk(unready: Desk) -> Desk needs { std.sys.Fs, std.sys.Process } f
     desk
 }
 
-/// Starts the sign-in of Claude Code for a person who has none, as if they had typed it. botbox sees
-/// nothing of it.
-pub fn sign_in() -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem } {
-    let command = std.sys.argv_command([find_program(person_home())?, "auth", "login"])
+/// Starts the sign-in of an agent program for a person who has none, as if they had typed it. botbox
+/// sees nothing of it.
+pub fn sign_in(name: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem } {
+    let person = person_home()
+    let words: Vec<str> = match name {
+        "claude" => [find_program(person)?, "auth", "login"]
+        "codex" => [find_codex(person)?, "login"]
+        _ => fail Problem { text: "botbox sign-in [claude|codex]" }
+    }
+    let command = std.sys.argv_command(words)
     command.stdout = .Inherit
     command.stderr = .Inherit
-    try { if std.sys.Process.run_status(command)?.status == .Code(0) { 0 } else { 1 } } catch { error => fail problem_of("Claude Code", error) }
+    try { if std.sys.Process.run_status(command)?.status == .Code(0) { 0 } else { 1 } } catch { error => fail problem_of("the sign-in", error) }
 }

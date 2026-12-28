@@ -4,7 +4,7 @@ namespace botbox
 
 /// The answer to the rehearsal. The program takes it for one of the model's service.
 priv const REHEARSED_ANSWER: str = "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"m1\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"OK\"}]}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"object\":\"response\",\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}}}\n\n"
-priv const NOT_SIGNED_IN: str = "Codex is not signed in with a ChatGPT plan on this Mac. Run `codex login` in a terminal."
+priv const NOT_SIGNED_IN: str = "Codex is not signed in with a ChatGPT plan on this Mac."
 
 /// Text that one of the quick commands of the program prints.
 priv fn codex_prints(codex: Codex, words: Vec<str>) -> str needs { std.sys.Process } fails { Problem } {
@@ -138,10 +138,10 @@ priv fn rehearse(codex: Codex, command: std.sys.Command, listener: std.os.Fd, bo
 
 /// Why no run begins on the plan now, or none.
 priv fn plan_forbids(mut child: std.sys.IoChild, mut reader: Reader, bot: Bot) -> Option<Ending> needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
-    let .Ok(who) = ask_codex(mut child, mut reader, 2, "account/read", "{}")? else { return .Some(ending("broken", NOT_SIGNED_IN, 0)) }
+    let .Ok(who) = ask_codex(mut child, mut reader, 2, "account/read", "{}")? else { return .Some(ending("codex-signed-out", NOT_SIGNED_IN, 0)) }
     // An API key in place of the plan would cost money.
     let is_plan = who.get_view("account") is .Some(account) && text_at(account, "type") == "chatgpt"
-    if !is_plan { return .Some(ending("broken", NOT_SIGNED_IN, 0)) }
+    if !is_plan { return .Some(ending("codex-signed-out", NOT_SIGNED_IN, 0)) }
     let unknown = ending("limit", "Codex does not say how much of the plan is left, so the bot waits.", 0)
     let .Ok(limits) = ask_codex(mut child, mut reader, 3, "account/rateLimits/read", "null")? else { return .Some(unknown) }
     let .Some(windows) = codex_windows(limits) else { return .Some(unknown) }
@@ -271,7 +271,7 @@ priv fn follow_codex(mut child: std.sys.IoChild, mut reader: Reader, thread: str
 priv fn do_codex_work(unready: Codex, bot: Bot, work: Work, model: str, price: u64, left: u64, talk: std.sync.Mutex<Talk>, till: std.sync.Mutex<bool>, mut meter: Meter) -> Ending needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { Problem } {
     let codex = ready_codex(unready)?
     let there: Option<bool> = try std.sys.Fs.exists(login_of(codex))
-    if codex.stand_in is .None && there != .Some(true) { return ending("broken", NOT_SIGNED_IN, 0) }
+    if codex.stand_in is .None && there != .Some(true) { return ending("codex-signed-out", NOT_SIGNED_IN, 0) }
     let .Some(features) = features_in(codex_prints(codex, ["features", "list"])?) else { return ending("wall", "Codex was not started: it does not say which features it has.", 0) }
     let .Some(catalogue) = catalogue_for(codex_prints(codex, ["debug", "models", "--bundled"])?, model) else { return ending("broken", "The Codex on this Mac does not know the model $model. Update it, or choose another one.", 0) }
     try { std.sys.Fs.write_atomic("${codex.home}/$CATALOGUE_FILE", catalogue)? } catch { error => fail problem_of("the model list of Codex", error) }
