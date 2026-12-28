@@ -1,0 +1,110 @@
+// Messages at a set time: how the person writes the time, and how the window says it.
+namespace botbox
+
+/// Minutes after midnight in what the person typed: 8, 8:30, 20.15, 8pm or 8:30 am. None when it is
+/// no time.
+fn minute_of(text: str) -> Option<u64> {
+    let words = std.text.ascii_lower_str(text).replace(" ", "").replace(".", ":")
+    let afternoon = words.ends_with("pm")
+    let twelve = afternoon || words.ends_with("am")
+    if twelve { words = words[..words.len() - 2].clone() }
+    let parts = words.split(":")
+    if parts.len() > 2 || parts.len() == 2 && parts[1].len() != 2 { return .None }
+    let hour: Option<u64> = try std.text.parse_u64(parts[0])
+    let rest: Option<u64> = if parts.len() == 2 { try std.text.parse_u64(parts[1]) } else { .Some(0) }
+    let (.Some(hour), .Some(minute)) = (hour, rest) else { return .None }
+    if minute > 59 || hour > 23 || twelve && (hour == 0 || hour > 12) { return .None }
+    .Some((if twelve { hour % 12 + if afternoon { 12 } else { 0 } } else { hour }) * 60 + minute)
+}
+
+/// As in 8:00.
+fn clock_words(minute: u64) -> str { "${minute / 60}:${minute % 60 / 10}${minute % 10}" }
+
+/// As in "Weekdays at 8:00".
+fn timed_words(timed: botbox.bots.Timed) -> str { "${days_words(timed.days)} at ${clock_words(timed.minute)}" }
+
+priv fn days_words(days: Vec<bool>) -> str {
+    let names = [WEEKDAYS[at].clone() for at in 0..WEEKDAYS.len() if days[at]]
+    if names.len() == WEEKDAYS.len() { return "Every day" }
+    if names.len() == 5 && !days[5] && !days[6] { return "Weekdays" }
+    if names.len() == 1 { return "${names[0]}s" }
+    let short = [name[..DAY_NAME_LETTERS].clone() for name in names]
+    "${std.text.join(short[..short.len() - 1].to_vec(), ", ")} and ${short[short.len() - 1]}"
+}
+
+/// Opens the form, empty or with one that is there.
+fn App.open_timed(mut app: App, timed: Option<botbox.bots.Timed>) needs { botbox.input.Glyphs } {
+    app.page = .Timed
+    app.timed = if timed is .Some(one) { one.name.clone() } else { "" }
+    app.days = if timed is .Some(one) { one.days.clone() } else { [true; 7].to_vec() }
+    app.job.set_text(if timed is .Some(one) { one.text } else { "" })
+    app.name.set_text(if timed is .Some(one) { clock_words(one.minute) } else { FIRST_TIME })
+    app.focus = .Some(job_id())
+}
+
+/// What the form says. None while something is missing in it.
+fn App.timed_in_form(app: App) -> Option<botbox.bots.Timed> {
+    let text = app.job.text().trim()
+    let .Some(minute) = minute_of(app.name.text().to_owned()) else { return .None }
+    if text == "" || !app.days.contains(true) { return .None }
+    .Some(botbox.bots.Timed { name: app.timed.clone(), text, minute, days: app.days.clone() })
+}
+
+/// In the column at the right, for a bot and for a group.
+fn draw_times(app: App, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let times = app.seen.more.times
+    v.col("times", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v =>
+            heading(kit, TIMES, mut v)
+            v.spacer("space", .Fill, .Fixed(0.0))
+            botbox.widgets.icon_button(mut v, kit, "new", botbox.widgets.IconButton { icon: .Plus, tip: .BelowEnd }, NEW_TIMED, .NewTimed)
+        }
+        if times.is_empty() { botbox.widgets.line(mut v, kit, "none", NO_TIMES, botbox.widgets.Line { color: colors.dim, max_w: width }) }
+        for timed in times {
+            v.row(timed.name, ui.Box { h: .Fixed(WATCH_ROW), gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
+                let room = width - TIMED_BUTTONS
+                v.col("words", ui.Box { w: .Fixed(room), h: .Hug }) { mut v =>
+                    v.on_click(.EditTimed { name: timed.name.clone() })
+                    botbox.widgets.line(mut v, kit, "text", timed.text.replace("\n", " "), botbox.widgets.Line { color: colors.ink, max_w: room })
+                    botbox.widgets.line(mut v, kit, "time", timed_words(timed), botbox.widgets.Line { text: .Small, color: colors.dim, max_w: room })
+                }
+                v.spacer("space", .Fill, .Fixed(0.0))
+                botbox.widgets.icon_button(mut v, kit, "end", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, END_TIMED, .DropTimed { name: timed.name.clone() })
+            }
+        }
+    }
+}
+
+fn draw_timed_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    v.col("form", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
+        v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
+            v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
+                botbox.widgets.line(mut v, kit, "title", if app.timed == "" { NEW_TIMED } else { EDIT_TIMED }, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })
+                botbox.widgets.paragraph(mut v, kit, "detail", TIMED_DETAIL, botbox.widgets.Line { color: colors.dim })
+            }
+            v.col("job", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+                botbox.widgets.field_label(mut v, kit, "label", TIMED_LABEL)
+                botbox.widgets.text_area(mut v, kit, "area", app.job, TIMED_HINT) { move heard => .Job { heard } }
+            }
+            let wrong = app.name.text().trim() != "" && minute_of(app.name.text().to_owned()) is .None
+            botbox.widgets.labelled_field(mut v, kit, "name", botbox.widgets.FieldWords { label: TIME_LABEL, placeholder: FIRST_TIME, help: if wrong { TIME_WRONG } else { "" }, wrong }, app.name) { move heard => .Name { heard } }
+            v.col("days", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+                botbox.widgets.field_label(mut v, kit, "label", DAYS_LABEL)
+                v.row("week", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
+                    for at in 0..WEEKDAYS.len() {
+                        let on = app.days.len() > at && app.days[at]
+                        botbox.widgets.button(mut v, kit, "day-$at", botbox.widgets.Button { label: WEEKDAYS[at][..DAY_NAME_LETTERS].clone(), kind: if on { .Primary } else { .Outline } }, .Day { at })
+                    }
+                }
+            }
+            v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>
+                botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: CANCEL }, .ClosePage)
+                botbox.widgets.button(mut v, kit, "save", botbox.widgets.Button { label: SAVE, kind: .Primary, disabled: !app.can_save() }, .SaveForm)
+            }
+        }
+    }
+}

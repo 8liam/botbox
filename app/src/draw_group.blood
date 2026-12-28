@@ -94,6 +94,7 @@ fn draw_members(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.Vi
             v.col("help", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: out, right: out, bottom: 0.0 } }) { mut v =>
                 botbox.widgets.paragraph(mut v, kit, "words", if group.members.is_empty() { NO_MEMBERS_HELP } else { MEMBERS_HELP }, botbox.widgets.Line { text: .Small, color: colors.dim })
             }
+            v.col("times-place", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: SECTION_SPACE - LINE_SPACE, right: out, bottom: 0.0 } }) { mut v => draw_times(app, width, mut v) }
             if !app.seen.more.old.is_empty() {
                 v.col("old", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: SECTION_SPACE - LINE_SPACE, right: out, bottom: 0.0 } }) { mut v => draw_old_talks(app, width, mut v) }
             }

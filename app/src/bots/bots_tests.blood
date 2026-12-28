@@ -35,7 +35,7 @@ test "text that hides something shows it" {
     assert plain("two\nlines, caf\u{e9}") == "two\nlines, caf\u{e9}"
 }
 
-priv const MINUTE_NS: u64 = 60_000_000_000
+priv const IDLE_NS: u64 = 60_000_000_000
 
 test "bots start while there is room, and then wait" {
     let due = Facts { awake: false, due: true }
@@ -46,17 +46,17 @@ test "bots start while there is room, and then wait" {
 
 test "an idle bot makes room, and one that works or asks does not" {
     let due = Facts { awake: false, due: true }
-    let idle = Facts { awake: true, ready: true, idle_ns: MINUTE_NS }
+    let idle = Facts { awake: true, ready: true, idle_ns: IDLE_NS }
     let busy = Facts { awake: true, ready: true, busy: true }
-    let asks = Facts { awake: true, ready: true, asks: true, idle_ns: 99 * MINUTE_NS }
+    let asks = Facts { awake: true, ready: true, asks: true, idle_ns: 99 * IDLE_NS }
     assert moves_for([due, idle, busy], 0, 2) == [.Wait, .Rest, .Nothing]
     assert moves_for([due, asks, busy], 0, 2) == [.Wait, .Nothing, .Nothing]
     assert moves_for([due, Facts { idle_ns: 1, ..idle }, busy], 0, 2) == [.Wait, .Nothing, .Nothing]
 }
 
 test "a bot rests after a while, or when it is told to" {
-    let idle = Facts { awake: true, ready: true, idle_ns: 21 * MINUTE_NS }
-    assert moves_for([idle, Facts { idle_ns: MINUTE_NS, ..idle }, Facts { told_to_rest: true, busy: true, ..idle }], 0, 3) == [.Rest, .Nothing, .Rest]
+    let idle = Facts { awake: true, ready: true, idle_ns: 21 * IDLE_NS }
+    assert moves_for([idle, Facts { idle_ns: IDLE_NS, ..idle }, Facts { told_to_rest: true, busy: true, ..idle }], 0, 3) == [.Rest, .Nothing, .Rest]
     assert moves_for([Facts { due: true, ..idle }], 0, 2) == [.Hand]
 }
 

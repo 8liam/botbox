@@ -82,9 +82,11 @@ priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.N
     let making = make_bots(home)
     let now = std.sys.Clock.now()
     let known: Vec<Kept> = []
+    for id in names_in("${home.folder}/$GROUPS_FOLDER") { if !is_there("${home.group(id)}/$GONE_FILE") { send_due(home.group(id)) } }
     for id in names_in("${home.folder}/$BOTS_FOLDER") {
         // A folder without its places is one that is being copied.
         if !is_there("${home.bot(id)}/$PLACES_FILE") { continue }
+        if !is_there("${home.bot(id)}/$GONE_FILE") { send_due(home.bot(id)) }
         let before = kept.find({ one => one.id == id })
         known.push(if before is .Some(one) { one.clone() } else { Kept { id: id.clone(), quiet_since: now } })
     }

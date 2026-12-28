@@ -5,6 +5,7 @@ namespace botbox
 fn main_id() -> ui.Id { ui.key("window").child("main-place").child("main") }
 fn box_id() -> ui.Id { main_id().child("box-place").child("box").child("text").child("input") }
 fn name_id() -> ui.Id { botbox.widgets.labelled_input(main_id().child("form").child("fields").child("name")) }
+fn job_id() -> ui.Id { main_id().child("form").child("fields").child("job").child("area").child("input") }
 fn screen_id() -> ui.Id { main_id().child("side-place").child("side").child("live").child("screen") }
 
 fn draw(app: App, mut v: ui.View<Msg>) {
@@ -20,6 +21,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
                     .New | .Edit => draw_form(app, layout, mut v)
                     .NewGroup | .EditGroup => draw_group_form(app, layout, mut v)
                     .Watch => draw_watch_form(app, layout, mut v)
+                    .Timed => draw_timed_form(app, layout, mut v)
                 } }
             }
         }

@@ -1,0 +1,33 @@
+// Tests of messages at a set time.
+namespace botbox.bots
+
+priv const HOUR: i64 = 3_600_000_000_000
+/// Midnight of Tuesday, 29 December 2026, in universal time.
+priv const TUESDAY: i64 = 1_798_502_400_000_000_000
+priv const DAILY: [bool; 7] = [true, true, true, true, true, true, true]
+
+test "the next time is later today, or on the next day that is chosen" {
+    let zone = time.TimeZone.utc()
+    let all = DAILY.to_vec()
+    assert next_time(TUESDAY + 7 * HOUR, 480, all, zone) == TUESDAY + 8 * HOUR
+    // At that very moment it has gone out, so the next one is tomorrow.
+    assert next_time(TUESDAY + 8 * HOUR, 480, all, zone) == TUESDAY + 32 * HOUR
+    let tuesdays = [false, true, false, false, false, false, false].to_vec()
+    assert next_time(TUESDAY + 9 * HOUR, 480, tuesdays, zone) == TUESDAY + (7 * 24 + 8) * HOUR
+    let weekdays = [true, true, true, true, true, false, false].to_vec()
+    // From Friday evening to Monday.
+    assert next_time(TUESDAY + (3 * 24 + 20) * HOUR, 480, weekdays, zone) == TUESDAY + (6 * 24 + 8) * HOUR
+    assert next_time(TUESDAY, 480, [false; 7].to_vec(), zone) == 0
+}
+
+test "a message at a set time survives its file" {
+    let zone = time.TimeZone.utc()
+    let timed = Timed { name: "17", text: "Look at \"lamps\"\nand say", minute: 480, days: [true, false, false, false, false, false, false].to_vec() }
+    let read = timed_in("17", timed_text(timed, TUESDAY), 0, zone)
+    assert read == .Some(Timed { next: TUESDAY + (6 * 24 + 8) * HOUR, ..timed.clone() })
+    // After it went out, the next one counts from then.
+    assert timed_in("17", timed_text(timed, TUESDAY), TUESDAY + (6 * 24 + 9) * HOUR, zone) is .Some(later) && later.next == TUESDAY + (13 * 24 + 8) * HOUR
+    for broken in ["", "{}", "{\"text\":\"a\",\"minute\":1440,\"days\":\"1111111\"}", "{\"text\":\"a\",\"minute\":1,\"days\":\"111\"}", "{\"text\":\"a\",\"minute\":1,\"days\":\"0000000\"}"] {
+        assert timed_in("17", broken, 0, zone) is .None
+    }
+}

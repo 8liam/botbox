@@ -25,6 +25,8 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/name.txt`, `job.txt`, `model.txt`, `sites.txt` | window | who the bot is and what it may open |
 | `bots/ID/outbox/` | window | messages that the bot has not been given yet |
 | `bots/ID/read.txt` | window | the time of the last word of the bot that the person has seen |
+| `bots/ID/times/TIME.json` | window | a message that goes out by itself: its text, the minute of the day, the days, and since when |
+| `bots/ID/times/TIME.sent` | keeper | when it went out last |
 | `bots/ID/rest`, `gone` | window | the person wants the machine to rest, or the bot deleted |
 | `bots/ID/now.json` | keeper | what the bot does now, and what it asks |
 | `bots/ID/talk.jsonl` | engine | the conversation |
@@ -34,7 +36,7 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/routines/` | engine | the price watches, what they know and what they found |
 | `bots/ID/plan/` | engine | the bot's share of the plan for a day, and how much of it is used |
 | `groups/ID/name.txt`, `members.txt` | window | what the group is called, and the IDs of its bots in the order in which they answer |
-| `groups/ID/outbox/`, `read.txt`, `gone` | window | as for a bot |
+| `groups/ID/outbox/`, `read.txt`, `times/`, `gone` | window | as for a bot |
 | `groups/ID/stop`, `clear` | window | the person ends the round, or clears the chat |
 | `groups/ID/talks/` | keeper | earlier conversations, as for a bot |
 | `groups/ID/talk.jsonl` | keeper | what the person and the bots said, and why a turn broke off |
@@ -66,6 +68,18 @@ folder goes anyway.
 
 The column at the right lists earlier chats. They can be read and deleted there, not gone on with.
 The window deletes only files in `talks/` whose name is a time.
+
+## Messages at a set time
+
+A bot or a group can get a message by itself, on chosen days of the week at a time of the clock on the
+wall. The person writes its text once. The keeper puts it into the outbox when it is due, and from there
+on it is like a typed one: the same limits, the same approvals.
+
+- When the Mac slept or the keeper did not run, a message goes out once when they are back, however
+  often its time has passed.
+- One that still waits in the outbox is not joined by a second one.
+- The name of the message has the time it was due, so a crash in the middle does not send it twice.
+- A changed one counts from the moment of the change. It never goes out for a time before that.
 
 ## The list of bots
 

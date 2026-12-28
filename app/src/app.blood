@@ -9,7 +9,7 @@ struct Room {
 
 /// What stands in the middle.
 @derive(Copy, Eq, Show)
-enum Page { Talk, New, Edit, Watch, NewGroup, EditGroup }
+enum Page { Talk, New, Edit, Watch, Timed, NewGroup, EditGroup }
 
 enum Msg {
     /// Only wakes the window.
@@ -37,6 +37,12 @@ enum Msg {
     Every { at: u64 }
     LookNow { name: str }
     Unwatch { name: str }
+    /// Opens the form of a message at a set time.
+    NewTimed
+    EditTimed { name: str }
+    DropTimed { name: str }
+    /// Turns a day of the week on or off, Monday first.
+    Day { at: u64 }
     ForgetNotes
     SignIn { bot: str }
     SaveForm
@@ -92,6 +98,9 @@ struct App {
     watch_name: botbox.input.Field
     watch_page: botbox.input.Field
     every: u64 = 0
+    /// The message at a set time in the form, empty for a new one. Its text and its time are in `job` and `name`.
+    timed: str = ""
+    days: Vec<bool> = []
     /// The bots with a tick in the form of a group, in this order.
     picked: Vec<str> = []
     /// The row of the names behind an `@`, and the `@` whose names were put away.
@@ -349,6 +358,10 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Every(at) => app.every = at
         .LookNow(name) => app.orders.push(.LookNow { id: app.open.clone(), name: name.clone() })
         .Unwatch(name) => app.orders.push(.Unwatch { id: app.open.clone(), name: name.clone() })
+        .NewTimed => app.open_timed(.None)
+        .EditTimed(name) => if app.seen.more.times.find({ timed => timed.name == name }) is .Some(timed) { app.open_timed(.Some(timed.clone())) }
+        .DropTimed(name) => app.orders.push(.Unschedule { id: app.open.clone(), name: name.clone() })
+        .Day(at) => app.days[at] = !app.days[at]
         .ForgetNotes => app.orders.push(.ForgetNotes { id: app.open.clone() })
         .SignIn(bot) => app.orders.push(.SignIn { id: bot.clone() })
         .SaveForm => app.save_form()
@@ -431,6 +444,7 @@ fn App.send(mut app: App) needs { botbox.input.Glyphs } {
 fn App.can_save(app: App) -> bool {
     match app.page {
         .Watch => plain_name(app.watch_name.text().to_owned()) != "" && app.watch_page.text().trim() != ""
+        .Timed => app.timed_in_form() is .Some(_)
         .NewGroup | .EditGroup => app.name.text().trim() != "" && app.picked.len() >= LEAST_MEMBERS
         _ => app.name.text().trim() != ""
     }
@@ -445,6 +459,11 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
     if !app.can_save() { return }
     if app.page == .Watch {
         app.orders.push(.Watch { id: app.open.clone(), name: plain_name(app.watch_name.text().to_owned()), address: app.watch_page.text().trim(), minutes: EVERY[app.every].0 })
+        app.leave_form()
+        return
+    }
+    if app.page == .Timed {
+        if app.timed_in_form() is .Some(timed) { app.orders.push(.Schedule { id: app.open.clone(), timed: timed.clone() }) }
         app.leave_form()
         return
     }

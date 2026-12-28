@@ -36,6 +36,17 @@ pub const EVERY_SITE: str = "*"
 /// The keeper writes this one.
 priv const NOW_FILE: str = "now.json"
 
+// Messages at a set time. The window writes the first file, and the keeper when it went out last.
+priv const TIMES_FOLDER: str = "times"
+priv const TIMED_END: str = ".json"
+priv const SENT_END: str = ".sent"
+priv const MOST_TIMES: u64 = 20
+priv const SECOND_NS: i64 = 1_000_000_000
+priv const MINUTE_NS: i64 = 60 * SECOND_NS
+pub const DAY_MINUTES: u64 = 1_440
+/// A week, and the day on which it began.
+priv const DAYS_TO_TRY: i64 = 8
+
 // Groups. The name, the outbox and what was read are files as those of a bot.
 priv const GROUPS_FOLDER: str = "groups"
 /// The IDs of the bots in it, one in a line.

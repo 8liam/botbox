@@ -58,6 +58,8 @@ pub struct More {
     pub used: u64 = 0
     pub share: u64 = DAY_SHARE
     pub plan: Vec<PlanUse> = []
+    /// Messages at a set time, the next one first.
+    pub times: Vec<Timed> = []
     /// Talks that the person put away, the newest first.
     pub old: Vec<OldTalk> = []
 }
@@ -110,7 +112,7 @@ pub fn plan_in(talk: str) -> Vec<PlanUse> {
 }
 
 priv fn more_of(folder: str, plan: Vec<PlanUse>) -> More needs { std.sys.Fs, std.sys.Clock } {
-    let more = More { plan: plan.clone(), notes: word_in("$folder/$NOTES_FILE") }
+    let more = More { plan: plan.clone(), times: times_in(folder), notes: word_in("$folder/$NOTES_FILE") }
     for file in names_in("$folder/$ROUTINES_FOLDER") {
         if !file.ends_with(ROUTINE_END) { continue }
         let name = file[0..file.len() - ROUTINE_END.len()].clone()
