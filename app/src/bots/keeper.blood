@@ -9,6 +9,8 @@ priv struct Kept {
     started: u64 = 0
     /// When it was sent to rest, or 0.
     leaving: u64 = 0
+    /// The engine is gone and was looked after since, so what it left running is off.
+    tidied: bool = false
     /// Since when it runs and takes no orders, or 0.
     silent_since: u64 = 0
     /// Since when nothing happened.
@@ -25,6 +27,7 @@ priv struct Kept {
 
 /// A new process needs a moment before it holds its lock.
 priv const START_GRACE_NS: u64 = 5_000_000_000
+priv const LEAVE_GRACE_NS: u64 = 2_000_000_000
 priv const SHELL: str = "/bin/sh"
 
 /// `$0` is the engine, `$1` the folder of the bot. The engine must not end with the keeper.
@@ -135,11 +138,17 @@ priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.N
 }
 
 /// Finds out what holds for one bot.
-priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
     let folder = home.bot(one.id)
     let locked = is_locked("$folder/$ENGINE_LOCK")
     let state: Option<str> = if locked && one.leaving == 0 { give_order(folder, "{\"do\":\"state\"}") } else { .None }
-    if !locked { one.leaving = 0 }
+    // The program that stops the machine takes a moment before it holds the lock.
+    if !locked && now - one.leaving > LEAVE_GRACE_NS { one.leaving = 0 }
+    if locked { one.tidied = false } else if !one.tidied && one.started == 0 && one.leaving == 0 {
+        one.tidied = true
+        // An engine that was killed leaves its machine running, with nobody to look after it.
+        if is_there("$folder/$MACHINE_PID_FILE") && run_script(REST_SCRIPT, [home.engine.clone(), folder.clone()]) { one.leaving = now }
+    }
     if one.started > 0 {
         let running_for = now - one.started
         if state is .Some(_) {
@@ -168,7 +177,7 @@ priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) ne
     let busy = state == .Some("busy")
     if busy || asks || due { one.quiet_since = now }
     let seen = Facts {
-        awake: locked || one.started > 0, ready: state is .Some(_), busy, asks, due, told_to_rest: gone || hangs || is_there("$folder/$REST_FILE")
+        awake: locked || one.started > 0 || one.leaving > 0, ready: state is .Some(_), busy, asks, due, told_to_rest: gone || hangs || is_there("$folder/$REST_FILE")
         idle_ns: now - one.quiet_since, held_back: now < one.next_try
     }
     one.room = if busy { give_order(folder, "{\"do\":\"room\"}") ?? "" } else { "" }
@@ -209,7 +218,7 @@ priv fn take_move(home: Home, mut one: Kept, next: Move, now: u64) needs { std.s
         }
         .Hand => hand_over(folder)
         .Wait | .Nothing => {
-            if is_locked("$folder/$ENGINE_LOCK") { return }
+            if one.leaving > 0 || is_locked("$folder/$ENGINE_LOCK") { return }
             // The wish is fulfilled.
             if is_there("$folder/$REST_FILE") { let _: Option<()> = try std.sys.Fs.remove("$folder/$REST_FILE") }
             if is_there("$folder/$GONE_FILE") {
