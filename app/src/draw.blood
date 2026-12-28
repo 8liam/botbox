@@ -4,8 +4,10 @@ namespace botbox
 
 fn main_id() -> ui.Id { ui.key("window").child("main-place").child("main") }
 fn box_id() -> ui.Id { main_id().child("box-place").child("box").child("text").child("input") }
-fn name_id() -> ui.Id { botbox.widgets.labelled_input(main_id().child("form").child("fields").child("name")) }
-fn job_id() -> ui.Id { main_id().child("form").child("fields").child("job").child("area").child("input") }
+/// Where the forms and the settings are.
+fn sheet_id() -> ui.Id { main_id().child("sheet") }
+fn name_id() -> ui.Id { botbox.widgets.labelled_input(sheet_id().child("form").child("fields").child("name")) }
+fn job_id() -> ui.Id { sheet_id().child("form").child("fields").child("job").child("area").child("input") }
 fn screen_id() -> ui.Id { main_id().child("side-place").child("side").child("live").child("screen") }
 
 fn draw(app: App, mut v: ui.View<Msg>) {
@@ -16,15 +18,18 @@ fn draw(app: App, mut v: ui.View<Msg>) {
         botbox.widgets.at(mut v, "main-place", layout.main_x, 0.0, layout.main_w, app.size.h) { mut v =>
             v.stack("main", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(app.size.h) }) { mut v =>
                 draw_paper(kit, layout, app.size.h, mut v)
-                if app.seen.reach is .Locked(why) { draw_locked(app, why, layout, mut v) } else { match app.page {
-                    .Talk => draw_talk(app, layout, mut v)
+                if app.seen.reach is .Locked(why) { draw_locked(app, why, layout, mut v) }
+                else if app.page == .Talk { draw_talk(app, layout, mut v) }
+                // What scrolls here ends at the edge of the paper.
+                else { botbox.widgets.at(mut v, "sheet", 0.0, PAPER_GAP, layout.paper_w, app.sheet_height()) { mut v => match app.page {
+                    .Talk => {}
                     .New if app.seen.setup != .Ready => draw_setup(app, layout, mut v)
                     .New | .Edit => draw_form(app, layout, mut v)
                     .NewGroup | .EditGroup => draw_group_form(app, layout, mut v)
                     .Watch => draw_watch_form(app, layout, mut v)
                     .Timed => draw_timed_form(app, layout, mut v)
                     .Settings => draw_settings(app, layout, mut v)
-                } }
+                } } }
             }
         }
         draw_list(app, mut v)
@@ -89,35 +94,39 @@ priv fn draw_locked(app: App, why: str, layout: Layout, mut v: ui.View<Msg>) {
     }
 }
 
+fn App.sheet_height(app: App) -> f32 { std.num.max<f32>(app.size.h - 2.0 * PAPER_GAP, 0.0) }
+
+/// A form stands in the middle of the sheet. One that is higher than the window scrolls.
+fn App.form_page(app: App, layout: Layout) -> ui.Box {
+    ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.sheet_height()), pad: ui.Insets.xy(std.num.max<f32>((layout.paper_w - FORM) / 2.0, 0.0), FORM_PAD) }
+}
+
+fn App.form_fields(app: App) -> ui.Box {
+    ui.Box { h: .Hug, min_h: std.num.max<f32>(app.sheet_height() - 2.0 * FORM_PAD, 0.0), gap: botbox.theme.GAP_5, justify: .Center }
+}
+
 /// A new bot, or the name and the job of one.
 priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let editing = app.page == .Edit
-    v.col("form", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
-        v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
+    v.scroll("form", app.form_page(layout)) { mut v =>
+        v.col("fields", app.form_fields()) { mut v =>
             if !editing { draw_kinds(app, mut v) }
             v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
                 botbox.widgets.line(mut v, kit, "title", if editing { EDIT } else { NEW_TITLE }, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })
                 if !editing { botbox.widgets.paragraph(mut v, kit, "detail", NEW_DETAIL, botbox.widgets.Line { color: colors.dim }) }
             }
             botbox.widgets.labelled_field(mut v, kit, "name", botbox.widgets.FieldWords { label: NAME_LABEL, placeholder: NAME_HINT }, app.name) { move heard => .Name { heard } }
+            draw_look_choice(app, mut v)
             v.col("job", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
                 botbox.widgets.field_label(mut v, kit, "label", JOB_LABEL)
                 botbox.widgets.text_area(mut v, kit, "area", app.job, JOB_HINT) { move heard => .Job { heard } }
                 botbox.widgets.line(mut v, kit, "help", JOB_HELP, botbox.widgets.Line { text: .Small, color: colors.dim })
             }
             if editing { botbox.widgets.labelled_field(mut v, kit, "sites", botbox.widgets.FieldWords { label: SITES_LABEL, placeholder: SITES_HINT, help: SITES_HELP }, app.sites) { move heard => .Sites { heard } } }
-            if editing {
-                v.col("model", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
-                    botbox.widgets.field_label(mut v, kit, "label", MODEL_LABEL)
-                    // One that is not in a row marks nothing there.
-                    botbox.widgets.segments(mut v, kit, "claude", [model_name(model) for model in MODELS[..MODELS_IN_ROW]], app.model) { at => .Model { at } }
-                    botbox.widgets.segments(mut v, kit, "gpt", [model_name(model) for model in MODELS[MODELS_IN_ROW..]], if app.model < MODELS_IN_ROW { MODELS.len() } else { app.model - MODELS_IN_ROW }) { at => .Model { at: at + MODELS_IN_ROW } }
-                    botbox.widgets.paragraph(mut v, kit, "help", MODEL_HELP, botbox.widgets.Line { text: .Small, color: colors.dim })
-                }
-                botbox.widgets.labelled_field(mut v, kit, "share", botbox.widgets.FieldWords { label: SHARE_LABEL, placeholder: "5", help: SHARE_HELP }, app.share) { move heard => .Share { heard } }
-            }
+            draw_model_choice(app, mut v)
+            if editing { botbox.widgets.labelled_field(mut v, kit, "share", botbox.widgets.FieldWords { label: SHARE_LABEL, placeholder: "5", help: SHARE_HELP }, app.share) { move heard => .Share { heard } } }
             v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>
                 if app.open != "" { botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: CANCEL }, .ClosePage) }
                 botbox.widgets.button(mut v, kit, "save", botbox.widgets.Button { label: if editing { SAVE } else { CREATE }, kind: .Primary, disabled: !app.can_save() }, .SaveForm)
@@ -129,8 +138,8 @@ priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
 /// A page that the bot looks at by itself.
 priv fn draw_watch_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
-    v.col("form", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
-        v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
+    v.scroll("form", app.form_page(layout)) { mut v =>
+        v.col("fields", app.form_fields()) { mut v =>
             v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
                 botbox.widgets.line(mut v, kit, "title", NEW_WATCH, botbox.widgets.Line { text: .Display, color: kit.colors().ink, max_w: FORM })
                 botbox.widgets.paragraph(mut v, kit, "detail", WATCH_DETAIL, botbox.widgets.Line { color: kit.colors().dim })

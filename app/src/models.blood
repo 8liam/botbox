@@ -60,3 +60,50 @@ fn draw_models(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Ms
         }
     }
 }
+
+/// The usual model of the first plan whose program is on this Mac.
+fn first_model(services: Vec<botbox.bots.Service>) -> u64 {
+    MODELS.find_index({ model => services.contains(botbox.bots.service_of(model)) }) ?? 0
+}
+
+/// In the form of a bot: a row for each plan.
+fn draw_model_choice(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let service = botbox.bots.service_of(MODELS[app.model])
+    v.col("model", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+        botbox.widgets.field_label(mut v, kit, "label", MODEL_LABEL)
+        // One that is not in a row marks nothing there.
+        botbox.widgets.segments(mut v, kit, "claude", [model_name(model) for model in MODELS[..MODELS_IN_ROW]], app.model) { at => .Model { at } }
+        botbox.widgets.segments(mut v, kit, "gpt", [model_name(model) for model in MODELS[MODELS_IN_ROW..]], if app.model < MODELS_IN_ROW { MODELS.len() } else { app.model - MODELS_IN_ROW }) { at => .Model { at: at + MODELS_IN_ROW } }
+        botbox.widgets.paragraph(mut v, kit, "help", model_help(service, app.seen.services.contains(service), app.page == .Edit), botbox.widgets.Line { text: .Small, color: kit.colors().dim })
+    }
+}
+
+/// What the chosen model works with, and what is missing for it.
+fn model_help(service: botbox.bots.Service, is_here: bool, editing: bool) -> str {
+    if !is_here { return if service == .Claude { NO_CLAUDE } else { NO_CODEX } }
+    "${if service == .Claude { CLAUDE_HELP } else { CODEX_HELP }}${if editing { CHANGE_HELP } else { "" }}"
+}
+
+/// In the form of a bot: its character, which is its sign and its colour everywhere.
+fn draw_look_choice(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    v.col("look", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+        botbox.widgets.field_label(mut v, kit, "label", LOOK_LABEL)
+        v.row("all", ui.Box { h: .Hug, gap: botbox.theme.GAP_1 }) { mut v =>
+            for at in 0..botbox.icons.LOOKS {
+                let on = at == app.look
+                let style = v.style(ui.Style {
+                    radius: botbox.theme.RADIUS, bg: .Some(if on { colors.pressed } else { ui.Color.clear() })
+                    hover_bg: .Some(if on { colors.pressed } else { colors.hover }), pressed_bg: .Some(colors.pressed)
+                })
+                v.row_ix(at, ui.Box { style, w: .Fixed(LOOK_BUTTON), h: .Fixed(LOOK_BUTTON), align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(.Look { at })
+                    botbox.icons.character(mut v, "sign", kit.cast, at, on, LOOK_SIZE)
+                }
+                v.describe(if on { ui.SELECTED } else { 0 }, "$LOOK_LABEL ${at + 1}")
+            }
+        }
+    }
+}

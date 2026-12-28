@@ -30,6 +30,8 @@ fn App.open_first(mut app: App) needs { botbox.input.Glyphs } {
     else if !app.seen.groups.is_empty() { app.show(app.seen.groups[0].id.clone()) }
     else {
         app.page = .New
+        app.model = first_model(app.seen.services)
+        app.look = 0
         app.focus = .Some(name_id())
     }
 }

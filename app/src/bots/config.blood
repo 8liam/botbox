@@ -117,6 +117,8 @@ priv const REFUSED_TURN: str = "Its engine did not take the turn. It may be too 
 // Files of a bot that belong to the engine.
 priv const JOB_FILE: str = "job.txt"
 priv const MODEL_FILE: str = "model.txt"
+/// The number of its character. The engine does not read it.
+priv const LOOK_FILE: str = "look.txt"
 /// In the folder of a bot, while its machine runs. Lima writes it.
 priv const MACHINE_PID_FILE: str = "t3os/.local/lima/t3os/ha.pid"
 priv const SITES_FILE: str = "sites.txt"

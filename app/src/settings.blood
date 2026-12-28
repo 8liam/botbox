@@ -4,7 +4,7 @@ namespace botbox
 fn draw_settings(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
     let side = std.num.max<f32>((layout.paper_w - FORM) / 2.0, 0.0)
-    v.scroll("settings", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), gap: SETTINGS_SPACE, pad: ui.Insets.xy(side, TOPBAR) }) { mut v =>
+    v.scroll("settings", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.sheet_height()), gap: SETTINGS_SPACE, pad: ui.Insets.xy(side, TOPBAR - PAPER_GAP) }) { mut v =>
         v.row("head", ui.Box { h: .Hug, align: .Center }) { mut v =>
             botbox.widgets.line(mut v, kit, "title", SETTINGS, botbox.widgets.Line { text: .Display, color: kit.colors().ink, max_w: FORM })
             v.spacer("space", .Fill, .Fixed(0.0))

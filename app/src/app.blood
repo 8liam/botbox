@@ -33,6 +33,7 @@ enum Msg {
     Job { heard: botbox.input.Heard }
     Sites { heard: botbox.input.Heard }
     Model { at: u64 }
+    Look { at: u64 }
     Share { heard: botbox.input.Heard }
     /// Opens the form of a new price watch.
     NewWatch
@@ -108,6 +109,7 @@ struct App {
     share: botbox.input.Field
     /// The place in the lists of `config.blood`.
     model: u64 = 0
+    look: u64 = 0
     watch_name: botbox.input.Field
     watch_page: botbox.input.Field
     every: u64 = 0
@@ -347,6 +349,8 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.page = .New
             app.name.set_text("")
             app.job.set_text("")
+            app.model = first_model(app.seen.services)
+            app.look = free_look(app.looks, app.looks.len())
             app.focus = .Some(name_id())
         }
         .NewGroup => {
@@ -372,6 +376,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.job.set_text(bot.job)
             app.sites.set_text(std.text.join(bot.sites, " "))
             app.model = place_of(bot.model)
+            app.look = app.look_of(bot.id)
             app.share.set_text("${app.seen.more.share / botbox.bots.DOLLAR}")
             app.focus = .Some(name_id())
         }
@@ -387,6 +392,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Sites(heard) => if app.sites.receive(heard) == .Submitted { app.save_form() }
         .Share(heard) => if app.share.receive(heard) == .Submitted { app.save_form() }
         .Model(at) => app.model = at
+        .Look(at) => app.look = at
         .NewWatch => {
             app.page = .Watch
             app.watch_name.set_text("")
@@ -538,14 +544,14 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
             app.say("The share of a day is a whole number of dollars.")
             return
         }
-        if app.bot() is .Some(bot) { app.orders.push(.Describe { id: bot.id.clone(), name, job, model: MODELS[app.model].clone(), sites, share }) }
+        if app.bot() is .Some(bot) { app.orders.push(.Describe { id: bot.id.clone(), name, job, look: app.look, model: MODELS[app.model].clone(), sites, share }) }
         app.leave_form()
         return
     }
     let id = botbox.bots.id_for(app.wall_ns)
     // Two of them cannot have the same second.
     if app.seen.bots.any({ bot => bot.id == id }) || app.seen.groups.any({ group => group.id == id }) { return }
-    app.orders.push(if app.page == .NewGroup { .Gather { id: id.clone(), name, members: app.picked.clone() } } else { .Create { id: id.clone(), name, job, first: "" } })
+    app.orders.push(if app.page == .NewGroup { .Gather { id: id.clone(), name, members: app.picked.clone() } } else { .Create { id: id.clone(), name, job, look: app.look, model: MODELS[app.model].clone(), first: "" } })
     app.show(id)
 }
 

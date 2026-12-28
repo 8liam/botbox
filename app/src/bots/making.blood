@@ -68,7 +68,7 @@ priv fn end_making(home: Home, id: str) needs { std.sys.Fs } {
     let place = home.making(id)
     let folder = home.bot(id)
     let moved: Option<()> = try {
-        for name in [JOB_FILE, MODEL_FILE, SITES_FILE, OUTBOX, NAME_FILE] { if is_there("$place/$name") { std.sys.Fs.rename("$place/$name", "$folder/$name")? } }
+        for name in [JOB_FILE, MODEL_FILE, LOOK_FILE, SITES_FILE, OUTBOX, NAME_FILE] { if is_there("$place/$name") { std.sys.Fs.rename("$place/$name", "$folder/$name")? } }
         std.sys.Fs.remove_tree(place)?
     }
     if moved is .None { return }

@@ -71,6 +71,16 @@ test "eight bots have eight characters, and more share them" {
     assert looks_of(bots) == looks
 }
 
+test "a chosen character stays, and nobody else gets it" {
+    let bots = [bot_named("bot$at", "") for at in 0..8u64]
+    let before = looks_of(bots)
+    bots[5].look = .Some(before[2].1)
+    let looks = looks_of(bots)
+    assert looks[0] == ("bot5", before[2].1)
+    for first in 0..8u64 { for second in 0..first { assert looks[first].1 != looks[second].1 } }
+    assert free_look(looks, 8) == 0 && free_look([("a", 7)], 7) == 0
+}
+
 test "going on from a bot marks its last word as read, once" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = test_app()

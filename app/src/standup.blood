@@ -139,19 +139,28 @@ priv fn joined(names: Vec<Phrase>) -> Vec<Phrase> {
     parts
 }
 
-/// One character for each bot. A bot keeps its own for as long as no older bot with the same one goes,
-/// and no two are alike before all are taken.
+/// One character for each bot: the one that the person chose, and for the others one that nobody has,
+/// as long as there is one.
 fn looks_of(bots: Vec<botbox.bots.Bot>) -> Vec<(str, u64)> {
-    let ids = [bot.id.clone() for bot in bots]
-    ids.sort()
     let looks: Vec<(str, u64)> = []
+    for bot in bots { if bot.look is .Some(look) { looks.push((bot.id.clone(), look % botbox.icons.LOOKS)) } }
+    let ids = [bot.id.clone() for bot in bots if bot.look is .None]
+    ids.sort()
     for id in ids {
         let look: u64 = 0
         for letter in id.chars() { look = (look * 31 + letter.to_u64()) % botbox.icons.LOOKS }
-        if looks.len() < botbox.icons.LOOKS { while looks.any({ one => one.1 == look }) { look = (look + 1) % botbox.icons.LOOKS } }
-        looks.push((id.clone(), look))
+        looks.push((id.clone(), free_look(looks, look)))
     }
     looks
+}
+
+/// This character, or the next one that nobody has. When all are taken, it is this one again.
+fn free_look(looks: Vec<(str, u64)>, from: u64) -> u64 {
+    for step in 0..botbox.icons.LOOKS {
+        let look = (from + step) % botbox.icons.LOOKS
+        if !looks.any({ one => one.1 == look }) { return look }
+    }
+    from % botbox.icons.LOOKS
 }
 
 fn App.look_of(app: App, id: str) -> u64 {

@@ -131,8 +131,8 @@ fn draw_group_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let editing = app.page == .EditGroup
-    v.col("form", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
-        v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
+    v.scroll("form", app.form_page(layout)) { mut v =>
+        v.col("fields", app.form_fields()) { mut v =>
             if !editing { draw_kinds(app, mut v) }
             v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
                 botbox.widgets.line(mut v, kit, "title", if editing { EDIT_GROUP } else { GROUP_TITLE }, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })

@@ -9,8 +9,8 @@ priv enum PartState { Done, Now, Later }
 fn draw_setup(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
-    v.col("form", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
-        v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
+    v.scroll("form", app.form_page(layout)) { mut v =>
+        v.col("fields", app.form_fields()) { mut v =>
             let (title, detail) = setup_words(app.seen.setup)
             v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
                 botbox.widgets.line(mut v, kit, "title", title, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })

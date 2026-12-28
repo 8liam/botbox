@@ -25,7 +25,7 @@ pub struct Wish {
 pub enum Order {
     /// Makes the machine that new bots are copies of, or tries that again.
     SetUp
-    Create { id: str, name: str, job: str, first: str }
+    Create { id: str, name: str, job: str, look: u64, model: str, first: str }
     /// Removes a bot whose making failed.
     Forget { id: str }
     /// To a bot or to a group, as the three after it.
@@ -43,7 +43,7 @@ pub enum Order {
     Gather { id: str, name: str, members: Vec<str> }
     Rest { id: str }
     /// The share is in dollars.
-    Describe { id: str, name: str, job: str, model: str, sites: Vec<str>, share: u64 }
+    Describe { id: str, name: str, job: str, look: u64, model: str, sites: Vec<str>, share: u64 }
     UseModel { id: str, model: str }
     /// A message at a set time, a new one or another text or time for one.
     Schedule { id: str, timed: Timed }
@@ -96,6 +96,8 @@ pub struct Seen {
     pub old: str = ""
     pub parts: Vec<Part> = []
     pub more: More = More {}
+    /// Whose programs are on this Mac.
+    pub services: Vec<Service> = [.Claude, .ChatGpt]
     /// How full the plans are, as the bots last heard of them.
     pub plans: Vec<PlanLevel> = []
     /// Whether the keeper starts at login. None when that cannot be set.
@@ -177,14 +179,14 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
     let listed = try std.sys.Fs.list("${home.folder}/$BOTS_FOLDER")
     if listed is .Err(error) { return Seen { bots: [], reach: .Locked { why: trouble_of("The folder of the bots", error).text } } }
     let has_keeper = is_locked("${home.folder}/$KEEPER_LOCK")
-    let seen = Seen { bots: [], talk_of: wish.bot.clone(), old: wish.old.clone(), setup: setup_of(home) }
+    let seen = Seen { bots: [], talk_of: wish.bot.clone(), old: wish.old.clone(), setup: setup_of(home), services: services_on(home) }
     for id in names_in("${home.folder}/$MAKING_FOLDER") {
         let place = home.making(id)
         if !is_there("$place/$NAME_FILE") { continue }
         let done = word_in("$place/$DONE_FILE")
         let failed = done != "" && done != "0"
         seen.bots.push(Bot {
-            id: id.clone(), name: word_in("$place/$NAME_FILE"), job: word_in("$place/$JOB_FILE"), model: "", sites: sites_in(place), unsent: unsent_in(place), last: "", last_at: time_of(id)
+            id: id.clone(), name: word_in("$place/$NAME_FILE"), job: word_in("$place/$JOB_FILE"), look: look_in(place), model: word_in("$place/$MODEL_FILE"), sites: sites_in(place), unsent: unsent_in(place), last: "", last_at: time_of(id)
             now: Now { phase: if failed { .Failed } else { .Making }, note: if failed { last_line("$place/$MAKING_LOG") } else { "" } }
         })
     }
@@ -206,7 +208,7 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
             show_talk(id, wish.old, parts, known, mut seen)
         }
         seen.bots.push(Bot {
-            id: id.clone(), name: word_in("$folder/$NAME_FILE"), job: word_in("$folder/$JOB_FILE"), model, sites: sites_in(folder), now, unsent: unsent_in(folder), last, last_by
+            id: id.clone(), name: word_in("$folder/$NAME_FILE"), job: word_in("$folder/$JOB_FILE"), look: look_in(folder), model, sites: sites_in(folder), now, unsent: unsent_in(folder), last, last_by
             read_at: read_at ?? 0, next: sooner(next_look(folder, id, mut known), times_in(folder))
             last_at: if last_at > 0 { last_at } else { time_of(id) }
         })
@@ -316,6 +318,8 @@ pub fn sites_of(text: str) -> Result<Vec<str>, str> {
     .Ok(sites)
 }
 
+priv fn look_in(folder: str) -> Option<u64> needs { std.sys.Fs } { try std.text.parse_u64(word_in("$folder/$LOOK_FILE")) }
+
 priv fn unsent_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [word_in("$folder/$OUTBOX/$name") for name in names_in("$folder/$OUTBOX")] }
 
 priv fn read_talk(folder: str, id: str, mut known: Vec<Known>) -> (Vec<Part>, Vec<PlanUse>) needs { std.sys.Fs } {
@@ -385,11 +389,13 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
     try {
         match order {
             .SetUp => want_setup(home)?
-            .Create { id, name, job, first } => {
+            .Create { id, name, job, look, model, first } => {
                 let place = home.making(id)
                 std.sys.Fs.make_dir_all("$place/$OUTBOX")?
                 if job.trim() != "" { std.sys.Fs.write_atomic("$place/$JOB_FILE", "${job.trim()}\n")? }
                 if first.trim() != "" { std.sys.Fs.write_atomic("$place/$OUTBOX/${new_message_name()}", first)? }
+                std.sys.Fs.write_atomic("$place/$MODEL_FILE", "$model\n")?
+                std.sys.Fs.write_atomic("$place/$LOOK_FILE", "$look\n")?
                 std.sys.Fs.write_atomic("$place/$SITES_FILE", "$EVERY_SITE\n")?
                 // The keeper begins when it sees the name.
                 std.sys.Fs.write_atomic("$place/$NAME_FILE", "${name.trim()}\n")?
@@ -429,10 +435,11 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .DropTalk { id, name } => if is_old_name(name) { std.sys.Fs.remove(old_place(folder_of_talk(home, id), name))? }
             .Rest(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$REST_FILE", "")?
             .Delete(id) => std.sys.Fs.write_atomic("${folder_of_talk(home, id)}/$GONE_FILE", "")?
-            .Describe { id, name, job, model, sites, share } => {
+            .Describe { id, name, job, look, model, sites, share } => {
                 let folder = home.bot(id)
                 std.sys.Fs.write_atomic("$folder/$JOB_FILE", "${job.trim()}\n")?
                 std.sys.Fs.write_atomic("$folder/$MODEL_FILE", "${model.trim()}\n")?
+                std.sys.Fs.write_atomic("$folder/$LOOK_FILE", "$look\n")?
                 std.sys.Fs.write_atomic("$folder/$SITES_FILE", "${std.text.join(sites, "\n")}\n")?
                 std.sys.Fs.write_atomic("$folder/$NAME_FILE", "${name.trim()}\n")?
                 ask_engine(home, id, ["share", "$share"])?

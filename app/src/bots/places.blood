@@ -13,6 +13,8 @@ pub struct Home {
     pub own: str
     /// The file that starts the keeper at login. Empty when the folder is not the usual one.
     pub login: str = ""
+    /// The home folder of the person. Empty when it is not known.
+    pub person: str = ""
 }
 
 priv fn trouble_of(what: str, error: std.sys.IoError) -> Trouble { Trouble { text: "$what: ${error.kind.message()} (${error.path})" } }
@@ -20,17 +22,18 @@ priv fn trouble_of(what: str, error: std.sys.IoError) -> Trouble { Trouble { tex
 /// Finds the folder of the app and makes it when it is not there yet.
 pub fn find_home() -> Home needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Trouble } {
     let login = ""
+    let person = std.sys.Env.var_non_empty("HOME") ?? ""
     let folder = if std.sys.Env.var_non_empty(HOME_VARIABLE) is .Some(other) { other } else {
-        let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail Trouble { text: "HOME is not set" } }
-        login = "$home/$LOGIN_FOLDER/$LOGIN_LABEL.plist"
-        "$home/$APP_FOLDER"
+        if person == "" { fail Trouble { text: "HOME is not set" } }
+        login = "$person/$LOGIN_FOLDER/$LOGIN_LABEL.plist"
+        "$person/$APP_FOLDER"
     }
     try {
         for part in [BOTS_FOLDER, MAKING_FOLDER, GROUPS_FOLDER] { std.sys.Fs.make_dir_all("$folder/$part")? }
         let own = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
         let beside = "${folder_of(own)}/$ENGINE_NAME"
         // The sandbox compares real paths, so a link in the folder's name would be in its way.
-        Home { folder: std.sys.Fs.resolve(folder)?, engine: std.sys.Env.var_non_empty(ENGINE_VARIABLE) ?? beside, own, login }
+        Home { folder: std.sys.Fs.resolve(folder)?, engine: std.sys.Env.var_non_empty(ENGINE_VARIABLE) ?? beside, own, login, person }
     } catch { error => fail trouble_of("the folder of the app", error) }
 }
 

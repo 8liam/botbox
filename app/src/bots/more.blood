@@ -39,6 +39,16 @@ pub enum Service { Claude, ChatGpt }
 
 pub fn service_of(model: str) -> Service { if model.starts_with(GPT_MODELS) { .ChatGpt } else { .Claude } }
 
+/// Whose programs are on this Mac. It looks where the engine does. Whether somebody is signed in shows
+/// only when a bot starts one.
+priv fn services_on(home: Home) -> Vec<Service> needs { std.sys.Fs } {
+    let found: Vec<Service> = []
+    for (service, name) in [(Service.Claude, "claude"), (Service.ChatGpt, "codex")] {
+        if is_there("/opt/homebrew/bin/$name") || is_there("/usr/local/bin/$name") || home.person != "" && is_there("${home.person}/.local/bin/$name") { found.push(service) }
+    }
+    found
+}
+
 /// The fuller of the limits that still hold. A limit whose time is over has started again at nothing.
 pub fn level_of(plan: Vec<PlanUse>, now: i64) -> Option<u64> {
     let most: Option<u64> = .None

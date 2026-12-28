@@ -29,3 +29,25 @@ test "the menu tells which plan starts a new talk" {
     assert rows.len() == 8 && rows[0] == .Heading("$CLAUDE_PLAN$NEW_TALK") && rows[4] == .Heading(CHATGPT_PLAN)
     assert rows[5] is .Item(item) && item.chosen
 }
+
+test "a new bot begins with a model whose program is here" {
+    assert MODELS[first_model([.Claude, .ChatGpt])] == MODELS[0] && MODELS[first_model([])] == MODELS[0]
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(botbox.bots.Seen { bots: [], services: [.ChatGpt] })
+        app.inbox.push(.New)
+        app.turn(1, 0)
+        assert app.model == MODELS_IN_ROW
+        app.inbox.push(.Model { at: 1 })
+        app.turn(2, 0)
+        app.name.set_text("Wick")
+        app.inbox.push(.SaveForm)
+        app.turn(3, 0)
+        assert app.orders.len() == 1 && app.orders[0] is .Create { model, .. } && model == MODELS[1]
+    }
+}
+
+test "the form tells when a program is missing" {
+    assert model_help(.Claude, false, true) == NO_CLAUDE && model_help(.ChatGpt, false, false) == NO_CODEX
+    assert model_help(.ChatGpt, true, false) == CODEX_HELP && model_help(.Claude, true, true) == "$CLAUDE_HELP$CHANGE_HELP"
+}

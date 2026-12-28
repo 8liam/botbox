@@ -73,6 +73,8 @@ pub struct Bot {
     pub job: str
     /// Empty for the engine's own choice.
     pub model: str
+    /// The character that the person chose.
+    pub look: Option<u64> = .None
     /// The sites its machine may open. `*` is every public one.
     pub sites: Vec<str>
     pub now: Now

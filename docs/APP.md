@@ -25,7 +25,7 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `setup/machine/`, `log.txt`, `done.txt` | engine and keeper | the machine while it is made, how far it is, and how it ended |
 | `shared/` | engine | what all bots share: the home folders of the agent programs, and the money of the day |
 | `making/ID/` | window | a bot that the keeper still has to make |
-| `bots/ID/name.txt`, `job.txt`, `model.txt`, `sites.txt` | window | who the bot is and what it may open |
+| `bots/ID/name.txt`, `job.txt`, `model.txt`, `look.txt`, `sites.txt` | window | who the bot is and what it may open. The engine does not read `look.txt` |
 | `bots/ID/outbox/` | window | messages that the bot has not been given yet |
 | `bots/ID/read.txt` | window | the time of the last word of the bot that the person has seen |
 | `bots/ID/times/TIME.json` | window | a message that goes out by itself: its text, the minute of the day, the days, and since when |
@@ -211,6 +211,8 @@ Of a long chat only the last megabyte is in the window, and only that is looked 
 
 **The model** (`app/models.blood`): a click on its name in the message box opens the menu. The choice is written into
 `model.txt` and counts from the next message on. The menu says when it is the other plan and starts a new chat.
+The form of a new bot has the same choice and begins with a plan whose program is on this Mac. It looks for the
+program only, not for its sign-in.
 
 **Keys** (`app/keys.blood`):
 

@@ -5,7 +5,8 @@ const TITLE: str = "Botbox"
 const PROGRAM_NAME: str = "botbox-app"
 const WIDTH: f32 = 1284.0
 const HEIGHT: f32 = 903.0
-const MIN_WIDTH: f32 = 760.0
+/// Room for a form beside the list.
+const MIN_WIDTH: f32 = 840.0
 const MIN_HEIGHT: f32 = 480.0
 const WINDOW_ID: u64 = 1
 /// Nodes a frame starts with room for.
@@ -134,6 +135,8 @@ const WATCH_ROW: f32 = 44.0
 const WATCH_BUTTONS: f32 = 96.0
 
 const FORM: f32 = 520.0
+/// The least above and below a form.
+const FORM_PAD: f32 = 24.0
 const DIALOG: f32 = 420.0
 
 /// A new bot has this long to appear in the list.
@@ -253,13 +256,21 @@ const SITES_HELP: str = "What its browser may open. A * is every public site. Cl
 const ALL_SITES: str = "Every public site"
 const NO_SITES: str = "None"
 const MODEL_LABEL: str = "Model"
+const LOOK_LABEL: str = "Character"
+/// Its size in the form, and that of the button around it.
+const LOOK_SIZE: f32 = 28.0
+const LOOK_BUTTON: f32 = 44.0
 /// The models that a person can choose, the usual one first. The second half is on another plan.
 const MODELS: [str; 6] = ["claude-sonnet-5-6", "claude-opus-5-6", "claude-haiku-5-5", "gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna"]
 const MODELS_IN_ROW: u64 = 3
 const MODELS_MENU: f32 = 260.0
 /// Behind the plan that the bot is not on now.
 const NEW_TALK: str = ", starts a new chat"
-const MODEL_HELP: str = "Claude uses the Claude Code on this Mac and your Claude plan. GPT uses the Codex on this Mac and your ChatGPT plan. Changing between them starts a new chat."
+const CLAUDE_HELP: str = "Uses the Claude Code on this Mac and your Claude plan."
+const CODEX_HELP: str = "Uses the Codex on this Mac and your ChatGPT plan."
+const CHANGE_HELP: str = " Changing between Claude and GPT starts a new chat."
+const NO_CLAUDE: str = "Claude Code is not on this Mac. Install it and sign in, or choose a GPT model."
+const NO_CODEX: str = "Codex is not on this Mac. Install it and sign in, or choose a Claude model."
 const SHARE_LABEL: str = "Most of your plan in a day"
 const SHARE_HELP: str = "In dollars at list prices. Nobody pays them on a plan, they only measure the bot's work."
 const WATCHES: str = "Watching prices"
