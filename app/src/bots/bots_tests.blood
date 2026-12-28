@@ -226,3 +226,10 @@ test "a letter that is only half written at the end moves no beginning" {
     assert whole_lines(3, all[3..]) == (3 + all.len - 3, "")
     assert whole_lines(0, all[0..2]) == (0, "st")
 }
+
+test "only an app that macOS can open again is offered anew" {
+    let home = Home { folder: "/nowhere", engine: "", own: "/Applications/Botbox.app/Contents/MacOS/botbox-app" }
+    assert home.bundle() == .Some("/Applications/Botbox.app")
+    home.own = "/somewhere/botbox-app"
+    assert home.bundle() is .None
+}

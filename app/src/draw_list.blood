@@ -117,6 +117,12 @@ priv fn draw_plans(app: App, mut v: ui.View<Msg>) {
     let kit = app.kit
     let look = botbox.widgets.Line { text: .Small, color: kit.colors().dim }
     v.col("plans", ui.Box { h: .Hug, gap: botbox.theme.GAP_1, pad: ui.Insets { left: EDGE_PAD + LINE_PAD, top: 2.0 * EDGE_PAD, right: EDGE_PAD + LINE_PAD, bottom: 2.0 * EDGE_PAD } }) { mut v =>
+        if app.seen.outdated {
+            v.row("restart", ui.Box { h: .Hug }) { mut v =>
+                v.on_click(.Restart)
+                botbox.widgets.line(mut v, kit, "name", RESTART, botbox.widgets.Line { weight: .Medium, color: kit.colors().info, ..look })
+            }
+        }
         for at in 0..app.seen.plans.len() {
             let plan = app.seen.plans[at]
             v.row_ix(at, ui.Box { h: .Hug, align: .Center }) { mut v =>

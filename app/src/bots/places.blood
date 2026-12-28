@@ -37,6 +37,15 @@ pub fn find_home() -> Home needs { std.sys.Env, std.sys.Fs, std.sys.Process } fa
     } catch { error => fail trouble_of("the folder of the app", error) }
 }
 
+/// The app as macOS knows it, when this program is in one.
+fn Home.bundle(home: Home) -> Option<str> {
+    let parts = home.own.split(IN_BUNDLE)
+    if parts.len() == 2 && parts[0].ends_with(".app") { .Some(parts[0].clone()) } else { .None }
+}
+
+/// Where the programs of an app are.
+priv const IN_BUNDLE: str = "/Contents/MacOS/"
+
 priv fn folder_of(path: str) -> str {
     let parts = path.split("/")
     parts.truncate(parts.len() - 1)

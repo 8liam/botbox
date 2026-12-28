@@ -215,6 +215,10 @@ it at the next login and starts the keeper. When the drive with the app appears 
 off until the person turns it on. The window writes the file anew when the app has moved. With
 `BOTBOX_APP_HOME` set there is no such switch.
 
+**A new build** (`open_again` in `app/bots/keeper.blood`): when the program in the bundle is another one than at the
+start of the window, "Restart to update" stands above the plans. A click writes the drafts down, ends the window
+and opens the bundle again. The bots go on meanwhile, and the keeper changes to the new build by itself.
+
 **Marking text** (`app/selecting.blood`): a drag marks the words of the person and the bots, over as many
 messages as it passes. Two clicks take a word, three a paragraph, and Shift moves the end. What lies between, such as
 the lines of the steps and the cards, is left out. A plain click puts the caret back into the message box.
@@ -242,6 +246,7 @@ nobody is signed in there, it says so and has the button for it.
 | Cmd+1 to 9 | opens a bot or a group, in the order of the list from the top, with the sentence last |
 | Cmd+Shift+] and [ | the next one and the one before |
 | Cmd+E | edits the open bot or group |
+| Cmd+O | puts the text of a file into the message box |
 | Cmd+F | finds words in the open chat. Return or Cmd+G goes on, with Shift back |
 | Cmd+, | the settings |
 | Cmd+. | the same as Stop |

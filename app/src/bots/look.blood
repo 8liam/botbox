@@ -113,6 +113,8 @@ pub struct Seen {
     pub plans: Vec<PlanLevel> = []
     /// Whether the keeper starts at login. None when that cannot be set.
     pub at_login: Option<bool> = .None
+    /// The app was built anew since this window opened.
+    pub outdated: bool = false
     /// How many seconds the clock on this Mac is ahead of universal time.
     pub ahead: i64 = 0
     /// Something that did not work.
@@ -154,6 +156,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
     let signed_out: Vec<Service> = []
     let zone = own_zone()
     renew_login(home)
+    let build = build_of(home)
     let away = false
     loop {
         let trouble = ""
@@ -184,6 +187,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
         look.trouble = trouble
         look.unsaid = unsaid
         look.at_login = starts_at_login(home)
+        look.outdated = is_outdated(home, build)
         look.ahead = zone.offset_at_timestamp(std.sys.Clock.wall()).offset_secs.to_i64()
         // A keeper could not read the files either.
         if look.reach == .Open { wake_keeper(home) }

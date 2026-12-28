@@ -121,7 +121,7 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
     seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
     shelf: std.sync.Mutex<botbox.bots.Shelf>, doorbell: std.os.Fd,
 )
-    needs { ui.WindowHost, ui.desktop.Host, native.MenuSys, native.PanelSys, native.GivenSys, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Net, std.sys.Clock } {
+    needs { ui.WindowHost, ui.desktop.Host, native.MenuSys, native.PanelSys, native.GivenSys, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Net, std.sys.Clock, std.sys.Process } {
     let host = runner.window_handle(ui.app.MAIN)
     // Something the window drew only now, and that gets the keyboard next.
     let focus: Option<ui.Id> = .None
@@ -150,6 +150,12 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
         if std.mem.replace(mut session.app.wants_settings, false) {
             let opened = try ui.desktop.open_url(DRIVE_SETTINGS)
             if opened is .Err(_) { session.app.say(NO_SETTINGS) }
+        }
+        // The texts that were typed are written down at the end, as after Cmd+Q.
+        if std.mem.replace(mut session.app.wants_restart, false) {
+            if botbox.bots.open_again(home) { return }
+            session.app.say(NO_RESTART)
+            runner.wake_now()
         }
         focus = session.app.take_focus()
         // What was drawn anew has to be on the screen before it can get the keyboard.

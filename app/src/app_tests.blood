@@ -219,3 +219,13 @@ test "a question about a bot that is gone goes with it" {
         assert app.open != "" && !app.deleting
     }
 }
+
+test "a click on the new build ends the window" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        assert !app.wants_restart
+        app.inbox.push(.Restart)
+        app.turn(1, 0)
+        assert app.wants_restart && app.orders.is_empty()
+    }
+}
