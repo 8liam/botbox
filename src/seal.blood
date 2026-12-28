@@ -40,7 +40,8 @@ priv const COMMON_RULES: str = """
     (deny job-creation (with no-report))
     (deny appleevent-send (with no-report))
     (deny lsopen (with no-report))
-    (deny file-read-data file-write* (with no-report) (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders"))
+    (deny file-read-data file-write* (with no-report) (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp") (subpath "/private/var/folders") (subpath "/private/var/tmp"))
+    (deny file-read-data file-write* file-ioctl (with no-report) (regex #"^/dev/(tty|pty|cu\\.).+"))
 
     """
 

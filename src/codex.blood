@@ -187,9 +187,18 @@ priv fn add_tools(list: std.json.Value, mut names: Vec<str>) {
     }
 }
 
+/// Whether a message has a part that is no text, such as a picture.
+priv fn has_more_than_text(message: std.json.Value) -> bool {
+    let .Some(parts) = message.get_view("content") else { return true }
+    for at in 0..parts.len() { if parts.at_view(at) is .Some(part) && text_at(part, "type") != "input_text" { return true } }
+    false
+}
+
 /// What is wrong with the request that the program would send, or none. It must have exactly the
-/// tools of the list, our own text, the words of the rehearsal, and not one thing more.
-pub fn wrong_with_rehearsal(request: std.json.Value, system: str) -> Option<str> {
+/// tools of the list, our own text, the words of the rehearsal, and not one thing more. `person` is
+/// their home folder, which nothing in it may name.
+pub fn wrong_with_rehearsal(request: std.json.Value, system: str, person: str) -> Option<str> {
+    if request.encode().replace("\\/", "/").contains(person) { return .Some("it would tell the model a folder of this Mac") }
     let names: Vec<str> = []
     let said: Vec<(str, str)> = []
     if text_at(request, "instructions") != "" { said.push(("developer", text_at(request, "instructions"))) }
@@ -197,7 +206,10 @@ pub fn wrong_with_rehearsal(request: std.json.Value, system: str) -> Option<str>
     let .Some(input) = request.get_view("input") else { return .Some("it does not say what it sends") }
     for at in 0..input.len() {
         let .Some(one) = input.at_view(at) else { continue }
-        if text_at(one, "type") == "additional_tools" { if one.get_view("tools") is .Some(tools) { add_tools(tools, mut names) } } else { said.push((text_at(one, "role"), text_of_part(one))) }
+        if text_at(one, "type") == "additional_tools" { if one.get_view("tools") is .Some(tools) { add_tools(tools, mut names) } } else {
+            if has_more_than_text(one) { return .Some("it would send the model more than text") }
+            said.push((text_at(one, "role"), text_of_part(one)))
+        }
     }
     names.sort()
     if names != codex_tools() { return .Some("its tools are not exactly the ones of the list") }

@@ -123,7 +123,7 @@ priv fn rehearse(codex: Codex, command: std.sys.Command, listener: std.os.Fd, bo
                 .Err(wrong) => .Some(ending("wall", "Codex was not started: $wrong.", 0))
                 .Ok(begun) => {
                     tell_codex(mut child, 11, "turn/start", turn_params(thread_of(begun), REHEARSED_WORDS))?
-                    let wrong = if hear_rehearsal(listener)? is .Some(request) { wrong_with_rehearsal(request, system) } else { Option.Some("it does not show what it would send") }
+                    let wrong = if hear_rehearsal(listener)? is .Some(request) { wrong_with_rehearsal(request, system, codex.person) } else { Option.Some("it does not show what it would send") }
                     if wrong is .Some(reason) { .Some(ending("wall", "Codex was not started: $reason.", 0)) } else { .None }
                 }
             }

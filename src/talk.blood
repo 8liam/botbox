@@ -292,6 +292,7 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
     let session = ""
     let begun = std.sys.Clock.now()
     let limits_at = begun
+    let known_at = begun
     // Why the run has to end, and since when the program knows.
     let wanted: Option<Ending> = .None
     std.sys.IoChild.write_all(mut child, "{\"type\":\"user\",\"message\":{\"role\":\"user\",\"content\":${quote(work.message)}}}\n")?
@@ -308,7 +309,10 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
         if asked_to_stop is .Some(since) && wanted is .Some(end) && std.sys.Clock.now() - since > ASK_LIMIT_NS { return Ending { worth: LOST_WORTH, cut: true, ..end.clone() } }
         if !stand_in && std.sys.Clock.now() - limits_at > LIMITS_PAUSE_NS {
             let look: Option<PlanLook> = try look_at_plan(desk)
-            if wanted is .None && look is .Some(PlanLook { windows: .Some(windows), .. }) && full_window(windows, reserve_of(bot)) is .Some(full) { wanted = .Some(ending("limit", "$REST_IS_YOURS: $full.", 0)) }
+            if look is .Some(PlanLook { windows: .Some(windows), .. }) {
+                known_at = std.sys.Clock.now()
+                if wanted is .None && full_window(windows, reserve_of(bot)) is .Some(full) { wanted = .Some(ending("limit", "$REST_IS_YOURS: $full.", 0)) }
+            } else if wanted is .None && std.sys.Clock.now() - known_at > PLAN_KEPT_NS { wanted = .Some(ending("limit", "Claude Code did not say for a long time how much of the plan is left, so the run was ended.", 0)) }
             limits_at = std.sys.Clock.now()
         }
         if std.sys.Clock.now() - last > SILENCE_LIMIT_NS { return ending("broken", "The agent program said nothing for a long time.", LOST_WORTH) }

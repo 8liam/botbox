@@ -28,10 +28,13 @@ priv const PROGRAM_SIGNATURE: str = "=anchor apple generic and certificate leaf[
 pub const SERVICE_SITES: [str; 2] = ["api.anthropic.com", "platform.claude.com"]
 priv const MADE_UP_KEY: str = "made-up-for-a-test"
 
-/// Rules on top of the common ones: no file of the person, no other program, no clipboard, no signal
-/// to others.
+/// Rules on top of the common ones: only the files of macOS itself, no other program, no clipboard,
+/// no signal to others.
 priv const PROGRAM_RULES: str = """
-    (deny file-read-data file-write* (with no-report) (subpath "/opt") (subpath "/usr/local") (subpath "/Applications") (subpath "/Library/Keychains"))
+    (deny file-read-data file-write* file-ioctl (with no-report))
+    (allow file-read-data (literal "/") (subpath "/usr") (subpath "/bin") (subpath "/System") (subpath "/Library/Apple") (subpath "/private/etc/ssl") (literal "/private/etc/localtime") (subpath "/private/var/db/timezone") (subpath "/private/var/db/dyld"))
+    (deny file-read-data (with no-report) (subpath "/usr/local"))
+    (allow file-read-data file-write* file-ioctl (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/zero") (literal "/dev/dtracehelper"))
     (deny mach-lookup (with no-report))
     (allow mach-lookup (global-name "com.apple.SecurityServer") (global-name "com.apple.securityd.xpc") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.system.notification_center") (global-name "com.apple.logd") (global-name "com.apple.trustd.agent") (global-name "com.apple.trustd"))
     (deny signal (with no-report) (target others))
@@ -72,8 +75,8 @@ pub fn program_profile(desk: Desk) -> str {
     for (all, mine) in own_folders(desk) {
         rules.push("(deny file-read-data file-write* (with no-report) (subpath \"$all\"))\n(allow file-read-data file-write* (subpath \"$mine\"))\n")
     }
-    // Its folder itself too, or it could be moved away and made anew.
-    rules.push("(deny file-write* (with no-report) (literal \"${desk.home}/.claude\"))\n")
+    // The folders above them too, or one could be moved away and read under another name.
+    for name in [".claude", "Library", "Library/Caches"] { rules.push("(deny file-write* (with no-report) (literal \"${desk.home}/$name\"))\n") }
     for name in ORDER_FILES { rules.push("(deny file-write* (with no-report) (subpath \"${desk.home}/.claude/$name\"))\n") }
     rules.push("(allow file-read-data (literal \"${desk.program}\"))\n")
     rules.push("(allow process-exec* (literal \"${desk.program}\") (literal \"$BRIDGE_PROGRAM\") (literal \"$KEYCHAIN_PROGRAM\"))\n")

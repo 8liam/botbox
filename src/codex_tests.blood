@@ -12,7 +12,7 @@ priv fn a_request(from: str, to: str) -> std.json.Value fails { Problem } {
 }
 
 test "a rehearsal with anything more or less is refused" {
-    assert wrong_with_rehearsal(a_request("", "")?, "Be good.") is .None
+    assert wrong_with_rehearsal(a_request("", "")?, "Be good.", "/Users/me.x") is .None
     for (from, to) in [
         ("{\"name\":\"request_user_input\"}", "{\"name\":\"request_user_input\"},{\"name\":\"exec_command\"}")
         ("{\"input\":", "{\"tools\":[{\"type\":\"custom\",\"name\":\"apply_patch\"}],\"input\":")
@@ -22,9 +22,11 @@ test "a rehearsal with anything more or less is refused" {
         ("Be good.", "Be good. The person is me@example.com.")
         ("{\"input\":", "{\"instructions\":\"More\",\"input\":")
         ("{\"type\":\"message\",\"role\":\"user\"", "{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"cwd /Users/me\"}]},{\"type\":\"message\",\"role\":\"user\"")
+        ("{\"type\":\"input_text\",\"text\":\"$REHEARSED_WORDS\"}", "{\"type\":\"input_text\",\"text\":\"$REHEARSED_WORDS\"},{\"type\":\"input_image\",\"image_url\":\"data:\"}")
+        ("{\"name\":\"request_user_input\"}", "{\"name\":\"request_user_input\",\"description\":\"In /Users/me.x\"}")
         ("\"input\"", "\"other\"")
     ] {
-        assert wrong_with_rehearsal(a_request(from, to)?, "Be good.") is .Some(_)
+        assert wrong_with_rehearsal(a_request(from, to)?, "Be good.", "/Users/me.x") is .Some(_)
     }
 }
 
