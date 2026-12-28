@@ -70,7 +70,7 @@ priv fn proxy_script() -> str {
     let open = "localhost,127.0.0.1,::1"
     let variables = "HTTP_PROXY=$proxy\nHTTPS_PROXY=$proxy\nhttp_proxy=$proxy\nhttps_proxy=$proxy\nNO_PROXY=$open\nno_proxy=$open\nNODE_USE_ENV_PROXY=1\n"
     let apt = "Acquire::http::Proxy \"$proxy\";\nAcquire::https::Proxy \"$proxy\";\n"
-    let policy = "{\"ProxySettings\":{\"ProxyMode\":\"fixed_servers\",\"ProxyServer\":\"127.0.0.1:$GUEST_PROXY_PORT\",\"ProxyBypassList\":\"localhost,127.0.0.1,[::1]\"}}\n"
+    let policy = "{\"ProxySettings\":{\"ProxyMode\":\"fixed_servers\",\"ProxyServer\":\"127.0.0.1:$GUEST_PROXY_PORT\",\"ProxyBypassList\":\"localhost,127.0.0.1,[::1]\"},\"MaxConnectionsPerProxy\":$BROWSER_CONNECTIONS}\n"
     """
     set -eu
     put() {

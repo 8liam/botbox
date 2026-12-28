@@ -38,6 +38,9 @@ pub const IDLE_LIMIT_NS: u64 = 900 * SECOND_NS
 pub const COPY_BYTES: u64 = 65536
 /// Connections served at once. Blood runs at most 254 tasks.
 pub const WORKERS: u64 = 160
+/// Chrome counts all sites behind a proxy as one and opens 32 connections in total by itself. A shop
+/// with its trackers uses that up, and the next page waits. This is the most that Chrome takes.
+pub const BROWSER_CONNECTIONS: u64 = 99
 pub const WAITING_CONNECTIONS: u64 = 64
 /// Enough for three files for each of these connections, and all else that is open.
 pub const WANTED_FILES: u64 = 4_096
