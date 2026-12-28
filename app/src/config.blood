@@ -55,6 +55,8 @@ const FLOW_SPARE: f32 = 2.0
 const OPENER_WORDS: u64 = 2
 /// Sentences are taken for as long as all of them are shorter than this.
 const BRIEF_LETTERS: u64 = 64
+/// A line shorter than this takes one more sentence, however long that is. "Lamp from Fennmark: no." says too little.
+const BRIEF_LEAST: u64 = 32
 const LONGEST_LINE: u64 = 96
 const DAY_SECONDS: i64 = 86_400
 const WEEKDAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]

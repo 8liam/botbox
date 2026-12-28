@@ -52,13 +52,13 @@ fn words_about(bot: botbox.bots.Bot) -> str {
 }
 
 /// A message cut by a fixed rule: without an opener of one or two words, then whole sentences for as
-/// long as they are short together.
+/// long as they are short together, or the line is still too short to say much.
 fn brief(text: str) -> str {
     let all = sentences(text.trim())
     let first: u64 = if all.len() > 1 && words_in(all[0]) <= OPENER_WORDS { 1 } else { 0 }
     let out = ""
     for sentence in all[first..] {
-        if out != "" && out.len() + sentence.len() >= BRIEF_LETTERS { break }
+        if out.len() >= BRIEF_LEAST && out.len() + sentence.len() >= BRIEF_LETTERS { break }
         if out != "" { out.push(" ") }
         out.push(sentence)
     }

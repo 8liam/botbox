@@ -18,6 +18,7 @@ priv fn text_of(phrases: Vec<Phrase>) -> str {
 test "a line leaves out the opener and stops after a short sentence" {
     assert brief("On it. Two match so far. Harbour Power is next.") == "Two match so far. Harbour Power is next."
     assert brief("Basil seeds are back at Fennmark, $$2.90 a packet. Sow them indoors from late February.") == "Basil seeds are back at Fennmark, $$2.90 a packet."
+    assert brief("Desk lamp, 40 W: no. Fennmark lists it at $$179, that is $$10 more than your price.") == "Desk lamp, 40 W: no. Fennmark lists it at $$179, that is $$10 more than your price."
     assert brief("Done.") == "Done."
     assert brief("") == ""
     let long = brief("word ".repeat(100))
