@@ -343,6 +343,10 @@ pub const TALK_MODEL: str = "claude-sonnet-5-6"
 /// How many percent of the plan the bots leave to the person.
 pub const RESERVE_FILE: str = "reserve.txt"
 pub const PLAN_RESERVE: u64 = 30
+/// The service of the plan answers only a few questions in a row about what is left. So all bots share
+/// the last answer. A young one is used without asking, and an older one when there is no new one.
+pub const PLAN_FRESH_NS: u64 = 60 * SECOND_NS
+pub const PLAN_KEPT_NS: u64 = 900 * SECOND_NS
 /// The bot's own share of the plan each day, counted at list prices. Same files as for money.
 pub const PLAN_FOLDER: str = "plan"
 /// How often a run looks at what is left of the plan.

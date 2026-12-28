@@ -390,6 +390,20 @@ priv fn read_state(desk: Desk) -> str needs { std.sys.Fs } {
     text ?? ""
 }
 
+/// The windows of the plan: the kept ones while they are young, else new ones, else older ones.
+priv fn ask_windows(mut child: std.sys.IoChild, mut reader: Reader, file: str) -> Option<Vec<PlanWindow>> needs { std.sys.Clock, std.sys.Fs } fails { Problem } {
+    let text: Option<str> = try std.sys.Fs.read_text(file)
+    let kept = text ?? ""
+    let now = std.sys.Clock.wall().ns.to_u64()
+    if kept_windows(kept, now, PLAN_FRESH_NS) is .Some(young) { return .Some(young) }
+    let said: Result<Option<std.json.Value>, std.sys.IoError> = try ask_program(mut child, mut reader, "limits", "{\"subtype\":\"get_usage\",\"skip_behaviors\":true}", ASK_LIMIT_NS)
+    if said is .Ok(.Some(limits)) && plan_windows(limits) is .Some(windows) {
+        try { std.sys.Fs.write_atomic(file, kept_limits(limits, now))? } catch { error => fail problem_of("the limits of the plan", error) }
+        return .Some(windows)
+    }
+    kept_windows(kept, now, PLAN_KEPT_NS)
+}
+
 /// Asks what is left of the plan. A program of its own answers, for one that may ask its service that
 /// also learns the person's address.
 priv fn look_at_plan(run: Desk) -> PlanLook needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { Problem } {
@@ -397,9 +411,9 @@ priv fn look_at_plan(run: Desk) -> PlanLook needs { std.sys.Process, std.sys.Clo
     let reader = Reader { bytes: std.bytes.Bytes.new(), seen: 0 }
     let (child, hello) = start_program(limits_command(desk), mut reader)?
     let look = PlanLook { signed_in: is_signed_in(hello) }
+    let windows: Result<Option<Vec<PlanWindow>>, Problem> = .Ok(.None)
     if look.signed_in {
-        let said: Result<Option<std.json.Value>, std.sys.IoError> = try ask_program(mut child, mut reader, "limits", "{\"subtype\":\"get_usage\",\"skip_behaviors\":true}", ASK_LIMIT_NS)
-        if said is .Ok(.Some(limits)) { look.windows = plan_windows(limits) }
+        windows = try ask_windows(mut child, mut reader, "${desk.home}.txt")
         let started = std.sys.Clock.now()
         while std.sys.Clock.now() - started < ASK_LIMIT_NS && !std.tasks.scope_cancelled() {
             look.state = read_state(desk)
@@ -408,6 +422,7 @@ priv fn look_at_plan(run: Desk) -> PlanLook needs { std.sys.Process, std.sys.Clo
         }
     }
     std.sys.IoChild.abort(move child)
+    look.windows = windows?
     look
 }
 
@@ -417,7 +432,7 @@ priv fn prepare_plan(desk: Desk, bot: Bot, mut address: str) -> Option<Ending> n
     let look = look_at_plan(desk)?
     if !look.signed_in { return .Some(ending("signed-out", "Claude Code is not signed in on this Mac.", 0)) }
     // Without them nobody knows what is left.
-    let .Some(known) = look.windows else { return .Some(ending("limit", "Claude Code does not say how much of the plan is left, so the bot waits.", 0)) }
+    let .Some(known) = look.windows else { return .Some(ending("limit", "Claude Code does not say how much of the plan is left. The bot does not start without knowing. Try again in a few minutes.", 0)) }
     let parts: Vec<str> = []
     for window in known { parts.push("${window.name} ${window.used.round().to_i64()} ${window.resets}") }
     try { record(bot.folder, "plan", [("windows", std.text.join(parts, "\n"))])? } catch { error => fail problem_of("the talk", error) }

@@ -37,6 +37,19 @@ pub fn plan_windows(answer: std.json.Value) -> Option<Vec<PlanWindow>> {
     if windows.is_empty() { .None } else { .Some(windows) }
 }
 
+/// An answer about the limits as it is kept: when it came, and the answer.
+pub fn kept_limits(answer: std.json.Value, now: u64) -> str { "$now\n${answer.encode()}" }
+
+/// The windows of a kept answer that is not older than `most`.
+pub fn kept_windows(kept: str, now: u64, most: u64) -> Option<Vec<PlanWindow>> {
+    let end = kept.find("\n") catch { std.NotFound => return .None }
+    let came: Option<u64> = try std.text.parse_u64(kept[..end])
+    let .Some(at) = came else { return .None }
+    if at > now || now - at > most { return .None }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(kept[end + 1..])
+    if parsed is .Some(limits) { plan_windows(limits) } else { .None }
+}
+
 /// The first window of which the bots have used up their part.
 pub fn full_window(windows: Vec<PlanWindow>, reserve: u64) -> Option<str> {
     let most = 100.0 - reserve.to_f64()

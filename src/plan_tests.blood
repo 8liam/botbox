@@ -45,3 +45,13 @@ test "a run is worth its dollars rounded up" {
     assert worth_of(0.25) == DOLLAR / 4
     assert worth_of(-1.0) == 0
 }
+
+test "an answer about the limits is good for a while and no longer" {
+    let kept = kept_limits(read(HALF_USED)?, 1_000)
+    assert (kept_windows(kept, 1_000, 0) ?? []).len() == 2
+    assert (kept_windows(kept, 1_060, 60) ?? []).len() == 2
+    assert kept_windows(kept, 1_061, 60) is .None
+    // The clock was set back.
+    assert kept_windows(kept, 999, 60) is .None
+    for broken in ["", "1000", "1000\n", "x\n{}", "1000\n{}"] { assert kept_windows(broken, 1_000, 60) is .None }
+}
