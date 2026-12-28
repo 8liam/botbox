@@ -4,12 +4,12 @@ namespace botbox
 
 /// Reads the prices of a page: name, cents, the words around the price, and the link.
 priv const OFFERS_QUESTION: str = r#"() => {
-  // Euros stand before or after the amount, with a point or a comma before the cents.
+  // Euros stand before or after the amount, with a point or a comma before the cents, or in place of it: 799\u20ac95.
   const euros = '\\d{1,3}(?:([.,])\\d{3}(?:\\N\\d{3})*)?(?:[.,]\\d{2})?|\\d+(?:[.,]\\d{2})?';
   const price = new RegExp('(?:^|[^\\w.])(?:AU?|US|NZ)?[$\u00a3]\\s?((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{2})?)(?!\\d|[.,]\\d)'
-    + `|\u20ac\\s?(${euros.replace('N', '3')})(?!\\d|[.,]\\d)|(?<![\\w.,\u20ac])(${euros.replace('N', '5')})\\s?\u20ac(?!\\d)`, 'g');
+    + `|\u20ac\\s?(${euros.replace('N', '3')})(?!\\d|[.,]\\d)|(?<![\\w.,\u20ac])(\\d{1,3}(?:[.]?\\d{3})*\u20ac\\d{2}(?!\\d)|(?:${euros.replace('N', '5')})\\s?\u20ac(?!\\d))`, 'g');
   const centsOf = one => {
-    const [, whole, cents] = (one[1] || one[2] || one[4]).match(/^(.*?)(?:[.,](\d{2}))?$/);
+    const [, whole, cents] = (one[1] || one[2] || one[4]).match(/^(.*?)(?:[.,\u20ac](\d{2}))?(?:\s?\u20ac)?$/);
     return parseInt(whole.replace(/[.,]/g, '')) * 100 + parseInt(cents || '0');
   };
   // What stands around an amount that is no price: a discount, the delivery, a rate, a limit.
