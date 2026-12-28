@@ -32,16 +32,20 @@ priv fn draw_parts(app: App, mut v: ui.View<Msg>) {
     if !app.seen.groups.is_empty() { v.col("groups", ui.Box { h: .Hug, gap: LINE_SPACE }) { mut v => for group in app.seen.groups { draw_group_line(app, group, mut v) } } }
     if away.is_empty() { return }
     v.col("away", ui.Box { h: .Hug, gap: LINE_SPACE }) { mut v =>
+        // The open one has a line of its own below.
+        let others = [bot.clone() for bot in away if !app.is_open(bot.id)]
         let runs: Vec<Run> = []
-        for part in away_words(away, app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead) {
+        for part in away_words(others, app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead) {
             runs.push(match part {
                 .Words(text) => Run { text: text.clone(), color: app.kit.colors().dim }
-                .Name { id, name } => Run { text: name.clone(), strong: true, color: app.hue_of(id), open: .Some(id.clone()), marked: app.is_open(id) }
+                .Name { id, name } => Run { text: name.clone(), strong: true, color: app.hue_of(id), open: .Some(id.clone()) }
             })
         }
         let width = SIDEBAR - 2.0 * (EDGE_PAD + LINE_PAD)
-        let flow = flow_of(mut v, app.kit, .Body, runs, width, 0.0)
-        v.col("sentence", ui.Box { h: .Hug, pad: ui.Insets.xy(LINE_PAD, LINE_PAD_Y) }) { mut v => draw_flow(mut v, app.kit, "words", .Body, runs, flow, width) }
+        if !runs.is_empty() {
+            let flow = flow_of(mut v, app.kit, .Body, runs, width, 0.0)
+            v.col("sentence", ui.Box { h: .Hug, pad: ui.Insets.xy(LINE_PAD, LINE_PAD_Y) }) { mut v => draw_flow(mut v, app.kit, "words", .Body, runs, flow, width) }
+        }
         for bot in away { if app.is_open(bot.id) { draw_bot(app, bot, mut v) } }
     }
 }

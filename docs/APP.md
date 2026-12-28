@@ -121,7 +121,8 @@ From the top to the bottom:
 2. Bots that are done and whose last word the person has not seen.
 3. Bots at work or in line, in grey.
 4. Groups, each with who spoke last and what. The name has no colour of its own.
-5. One sentence with the names of all the others and when each comes back. A click on a name opens it.
+5. One sentence with the names of all the others and when each comes back. A click on a name opens it,
+   and the open bot has a line of its own below the sentence instead.
 
 A bot moves into the sentence when the person goes on from it to another one. At the foot stands how
 full each plan is, as the bots last heard. The list has no field to type in: answers belong in the

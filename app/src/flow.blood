@@ -7,8 +7,6 @@ struct Run {
     color: ui.Color
     /// The bot that a click opens.
     open: Option<str> = .None
-    /// The name of the open bot.
-    marked: bool = false
 }
 
 /// Words of one run on one line.
@@ -104,10 +102,10 @@ fn draw_flow(mut v: ui.View<Msg>, kit: botbox.widgets.Kit, key: str, text: botbo
             v.row_ix(at, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: piece.x, top: height * (piece.line - 1).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
                 let hovered = v.is_hovered(v.scope_id().child("name"))
                 v.stack("name", ui.Box { w: .Fixed(piece.w), h: .Fixed(height) }) { mut v =>
-                    if hovered || run.marked { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, height - FLOW_LINE, piece.w, FLOW_LINE), fill: run.color }) }
+                    if hovered { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, height - FLOW_LINE, piece.w, FLOW_LINE), fill: run.color }) }
                     v.on_click(.Open { id: id.clone() })
                 }
-                v.describe(if run.marked { ui.SELECTED } else { 0 }, run.text)
+                v.describe(0, run.text)
             }
         }
     }
