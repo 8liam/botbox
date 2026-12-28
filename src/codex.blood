@@ -1,0 +1,280 @@
+// The other agent program on the Mac: Codex as OpenAI ships it, with the sign-in that the person
+// already has. It has no switch for "no tools", so three things stand in for one: each of its
+// features is off, its list of models says that the model has none of its tools, and a rehearsal
+// shows the whole request before the person's message goes in. A sandbox stands under that.
+namespace botbox
+
+/// Where the program lives for one Bot. Each Bot has a home of its own.
+pub struct Codex {
+    pub home: str
+    /// The person's home folder.
+    pub person: str
+    pub program: str
+    pub socket: str
+    /// The way out: a proxy that leads to the model's service only.
+    pub gate_port: u16
+    /// botbox itself listens here and reads what the program would send to the model.
+    pub rehearsal_port: u16 = 0
+    /// A stand-in for the model's service on this Mac, for tests. It needs no sign-in.
+    pub stand_in: Option<u16>
+}
+
+priv const CODEX_PLACES: [str; 3] = ["/opt/homebrew/bin/codex", "/usr/local/bin/codex", ".local/bin/codex"]
+priv const CODEX_SIGNATURE: str = "=anchor apple generic and certificate leaf[subject.OU] = \"2DC432GLL2\" and identifier \"codex\""
+/// The program asks its service here, and renews the sign-in.
+pub const CODEX_SITES: [str; 2] = ["chatgpt.com", "auth.openai.com"]
+priv const CODEX_SERVICE: str = "https://chatgpt.com/backend-api/codex"
+priv const CODEX_LOGIN: str = ".codex/auth.json"
+/// How a rehearsal and the plan are called in the program's settings.
+pub const REHEARSAL: str = "rehearsal"
+pub const PLAN_SERVICE: str = "plan"
+pub const REHEARSED_WORDS: str = "Say OK."
+
+/// The models that a bot can use on this plan. List prices of December 2026.
+priv const CODEX_PRICES: [Price; 3] = [
+    Price { model: "gpt-6.3-astra", input: 8_000, output: 40_000, cache_read: 400, long_times: 1 },
+    Price { model: "gpt-6.2-sol", input: 2_000, output: 10_000, cache_read: 100, long_times: 1 },
+    Price { model: "gpt-6-luna", input: 100, output: 500, cache_read: 10, long_times: 1 },
+]
+
+pub fn codex_price(model: str) -> Option<u64> {
+    for at in 0..CODEX_PRICES.len() { if CODEX_PRICES[at].model == model { return .Some(at) } }
+    .None
+}
+
+/// Files in its home that would tell the program what to do or start. It writes none of them. The
+/// link to the sign-in counts too, or the program could put a copy in its place.
+priv const CODEX_ORDER_FILES: [str; 10] = ["config.toml", "AGENTS.md", "AGENTS.override.md", "hooks.json", "skills", "plugins", "rules", "prompts", "auth.json", "$CATALOGUE_FILE"]
+priv const CATALOGUE_FILE: str = "catalogue.json"
+
+/// The Codex of a Bot, before anybody looked for the program.
+pub fn codex_of(bot: Bot, person: str, gate_port: u16, stand_in: Option<u16>) -> Codex {
+    Codex { home: "${bot.purse}/$CODEX_HOME/${hex(digest_of(bot.folder))[0..WORK_NAME_LETTERS]}", person: person.clone(), program: "", socket: "${bot.folder}/$TOOLS_SOCKET", gate_port, stand_in }
+}
+
+pub fn login_of(codex: Codex) -> str { "${codex.person}/$CODEX_LOGIN" }
+
+pub fn codex_profile(codex: Codex) -> str {
+    let rules = COMMON_RULES.clone()
+    rules.push(PROGRAM_RULES)
+    rules.push("(allow file-read-data file-write* (subpath \"${codex.home}\"))\n(deny file-write* (with no-report) (literal \"${codex.home}\"))\n")
+    for name in CODEX_ORDER_FILES { rules.push("(deny file-write* (with no-report) (subpath \"${codex.home}/$name\"))\n") }
+    rules.push("(allow file-read-data (literal \"${codex.program}\"))\n")
+    rules.push("(allow process-exec* (literal \"${codex.program}\") (literal \"$BRIDGE_PROGRAM\"))\n")
+    rules.push("(allow network-outbound (literal \"${codex.socket}\") (remote tcp \"localhost:${codex.gate_port}\"))\n")
+    if codex.rehearsal_port > 0 { rules.push("(allow network-outbound (remote tcp \"localhost:${codex.rehearsal_port}\"))\n") }
+    if codex.stand_in is .Some(port) { rules.push("(allow network-outbound (remote tcp \"localhost:$port\"))\n") } else { rules.push(login_rule(login_of(codex))) }
+    rules
+}
+
+/// The program has to keep a renewed sign-in there, or the person would be signed out. It writes a new
+/// file beside it that takes its place, and holds a lock so that the person's own Codex does not renew
+/// at the same time.
+priv fn login_rule(login: str) -> str {
+    let at = login.rfind("/") catch { _ => return "" }
+    "(allow file-read-data file-write* (literal \"$login\") (literal \"$login.lock\") (regex #\"^${regex_of(login[0..at])}/\\.auth-[A-Za-z0-9]+$$\"))\n"
+}
+
+/// Nothing of this Mac's environment, so no key of the person can take the place of the sign-in.
+priv fn codex_env(codex: Codex) -> Vec<str> {
+    let gate = "http://127.0.0.1:${codex.gate_port}"
+    ["HOME=${codex.home}", "CODEX_HOME=${codex.home}", "PATH=/usr/bin:/bin", "TMPDIR=${codex.home}/tmp", "HTTPS_PROXY=$gate", "HTTP_PROXY=$gate", "NO_PROXY=127.0.0.1"]
+}
+
+priv fn boxed_codex(codex: Codex, words: Vec<str>) -> std.sys.Command {
+    let all: Vec<str> = [SANDBOX_PROGRAM, "-p", codex_profile(codex), codex.program.clone()]
+    for word in words { all.push(word.clone()) }
+    let command = std.sys.argv_command(all)
+    std.sys.in_dir(mut command, "${codex.home}/work")
+    command.env = .Some(codex_env(codex))
+    command
+}
+
+/// The settings of the program. It has no file with them, and the person's is not read.
+priv fn codex_settings(codex: Codex) -> Vec<(str, str)> {
+    let plan = if codex.stand_in is .Some(port) { "{name=\"stand-in\",base_url=\"http://127.0.0.1:$port/v1\",wire_api=\"responses\",supports_websockets=false}" } else { "{name=\"OpenAI\",base_url=\"$CODEX_SERVICE\",wire_api=\"responses\",requires_openai_auth=true,supports_websockets=false}" }
+    [
+        ("model_catalog_json", quote("${codex.home}/$CATALOGUE_FILE"))
+        ("model_providers.$REHEARSAL", "{name=\"$REHEARSAL\",base_url=\"http://127.0.0.1:${codex.rehearsal_port}\",wire_api=\"responses\",supports_websockets=false}")
+        ("model_providers.$PLAN_SERVICE", plan)
+        ("mcp_servers.$BRIDGE_NAME", "{command=\"$BRIDGE_PROGRAM\",args=[\"-U\",${quote(codex.socket)}],default_tools_approval_mode=\"approve\",startup_timeout_sec=${ASK_LIMIT_NS / SECOND_NS},tool_timeout_sec=${STEP_LIMIT_NS / SECOND_NS}}")
+        ("cli_auth_credentials_store", "\"file\"")
+        ("approval_policy", "\"never\"")
+        ("sandbox_mode", "\"read-only\"")
+        ("web_search", "\"disabled\"")
+        ("project_doc_max_bytes", "0")
+        ("include_environment_context", "false")
+        ("include_permissions_instructions", "false")
+        ("include_apps_instructions", "false")
+        ("include_collaboration_mode_instructions", "false")
+        ("skills.include_instructions", "false")
+        ("skills.bundled.enabled", "false")
+        ("analytics.enabled", "false")
+    ]
+}
+
+/// `features` are all that this version knows, so that a new one is off too.
+pub fn codex_command(codex: Codex, features: Vec<str>) -> std.sys.Command {
+    let words: Vec<str> = ["app-server"]
+    for name in features { for word in ["--disable", name.clone()] { words.push(word.clone()) } }
+    for (name, value) in codex_settings(codex) { for word in ["-c", "$name=$value"] { words.push(word.clone()) } }
+    boxed_codex(codex, words)
+}
+
+/// The names in the program's list of its features. None when it does not look like one.
+pub fn features_in(list: str) -> Option<Vec<str>> {
+    let names: Vec<str> = []
+    for line in list.lines() {
+        let name = line.split(" ")[0].clone()
+        if name == "" { continue }
+        let bytes: [u8] = name
+        for byte in bytes { if !std.text.is_ascii_alnum(byte) && byte != '_' && byte != '.' { return .None } }
+        names.push(name)
+    }
+    if names.is_empty() { .None } else { .Some(names) }
+}
+
+/// What a model of the list must not have. Without them the program offers it none of its own tools
+/// that touch this Mac.
+priv const NO_TOOLS_OF_ITS_OWN: [(str, str); 6] = [
+    ("shell_type", "\"disabled\""),
+    ("apply_patch_tool_type", "null"),
+    ("supports_search_tool", "false"),
+    ("experimental_supported_tools", "[]"),
+    ("tool_mode", "null"),
+    ("multi_agent_version", "null"),
+]
+
+/// A list with this model only, made from the program's own. None when the program does not know it.
+pub fn catalogue_for(list: str, model: str) -> Option<str> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(list)
+    let .Some(all) = parsed else { return .None }
+    let .Some(models) = all.get_view("models") else { return .None }
+    for at in 0..models.len() {
+        let .Some(one) = models.at_view(at) else { continue }
+        if text_at(one, "slug") != model { continue }
+        let .Object { keys, .. } = one else { return .None }
+        let parts: Vec<str> = []
+        for (name, value) in NO_TOOLS_OF_ITS_OWN { parts.push("${quote(name)}:$value") }
+        for place in 0..keys.len() {
+            let name = keys[place].clone()
+            if NO_TOOLS_OF_ITS_OWN.any({ pair => pair.0 == name }) { continue }
+            if one.get_view(name) is .Some(value) { parts.push("${quote(name)}:${value.encode()}") }
+        }
+        return .Some("{\"models\":[{${std.text.join(parts, ",")}}]}")
+    }
+    .None
+}
+
+/// Tools that the program offers whatever it is told. The first three ask our own bridge for things
+/// that it does not have, and the last one is refused.
+priv const CODEX_OWN_TOOLS: [str; 4] = ["functions.list_mcp_resource_templates", "functions.list_mcp_resources", "functions.read_mcp_resource", "message_user.request_user_input"]
+
+priv fn codex_tools() -> Vec<str> {
+    let names: Vec<str> = [name.clone() for name in CODEX_OWN_TOOLS]
+    for name in tool_names() { names.push("mcp__$BRIDGE_NAME.${name[TOOL_PREFIX.len()..]}") }
+    names.sort()
+    names
+}
+
+/// Puts the names of the tools in a list into `names`, each with the group it stands in.
+priv fn add_tools(list: std.json.Value, mut names: Vec<str>) {
+    for at in 0..list.len() {
+        let .Some(one) = list.at_view(at) else { continue }
+        if text_at(one, "type") == "namespace" && one.get_view("tools") is .Some(inner) {
+            for place in 0..inner.len() { if inner.at_view(place) is .Some(tool) { names.push("${text_at(one, "name")}.${text_at(tool, "name")}") } }
+        } else { names.push("${text_at(one, "type")}:${text_at(one, "name")}") }
+    }
+}
+
+/// What is wrong with the request that the program would send, or none. It must have exactly the
+/// tools of the list, our own text, the words of the rehearsal, and not one thing more.
+pub fn wrong_with_rehearsal(request: std.json.Value, system: str) -> Option<str> {
+    let names: Vec<str> = []
+    let said: Vec<(str, str)> = []
+    if text_at(request, "instructions") != "" { said.push(("developer", text_at(request, "instructions"))) }
+    if request.get_view("tools") is .Some(tools) { add_tools(tools, mut names) }
+    let .Some(input) = request.get_view("input") else { return .Some("it does not say what it sends") }
+    for at in 0..input.len() {
+        let .Some(one) = input.at_view(at) else { continue }
+        if text_at(one, "type") == "additional_tools" { if one.get_view("tools") is .Some(tools) { add_tools(tools, mut names) } } else { said.push((text_at(one, "role"), text_of_part(one))) }
+    }
+    names.sort()
+    if names != codex_tools() { return .Some("its tools are not exactly the ones of the list") }
+    let expected: Vec<(str, str)> = [("developer", system.clone()), ("user", REHEARSED_WORDS)]
+    if said != expected { return .Some("it would tell the model more than it was given") }
+    .None
+}
+
+priv fn window_name(minutes: u64) -> str {
+    match minutes {
+        300 => "five_hour"
+        10_080 => "seven_day"
+        _ => "${minutes / 60}_hours"
+    }
+}
+
+/// The windows of the plan. None when the program does not say what is left.
+pub fn codex_windows(answer: std.json.Value) -> Option<Vec<PlanWindow>> {
+    let windows: Vec<PlanWindow> = []
+    let .Some(limits) = answer.get_view("rateLimits") else { return .None }
+    add_windows(limits, "", mut windows)
+    // Some models have limits of their own.
+    if answer.get_view("rateLimitsByLimitId") is .Some(all) && all is .Object { keys, .. } {
+        for at in 0..keys.len() {
+            let name = keys[at].clone()
+            if name != text_at(limits, "limitId") && all.get_view(name) is .Some(one) { add_windows(one, "${name}_", mut windows) }
+        }
+    }
+    if windows.is_empty() { .None } else { .Some(windows) }
+}
+
+priv fn add_windows(limits: std.json.Value, before: str, mut windows: Vec<PlanWindow>) {
+    for part in ["primary", "secondary"] {
+        let .Some(window) = limits.get_view(part) else { continue }
+        let .Some(share) = window.get_view("usedPercent") else { continue }
+        let .Some(used) = share.as_f64() else { continue }
+        let resets = std.time.Timestamp { ns: (number_at(window, "resetsAt") * SECOND_NS).to_i64() }
+        windows.push(PlanWindow { name: "$before${window_name(number_at(window, "windowDurationMins"))}", used, resets: std.time.format_rfc3339(resets) })
+    }
+}
+
+/// True when the service says itself that the plan is used up, or that it would go on as paid use.
+pub fn codex_is_over(answer: std.json.Value) -> bool {
+    if answer.get_view("ordinaryUsageAllowed") is .Some(allowed) && allowed.as_bool() == .Some(false) { return true }
+    let .Some(limits) = answer.get_view("rateLimits") else { return false }
+    text_at(limits, "rateLimitReachedType") != ""
+}
+
+/// Tokens of a talk so far, as the program counts them.
+@derive(Copy, Eq)
+pub struct CodexUse {
+    pub input: u64 = 0
+    pub cached: u64 = 0
+    pub kept: u64 = 0
+    pub output: u64 = 0
+}
+
+pub fn codex_use(value: std.json.Value) -> CodexUse {
+    CodexUse { input: number_at(value, "inputTokens"), cached: number_at(value, "cachedInputTokens"), kept: number_at(value, "cacheWriteInputTokens"), output: number_at(value, "outputTokens") }
+}
+
+priv fn since(now: u64, before: u64) -> u64 { if now > before { now - before } else { 0 } }
+
+/// What the tokens between two counts are worth at list prices.
+pub fn codex_worth(price: u64, before: CodexUse, now: CodexUse) -> u64 {
+    let (input, cached, kept) = (since(now.input, before.input), since(now.cached, before.cached), since(now.kept, before.kept))
+    let fresh = since(input, cached + kept)
+    fresh * CODEX_PRICES[price].input + kept * CODEX_PRICES[price].input * 5 / 4 + cached * CODEX_PRICES[price].cache_read + since(now.output, before.output) * CODEX_PRICES[price].output
+}
+
+/// Finds the program and makes its home, with a link to the person's sign-in. botbox never reads it.
+pub fn ready_codex(codex: Codex) -> Codex needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let login = login_of(codex)
+    if !is_safe_path(login) { fail Problem { text: "your home folder has a character that the sandbox cannot take" } }
+    let program = find_signed(codex.person, CODEX_PLACES.to_vec(), CODEX_SIGNATURE, "Codex as OpenAI signed it")?
+    try { for part in ["work", "tmp"] { std.sys.Fs.make_dir_all("${codex.home}/$part")? } } catch { error => fail problem_of("the home folder of Codex", error) }
+    do_here(["/bin/chmod", "700", codex.home.clone()])?
+    if codex.stand_in is .None { do_here(["/bin/ln", "-sfn", login, "${codex.home}/auth.json"])? }
+    Codex { program, ..codex.clone() }
+}

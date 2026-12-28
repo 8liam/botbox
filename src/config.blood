@@ -317,6 +317,8 @@ pub const BRIDGE_NAME: str = "bot"
 pub const AGENT_HOME: str = "agent"
 /// Behind that name, for the one that is asked about the limits of the plan.
 pub const LIMITS_HOME: str = "-limits"
+/// The same for Codex. Each Bot has a folder of its own in there.
+pub const CODEX_HOME: str = "codex"
 /// The Keychain that macOS opens when a person logs in, in their home folder.
 pub const LOGIN_KEYCHAIN: str = "Library/Keychains/login.keychain-db"
 pub const WORK_NAME_LETTERS: u64 = 12
@@ -331,6 +333,8 @@ pub const NOTES_IN_GUEST: str = "$DESK_FOLDER/notes.md"
 pub const MOST_NOTES_BYTES: u64 = 20_000
 /// Which talk of the agent program goes on.
 pub const TALK_NAME_FILE: str = "talk.txt"
+/// The same for Codex, which does not know the talks of the other program.
+pub const CODEX_TALK_FILE: str = "codex-talk.txt"
 pub const TALK_NAME_BYTES: u64 = 36
 /// What the person made the bot for, and the model it uses.
 pub const JOB_FILE: str = "job.txt"

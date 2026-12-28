@@ -243,7 +243,7 @@ pub fn hear_worth(mut meter: Meter, message: std.json.Value) {
 }
 
 /// Brings the file of the day up to `worth`.
-priv fn Meter.count(mut meter: Meter, till: std.sync.Mutex<bool>, worth: u64) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+fn Meter.count(mut meter: Meter, till: std.sync.Mutex<bool>, worth: u64) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     if worth <= meter.counted { return }
     if set_aside(meter.share, till, 0)? is .Some(day) { settle(meter.share, till, day, 0, worth - meter.counted)? }
     meter.counted = worth
@@ -428,20 +428,40 @@ priv fn prepare_plan(desk: Desk, bot: Bot, mut address: str) -> Option<Ending> n
     .None
 }
 
+/// The programs do not know each other's talks, so a bot that changes between them starts anew, and
+/// the person sees it.
+fn leave_talk(folder: str, name: str) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    if setting(folder, name, "") == "" { return }
+    try {
+        std.sys.Fs.write_atomic("$folder/$name", "")?
+        record(folder, "fresh", [])?
+    } catch { error => fail problem_of("the talk", error) }
+}
+
 /// Does one piece of work, and counts what it was worth.
-priv fn do_work(desk: Desk, bot: Bot, work: Work, talk: std.sync.Mutex<Talk>, till: std.sync.Mutex<bool>) -> Ending needs { std.sys.Process, std.sys.Clock, std.sys.Fs } fails { Problem } {
+priv fn do_work(desk: Desk, codex: Codex, bot: Bot, work: Work, talk: std.sync.Mutex<Talk>, till: std.sync.Mutex<bool>) -> Ending needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { Problem } {
     let share = "${bot.folder}/$PLAN_FOLDER"
     try { std.sys.Fs.make_dir_all(share)? } catch { error => fail problem_of("the bot's share of the plan", error) }
     let limit = day_limit(share)?
     let spent = spent_today(share)?
     if spent >= limit { return ending("limit", "The bot has used up its own share of the day.", 0) }
     if work.routine != "" && spent >= limit / 100 * ROUTINE_PERCENT { return ending("limit", "What is left of the bot's day is for you, so the routine waits.", 0) }
+    let left = if work.routine == "" { limit - spent } else { std.num.min(limit - spent, ERRAND_WORTH) }
+    let meter = Meter { share }
+    let model = setting(bot.folder, MODEL_FILE, TALK_MODEL)
+    let price = codex_price(model)
+    if work.routine == "" { leave_talk(bot.folder, if price is .Some(_) { TALK_NAME_FILE } else { CODEX_TALK_FILE })? }
+    if price is .Some(price) {
+        let end = do_codex_work(codex, bot, work, model, price, left, talk, till, mut meter)?
+        end.worth = std.num.max(end.worth, meter.counted)
+        meter.count(till, end.worth)?
+        return end
+    }
     let stand_in = desk.stand_in is .Some(_)
     let address = ""
     if !stand_in && prepare_plan(desk, bot, mut address)? is .Some(early) { return early }
     let reader = Reader { bytes: std.bytes.Bytes.new(), seen: 0 }
-    let (child, hello) = start_program(command_of(desk, bot, work, dollars(if work.routine == "" { limit - spent } else { std.num.min(limit - spent, ERRAND_WORTH) })), mut reader)?
-    let meter = Meter { share }
+    let (child, hello) = start_program(command_of(desk, bot, work, dollars(left)), mut reader)?
     let end = try {
         if inspect(mut child, mut reader, hello, desk)? is .Some(early) { early } else { follow(mut child, mut reader, desk, bot, work, address, talk, mut meter, till)? }
     } catch {
@@ -481,7 +501,7 @@ priv fn next_work(talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) ->
 }
 
 /// Answers the person, and between two messages the routines, one after the other.
-priv fn serve_talk(desk: Desk, bot: Bot, talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+priv fn serve_talk(desk: Desk, codex: Codex, bot: Bot, talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
     let till = std.sync.Mutex.new(false)
     defer { let _ = std.sync.Mutex.into_inner(move till) }
     while !std.tasks.scope_cancelled() {
@@ -489,7 +509,7 @@ priv fn serve_talk(desk: Desk, bot: Bot, talk: std.sync.Mutex<Talk>, errand: std
             std.sys.Clock.sleep(std.time.millis(DESK_PAUSE_MS))
             continue
         }
-        let answered: Result<Ending, Problem> = try do_work(desk, bot, work, talk, till)
+        let answered: Result<Ending, Problem> = try do_work(desk, codex, bot, work, talk, till)
         let end = match answered {
             .Ok(known) => known.clone()
             .Err(problem) => ending("broken", problem.text, 0)
@@ -537,6 +557,7 @@ priv fn obey_person(order: std.json.Value, bot: Bot, talk: std.sync.Mutex<Talk>,
         "fresh" => {
             if is_busy(talk, errand) { return "busy" }
             std.sys.Fs.write_atomic("${bot.folder}/$TALK_NAME_FILE", "")?
+            std.sys.Fs.write_atomic("${bot.folder}/$CODEX_TALK_FILE", "")?
             record(bot.folder, "fresh", [])?
             "fresh"
         }
@@ -597,18 +618,24 @@ pub fn serve_agent_on_mac(bot: Bot, person: str, stand_in: Option<u16>, errand: 
     defer std.sys.Net.close_quiet(move tools_listener)
     let order_listener = listen_at(bot, TALK_SOCKET)?
     defer std.sys.Net.close_quiet(move order_listener)
-    let sites: Vec<str> = []
-    for site in SERVICE_SITES { sites.push(site.clone()) }
-    let gate = Gate { folder: bot.folder.clone(), trial: [], gap: .None, only: sites }
+    let codex_listener = listen_to_viewers(0)?
+    defer std.sys.Net.close_quiet(move codex_listener)
+    let codex_port = try { std.sys.Net.local_port(codex_listener)? } catch { error => fail problem_of("the way to the model's service", error) }
+    let codex = codex_of(bot, person, codex_port, stand_in)
+    // Each program gets to its own service only.
+    let gate = Gate { folder: bot.folder.clone(), trial: [], gap: .None, only: [site.clone() for site in SERVICE_SITES] }
+    let codex_gate = Gate { only: [site.clone() for site in CODEX_SITES], ..gate.clone() }
     let talk = std.sync.Mutex.new(Talk { waiting: [], stop: false, busy: false })
     defer { let _ = std.sync.Mutex.into_inner(move talk) }
     let served: Result<(), std.sys.IoError> = scope {
         let way = fork { let _: Result<(), std.sys.IoError> = try serve_proxy(gate_listener, gate) }
+        let codex_way = fork { let _: Result<(), std.sys.IoError> = try serve_proxy(codex_listener, codex_gate) }
         let tools = fork { let _: Result<(), std.sys.IoError> = try serve_tools(tools_listener, bot, errand) }
-        let talker = fork { serve_talk(desk, bot, talk, errand) }
+        let talker = fork { serve_talk(desk, codex, bot, talk, errand) }
         let result: Result<(), std.sys.IoError> = try hear_people(order_listener, bot, talk, errand)
         std.tasks.Task.cancel(move talker)
         std.tasks.Task.cancel(move tools)
+        std.tasks.Task.cancel(move codex_way)
         std.tasks.Task.cancel(move way)
         result
     }
@@ -636,6 +663,6 @@ pub fn show_word(bot: Bot, name: str) -> str needs { std.sys.Fs } { if name == "
 
 pub fn set_word(bot: Bot, name: str, text: str) needs { std.sys.Fs } fails { Problem } {
     if text.len() > MAX_INSTRUCTION_BYTES { fail Problem { text: "that is too long" } }
-    if name == "model" && price_at(text) is .None { fail Problem { text: "$text is no model that botbox knows" } }
+    if name == "model" && price_at(text) is .None && codex_price(text) is .None { fail Problem { text: "$text is no model that botbox knows" } }
     try { std.sys.Fs.write_atomic("${bot.folder}/${if name == "job" { JOB_FILE } else { MODEL_FILE }}", "$text\n")? } catch { error => fail problem_of("the $name of the bot", error) }
 }

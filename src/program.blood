@@ -241,16 +241,21 @@ pub fn talk_file(desk: Desk, talk: str) -> str { "${desk.home}/.claude/projects/
 /// The home folder of the person.
 pub fn person_home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(HOME_VARIABLE) ?? "/var/empty" }
 
-/// The installed program, if it is the one that Anthropic signed.
-pub fn find_program(person: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
-    for place in PROGRAM_PLACES {
-        let found: Option<str> = try std.sys.Fs.resolve(if place.starts_with("/") { place } else { "$person/$place" })
+/// The installed Claude Code, if it is the one that Anthropic signed.
+pub fn find_program(person: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } { find_signed(person, PROGRAM_PLACES.to_vec(), PROGRAM_SIGNATURE, "Claude Code as Anthropic signed it")? }
+
+/// The first program in these places that has this signature. Another one with its name is passed over.
+priv fn find_signed(person: str, places: Vec<str>, signature: str, what: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let other = ""
+    for place in places {
+        let found: Option<str> = try std.sys.Fs.resolve(if place.starts_with("/") { place.clone() } else { "$person/$place" })
         let .Some(program) = found else { continue }
-        if !is_safe_path(program) { continue }
-        if works_here(["/usr/bin/codesign", "--verify", "-R$PROGRAM_SIGNATURE", program.clone()]) { return program }
-        fail Problem { text: "$program is not Claude Code as Anthropic signed it" }
+        let there: Option<bool> = try std.sys.Fs.exists(program)
+        if there != .Some(true) || !is_safe_path(program) { continue }
+        if works_here(["/usr/bin/codesign", "--verify", "-R$signature", program.clone()]) { return program }
+        other = program
     }
-    fail Problem { text: "Claude Code is not installed on this Mac" }
+    fail Problem { text: if other == "" { "this Mac does not have $what" } else { "$other is not $what" } }
 }
 
 /// Makes the home folder of the program. Its Keychain is the person's, for the sign-in is there.

@@ -1,0 +1,105 @@
+namespace botbox
+
+priv fn a_codex(stand_in: Option<u16>) -> Codex { Codex { home: "/bots/codex/ab12", person: "/Users/me.x", program: "/opt/codex", socket: "/bots/one/tools.sock", gate_port: 5000, rehearsal_port: 5002, stand_in } }
+
+/// The request of a rehearsal when all is well, with one part of it changed.
+priv fn a_request(from: str, to: str) -> std.json.Value fails { Problem } {
+    let ours: Vec<str> = []
+    for name in tool_names() { ours.push("{\"type\":\"function\",\"name\":${quote(name[TOOL_PREFIX.len()..].clone())}}") }
+    let good = "{\"input\":[{\"type\":\"additional_tools\",\"role\":\"developer\",\"tools\":[{\"type\":\"namespace\",\"name\":\"functions\",\"tools\":[{\"name\":\"list_mcp_resources\"},{\"name\":\"list_mcp_resource_templates\"},{\"name\":\"read_mcp_resource\"}]},{\"type\":\"namespace\",\"name\":\"message_user\",\"tools\":[{\"name\":\"request_user_input\"}]},{\"type\":\"namespace\",\"name\":\"mcp__bot\",\"tools\":[${std.text.join(ours, ",")}]}]},{\"type\":\"message\",\"role\":\"developer\",\"content\":[{\"type\":\"input_text\",\"text\":\"Be good.\"}]},{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"$REHEARSED_WORDS\"}]}]}"
+    if from != "" && !good.contains(from) { fail Problem { text: "the request has no $from" } }
+    read(if from == "" { good } else { good.replace(from, to) })?
+}
+
+test "a rehearsal with anything more or less is refused" {
+    assert wrong_with_rehearsal(a_request("", "")?, "Be good.") is .None
+    for (from, to) in [
+        ("{\"name\":\"request_user_input\"}", "{\"name\":\"request_user_input\"},{\"name\":\"exec_command\"}")
+        ("{\"input\":", "{\"tools\":[{\"type\":\"custom\",\"name\":\"apply_patch\"}],\"input\":")
+        ("{\"input\":", "{\"tools\":[{\"type\":\"web_search\"}],\"input\":")
+        ("\"name\":\"mcp__bot\"", "\"name\":\"mcp__other\"")
+        ("\"name\":\"shell\"", "\"name\":\"shell2\"")
+        ("Be good.", "Be good. The person is me@example.com.")
+        ("{\"input\":", "{\"instructions\":\"More\",\"input\":")
+        ("{\"type\":\"message\",\"role\":\"user\"", "{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"cwd /Users/me\"}]},{\"type\":\"message\",\"role\":\"user\"")
+        ("\"input\"", "\"other\"")
+    ] {
+        assert wrong_with_rehearsal(a_request(from, to)?, "Be good.") is .Some(_)
+    }
+}
+
+test "Codex reaches the bridge, the gate and the rehearsal only" {
+    let profile = codex_profile(a_codex(.None))
+    assert profile.split(NETWORK_OUT).len() == 3
+    assert profile.contains("$NETWORK_OUT (literal \"/bots/one/tools.sock\") (remote tcp \"localhost:5000\"))")
+    assert profile.contains("$NETWORK_OUT (remote tcp \"localhost:5002\"))")
+    assert profile.contains("(allow process-exec* (literal \"/opt/codex\") (literal \"$BRIDGE_PROGRAM\"))")
+}
+
+test "Codex can keep a renewed sign-in, and has none in a test" {
+    let login = "/Users/me.x/.codex/auth.json"
+    assert codex_profile(a_codex(.None)).contains("(allow file-read-data file-write* (literal \"$login\") (literal \"$login.lock\") (regex #\"^/Users/me\\.x/\\.codex/\\.auth-[A-Za-z0-9]+$$\"))")
+    assert !codex_profile(a_codex(.Some(5001))).contains("/Users/me.x")
+    let profile = codex_profile(a_codex(.None))
+    let parts = profile.split("(allow file-read-data file-write* (subpath \"/bots/codex/ab12\"))")
+    // In a sandbox the later rule counts.
+    assert parts.len() == 2 && parts[1].contains("(deny file-write* (with no-report) (subpath \"/bots/codex/ab12/auth.json\"))")
+    assert parts[1].contains("(deny file-write* (with no-report) (subpath \"/bots/codex/ab12/config.toml\"))")
+}
+
+test "every feature of Codex is off, also one that nobody knows yet" {
+    assert features_in("shell_tool   stable   true\nbrand_new.one   beta   false\n") == .Some(["shell_tool", "brand_new.one"])
+    assert features_in("") is .None && features_in("error: no such command") is .None
+    let words = std.text.join(codex_command(a_codex(.None), ["shell_tool", "brand_new.one"]).args, " ")
+    assert words.contains("--disable shell_tool --disable brand_new.one")
+}
+
+test "a model of the list has none of the program's tools" {
+    let list = "{\"models\":[{\"slug\":\"a\"},{\"slug\":\"b\",\"shell_type\":\"unified_exec\",\"apply_patch_tool_type\":\"freeform\",\"context_window\":5}]}"
+    let .Some(text) = catalogue_for(list, "b") else { fail Problem { text: "no list" } }
+    let all = read(text)?
+    let .Some(models) = all.get_view("models") else { fail Problem { text: "no models" } }
+    assert models.len() == 1
+    let .Some(one) = models.at_view(0) else { fail Problem { text: "no model" } }
+    assert text_at(one, "slug") == "b" && text_at(one, "shell_type") == "disabled" && number_at(one, "context_window") == 5
+    assert one.get_view("apply_patch_tool_type") is .Some(.Null)
+    assert catalogue_for(list, "c") is .None && catalogue_for("{}", "b") is .None
+}
+
+test "what is left of a ChatGPT plan" {
+    let limits = "{\"rateLimits\":{\"limitId\":\"codex\",\"primary\":{\"usedPercent\":12,\"windowDurationMins\":300,\"resetsAt\":1798480000},\"secondary\":{\"usedPercent\":71,\"windowDurationMins\":10080,\"resetsAt\":1798880000}},\"rateLimitsByLimitId\":{\"codex\":{},\"other\":{\"primary\":{\"usedPercent\":3,\"windowDurationMins\":300,\"resetsAt\":1}}}}"
+    let .Some(windows) = codex_windows(read(limits)?) else { fail Problem { text: "no windows" } }
+    assert ["${window.name} ${window.used.to_i64()}" for window in windows] == ["five_hour 12", "seven_day 71", "other_five_hour 3"]
+    assert full_window(windows, 30) is .Some(_) && full_window(windows, 20) is .None
+    assert codex_windows(read("{\"rateLimits\":{\"primary\":null}}")?) is .None
+    assert !codex_is_over(read(limits)?)
+    assert codex_is_over(read("{\"ordinaryUsageAllowed\":false,\"rateLimits\":{}}")?)
+    assert codex_is_over(read("{\"rateLimits\":{\"rateLimitReachedType\":\"primary\"}}")?)
+}
+
+test "a run of Codex counts from where the talk was" {
+    let .Some(price) = codex_price("gpt-6.2-sol") else { fail Problem { text: "no price" } }
+    let before = CodexUse { input: 1_000, cached: 500, output: 100 }
+    assert codex_worth(price, before, before) == 0
+    // 1,000 new ones, 2,000 kept from before and 10 of an answer.
+    assert codex_worth(price, before, CodexUse { input: 4_000, cached: 2_500, output: 110 }) == 1_000 * 2_000 + 2_000 * 100 + 10 * 10_000
+    assert codex_price("claude-sonnet-5-6") is .None && price_at("gpt-6.2-sol") is .None
+}
+
+test "a request is read once all of it is there" {
+    assert body_of("POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nab") is .None
+    assert body_of("POST / HTTP/1.1\r\nContent-Length: 4\r\n\r\nabcd") == .Some("abcd")
+    assert body_of("POST / HTTP/1.1\r\n\r\nabcd") is .None
+}
+
+test "a talk with the other program is left once, and the person sees it" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        std.sys.Fs.write_atomic("/bot/$TALK_NAME_FILE", "one")?
+        std.sys.Fs.write_atomic("/bot/$CODEX_TALK_FILE", "two")?
+        for _ in 0..2 { leave_talk("/bot", TALK_NAME_FILE)? }
+        assert setting("/bot", TALK_NAME_FILE, "") == ""
+        assert setting("/bot", CODEX_TALK_FILE, "") == "two"
+        assert std.sys.Fs.read_text("/bot/$TALK_FILE")?.split("\"fresh\"").len() == 2
+    }
+}
