@@ -38,6 +38,9 @@ pub const CONNECT_LIMIT_SEC: i64 = 15
 pub const SLOW_SITE_NS: u64 = 2 * SECOND_NS
 /// A model can think for minutes without sending a byte.
 pub const IDLE_LIMIT_NS: u64 = 900 * SECOND_NS
+/// The same while others wait for a worker. A page and its trackers leave some 170 connections open,
+/// and without this the next page waited until one of them ended, for half a minute and more.
+pub const CROWDED_LIMIT_NS: u64 = 5 * SECOND_NS
 pub const COPY_BYTES: u64 = 65536
 /// Connections served at once. Blood runs at most 254 tasks.
 pub const WORKERS: u64 = 160
