@@ -92,7 +92,7 @@ Not covered:
 
 ## Build
 
-botbox is written in [Blood](https://github.com/anomalyco/blood) 0.0.22.
+botbox is written in [Blood](https://github.com/anomalyco/blood) 0.0.25.
 
 ```sh
 blood check
