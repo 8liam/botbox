@@ -150,8 +150,8 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
             .Deeds(deeds) => draw_deeds(app, deeds, index, laid, width, mut v)
             .Ended { why, .. } => v.col("end", ui.Box { h: .Hug, gap: SIGN_IN_ROOM }) { mut v =>
                 draw_ended(kit, why, laid.pages[0], width, mut v)
-                if why == "signed-out" {
-                    v.row("sign-in", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: SIGN_IN, icon: .Some(.Key) }, .SignIn { bot: if part.by == "" { app.open.clone() } else { part.by.clone() } }) }
+                if signed_out(why) is .Some(service) {
+                    v.row("sign-in", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => draw_sign_in(kit, service, mut v) }
                 }
             }
             .Offers { offer, .. } => v.col("offer", ui.Box { h: .Hug, gap: SIGN_IN_ROOM }) { mut v =>
@@ -260,12 +260,25 @@ priv fn draw_deeds(app: App, deeds: Vec<botbox.bots.Deed>, index: u64, laid: Lai
     }
 }
 
+/// Whose program ended a run because nobody is signed in there.
+fn signed_out(why: str) -> Option<botbox.bots.Service> {
+    match why {
+        "signed-out" => .Some(.Claude)
+        "codex-signed-out" => .Some(.ChatGpt)
+        _ => .None
+    }
+}
+
+fn draw_sign_in(kit: botbox.widgets.Kit, service: botbox.bots.Service, mut v: ui.View<Msg>) {
+    botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: if service == .Claude { SIGN_IN_CLAUDE } else { SIGN_IN_CODEX }, icon: .Some(.Key) }, .SignIn { service })
+}
+
 priv fn draw_ended(kit: botbox.widgets.Kit, why: str, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
     let colors = kit.colors()
     let (icon, ink): (botbox.icons.Icon, ui.Color) = match why {
         other if other == botbox.bots.WHY_STOPPED || other == botbox.bots.WHY_TURNS || other == botbox.bots.WHY_LEFT => (.Square, colors.dim)
         "limit" => (.Gauge, colors.warning)
-        "signed-out" => (.Key, colors.warning)
+        other if signed_out(other) is .Some(_) => (.Key, colors.warning)
         "watch" => (.AlarmClock, colors.dim)
         "waits" => (.CircleAlert, colors.warning)
         _ => (.CircleAlert, colors.danger)

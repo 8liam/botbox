@@ -18,6 +18,8 @@ pub struct Wish {
     pub browser: str = ""
     /// The person has the mouse and the keyboard of that browser.
     pub control: bool = false
+    /// The form of a bot is open, which says whose plan a bot can use.
+    pub plans: bool = false
 }
 
 /// Something the person does.
@@ -55,7 +57,7 @@ pub enum Order {
     ForgetNotes { id: str }
     /// Whether macOS starts the keeper at login.
     AtLogin { on: bool }
-    SignIn { id: str }
+    SignIn { service: Service }
     /// Yes or no to a step that waits.
     Answer { id: str, browser: str, step: str, yes: bool }
     /// Go on without the person's help on this site.
@@ -98,6 +100,8 @@ pub struct Seen {
     pub more: More = More {}
     /// Whose programs are on this Mac.
     pub services: Vec<Service> = [.Claude, .ChatGpt]
+    /// Those of them where nobody is signed in. Only looked up for the form of a bot.
+    pub signed_out: Vec<Service> = []
     /// How full the plans are, as the bots last heard of them.
     pub plans: Vec<PlanLevel> = []
     /// Whether the keeper starts at login. None when that cannot be set.
@@ -134,6 +138,8 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
     let known: Vec<Known> = []
     let shown: Option<Seen> = .None
     let last_look: u64 = 0
+    let last_status: u64 = 0
+    let signed_out: Vec<Service> = []
     let zone = own_zone()
     renew_login(home)
     loop {
@@ -155,6 +161,12 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
         last_look = std.sys.Clock.now()
         let now = std.sync.Mutex.with(wish) { mut wanted => wanted.clone() }
         let look = look_around(home, viewer, now, mut known)
+        if now.plans && (last_status == 0 || last_look - last_status > STATUS_PAUSE_NS) {
+            signed_out = signed_out_on(home)
+            last_status = last_look
+        }
+        if !now.plans { last_status = 0 }
+        look.signed_out = signed_out.clone()
         look.trouble = trouble
         look.unsaid = unsaid
         look.at_login = starts_at_login(home)
@@ -462,7 +474,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
                 let said = give_order(home.bot(id), "{\"do\":\"forget\"}")
                 if said != .Some("forgotten") { fail Trouble { text: "The bot has to be awake, and not in the middle of something." } }
             }
-            .SignIn(id) => open_sign_in(home, id)?
+            .SignIn(service) => open_sign_in(home, service)?
             .Answer { id, browser, step, yes } => {
                 if !act_on(home.bot(id), viewer, if yes { "allow" } else { "refuse" }, browser, step) { fail std.sys.io(.Invalid, "the step is gone or has changed") }
             }

@@ -70,18 +70,21 @@ fn first_model(services: Vec<botbox.bots.Service>) -> u64 {
 fn draw_model_choice(app: App, mut v: ui.View<Msg>) {
     let kit = app.kit
     let service = botbox.bots.service_of(MODELS[app.model])
+    let is_out = app.seen.services.contains(service) && app.seen.signed_out.contains(service)
     v.col("model", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
         botbox.widgets.field_label(mut v, kit, "label", MODEL_LABEL)
         // One that is not in a row marks nothing there.
         botbox.widgets.segments(mut v, kit, "claude", [model_name(model) for model in MODELS[..MODELS_IN_ROW]], app.model) { at => .Model { at } }
         botbox.widgets.segments(mut v, kit, "gpt", [model_name(model) for model in MODELS[MODELS_IN_ROW..]], if app.model < MODELS_IN_ROW { MODELS.len() } else { app.model - MODELS_IN_ROW }) { at => .Model { at: at + MODELS_IN_ROW } }
-        botbox.widgets.paragraph(mut v, kit, "help", model_help(service, app.seen.services.contains(service), app.page == .Edit), botbox.widgets.Line { text: .Small, color: kit.colors().dim })
+        botbox.widgets.paragraph(mut v, kit, "help", model_help(service, app.seen.services.contains(service), is_out, app.page == .Edit), botbox.widgets.Line { text: .Small, color: if is_out { kit.colors().warning } else { kit.colors().dim } })
+        if is_out { v.row("sign-in", ui.Box { h: .Hug }) { mut v => draw_sign_in(kit, service, mut v) } }
     }
 }
 
 /// What the chosen model works with, and what is missing for it.
-fn model_help(service: botbox.bots.Service, is_here: bool, editing: bool) -> str {
+fn model_help(service: botbox.bots.Service, is_here: bool, is_out: bool, editing: bool) -> str {
     if !is_here { return if service == .Claude { NO_CLAUDE } else { NO_CODEX } }
+    if is_out { return if service == .Claude { CLAUDE_OUT } else { CODEX_OUT } }
     "${if service == .Claude { CLAUDE_HELP } else { CODEX_HELP }}${if editing { CHANGE_HELP } else { "" }}"
 }
 

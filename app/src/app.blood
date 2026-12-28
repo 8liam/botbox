@@ -51,7 +51,7 @@ enum Msg {
     /// Turns a day of the week on or off, Monday first.
     Day { at: u64 }
     ForgetNotes
-    SignIn { bot: str }
+    SignIn { service: botbox.bots.Service }
     SaveForm
     Text { heard: botbox.input.Heard }
     Send
@@ -219,7 +219,7 @@ fn App.browser(app: App) -> Option<botbox.bots.Browser> {
 /// What the tasks beside the window have to look after.
 fn App.wish(app: App) -> botbox.bots.Wish {
     let browser = if app.browser() is .Some(found) { found.name.clone() } else { "" }
-    botbox.bots.Wish { bot: app.open.clone(), old: app.old.clone(), control: app.control && browser != "", browser }
+    botbox.bots.Wish { bot: app.open.clone(), old: app.old.clone(), control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit }
 }
 
 /// Two bots can have steps with the same name.
@@ -408,7 +408,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .DropTimed(name) => app.orders.push(.Unschedule { id: app.open.clone(), name: name.clone() })
         .Day(at) => app.days[at] = !app.days[at]
         .ForgetNotes => app.orders.push(.ForgetNotes { id: app.open.clone() })
-        .SignIn(bot) => app.orders.push(.SignIn { id: bot.clone() })
+        .SignIn(service) => app.orders.push(.SignIn { service })
         .SaveForm => app.save_form()
         .Text(heard) => app.hear_text(heard)
         .Send => app.send()

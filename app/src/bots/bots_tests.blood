@@ -174,3 +174,11 @@ test "a full disk has plain words" {
     assert why_not_saved(.NotPermitted, "/a") == "macOS does not let Botbox write to /a."
     assert why_not_saved(.NotFound, "/a") == "That did not work: No such file or directory (/a)."
 }
+
+test "only a clear answer means that nobody is signed in" {
+    assert says_signed_out(.Claude, "{\"loggedIn\": false, \"authMethod\": \"none\"}\n", "")
+    assert says_signed_out(.Claude, "{\"loggedIn\": true, \"authMethod\": \"api_key\"}", "")
+    for printed in ["{\"loggedIn\": true}", "{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}", "{}", "", "Unknown command"] { assert !says_signed_out(.Claude, printed, "") }
+    assert says_signed_out(.ChatGpt, "", "Not logged in\n") && says_signed_out(.ChatGpt, "", "Logged in using an API key - sk-***\n")
+    for errors in ["Logged in using ChatGPT\n", "", "error: unrecognized subcommand"] { assert !says_signed_out(.ChatGpt, "", errors) }
+}

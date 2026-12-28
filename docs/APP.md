@@ -214,8 +214,8 @@ Of a long chat only the last megabyte is in the window, and only that is looked 
 
 **The model** (`app/models.blood`): a click on its name in the message box opens the menu. The choice is written into
 `model.txt` and counts from the next message on. The menu says when it is the other plan and starts a new chat.
-The form of a new bot has the same choice and begins with a plan whose program is on this Mac. It looks for the
-program only, not for its sign-in.
+The form of a new bot has the same choice and begins with a plan whose program is on this Mac. When
+nobody is signed in there, it says so and has the button for it.
 
 **Keys** (`app/keys.blood`):
 
@@ -249,10 +249,10 @@ Dock icon on, so closing the window cannot leave the app in the Dock yet.
   would have it too. When the files cannot be read, the window says so. Test this with `open`: an app
   started from a terminal has the terminal's permissions.
 - The window never sees the person's sign-in or the API key. The bots use the Claude Code that is
-  already signed in on this Mac. Only when it is not does the window offer "Sign in with Claude
-  Code", which opens a Terminal with the sign-in of Claude Code itself. A bot with a GPT model uses
-  the Codex on this Mac and its sign-in. When Codex is not signed in, the answer in the chat says so,
-  and the window has no button for it yet.
+  already signed in on this Mac, and with a GPT model the Codex here. Only when the program is not
+  signed in does the window offer a button, which opens a Terminal with the sign-in of that program
+  itself. The form of a bot asks both programs for their status while it is open, so this shows
+  before the first message. Otherwise it shows at the end of the first run.
 - A bot's notes are shown as text and can be cleared. For the bot they are something it read, and not
   an instruction. The job is the instruction, and only the person writes it.
 - A new bot may open every public site. That is right for a machine that holds nothing worth taking.

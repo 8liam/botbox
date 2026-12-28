@@ -182,6 +182,10 @@ priv const MAKE_LIMIT_NS: u64 = 300_000_000_000
 priv const RETRY_NS: u64 = 10_000_000_000
 priv const LONGEST_RETRY_NS: u64 = 3_600_000_000_000
 
+/// How often the form of a bot asks whether somebody is signed in, and how long an answer may take.
+priv const STATUS_PAUSE_NS: u64 = 2_000_000_000
+priv const STATUS_LIMIT_NS: u64 = 1_000_000_000
+
 priv const KEEPER_PAUSE_MS: i64 = 300
 priv const LOOK_PAUSE_MS: i64 = 250
 priv const ORDER_LIMIT_NS: u64 = 3_000_000_000

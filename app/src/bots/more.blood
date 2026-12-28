@@ -37,16 +37,51 @@ pub struct PlanLevel {
 @derive(Copy, Eq, Show)
 pub enum Service { Claude, ChatGpt }
 
+/// The name of its program, and the word for it in an order to the engine.
+fn Service.program(service: Service) -> str { if service == .Claude { "claude" } else { "codex" } }
+
 pub fn service_of(model: str) -> Service { if model.starts_with(GPT_MODELS) { .ChatGpt } else { .Claude } }
 
-/// Whose programs are on this Mac. It looks where the engine does. Whether somebody is signed in shows
-/// only when a bot starts one.
-priv fn services_on(home: Home) -> Vec<Service> needs { std.sys.Fs } {
-    let found: Vec<Service> = []
-    for (service, name) in [(Service.Claude, "claude"), (Service.ChatGpt, "codex")] {
-        if is_there("/opt/homebrew/bin/$name") || is_there("/usr/local/bin/$name") || home.person != "" && is_there("${home.person}/.local/bin/$name") { found.push(service) }
+/// The program that works on the plan of a service, where the engine looks for it too.
+priv fn program_of(home: Home, service: Service) -> Option<str> needs { std.sys.Fs } {
+    let places = ["/opt/homebrew/bin", "/usr/local/bin"].to_vec()
+    if home.person != "" { places.push("${home.person}/.local/bin") }
+    for place in places {
+        let program = "$place/${service.program()}"
+        if is_there(program) { return .Some(program) }
     }
-    found
+    .None
+}
+
+/// Whose programs are on this Mac.
+priv fn services_on(home: Home) -> Vec<Service> needs { std.sys.Fs } { [service for service in [Service.Claude, Service.ChatGpt] if program_of(home, service) is .Some(_)] }
+
+/// Asks each program itself whether somebody is signed in, which takes it a few hundredths of a second.
+/// Codex is asked for the sign-in that the bots use, which is the file in the person's home.
+/// One that gives no clear answer counts as signed in, for the first message shows it.
+priv fn signed_out_on(home: Home) -> Vec<Service> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<Service> = []
+    for service in [Service.Claude, Service.ChatGpt] {
+        let .Some(program) = program_of(home, service) else { continue }
+        let words: Vec<str> = if service == .Claude { [program, "auth", "status", "--json"] } else { ["/usr/bin/env", "-u", "CODEX_HOME", program, "-c", "cli_auth_credentials_store=\"file\"", "login", "status"] }
+        let command = std.sys.argv_command(words)
+        command.stdout = .Capture
+        command.stderr = .Capture
+        std.sys.timeout(mut command, STATUS_LIMIT_NS)
+        let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
+        if ran is .Some(output) && says_signed_out(service, output.stdout, output.stderr) { out.push(service) }
+    }
+    out
+}
+
+/// A key of the API in place of the plan counts as signed out, for no bot works with one.
+fn says_signed_out(service: Service, printed: str, errors: str) -> bool {
+    if service == .ChatGpt {
+        let said = "$printed$errors"
+        return said.contains("Not logged in") || said.contains("API key")
+    }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(printed.trim())
+    parsed is .Some(status) && (text_at(status, "authMethod") == "api_key" || status.get_view("loggedIn") is .Some(signed_in) && signed_in.as_bool() == .Some(false))
 }
 
 /// The fuller of the limits that still hold. A limit whose time is over has started again at nothing.
@@ -150,11 +185,11 @@ priv fn ask_engine(home: Home, id: str, words: Vec<str>) needs { std.sys.Process
     if output.status != .Code(0) { fail Trouble { text: plain(output.stdout.replace("botbox: ", "").trim()) } }
 }
 
-/// Opens a Terminal window in which Claude Code, as Anthropic ships it, signs the person in. The app
-/// sees nothing of it.
-priv fn open_sign_in(home: Home, id: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+/// Opens a Terminal window in which the agent program, as its maker ships it, signs the person in. The
+/// app sees nothing of it.
+priv fn open_sign_in(home: Home, service: Service) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
     let place = "${home.folder}/$SIGN_IN_FILE"
-    let lines = ["#!/bin/sh", "export BOTBOX_HOME=${std.os.shell_quote(home.bot(id))}", "clear", "exec ${std.os.shell_quote(home.engine)} sign-in", ""]
+    let lines = ["#!/bin/sh", "clear", "exec ${std.os.shell_quote(home.engine)} sign-in ${service.program()}", ""]
     try { std.sys.Fs.write_atomic(place, std.text.join(lines.to_vec(), "\n"))? } catch { error => fail trouble_of("the sign-in", error) }
     if !run_script("chmod 700 \"$0\" && /usr/bin/open -a Terminal \"$0\"", [place]) { fail Trouble { text: "The Terminal did not open." } }
 }
