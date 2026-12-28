@@ -2,5 +2,5 @@
 Package {
     name: "botbox"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
-    ffi: Ffi { symbols: ["sandbox_check"] }
+    ffi: Ffi { symbols: ["getrlimit", "sandbox_check", "setrlimit"] }
 }

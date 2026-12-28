@@ -238,7 +238,8 @@ priv fn obey(words: Vec<str>) -> u8
 
 pub fn main() -> u8
     needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Signals, std.sys.Stdio } {
-    provide { std.tasks.PoolTasks, Seatbelt } {
+    provide { std.tasks.PoolTasks, Seatbelt, Limits } {
+        if !allow_many_files() { std.sys.Stdio.eprintln("botbox: macOS allows this program few open files, so big pages may not open") }
         try { obey(std.os.args())? } catch {
             Problem { text } => {
                 std.sys.Stdio.eprintln("botbox: $text")

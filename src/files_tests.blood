@@ -1,0 +1,9 @@
+namespace botbox
+
+test "the system gives the program enough open files" {
+    provide { Limits } {
+        assert allow_many_files()
+        let limit = FileLimit { now: 0, most: 0 }
+        assert Limits.read_limit(OPEN_FILES, mut limit) == 0 && limit.now >= WANTED_FILES
+    }
+}
