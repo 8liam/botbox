@@ -74,7 +74,7 @@ priv fn copy_parts(from: Bot, folder: str) needs { std.sys.Fs, std.sys.Process }
 
 /// Starts a machine that is to be copied or was, sealed and without any way out, for one script.
 priv fn run_once(bot: Bot, script: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
-    start_machine(bot, .None)?
+    start_machine(bot, .None, FIRST_BOOT_WAIT_SEC)?
     let ran: Result<std.sys.Output, Problem> = try run_in_guest(bot, script, QUICK_LIMIT_NS)
     stop_machine(bot)?
     match ran {

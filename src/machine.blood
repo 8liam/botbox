@@ -52,14 +52,18 @@ priv fn pin_settings(bot: Bot) needs { std.sys.Fs } fails { Problem } {
     try { std.sys.Fs.write_atomic(place, pinned)? } catch { error => fail problem_of("the machine's settings", error) }
 }
 
-pub fn start_machine(bot: Bot, gap: Gap) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
+pub fn start_machine(bot: Bot, gap: Gap, wait_sec: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, Seatbelt } fails { Problem } {
     pin_settings(bot)?
     // Lima gets no look at the temporary files of other programs.
     try { std.sys.Fs.make_dir_all("${bot.local}/tmp")? } catch { error => fail problem_of("Lima's temporary folder", error) }
-    let started: Result<str, Problem> = try lima(bot, gap, ["start", "--timeout=180s", MACHINE], START_LIMIT_NS)
+    let started: Result<str, Problem> = try lima(bot, gap, ["start", "--timeout=${wait_sec}s", MACHINE], wait_sec * SECOND_NS + START_MARGIN_NS)
     if started is .Ok(_) && is_sealed(bot) { return }
-    // Half a machine is worse than none.
-    let stopped: Result<(), Problem> = try stop_machine(bot)
+    // Half a machine is worse than none. One that never came up answers no request to stop, and to wait
+    // for it only keeps the person waiting.
+    let stopped: Result<(), Problem> = try {
+        if started is .Err(_) { kill_machine(bot)? }
+        stop_machine(bot)?
+    }
     let left = if stopped is .Err(problem) { " It may still run: ${problem.text}" } else { "" }
     let why = if started is .Err(problem) { problem.text.clone() } else { "the machine came up without its seal and was stopped." }
     fail Problem { text: "$why$left" }
