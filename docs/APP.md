@@ -24,6 +24,7 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `making/ID/` | window | a bot that the keeper still has to make |
 | `bots/ID/name.txt`, `job.txt`, `model.txt`, `sites.txt` | window | who the bot is and what it may open |
 | `bots/ID/outbox/` | window | messages that the bot has not been given yet |
+| `bots/ID/read.txt` | window | the time of the last word of the bot that the person has seen |
 | `bots/ID/rest`, `gone` | window | the person wants the machine to rest, or the bot deleted |
 | `bots/ID/now.json` | keeper | what the bot does now, and what it asks |
 | `bots/ID/talk.jsonl` | engine | the conversation |
@@ -36,6 +37,26 @@ letters for the name of a socket, and the engine keeps sockets in there.
 
 Watches and the share are changed by running the engine's own commands, so its rules hold here too.
 What it says when it refuses is shown to the person.
+
+## The list of bots
+
+The list reads like a standup: each bot says a line. Its words come from the last message, cut by a
+fixed rule, from what the bot does now, or from its next price watch. No model is asked for them, so
+the list uses nothing of the plan.
+
+From the top to the bottom:
+
+1. Bots that wait for the person or could not start, with "Needs input" or "Failed" at the top right.
+2. Bots that are done and whose last word the person has not seen.
+3. Bots at work or in line, in grey.
+4. One sentence with the names of all the others and when each comes back. A click on a name opens it.
+
+A bot moves into the sentence when the person goes on from it to another one. At the foot stands how
+full each plan is, as the bots last heard. The list has no field to type in: answers belong in the
+chat.
+
+Each bot has one of eight characters, picked from its ID, and its name has the colour of that
+character. With more than eight bots some share one. The eyes are closed while its computer is off.
 
 ## Rules for the window
 
