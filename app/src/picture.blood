@@ -42,6 +42,7 @@ priv fn act_out(mut window: ui.Window, request: PictureRequest, wish: std.sync.M
             match step {
                 .Open(id) => app.inbox.push(.Open { id: id.clone() })
                 .New => app.inbox.push(.New)
+                .NewGroup => app.inbox.push(.NewGroup)
                 _ => {}
             }
             for input in inputs_of(step) {
@@ -59,7 +60,7 @@ priv fn inputs_of(step: Doing) -> Vec<ui.Input> {
         .Wheel { x, y, down } => [.Move { x, y }, .Wheel { x, y, dy: down }]
         .Type(text) => [.Commit { text: text.clone() }]
         .Press(key) => [.Key { key, mods: ui.Mods {} }]
-        .Open(_) | .New | .Wait(_) => []
+        .Open(_) | .New | .NewGroup | .Wait(_) => []
     }
 }
 

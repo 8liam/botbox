@@ -18,7 +18,7 @@ fn bot_that_asks(wish: str) -> botbox.bots.Seen {
 
 /// Puts the pointer on "Allow once" and says whether that had an effect.
 priv fn allows(mut app: App, at: u64) -> bool needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
-    app.inbox.push(.Decide { browser: "b1", step: "s1", yes: true })
+    app.inbox.push(.Decide { bot: "one", browser: "b1", step: "s1", yes: true })
     app.turn(at, 0)
     let orders = std.mem.take(mut app.orders)
     orders == [botbox.bots.Order.Answer { id: "one", browser: "b1", step: "s1", yes: true }]
@@ -76,7 +76,7 @@ test "a no counts at once" {
     provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
         let app = test_app()
         app.see(bot_that_asks("a lamp"))
-        app.inbox.push(.Decide { browser: "b1", step: "s1", yes: false })
+        app.inbox.push(.Decide { bot: "one", browser: "b1", step: "s1", yes: false })
         app.turn(SECOND, 0)
         assert app.orders.len() == 1
     }

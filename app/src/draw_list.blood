@@ -29,6 +29,7 @@ priv fn draw_parts(app: App, mut v: ui.View<Msg>) {
     calls.append_cloned(news)
     draw_part(app, "calls", calls, mut v)
     draw_part(app, "busy", busy, mut v)
+    if !app.seen.groups.is_empty() { v.col("groups", ui.Box { h: .Hug, gap: LINE_SPACE }) { mut v => for group in app.seen.groups { draw_group_line(app, group, mut v) } } }
     if away.is_empty() { return }
     v.col("away", ui.Box { h: .Hug, gap: LINE_SPACE }) { mut v =>
         let runs: Vec<Run> = []
@@ -52,34 +53,49 @@ priv fn draw_part(app: App, key: str, bots: Vec<botbox.bots.Bot>, mut v: ui.View
 
 priv fn App.bots_at(app: App, place: Place) -> Vec<botbox.bots.Bot> { [bot.clone() for bot in app.seen.bots if place_of_bot(bot, app.read_at(bot)) == place] }
 
-priv fn App.is_open(app: App, id: str) -> bool { id == app.open && app.page != .New }
+priv fn App.is_open(app: App, id: str) -> bool { id == app.open && !(app.page is .New | .NewGroup) }
 
 fn App.hue_of(app: App, id: str) -> ui.Color { botbox.icons.hue(app.look_of(id), app.kit.theme.is_dark()) }
 
-/// One bot and what there is to say about it. The open one lies on the same paper as its talk.
 priv fn draw_bot(app: App, bot: botbox.bots.Bot, mut v: ui.View<Msg>) {
+    let place = place_of_bot(bot, app.read_at(bot))
+    let sign = if place != .Calls { "" } else if bot.asks() { NEEDS_INPUT } else { FAILED }
+    draw_line(app, ListLine { id: bot.id.clone(), name: bot.name.clone(), hue: app.hue_of(bot.id), words: app.words_about_bot(bot), sign, bright: place is .Calls | .News }, mut v)
+}
+
+/// What the list says about a bot or a group.
+struct ListLine {
+    id: str
+    name: str
+    hue: ui.Color
+    words: str
+    /// What the person has to know at once. Mostly empty.
+    sign: str
+    bright: bool
+}
+
+/// The open one lies on the same paper as its talk.
+fn draw_line(app: App, line: ListLine, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
-    let open = app.is_open(bot.id)
-    let place = place_of_bot(bot, app.read_at(bot))
+    let open = app.is_open(line.id)
     let width = SIDEBAR - 2.0 * (EDGE_PAD + LINE_PAD)
-    let key = "bot-${bot.id}"
-    let bright = open || place is .Calls | .News || v.hover_within(v.scope_id().child(key))
+    let key = "bot-${line.id}"
+    let bright = open || line.bright || v.hover_within(v.scope_id().child(key))
     let style = v.style(ui.Style {
         radius: botbox.theme.RADIUS, border_w: botbox.theme.HAIRLINE, border: .Some(if open { colors.row_edge } else { ui.Color.clear() })
         bg: .Some(if open { colors.row_open } else { ui.Color.clear() }), hover_bg: .Some(if open { colors.row_open } else { colors.row_hover }), pressed_bg: .Some(colors.row_open)
     })
-    let sign = if place != .Calls { "" } else if bot.asks() { NEEDS_INPUT } else { FAILED }
+    let ListLine { sign, words, .. } = line
     let corner = if sign == "" { 0.0 } else { v.measure_text(sign, kit.theme.font(.Small, .Medium)) + DOT + 2.0 * botbox.theme.GAP_1 + botbox.theme.GAP_1 }
-    let words = words_about(bot)
-    let runs: Vec<Run> = [Run { text: bot.name.clone(), strong: true, color: app.hue_of(bot.id) }, Run { text: " $words", color: if bright { colors.ink } else { colors.dim } }]
+    let runs: Vec<Run> = [Run { text: line.name.clone(), strong: true, color: line.hue }, Run { text: " $words", color: if bright { colors.ink } else { colors.dim } }]
     let flow = flow_of(mut v, kit, .Script, runs, width, corner)
     v.stack(key, ui.Box { style, h: .Hug }) { mut v =>
-        v.on_click(.Open { id: bot.id.clone() })
+        v.on_click(.Open { id: line.id.clone() })
         v.col("words", ui.Box { h: .Hug, pad: ui.Insets.xy(LINE_PAD, LINE_PAD_Y) }) { mut v => draw_flow(mut v, kit, "line", .Script, runs, flow, width) }
         if sign != "" { draw_corner(kit, sign, if sign == FAILED { colors.danger } else { colors.info }, mut v) }
     }
-    v.describe(if open { ui.SELECTED } else { 0 }, if sign == "" { "${bot.name} $words" } else { "$sign: ${bot.name} $words" })
+    v.describe(if open { ui.SELECTED } else { 0 }, if sign == "" { "${line.name} $words" } else { "$sign: ${line.name} $words" })
 }
 
 /// At the top right of a line: a dot, and what the person has to know at once.

@@ -1,0 +1,141 @@
+// Tests of groups in the window.
+namespace botbox
+
+priv const TICK: u64 = 1_000_000_000
+
+/// Two bots and their group. The first one has the turn.
+priv fn seen_group() -> botbox.bots.Seen {
+    let seen = bot_that_asks("a lamp")
+    seen.bots.push(botbox.bots.Bot { id: "two", name: "Two Lee", ..seen.bots[0].clone() })
+    seen.bots[1].now = botbox.bots.Now {}
+    seen.groups = [botbox.bots.Group { id: "g", name: "Trip", members: ["two", "one"], turn: .Some(botbox.bots.Turn { bot: "one", name: "One", id: "1-one", upto: 1, handed: true }) }]
+    seen.talk_of = "g"
+    seen
+}
+
+priv fn open_group() -> App needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    let app = test_app()
+    app.see(seen_group())
+    app.inbox.push(.Open { id: "g" })
+    app.turn(TICK, 0)
+    app.see(seen_group())
+    app.orders = []
+    app
+}
+
+priv fn kinds(app: App) -> Vec<str> { [match laid.row { .Head { name, .. } => "head $name", .Said { .. } => "said", .Unsent(_) => "unsent", .Step { bot, .. } => "step $bot", .Check { bot, .. } => "check $bot", .Doing { name, .. } => "doing $name" } for laid in app.rows] }
+
+priv fn said(by: str) -> botbox.bots.Part { botbox.bots.Part { at: 1, by: by.clone(), name: by.clone(), piece: if by == "" { .Person { text: "a" } } else { .Bot { text: "b" } } } }
+
+priv fn heard(move event: botbox.input.Event) -> Msg { .Text { heard: botbox.input.Heard { event, rect: ui.Rect.new(0.0, 0.0, 400.0, 20.0) } } }
+
+test "a step in a group is answered for its bot, and only after it was seen" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        app.turn(2 * TICK, 0)
+        assert kinds(app) == ["head One", "step one"]
+        app.inbox.push(.Decide { bot: "one", browser: "b1", step: "s1", yes: true })
+        app.turn(2 * TICK + 1, 0)
+        assert app.orders.is_empty()
+        // Another bot's step with the same name was not seen.
+        app.inbox.push(.Decide { bot: "two", browser: "b1", step: "s1", yes: true })
+        app.turn(3 * TICK + SETTLE_NS, 0)
+        assert app.orders.is_empty()
+        app.inbox.push(.Decide { bot: "one", browser: "b1", step: "s1", yes: true })
+        app.turn(3 * TICK + SETTLE_NS, 0)
+        assert app.orders == [botbox.bots.Order.Answer { id: "one", browser: "b1", step: "s1", yes: true }]
+    }
+}
+
+test "a bot that asks outside of its turn does not ask in the group" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        app.seen.groups[0].turn = .Some(botbox.bots.Turn { bot: "one", name: "One", id: "2-one" })
+        app.turn(2 * TICK, 0)
+        assert kinds(app) == ["doing One"]
+        app.seen.groups[0].turn = .None
+        app.turn(3 * TICK, 0)
+        assert app.rows.is_empty()
+    }
+}
+
+test "the speaker stands above the words when it changes" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        app.seen.groups[0].turn = .None
+        app.seen.parts = [said(""), said("one"), said("one"), said("two"), said(""), said("two")]
+        app.turn(2 * TICK, 0)
+        assert kinds(app) == ["said", "head one", "said", "said", "head two", "said", "said", "head two", "said"]
+    }
+}
+
+test "what the list says about a group" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        let group = app.seen.groups[0].clone()
+        assert app.words_about_group(group) == "One wants to press a button at shop.example."
+        app.seen.bots[0].now.browsers = []
+        assert app.words_about_bot(app.seen.bots[0]) == "is at work in \"Trip\"."
+        assert app.words_about_group(group) == "waits for its first message."
+        group.last = "A boat?"
+        group.last_by = .Person
+        assert app.words_about_group(group) == "One is at work on \"A boat?\""
+        group.turn = .None
+        assert app.words_about_group(group) == "You: A boat?" && !app.has_news(group)
+        group.last_by = .Bot
+        group.last_name = "Two\u{202e}"
+        group.last_at = 7
+        assert app.words_about_group(group) == "Two[U+202E]: A boat?" && app.has_news(group)
+        app.seen.groups[0] = group.clone()
+        app.inbox.push(.Open { id: "one" })
+        app.turn(2 * TICK, 0)
+        assert app.orders == [botbox.bots.Order.Read { id: "g", at: 7 }] && !app.has_news(group)
+    }
+}
+
+test "an @ in the box finds the members" {
+    let names: Vec<str> = ["Wick", "Wick Lee", "Ferry"]
+    assert mention_in("ask @", 10, names) == .Some(Mention { start: 15, end: 15, names: names.clone() })
+    assert mention_in("@wi", 0, names) == .Some(Mention { start: 1, end: 3, names: ["Wick", "Wick Lee"] })
+    assert mention_in("@ferry", 0, names) is .None
+    assert mention_in("@Ferry, when", 0, names) is .None
+    assert mention_in("me@fe", 0, names) is .None
+    assert mention_in("no sign", 0, names) is .None
+}
+
+test "Enter takes the name out of the menu, and sends after that" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        for event in [botbox.input.Event.Focus, .Typed { text: "@" }, .Do { action: .Move { motion: .Down, extend: false } }, .Do { action: .Submit }] { app.inbox.push(heard(event.clone())) }
+        app.turn(2 * TICK, 0)
+        assert app.text.text() == "@One " && app.orders.is_empty() && app.mention() is .None
+        app.inbox.push(heard(.Typed { text: "go @t" }))
+        app.turn(3 * TICK, 0)
+        assert app.mention() is .Some(mention) && mention.names == ["Two Lee"]
+        app.inbox.push(.Menu { event: .Close })
+        app.inbox.push(heard(.Do { action: .Submit }))
+        app.turn(4 * TICK, 0)
+        assert app.orders == [botbox.bots.Order.Say { id: "g", text: "@One go @t" }]
+    }
+}
+
+test "a group needs a name and two bots" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        app.inbox.push(.NewGroup)
+        app.inbox.push(.Pick { id: "two" })
+        app.turn(2 * TICK, 0)
+        app.name.set_text("Boats")
+        assert !app.can_save()
+        app.inbox.push(.Pick { id: "one" })
+        app.inbox.push(.SaveForm)
+        app.turn(3 * TICK, 40_000_000_000)
+        assert app.orders == [botbox.bots.Order.Gather { id: "14", name: "Boats", members: ["two", "one"] }] && app.open == "14" && app.page == .Talk
+        app.orders = []
+        app.inbox.push(.Open { id: "g" })
+        app.inbox.push(.Edit)
+        app.inbox.push(.Pick { id: "two" })
+        app.turn(4 * TICK, 40_000_000_000)
+        assert app.page == .EditGroup && app.picked == ["one"] && !app.can_save()
+    }
+}

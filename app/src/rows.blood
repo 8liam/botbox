@@ -7,10 +7,14 @@ namespace botbox
 enum Row {
     Said { part: botbox.bots.Part, index: u64 }
     Unsent { text: str }
-    /// A step that waits for a yes or no, and in which browser.
-    Step { browser: str, step: botbox.bots.Step }
-    /// What the bot is doing now.
-    Doing { phase: botbox.bots.Phase, note: str, since: i64 }
+    /// A step that waits for a yes or no, of which bot, and in which browser.
+    Step { bot: str, browser: str, step: botbox.bots.Step }
+    /// What the bot is doing now. In a group with its name.
+    Doing { phase: botbox.bots.Phase, note: str, since: i64, name: str }
+    /// In a group: who speaks from here on.
+    Head { bot: str, name: str }
+    /// In a group: a site asks for a person.
+    Check { bot: str, browser: str, site: str }
 }
 
 struct Laid {
@@ -52,7 +56,7 @@ priv fn App.look_at_steps(mut app: App) {
     }
     let places: Vec<(str, f32, f32)> = []
     // The first part of the lane is the room above the talk.
-    for at in 0..app.rows.len() { if app.rows[at].row is .Step { step, .. } { places.push((step.id.clone(), app.lane.top_of(at + 1), app.lane.top_of(at + 2) - PART_GAP)) } }
+    for at in 0..app.rows.len() { if app.rows[at].row is .Step { bot, step, .. } { places.push((step_key(bot, step.id), app.lane.top_of(at + 1), app.lane.top_of(at + 2) - PART_GAP)) } }
     if places.find({ place => !before.any({ one => one.step == place.0 }) }) is .Some((_, top, _)) {
         app.lane.scroll_to(app.lane.limit())
         app.lane.follows = top >= app.lane.offset
@@ -74,21 +78,22 @@ priv fn App.look_at_steps(mut app: App) {
 fn seen_down_to(before: f32, first: f32, last: f32) -> f32 { if last > before && first <= before + 1.0 { last } else { before } }
 
 priv fn App.wanted_rows(app: App) -> Vec<Row> {
+    if app.group() is .Some(group) { return app.group_rows(group) }
     let rows: Vec<Row> = []
     let .Some(bot) = app.bot() else { return rows }
     if app.seen.talk_of == app.open && app.seen.old == app.old { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index }) } }
     if app.old != "" { return rows }
     for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
-    for browser in bot.now.browsers { if browser.step is .Some(step) { rows.push(.Step { browser: browser.name.clone(), step: step.clone() }) } }
+    for browser in bot.now.browsers { if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) } }
     // While the person is asked, the bot does nothing.
     let doing = bot.now.phase is .Making | .Starting | .Waiting | .Failed || bot.now.phase == .Working && !bot.asks()
-    if doing { rows.push(.Doing { phase: bot.now.phase, note: bot.now.note.clone(), since: app.since(bot) }) }
+    if doing { rows.push(.Doing { phase: bot.now.phase, note: bot.now.note.clone(), since: app.since(bot), name: "" }) }
     rows
 }
 
 /// When the bot began with what it does now.
 priv fn App.since(app: App, bot: botbox.bots.Bot) -> i64 {
-    if bot.now.phase is .Working {
+    if bot.now.phase is .Working && app.group_at_work(bot.id) is .None {
         let at = app.seen.parts.len()
         while at > 0 {
             at -= 1
@@ -119,6 +124,13 @@ priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32)
             let height = page.height
             let pages: Vec<botbox.prose.Page> = [page]
             (pages, DEED + if phase == .Failed { height } else { 0.0 } + PART_GAP)
+        }
+        .Head { .. } => (Vec.new<botbox.prose.Page>(), CHARACTER + botbox.theme.GAP_1)
+        .Check { site, .. } => {
+            let page = botbox.prose.plain_page("${botbox.bots.plain(site)} wants a person. Take over in its browser, answer it, then hand back.", theme, .Body, width - 2.0 * STEP_PAD)
+            let height = check_height(page) + PART_GAP
+            let pages: Vec<botbox.prose.Page> = [page]
+            (pages, height)
         }
     }
     Laid { row: row.clone(), width, unfolded: unfolded.clone(), pages, height }
@@ -235,7 +247,7 @@ fn App.layout(app: App) -> Layout {
     let main_x = SIDEBAR
     let main_w = std.num.max<f32>(app.size.w - main_x, 0.0)
     let around = SIDE + 2.0 * SIDE_GAP
-    let has_side = app.page == .Talk && app.bot() is .Some(_) && !(app.solo && !app.control) && main_w - around >= PAPER_MIN
+    let has_side = app.page == .Talk && (app.bot() is .Some(_) || app.group() is .Some(_)) && !(app.solo && !app.control) && main_w - around >= PAPER_MIN
     let paper_w = if !has_side { main_w - PAPER_GAP } else if app.control { std.num.min(PAPER_DRIVING, main_w - around) } else { main_w - around }
     let chat_w = std.num.max<f32>(std.num.min(paper_w - 2.0 * PAPER_PAD, CHAT_MAX), 0.0)
     let chat_x = std.f32.floor((paper_w - chat_w) / 2.0)

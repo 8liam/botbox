@@ -16,8 +16,9 @@ fn draw(app: App, mut v: ui.View<Msg>) {
             v.stack("main", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(app.size.h) }) { mut v =>
                 draw_paper(kit, layout, app.size.h, mut v)
                 if app.seen.reach is .Locked(why) { draw_locked(app, why, layout, mut v) } else { match app.page {
-                    .Talk => if app.bot() is .Some(bot) { draw_talk(app, bot, layout, mut v) }
+                    .Talk => draw_talk(app, layout, mut v)
                     .New | .Edit => draw_form(app, layout, mut v)
+                    .NewGroup | .EditGroup => draw_group_form(app, layout, mut v)
                     .Watch => draw_watch_form(app, layout, mut v)
                 } }
             }
@@ -30,11 +31,14 @@ fn draw(app: App, mut v: ui.View<Msg>) {
                 botbox.widgets.toast(mut v, kit, "toast", toast) { _event => .CloseToast }
             }
         }
-        if app.deleting && app.bot() is .Some(bot) { draw_question("delete", botbox.widgets.Dialog { title: "Delete \"${bot.name}\"?", detail: DELETE_HELP, width: DIALOG }, DELETE, .Delete, kit, mut v) }
-        if app.clearing && app.bot() is .Some(bot) { draw_question("clear", botbox.widgets.Dialog { title: "Clear the chat with \"${bot.name}\"?", detail: CLEAR_HELP, width: DIALOG }, CLEAR, .Clear, kit, mut v) }
+        if app.deleting {
+            if app.group() is .Some(group) { draw_question("delete", about("Delete \"${botbox.bots.plain(group.name)}\"?", DELETE_GROUP_HELP), DELETE_GROUP, .Delete, kit, mut v) }
+            else if app.bot() is .Some(bot) { draw_question("delete", about("Delete \"${bot.name}\"?", DELETE_HELP), DELETE, .Delete, kit, mut v) }
+        }
+        if app.clearing && app.bot() is .Some(bot) { draw_question("clear", about("Clear the chat with \"${bot.name}\"?", CLEAR_HELP), CLEAR, .Clear, kit, mut v) }
     }
     let none = ui.Mods {}
-    if app.deleting || app.clearing { v.key(.Escape, none, .CloseDialog) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
+    if app.deleting || app.clearing { v.key(.Escape, none, .CloseDialog) } else if app.mention() is .Some(_) { v.key(.Escape, none, .Menu { event: .Close }) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .New)
 }
 
@@ -43,6 +47,8 @@ priv fn draw_paper(kit: botbox.widgets.Kit, layout: Layout, height: f32, mut v: 
     let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().base), border_w: botbox.theme.HAIRLINE, border: .Some(kit.colors().edge) })
     botbox.widgets.at(mut v, "paper-place", 0.0, PAPER_GAP, layout.paper_w, height - 2.0 * PAPER_GAP) { mut v => v.rect("paper", ui.Box { style, h: .Fill }) }
 }
+
+priv fn about(title: str, detail: str) -> botbox.widgets.Dialog { botbox.widgets.Dialog { title: title.clone(), detail: detail.clone(), width: DIALOG } }
 
 /// Asks once more before something is gone.
 priv fn draw_question(key: str, about: botbox.widgets.Dialog, action: str, msg: Msg, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
@@ -83,6 +89,7 @@ priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let editing = app.page == .Edit
     v.col("form", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
         v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
+            if !editing { draw_kinds(app, mut v) }
             v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
                 botbox.widgets.line(mut v, kit, "title", if editing { EDIT } else { NEW_TITLE }, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })
                 if !editing { botbox.widgets.paragraph(mut v, kit, "detail", NEW_DETAIL, botbox.widgets.Line { color: colors.dim }) }

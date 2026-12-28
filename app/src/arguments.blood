@@ -24,6 +24,7 @@ struct PictureRequest {
 enum Doing {
     Open { id: str }
     New
+    NewGroup
     Click { x: f32, y: f32 }
     Wheel { x: f32, y: f32, down: f32 }
     Type { text: str }
@@ -55,6 +56,7 @@ priv fn parse_picture(arguments: Vec<str>) -> PictureRequest fails { BadArgument
         match option {
             "--light" => request.light = true
             "--new" => request.steps.push(.New)
+            "--new-group" => request.steps.push(.NewGroup)
             _ => {
                 let value = value_at(arguments, at + 1)?
                 match option {

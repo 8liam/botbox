@@ -1,0 +1,168 @@
+// The parts of the window that only a group has.
+namespace botbox
+
+/// In the list: the name in the colour of all words, because it belongs to no single bot.
+fn draw_group_line(app: App, group: botbox.bots.Group, mut v: ui.View<Msg>) {
+    let sign = if app.asking_in(group) is .Some(_) { NEEDS_INPUT } else { "" }
+    let line = ListLine { id: group.id.clone(), name: botbox.bots.plain(group.name), hue: app.kit.colors().ink, words: app.words_about_group(group), bright: sign != "" || app.has_news(group), sign }
+    draw_line(app, line, mut v)
+}
+
+/// Up to three of the members, one over the other.
+priv fn draw_faces(app: App, bots: Vec<botbox.bots.Bot>, mut v: ui.View<Msg>) {
+    let count = std.num.min(bots.len(), FACES)
+    if count == 0 { return }
+    v.stack("faces", ui.Box { w: .Fixed(faces_width(count)), h: .Fixed(CHARACTER) }) { mut v =>
+        for at in 0..count {
+            let bot = bots[at]
+            botbox.widgets.at(mut v, "face-$at", at.to_f32() * FACE_STEP, 0.0, CHARACTER, CHARACTER) { mut v =>
+                botbox.icons.character(mut v, "sign", app.kit.cast, app.look_of(bot.id), bot.now.phase.is_awake() || bot.asks(), CHARACTER)
+            }
+        }
+    }
+}
+
+priv fn faces_width(count: u64) -> f32 { if count == 0 { 0.0 } else { CHARACTER + (count - 1).to_f32() * FACE_STEP } }
+
+fn draw_group_bar(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let bots = app.bots_of(group)
+    let title = botbox.bots.plain(group.name)
+    v.row("bar", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(TOPBAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: PAPER_PAD, top: 0.0, right: PAPER_PAD / 2.0, bottom: 0.0 } }) { mut v =>
+        draw_faces(app, bots, mut v)
+        let room = layout.paper_w - 1.5 * PAPER_PAD - faces_width(std.num.min(bots.len(), FACES)) - GROUP_BUTTONS
+        let name = v.measure_text(title, kit.theme.font(.Body, .Semibold))
+        botbox.widgets.line(mut v, kit, "name", title, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, JOB_MIN) })
+        if room - name > JOB_MIN { botbox.widgets.line(mut v, kit, "members", app.member_names(group), botbox.widgets.Line { color: kit.colors().dim, max_w: room - name - botbox.theme.GAP_2 }) }
+        v.spacer("space", .Fill, .Fixed(0.0))
+        botbox.widgets.icon_button(mut v, kit, "edit", botbox.widgets.IconButton { icon: .Pencil, tip: .BelowEnd }, EDIT_GROUP, .Edit)
+        botbox.widgets.icon_button(mut v, kit, "delete", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, DELETE_GROUP, .AskDelete)
+        botbox.widgets.icon_button(mut v, kit, "side", botbox.widgets.IconButton { icon: .PanelRight, tip: .BelowEnd }, if app.solo { SHOW_MEMBERS } else { HIDE_MEMBERS }, .Solo)
+    }
+}
+
+/// Who speaks from here on. A bot that is gone has no character any more.
+fn draw_head(app: App, bot: str, name: str, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let known = app.bot_named(bot)
+    v.row("head", ui.Box { h: .Fixed(CHARACTER), gap: botbox.theme.GAP_2, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+        if known is .Some(one) { botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot), one.now.phase.is_awake() || one.asks(), FACE) }
+        botbox.widgets.line(mut v, kit, "name", botbox.bots.plain(name), botbox.widgets.Line { weight: .Semibold, color: if known is .Some(_) { app.hue_of(bot) } else { kit.colors().dim } })
+    }
+}
+
+/// A site wants a person. The mouse of its browser is in the talk with the bot itself.
+fn draw_check(app: App, bot: str, browser: str, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_LARGE, bg: .Some(colors.raised), border_w: botbox.theme.HAIRLINE, border: .Some(colors.edge), pad: ui.Insets.all(STEP_PAD) })
+    v.col("check", ui.Box { style, h: .Fixed(check_height(page)), gap: STEP_GAP }) { mut v =>
+        botbox.prose.draw(mut v, kit, "what", page, width - 2.0 * STEP_PAD, botbox.prose.Seen {}) { move tap => .Tap { tap } }
+        v.row("answers", ui.Box { h: .Fixed(STEP_FOOTER), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+            botbox.widgets.button(mut v, kit, "open", botbox.widgets.Button { label: OPEN_BROWSER, kind: .Primary, size: .Large }, .Open { id: bot.clone() })
+            botbox.widgets.button(mut v, kit, "skip", botbox.widgets.Button { label: SKIP, size: .Large }, .Skip { bot: bot.clone(), browser: browser.clone() })
+        }
+    }
+}
+
+fn check_height(page: botbox.prose.Page) -> f32 { 2.0 * STEP_PAD + page.height + STEP_GAP + STEP_FOOTER + 2.0 }
+
+/// The members at the right. A click opens the talk with one.
+fn draw_members(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let width = layout.side_w
+    botbox.widgets.at(mut v, "side-bar", layout.side_x, 0.0, width, TOPBAR) { mut v =>
+        v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(TOPBAR), align: .Center }) { mut v => botbox.widgets.line(mut v, kit, "words", MEMBERS, botbox.widgets.Line { color: colors.dim }) }
+    }
+    botbox.widgets.at(mut v, "side-place", layout.side_x, TOPBAR, width, app.size.h - TOPBAR) { mut v =>
+        v.scroll("side", ui.Box { w: .Fixed(width), h: .Fill, gap: LINE_SPACE, pad: ui.Insets { left: 0.0, top: botbox.theme.GAP_1, right: 0.0, bottom: SECTION_SPACE } }) { mut v =>
+            for bot in app.bots_of(group) {
+                let (word, tone) = state_in(group, bot)
+                let (ink, _) = tone.colors(colors)
+                botbox.widgets.row(mut v, kit, "member-${bot.id}", botbox.widgets.Row { height: MEMBER_ROW, pad: botbox.theme.GAP_2 }, .Open { id: bot.id.clone() }) { mut v =>
+                    botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), bot.now.phase.is_awake() || bot.asks(), CHARACTER)
+                    botbox.widgets.line(mut v, kit, "name", botbox.bots.plain(bot.name), botbox.widgets.Line { weight: .Semibold, color: app.hue_of(bot.id), max_w: width * MEMBER_NAME_SHARE })
+                    v.spacer("space", .Fill, .Fixed(0.0))
+                    botbox.widgets.line(mut v, kit, "word", word, botbox.widgets.Line { color: ink })
+                }
+                v.describe(0, "${bot.name}: $word")
+            }
+            v.col("help", ui.Box { h: .Hug, pad: ui.Insets { left: botbox.theme.GAP_2, top: botbox.theme.GAP_2, right: botbox.theme.GAP_2, bottom: 0.0 } }) { mut v =>
+                botbox.widgets.paragraph(mut v, kit, "words", if group.members.is_empty() { NO_MEMBERS_HELP } else { MEMBERS_HELP }, botbox.widgets.Line { text: .Small, color: colors.dim })
+            }
+        }
+    }
+}
+
+priv fn state_in(group: botbox.bots.Group, bot: botbox.bots.Bot) -> (str, botbox.widgets.Tone) {
+    if bot.asks() { return (NEEDS_INPUT, .Info) }
+    if group.turn is .Some(turn) && turn.bot == bot.id && turn.handed { return (WORKING, .Quiet) }
+    state_of(bot.now.phase)
+}
+
+/// The names over the message box, behind an `@`.
+fn draw_mentions(app: App, layout: Layout, mut v: ui.View<Msg>) {
+    let .Some(mention) = app.mention() else { return }
+    let rows = mention_rows(mention)
+    let place = botbox.widgets.MenuPlace { max_h: MENTIONS_MAX }
+    let height = std.num.min(botbox.widgets.menu_height(rows), MENTIONS_MAX)
+    botbox.widgets.at(mut v, "mentions-place", layout.box_x, TOPBAR + layout.chat_h - height - botbox.theme.GAP_2, place.width, height) { mut v =>
+        v.scope("mentions", |move event: botbox.widgets.MenuEvent| -> Msg { .Menu { event } }) { mut v =>
+            botbox.widgets.menu_panel(mut v, app.kit, "panel", rows, .Some(std.num.min(app.marked, rows.len() - 1)), place)
+        }
+    }
+}
+
+/// On the page for a new bot: the other thing that can be made.
+fn draw_kinds(app: App, mut v: ui.View<Msg>) {
+    botbox.widgets.segments(mut v, app.kit, "kinds", [NEW_BOT, NEW_GROUP], if app.page == .NewGroup { 1 } else { 0 }) { at => if at == 0 { .New } else { .NewGroup } }
+}
+
+/// A new group, or the name and the members of one.
+fn draw_group_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let editing = app.page == .EditGroup
+    v.col("form", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
+        v.col("fields", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
+            if !editing { draw_kinds(app, mut v) }
+            v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
+                botbox.widgets.line(mut v, kit, "title", if editing { EDIT_GROUP } else { GROUP_TITLE }, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })
+                botbox.widgets.paragraph(mut v, kit, "detail", GROUP_DETAIL, botbox.widgets.Line { color: colors.dim })
+            }
+            botbox.widgets.labelled_field(mut v, kit, "name", botbox.widgets.FieldWords { label: NAME_LABEL, placeholder: GROUP_NAME_HINT }, app.name) { move heard => .Name { heard } }
+            v.col("members", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+                botbox.widgets.field_label(mut v, kit, "label", MEMBERS)
+                draw_candidates(app, mut v)
+                botbox.widgets.line(mut v, kit, "help", if app.picked.len() < LEAST_MEMBERS { PICK_HELP } else { ORDER_HELP }, botbox.widgets.Line { text: .Small, color: colors.dim })
+            }
+            v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>
+                if app.open != "" { botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: CANCEL }, .ClosePage) }
+                botbox.widgets.button(mut v, kit, "save", botbox.widgets.Button { label: if editing { SAVE } else { CREATE_GROUP }, kind: .Primary, disabled: !app.can_save() }, .SaveForm)
+            }
+        }
+    }
+}
+
+priv fn draw_candidates(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let bots = app.candidates()
+    let frame = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(kit.colors().field), border_w: botbox.theme.HAIRLINE, border: .Some(kit.colors().field_edge), pad: ui.Insets.all(botbox.theme.GAP_1), clip_children: true })
+    let shown = std.num.min(bots.len().to_f32() * MEMBER_ROW, CANDIDATES_MAX)
+    v.col("candidates", ui.Box { style: frame, h: .Fixed(shown + 2.0 * (botbox.theme.GAP_1 + botbox.theme.HAIRLINE)) }) { mut v =>
+        v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+            for bot in bots {
+                let place = app.picked.find_index({ id => id == bot.id })
+                botbox.widgets.row(mut v, kit, "pick-${bot.id}", botbox.widgets.Row { height: MEMBER_ROW, pad: botbox.theme.GAP_2, radius: botbox.theme.RADIUS_ROW }, .Pick { id: bot.id.clone() }) { mut v =>
+                    botbox.widgets.check_mark(mut v, kit, "tick", if place is .Some(_) { .Yes } else { .No })
+                    botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), true, CHARACTER)
+                    botbox.widgets.line(mut v, kit, "name", botbox.bots.plain(bot.name), botbox.widgets.Line { weight: .Semibold, color: app.hue_of(bot.id), max_w: FORM * MEMBER_NAME_SHARE })
+                    v.spacer("space", .Fill, .Fixed(0.0))
+                    if place is .Some(at) { botbox.widgets.line(mut v, kit, "place", "${at + 1}", botbox.widgets.Line { text: .Small, color: kit.colors().dim }) }
+                }
+                v.describe(if place is .Some(_) { ui.CHECKED } else { 0 }, bot.name)
+            }
+        }
+    }
+}

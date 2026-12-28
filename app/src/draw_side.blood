@@ -31,7 +31,7 @@ priv fn draw_side_bar(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View
         let words = if app.control { if browser.mine && !browser.busy { "You are driving. ${bot.name} waits." } else { "Yours in a moment" } } else if browser.asked is .Some(site) { "${botbox.bots.plain(site)} asks for you" } else { "${bot.name}'s browser" }
         botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { weight: if app.control { .Semibold } else { .Regular }, color: if app.control { colors.ink } else if asked { colors.info } else { colors.dim }, max_w: width - if asked { SIDE_BUTTONS } else { SIDE_BUTTON } })
         v.spacer("space", .Fill, .Fixed(0.0))
-        if asked { botbox.widgets.button(mut v, kit, "skip", botbox.widgets.Button { label: SKIP, kind: .Ghost }, .Skip { browser: browser.name.clone() }) }
+        if asked { botbox.widgets.button(mut v, kit, "skip", botbox.widgets.Button { label: SKIP, kind: .Ghost }, .Skip { bot: bot.id.clone(), browser: browser.name.clone() }) }
         if app.control { botbox.widgets.button(mut v, kit, "give", botbox.widgets.Button { label: GIVE_BACK, kind: .Primary }, .GiveBack) }
         else { botbox.widgets.button(mut v, kit, "take", botbox.widgets.Button { label: TAKE_OVER }, .TakeOver) }
     }

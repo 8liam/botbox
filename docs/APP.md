@@ -30,10 +30,16 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/talk.jsonl` | engine | the conversation |
 | `bots/ID/talks/` | engine | earlier conversations, one file for each time the chat was cleared, named after that time |
 | `bots/ID/notes.txt` | engine | what the bot wrote down for itself, copied out of its machine after each run |
+| `bots/ID/rooms/GROUP/talk.jsonl` | engine | the bot's side of a group: its turns, and what it did in them |
 | `bots/ID/routines/` | engine | the price watches, what they know and what they found |
 | `bots/ID/plan/` | engine | the bot's share of the plan for a day, and how much of it is used |
+| `groups/ID/name.txt`, `members.txt` | window | what the group is called, and the IDs of its bots in the order in which they answer |
+| `groups/ID/outbox/`, `read.txt`, `gone` | window | as for a bot |
+| `groups/ID/stop` | window | the person ends the round |
+| `groups/ID/talk.jsonl` | keeper | what the person and the bots said, and why a turn broke off |
+| `groups/ID/state.json` | keeper | who has the turn, who is in line, how many turns are left, and what each bot has read |
 
-An ID is the second in which the bot was made, in six letters. It has to be short: macOS allows 103
+An ID is the second in which the bot or the group was made, in six letters. It has to be short: macOS allows 103
 letters for the name of a socket, and the engine keeps sockets in there.
 
 Watches and the share are changed by running the engine's own commands, so its rules hold here too.
@@ -63,7 +69,8 @@ From the top to the bottom:
 1. Bots that wait for the person or could not start, with "Needs input" or "Failed" at the top right.
 2. Bots that are done and whose last word the person has not seen.
 3. Bots at work or in line, in grey.
-4. One sentence with the names of all the others and when each comes back. A click on a name opens it.
+4. Groups, each with who spoke last and what. The name has no colour of its own.
+5. One sentence with the names of all the others and when each comes back. A click on a name opens it.
 
 A bot moves into the sentence when the person goes on from it to another one. At the foot stands how
 full each plan is, as the bots last heard. The list has no field to type in: answers belong in the
@@ -71,6 +78,38 @@ chat.
 
 Each bot has one of eight characters, picked from its ID, and its name has the colour of that
 character. With more than eight bots some share one. The eyes are closed while its computer is off.
+
+## Groups
+
+A group is a talk of the person with 2 to 16 bots. The keeper runs it, so it goes on without the window.
+
+- A message goes to the bots that it names with `@Name`, or to all of them. Capital letters do not
+  matter, and of two names that fit the longer one is meant.
+- One bot has the turn at a time. It gets every line since its last turn except its own, each with who
+  said it, at most the newest 200 KB. A bot that has nothing new to read is passed over.
+- A bot that names another one puts it in line. After a message of the person there are at most 8 turns,
+  then a line says so and the group waits. A new message starts the count again.
+- The answer `PASS` means that a bot has nothing to add. It is not shown and nobody gets it.
+- A turn that is lost with a restart, or whose machine does not start, leaves a line, and the next bot
+  goes on. The bot gets the same lines again in its next turn.
+- Stop ends the running turn and empties the line. A deleted bot is in no group any more, and what it
+  said stays. When a group is deleted, the bots keep their side of it in `rooms/`.
+
+The keeper writes the state down before it hands a turn over, and each turn and each message has a name
+that gets into the talk only once. So nothing is said twice when the keeper ends in between.
+
+What a bot did in its turn shows while it is at work. Afterwards only its answer stays in the group. A
+step that waits is answered in the group by the same rules as in the bot's own talk. When a site wants a
+person, a button leads to the bot, because its browser is there.
+
+Two risks come with groups, and nothing stops them yet:
+
+- A bot that read a hostile page can carry its words to the others. The engine tells every bot that only
+  the person's lines are instructions and hands over who said what apart from the words. That is a
+  request to a model and no wall.
+- A bot that may open only a few sites can tell something to one that has the rule `*`, and that one can
+  send it anywhere. So a group is as open as its most open bot. A bot that holds something worth taking
+  does not belong in a group with such a one.
 
 ## Rules for the window
 

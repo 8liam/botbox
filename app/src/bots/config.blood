@@ -36,12 +36,47 @@ pub const EVERY_SITE: str = "*"
 /// The keeper writes this one.
 priv const NOW_FILE: str = "now.json"
 
+// Groups. The name, the outbox and what was read are files as those of a bot.
+priv const GROUPS_FOLDER: str = "groups"
+/// The IDs of the bots in it, one in a line.
+priv const MEMBERS_FILE: str = "members.txt"
+/// The person ends the round.
+priv const STOP_FILE: str = "stop"
+/// Whose turn it is, and what each bot has read. The keeper writes it.
+priv const STATE_FILE: str = "state.json"
+/// Turns of bots after a message of the person. Two bots could go on for ever.
+priv const MOST_TURNS: u64 = 8
+/// As many as the engine takes.
+pub const MOST_MEMBERS: u64 = 16
+/// Of what a bot gets to read in one turn. The engine takes orders of two million, and a letter can
+/// become six in there.
+priv const MOST_NEWS_BYTES: u64 = 200_000
+priv const NEWS_CUT: str = "\n[The rest was too long.]"
+/// What a bot answers when it has nothing to add.
+priv const PASS: str = "PASS"
+
+// Why a turn ended. The first two are words of the engine.
+priv const WHY_DONE: str = "done"
+pub const WHY_STOPPED: str = "stopped"
+pub const WHY_TURNS: str = "turns"
+pub const WHY_LEFT: str = "left"
+priv const WHY_LOST: str = "lost"
+priv const WHY_NO_START: str = "no-start"
+priv const WHY_REFUSED: str = "refused"
+priv const TURNS_USED: str = "The bots took $MOST_TURNS turns. Write again and they go on."
+priv const LEFT_GROUP: str = "Is not in this group any more."
+priv const LOST_TURN: str = "Its computer was turned off in the middle of its turn."
+priv const NO_START: str = "Its computer did not start."
+priv const REFUSED_TURN: str = "Its engine did not take the turn. It may be too old for groups."
+
 // Files of a bot that belong to the engine.
 priv const JOB_FILE: str = "job.txt"
 priv const MODEL_FILE: str = "model.txt"
 priv const SITES_FILE: str = "sites.txt"
 priv const PLACES_FILE: str = "bot.txt"
 priv const TALK_FILE: str = "talk.jsonl"
+/// The bot's side of each group that it is in.
+priv const ROOMS_FOLDER: str = "rooms"
 /// Talks that were put away, and how the names of their files end.
 priv const OLD_TALKS_FOLDER: str = "talks"
 priv const TALK_END: str = ".jsonl"

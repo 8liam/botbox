@@ -17,7 +17,7 @@ const USAGE: str = """
            botbox-app picture FILE [--size WxH] [--light] [steps]
                                  draws the window into a file
 
-      steps, done in order: --open ID, --new, --click XxY, --wheel XxYxDOWN, --type TEXT, --press KEY, --wait SECONDS
+      steps, done in order: --open ID, --new, --new-group, --click XxY, --wheel XxYxDOWN, --type TEXT, --press KEY, --wait SECONDS
     """
 
 const TOPBAR: f32 = 52.0
@@ -66,6 +66,23 @@ const BAR_BUTTONS: f32 = 188.0
 /// The job stands beside the name when it gets at least this much room.
 const JOB_MIN: f32 = 80.0
 const PART_GAP: f32 = 16.0
+
+// Groups.
+const LEAST_MEMBERS: u64 = 2
+/// Characters beside the name of a group, and how far each stands behind the one before.
+const FACES: u64 = 3
+const FACE_STEP: f32 = 16.0
+/// The character above the words of a bot.
+const FACE: f32 = 20.0
+/// The buttons beside the name of a group, all of them.
+const GROUP_BUTTONS: f32 = 120.0
+const MEMBER_ROW: f32 = 36.0
+/// The most of a row that a name takes.
+const MEMBER_NAME_SHARE: f32 = 0.6
+/// Lists that are higher than this scroll. The half row says that there is more.
+const CANDIDATES_MAX: f32 = 7.5 * MEMBER_ROW
+const MENTIONS_MAX: f32 = 240.0
+
 const CHAT_TOP: f32 = 24.0
 const CHAT_BOTTOM: f32 = 24.0
 const BUBBLE_SHARE: f32 = 0.8
@@ -138,6 +155,26 @@ const NEEDS_INPUT: str = "Needs input"
 const FAILED: str = "Failed"
 const CLAUDE_PLAN: str = "Claude plan"
 const CHATGPT_PLAN: str = "ChatGPT plan"
+const NEW_GROUP: str = "New group"
+const EDIT_GROUP: str = "Edit group"
+const CREATE_GROUP: str = "Create group"
+const GROUP_TITLE: str = "Who should talk together?"
+const GROUP_DETAIL: str = "You write to all of them, and they answer one after the other. Each one reads what the others say, also what they found on a page."
+const GROUP_NAME_HINT: str = "Weekend trip"
+const MEMBERS: str = "Members"
+const PICK_HELP: str = "Pick at least two bots."
+const ORDER_HELP: str = "They answer in this order."
+const GROUP_FULL: str = "No more bots fit in a group."
+const NO_MEMBERS: str = "Nobody"
+const NO_MEMBERS_HELP: str = "Its bots are deleted. What they said stays here."
+const MEMBERS_HELP: str = "They answer in this order. To ask only one, write @ and its name."
+const GROUP_EMPTY_DETAIL: str = "Write to all of them, or write @ and a name to ask only one. Their computers start with your message."
+const DELETE_GROUP: str = "Delete group"
+const DELETE_GROUP_HELP: str = "This conversation is removed for good. The bots stay."
+const HIDE_MEMBERS: str = "Hide members"
+const SHOW_MEMBERS: str = "Show members"
+const OPEN_BROWSER: str = "Open its browser"
+const GROUP_QUEUED: str = "Waits for the group"
 const HIDE_SIDE: str = "Hide computer"
 const SHOW_SIDE: str = "Show computer"
 const NO_BOTS: str = "No bots yet"
@@ -185,7 +222,7 @@ const CREATE: str = "Create bot"
 const CANCEL: str = "Cancel"
 const SAVE: str = "Save"
 const EDIT: str = "Edit bot"
-/// Before the name of a bot, in its empty box.
+/// Before the name of a bot or a group, in the empty box.
 const MESSAGE: str = "Message"
 const SEND: str = "Send"
 const STOP: str = "Stop"

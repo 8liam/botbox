@@ -10,7 +10,7 @@ pub service Bell {
 /// What the window shows, so that only this is looked up.
 @derive(Eq)
 pub struct Wish {
-    /// The open bot. Empty when none is.
+    /// The open bot or group. Empty when none is.
     pub bot: str = ""
     /// The name of a talk that was put away and that the person reads now. Empty for the talk of today.
     pub old: str = ""
@@ -26,6 +26,7 @@ pub enum Order {
     Create { id: str, name: str, job: str, first: str }
     /// Removes a bot whose making failed.
     Forget { id: str }
+    /// To a bot or to a group, as the three after it.
     Say { id: str, text: str }
     /// Ends the run and drops the messages that wait.
     Stop { id: str }
@@ -35,8 +36,10 @@ pub enum Order {
     DropTalk { id: str, name: str }
     /// The person has had the last word on the screen that was said at this time.
     Read { id: str, at: i64 }
-    Rest { id: str }
     Delete { id: str }
+    /// Makes a group, or gives one another name and other members.
+    Gather { id: str, name: str, members: Vec<str> }
+    Rest { id: str }
     /// The share is in dollars.
     Describe { id: str, name: str, job: str, model: str, sites: Vec<str>, share: u64 }
     /// A new price watch.
@@ -74,8 +77,9 @@ pub enum Reach {
 @derive(Eq)
 pub struct Seen {
     pub bots: Vec<Bot>
+    pub groups: Vec<Group> = []
     pub reach: Reach = .Open
-    /// The talk of this bot.
+    /// The talk of this bot or group.
     pub talk_of: str = ""
     /// The one that was put away, when the person reads such a one.
     pub old: str = ""
@@ -197,6 +201,7 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
         })
     }
     seen.bots.sort_by_key({ one => -one.last_at })
+    look_at_groups(home, wish.bot, has_keeper, mut seen, mut known)
     plans.sort_by_key({ one => -one.1 })
     let now = std.sys.Clock.wall().ns
     for service in [Service.Claude, Service.ChatGpt] {
@@ -206,6 +211,44 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
         }
     }
     seen
+}
+
+/// The groups, and the talk of the open one with what the bot at work does now.
+priv fn look_at_groups(home: Home, open: str, has_keeper: bool, mut seen: Seen, mut known: Vec<Known>) needs { std.sys.Fs } {
+    for id in names_in("${home.folder}/$GROUPS_FOLDER") {
+        let folder = home.group(id)
+        if !is_there("$folder/$NAME_FILE") || is_there("$folder/$GONE_FILE") { continue }
+        let state: Option<Round> = if has_keeper { round_in(word_in("$folder/$STATE_FILE")) } else { .None }
+        let (parts, _) = read_talk(folder, id, mut known)
+        let group = Group { id: id.clone(), name: word_in("$folder/$NAME_FILE"), members: [bot.clone() for bot in members_in(folder) if seen.bots.any({ one => one.id == bot })], unsent: unsent_in(folder), last_at: time_of(id) }
+        if state is .Some(round) { group.turn = round.turn.clone() }
+        if last_said(parts) is .Some((at, text, by)) {
+            group.last = text.clone()
+            group.last_by = by
+            group.last_name = parts[at].name.clone()
+            group.last_at = parts[at].at
+        }
+        let read_at: Option<i64> = try std.text.parse_i64(word_in("$folder/$READ_FILE"))
+        group.read_at = read_at ?? 0
+        if id == open {
+            seen.parts = parts
+            if group.turn is .Some(turn) && turn.handed { seen.parts.append_cloned(work_of(tail_of(room_file(home, turn.bot, id), MOST_TALK_BYTES), turn)) }
+        }
+        seen.groups.push(group)
+    }
+    seen.groups.sort_by_key({ one => -one.last_at })
+}
+
+/// What a bot has done and said in its turn so far.
+fn work_of(talk: str, turn: Turn) -> Vec<Part> {
+    let parts: Vec<Part> = []
+    if !talk.contains(quote(turn.id)) { return parts }
+    for part in parts_of(std.text.join(lines_of_turn(talk, turn.id), "\n")) {
+        // Its last word goes to the group in a moment, and why it ended is said there too.
+        if part.piece is .Ended { .. } || part.piece is .Bot(text) && is_pass(text) { continue }
+        parts.push(Part { by: turn.bot.clone(), name: turn.name.clone(), at: part.at, piece: part.piece.clone() })
+    }
+    parts
 }
 
 priv const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
@@ -306,6 +349,9 @@ priv fn next_look(folder: str, id: str, mut known: Vec<Known>) -> Option<i64> ne
     .None
 }
 
+/// Of a group, or else of a bot. The two never have the same ID.
+priv fn folder_of_talk(home: Home, id: str) -> str needs { std.sys.Fs } { if is_group(home, id) { home.group(id) } else { home.bot(id) } }
+
 pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { Trouble } {
     try {
         match order {
@@ -320,23 +366,32 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             }
             .Forget(id) => std.sys.Fs.remove_tree(home.making(id))?
             .Say { id, text } => {
-                let place = if is_there(home.making(id)) { home.making(id) } else { home.bot(id) }
+                let place = if is_there(home.making(id)) { home.making(id) } else { folder_of_talk(home, id) }
                 std.sys.Fs.make_dir_all("$place/$OUTBOX")?
                 std.sys.Fs.write_atomic("$place/$OUTBOX/${new_message_name()}", text)?
             }
             .Stop(id) => {
-                let folder = home.bot(id)
-                for name in names_in("$folder/$OUTBOX") { std.sys.Fs.remove("$folder/$OUTBOX/$name")? }
-                let _ = give_order(folder, "{\"do\":\"stop\"}")
+                let folder = folder_of_talk(home, id)
+                // The keeper can be faster and take one away.
+                for name in names_in("$folder/$OUTBOX") { let _: Option<()> = try std.sys.Fs.remove("$folder/$OUTBOX/$name") }
+                // After the messages, so that a group forgets one that the keeper has just taken.
+                if is_group(home, id) { std.sys.Fs.write_atomic("$folder/$STOP_FILE", "")? } else { let _ = give_order(folder, "{\"do\":\"stop\"}") }
+            }
+            .Gather { id, name, members } => {
+                let folder = home.group(id)
+                std.sys.Fs.make_dir_all("$folder/$OUTBOX")?
+                std.sys.Fs.write_atomic("$folder/$MEMBERS_FILE", "${std.text.join(members, "\n")}\n")?
+                // The keeper begins when it sees the name.
+                std.sys.Fs.write_atomic("$folder/$NAME_FILE", "${name.trim()}\n")?
             }
             .Clear(id) => {
                 let cleared: Result<(), Trouble> = try ask_engine(home, id, ["clear"])
                 if cleared is .Err(wrong) { fail Trouble { text: if wrong.text == ENGINE_BUSY { CLEAR_LATER } else if wrong.text == ENGINE_IS_OLD { CLEAR_AFTER_REST } else { wrong.text.clone() } } }
             }
+            .Read { id, at } => if is_there(folder_of_talk(home, id)) { std.sys.Fs.write_atomic("${folder_of_talk(home, id)}/$READ_FILE", "$at\n")? }
             .DropTalk { id, name } => if is_old_name(name) { std.sys.Fs.remove(old_place(home.bot(id), name))? }
-            .Read { id, at } => if is_there(home.bot(id)) { std.sys.Fs.write_atomic("${home.bot(id)}/$READ_FILE", "$at\n")? }
             .Rest(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$REST_FILE", "")?
-            .Delete(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$GONE_FILE", "")?
+            .Delete(id) => std.sys.Fs.write_atomic("${folder_of_talk(home, id)}/$GONE_FILE", "")?
             .Describe { id, name, job, model, sites, share } => {
                 let folder = home.bot(id)
                 std.sys.Fs.write_atomic("$folder/$JOB_FILE", "${job.trim()}\n")?

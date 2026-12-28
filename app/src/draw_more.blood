@@ -3,7 +3,7 @@
 namespace botbox
 
 /// The word for what a bot's computer does, and its colour.
-priv fn state_of(phase: botbox.bots.Phase) -> (str, botbox.widgets.Tone) {
+fn state_of(phase: botbox.bots.Phase) -> (str, botbox.widgets.Tone) {
     match phase {
         .Making => ("Being made", .Quiet)
         .Resting => ("Off", .Quiet)

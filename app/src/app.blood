@@ -9,7 +9,7 @@ struct Room {
 
 /// What stands in the middle.
 @derive(Copy, Eq, Show)
-enum Page { Talk, New, Edit, Watch }
+enum Page { Talk, New, Edit, Watch, NewGroup, EditGroup }
 
 enum Msg {
     /// Only wakes the window.
@@ -17,7 +17,13 @@ enum Msg {
     Window { info: ui.WindowInfo }
     Open { id: str }
     New
+    NewGroup
+    /// The open bot or group.
     Edit
+    /// A tick beside a bot, in the form of a group.
+    Pick { id: str }
+    /// The names behind an `@`.
+    Menu { event: botbox.widgets.MenuEvent }
     ClosePage
     Name { heard: botbox.input.Heard }
     Job { heard: botbox.input.Heard }
@@ -32,7 +38,7 @@ enum Msg {
     LookNow { name: str }
     Unwatch { name: str }
     ForgetNotes
-    SignIn
+    SignIn { bot: str }
     SaveForm
     Text { heard: botbox.input.Heard }
     Send
@@ -44,8 +50,8 @@ enum Msg {
     /// Shows all things done in this part, or what one of them gave.
     Unfold { key: str }
     Tap { tap: botbox.prose.Tap }
-    Decide { browser: str, step: str, yes: bool }
-    Skip { browser: str }
+    Decide { bot: str, browser: str, step: str, yes: bool }
+    Skip { bot: str, browser: str }
     TakeOver
     GiveBack
     Hand { moves: Vec<str> }
@@ -86,6 +92,11 @@ struct App {
     watch_name: botbox.input.Field
     watch_page: botbox.input.Field
     every: u64 = 0
+    /// The bots with a tick in the form of a group, in this order.
+    picked: Vec<str> = []
+    /// The row of the names behind an `@`, and the `@` whose names were put away.
+    marked: u64 = 0
+    hushed: Option<u64> = .None
     /// Texts that were typed for bots that are not open now.
     drafts: Vec<(str, str)> = []
     /// What the person has read since the window opened, and the character of each bot.
@@ -123,6 +134,7 @@ struct App {
 /// it can be allowed.
 @derive(Eq)
 struct Looked {
+    /// From `step_key`.
     step: str
     /// How far down from its top it was on the screen, without a gap.
     down_to: f32 = 0.0
@@ -171,9 +183,12 @@ fn App.wish(app: App) -> botbox.bots.Wish {
     botbox.bots.Wish { bot: app.open.clone(), old: app.old.clone(), control: app.control && browser != "", browser }
 }
 
+/// Two bots can have steps with the same name.
+fn step_key(bot: str, step: str) -> str { "$bot/$step" }
+
 /// The step that waits for the person and may be answered now.
-fn App.is_settled(app: App, step: str) -> bool {
-    for one in app.looked { if one.step == step && one.whole_ns is .Some(since) { return app.now_ns >= since + SETTLE_NS } }
+fn App.is_settled(app: App, bot: str, step: str) -> bool {
+    for one in app.looked { if one.step == step_key(bot, step) && one.whole_ns is .Some(since) { return app.now_ns >= since + SETTLE_NS } }
     false
 }
 
@@ -188,7 +203,7 @@ fn App.quiet_ns(app: App) -> u64 {
 fn App.is_counting(app: App) -> bool { app.bot() is .Some(bot) && bot.now.phase is .Working | .Starting | .Making }
 
 /// What gets the keyboard next. A new bot is not in the list at once, and its box is only drawn then.
-fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .Talk && app.bot() is .None { .None } else { app.focus.take() } }
+fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .Talk && app.bot() is .None && app.group() is .None { .None } else { app.focus.take() } }
 
 fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
     let tended = app.text.tend(app.now_ns, host).with(app.name.tend(app.now_ns, host)).with(app.job.tend(app.now_ns, host)).with(app.sites.tend(app.now_ns, host))
@@ -219,12 +234,12 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.seen.more = if known { more } else { botbox.bots.More {} }
     }
     if app.seen.reach == .Open && app.open == "" && app.page == .Talk {
-        if app.seen.bots.is_empty() {
+        if !app.seen.bots.is_empty() { app.show(app.seen.bots[0].id.clone()) } else if !app.seen.groups.is_empty() { app.show(app.seen.groups[0].id.clone()) } else {
             app.page = .New
             app.focus = .Some(name_id())
-        } else { app.show(app.seen.bots[0].id.clone()) }
+        }
     }
-    if app.open != "" && app.bot() is .None && !app.was_just_made() { app.open = "" }
+    if app.open != "" && app.bot() is .None && app.group() is .None && !app.was_just_made() { app.open = "" }
     if app.control {
         if app.browser() is .Some(browser) && browser.mine { app.held_ns = app.now_ns }
         if app.now_ns > app.held_ns + CONTROL_LIMIT_NS {
@@ -234,7 +249,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
     }
 }
 
-/// The files of a new bot are there a moment after its button was pressed.
+/// The files of a new bot or group are there a moment after its button was pressed.
 priv fn App.was_just_made(app: App) -> bool {
     app.wall_ns - botbox.bots.time_of(app.open) < MAKING_GRACE_NS
 }
@@ -263,6 +278,8 @@ priv fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.rows = []
     app.lane = botbox.widgets.Lane { follows: true }
     app.screen = .None
+    app.marked = 0
+    app.hushed = .None
     app.focus = .Some(box_id())
 }
 
@@ -292,7 +309,21 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.job.set_text("")
             app.focus = .Some(name_id())
         }
-        .Edit => if app.bot() is .Some(bot) {
+        .NewGroup => {
+            app.leave_bot()
+            app.page = .NewGroup
+            app.name.set_text("")
+            app.picked = []
+            app.focus = .Some(name_id())
+        }
+        .Pick(id) => app.pick(id)
+        .Menu(event) => app.hear_menu(event)
+        .Edit => if app.group() is .Some(group) {
+            app.page = .EditGroup
+            app.name.set_text(group.name)
+            app.picked = group.members.clone()
+            app.focus = .Some(name_id())
+        } else if app.bot() is .Some(bot) {
             app.page = .Edit
             app.name.set_text(bot.name)
             app.job.set_text(bot.job)
@@ -319,9 +350,9 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .LookNow(name) => app.orders.push(.LookNow { id: app.open.clone(), name: name.clone() })
         .Unwatch(name) => app.orders.push(.Unwatch { id: app.open.clone(), name: name.clone() })
         .ForgetNotes => app.orders.push(.ForgetNotes { id: app.open.clone() })
-        .SignIn => app.orders.push(.SignIn { id: app.open.clone() })
+        .SignIn(bot) => app.orders.push(.SignIn { id: bot.clone() })
         .SaveForm => app.save_form()
-        .Text(heard) => if app.text.receive(heard) == .Submitted { app.send() }
+        .Text(heard) => app.hear_text(heard)
         .Send => app.send()
         .Stop => app.orders.push(.Stop { id: app.open.clone() })
         .Wheel(down) => app.scroll(down)
@@ -341,10 +372,10 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             .Link(target) => app.links.push(target.clone())
             .CopyCode(text) => botbox.input.Clipboard.write(text)
         }
-        .Decide { browser, step, yes } => if !yes || app.is_settled(step) {
-            app.orders.push(.Answer { id: app.open.clone(), browser: browser.clone(), step: step.clone(), yes })
+        .Decide { bot, browser, step, yes } => if !yes || app.is_settled(bot, step) {
+            app.orders.push(.Answer { id: bot.clone(), browser: browser.clone(), step: step.clone(), yes })
         }
-        .Skip(browser) => app.orders.push(.Skip { id: app.open.clone(), browser: browser.clone() })
+        .Skip { bot, browser } => app.orders.push(.Skip { id: bot.clone(), browser: browser.clone() })
         .TakeOver => {
             app.control = true
             app.held_ns = app.now_ns
@@ -389,16 +420,21 @@ priv fn App.scroll(mut app: App, down: f32) {
     app.lane.follows = app.lane.at_end()
 }
 
-priv fn App.send(mut app: App) needs { botbox.input.Glyphs } {
+fn App.send(mut app: App) needs { botbox.input.Glyphs } {
     let text = app.text.text().trim()
-    let .Some(bot) = app.bot() else { return }
-    if text == "" { return }
-    app.orders.push(.Say { id: bot.id.clone(), text })
+    if text == "" || app.bot() is .None && app.group() is .None { return }
+    app.orders.push(.Say { id: app.open.clone(), text })
     app.text.set_text("")
     app.lane.follows = true
 }
 
-fn App.can_save(app: App) -> bool { if app.page == .Watch { plain_name(app.watch_name.text().to_owned()) != "" && app.watch_page.text().trim() != "" } else { app.name.text().trim() != "" } }
+fn App.can_save(app: App) -> bool {
+    match app.page {
+        .Watch => plain_name(app.watch_name.text().to_owned()) != "" && app.watch_page.text().trim() != ""
+        .NewGroup | .EditGroup => app.name.text().trim() != "" && app.picked.len() >= LEAST_MEMBERS
+        _ => app.name.text().trim() != ""
+    }
+}
 
 priv fn App.leave_form(mut app: App) {
     app.page = .Talk
@@ -413,6 +449,11 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
         return
     }
     let name = short(app.name.text().trim(), botbox.bots.MOST_NAME_LETTERS)
+    if app.page == .EditGroup {
+        if app.group() is .Some(group) { app.orders.push(.Gather { id: group.id.clone(), name, members: app.picked.clone() }) }
+        app.leave_form()
+        return
+    }
     let job = app.job.text().to_owned()
     if app.page == .Edit {
         let sites = match botbox.bots.sites_of(app.sites.text().to_owned()) {
@@ -432,9 +473,9 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
         return
     }
     let id = botbox.bots.id_for(app.wall_ns)
-    // Two bots cannot have the same second.
-    if app.seen.bots.any({ bot => bot.id == id }) { return }
-    app.orders.push(.Create { id: id.clone(), name, job, first: "" })
+    // Two of them cannot have the same second.
+    if app.seen.bots.any({ bot => bot.id == id }) || app.seen.groups.any({ group => group.id == id }) { return }
+    app.orders.push(if app.page == .NewGroup { .Gather { id: id.clone(), name, members: app.picked.clone() } } else { .Create { id: id.clone(), name, job, first: "" } })
     app.show(id)
 }
 

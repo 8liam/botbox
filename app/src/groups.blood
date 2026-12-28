@@ -1,0 +1,172 @@
+// Groups in the window: which one is open, what the list says about it, whom an `@` in the message box
+// can mean, and the rows of its talk.
+namespace botbox
+
+fn App.group(app: App) -> Option<botbox.bots.Group> {
+    for group in app.seen.groups { if group.id == app.open { return .Some(group.clone()) } }
+    .None
+}
+
+fn App.bot_named(app: App, id: str) -> Option<botbox.bots.Bot> {
+    for bot in app.seen.bots { if bot.id == id { return .Some(bot.clone()) } }
+    .None
+}
+
+/// Whether the bot of the open talk, or one in the open group, is at work.
+fn App.is_working(app: App) -> bool {
+    if app.group() is .Some(group) { return group.turn is .Some(turn) && turn.handed }
+    app.bot() is .Some(bot) && bot.now.phase == .Working
+}
+
+/// The group that a bot works for now, instead of its own talk.
+fn App.group_at_work(app: App, bot: str) -> Option<botbox.bots.Group> {
+    for group in app.seen.groups { if group.turn is .Some(turn) && turn.bot == bot && turn.handed { return .Some(group.clone()) } }
+    .None
+}
+
+/// What the list says about a bot. Its last message has nothing to do with its work for a group.
+fn App.words_about_bot(app: App, bot: botbox.bots.Bot) -> str {
+    if bot.now.phase == .Working && !bot.asks() && app.group_at_work(bot.id) is .Some(group) { return "is at work in \"${botbox.bots.plain(group.name)}\"." }
+    words_about(bot)
+}
+
+/// The bot that asks the person for something in its turn.
+fn App.asking_in(app: App, group: botbox.bots.Group) -> Option<botbox.bots.Bot> {
+    let .Some(turn) = group.turn else { return .None }
+    let .Some(bot) = app.bot_named(turn.bot) else { return .None }
+    if turn.handed && bot.asks() { .Some(bot.clone()) } else { .None }
+}
+
+/// The names of the members, in the order in which they answer.
+fn App.member_names(app: App, group: botbox.bots.Group) -> str {
+    if group.members.is_empty() { return NO_MEMBERS }
+    std.text.join([botbox.bots.plain(bot.name) for bot in app.bots_of(group)], ", ")
+}
+
+fn App.bots_of(app: App, group: botbox.bots.Group) -> Vec<botbox.bots.Bot> {
+    let bots: Vec<botbox.bots.Bot> = []
+    for id in group.members { if app.bot_named(id) is .Some(bot) { bots.push(bot.clone()) } }
+    bots
+}
+
+/// The words after the name of a group.
+fn App.words_about_group(app: App, group: botbox.bots.Group) -> str {
+    if app.asking_in(group) is .Some(bot) { return "${botbox.bots.plain(bot.name)} ${words_about(bot)}" }
+    let said = brief(botbox.bots.plain(group.last))
+    match group.last_by {
+        .Bot => "${botbox.bots.plain(group.last_name)}: $said"
+        .Person => if group.turn is .Some(turn) && turn.handed { "${botbox.bots.plain(turn.name)} is at work on \"$said\"" } else { "You: $said" }
+        .Nobody => if group.unsent.is_empty() { "waits for its first message." } else { "has your message." }
+    }
+}
+
+fn App.has_news(app: App, group: botbox.bots.Group) -> bool { group.last_by == .Bot && group.last_at > app.seen_until(group.id, group.read_at) }
+
+/// The bots that can be in a group, in an order that stays: the oldest first.
+fn App.candidates(app: App) -> Vec<botbox.bots.Bot> {
+    let bots = [bot.clone() for bot in app.seen.bots if app.picked.contains(bot.id) || !(bot.now.phase is .Making | .Failed)]
+    bots.sort_by_key({ bot => bot.id.clone() })
+    bots
+}
+
+/// A bot joins the group behind the others, or leaves it.
+fn App.pick(mut app: App, id: str) {
+    if app.picked.contains(id) { app.picked.retain({ one => one != id }) } else if app.picked.len() < botbox.bots.MOST_MEMBERS { app.picked.push(id.clone()) } else { app.say(GROUP_FULL) }
+}
+
+/// What the person writes behind an `@`.
+@derive(Eq, Show)
+struct Mention {
+    /// The place behind the sign, and the caret.
+    start: u64
+    end: u64
+    /// Members whose name goes on like this.
+    names: Vec<str>
+}
+
+/// None when nothing fits, or when the whole name is there and no other one goes on.
+fn mention_in(line: str, start: u64, names: Vec<str>) -> Option<Mention> {
+    let found: Option<u64> = try line.rfind("@")
+    let .Some(sign) = found else { return .None }
+    if sign > 0 { for letter in line[std.text.char_start_before(line, sign)..sign].chars() { if std.text.is_alphanumeric(letter) { return .None } } }
+    let begun = line[sign + 1..].lower()
+    let fitting = [name.clone() for name in names if name.lower().starts_with(begun)]
+    if fitting.is_empty() || fitting.len() == 1 && fitting[0].lower() == begun { return .None }
+    .Some(Mention { start: start + sign + 1, end: start + line.len(), names: fitting })
+}
+
+/// The menu over the message box. The person can have put it away for this `@`.
+fn App.mention(app: App) -> Option<Mention> {
+    let .Some(group) = app.group() else { return .None }
+    if app.page != .Talk || app.deleting || !app.text.is_focused() { return .None }
+    let .Some(line) = app.text.line_to_caret() else { return .None }
+    let mention = mention_in(line.text, line.start, [bot.name.clone() for bot in app.bots_of(group)])
+    if mention is .Some(one) && app.hushed != .Some(one.start) { .Some(one.clone()) } else { .None }
+}
+
+fn mention_rows(mention: Mention) -> Vec<botbox.widgets.MenuRow> { [botbox.widgets.MenuRow.Item(botbox.widgets.MenuItem { label: botbox.bots.plain(name) }) for name in mention.names] }
+
+/// The menu takes some keys before the message box hears them.
+fn App.hear_text(mut app: App, heard: botbox.input.Heard) needs { botbox.input.Glyphs, botbox.input.Clipboard } {
+    if app.mention() is .Some(mention) {
+        let last = mention.names.len() - 1
+        let marked = std.num.min(app.marked, last)
+        match heard.event {
+            .Do(.Submit) => return app.hear_menu(.Choose { row: marked })
+            .Do(.Move { motion: .Down, extend: false }) => return app.hear_menu(.Mark { row: if marked == last { 0 } else { marked + 1 } })
+            .Do(.Move { motion: .Up, extend: false }) => return app.hear_menu(.Mark { row: if marked == 0 { last } else { marked - 1 } })
+            _ => {}
+        }
+    }
+    match app.text.receive(heard) {
+        .Submitted => app.send()
+        .Changed => {
+            app.marked = 0
+            // Another `@` opens the menu again.
+            if app.hushed is .Some(start) && !app.text.text().matches_at(start - 1, "@") { app.hushed = .None }
+        }
+        _ => {}
+    }
+}
+
+fn App.hear_menu(mut app: App, event: botbox.widgets.MenuEvent) needs { botbox.input.Glyphs } {
+    let .Some(mention) = app.mention() else { return }
+    match event {
+        .Mark(row) => app.marked = row
+        .Choose(row) => if row < mention.names.len() {
+            let _ = app.text.replace(mention.start, mention.end, "${mention.names[row]} ")
+            app.hushed = .Some(mention.start)
+            app.marked = 0
+            app.focus = .Some(box_id())
+        }
+        .Close => app.hushed = .Some(mention.start)
+    }
+}
+
+/// The talk of a group. Who speaks stands above the words when it is another one than before.
+fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
+    let rows: Vec<Row> = []
+    let speaker = ""
+    if app.seen.talk_of == app.open {
+        for index in 0..app.seen.parts.len() {
+            let part = app.seen.parts[index]
+            if part.by != "" && part.by != speaker { rows.push(.Head { bot: part.by.clone(), name: part.name.clone() }) }
+            speaker = part.by.clone()
+            rows.push(.Said { part: part.clone(), index })
+        }
+    }
+    for text in group.unsent { rows.push(.Unsent { text: text.clone() }) }
+    let .Some(turn) = group.turn else { return rows }
+    let .Some(bot) = app.bot_named(turn.bot) else { return rows }
+    if app.asking_in(group) is .Some(_) {
+        if speaker != bot.id || !group.unsent.is_empty() { rows.push(.Head { bot: bot.id.clone(), name: bot.name.clone() }) }
+        for browser in bot.now.browsers {
+            if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) }
+            if browser.asked is .Some(site) { rows.push(.Check { bot: bot.id.clone(), browser: browser.name.clone(), site: site.clone() }) }
+        }
+        return rows
+    }
+    let phase: botbox.bots.Phase = if turn.handed || bot.now.phase is .Ready | .Working { .Working } else if bot.now.phase == .Waiting { .Waiting } else { .Starting }
+    rows.push(.Doing { phase, note: "", since: 0, name: botbox.bots.plain(bot.name) })
+    rows
+}

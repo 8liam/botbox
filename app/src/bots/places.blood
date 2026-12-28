@@ -22,7 +22,7 @@ pub fn find_home() -> Home needs { std.sys.Env, std.sys.Fs, std.sys.Process } fa
         "$home/$APP_FOLDER"
     }
     try {
-        for part in [BOTS_FOLDER, MAKING_FOLDER] { std.sys.Fs.make_dir_all("$folder/$part")? }
+        for part in [BOTS_FOLDER, MAKING_FOLDER, GROUPS_FOLDER] { std.sys.Fs.make_dir_all("$folder/$part")? }
         let own = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
         let beside = "${folder_of(own)}/$ENGINE_NAME"
         // The sandbox compares real paths, so a link in the folder's name would be in its way.

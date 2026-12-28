@@ -160,18 +160,23 @@ fn App.look_of(app: App, id: str) -> u64 {
 }
 
 /// The last word of a bot that the person has had on the screen.
-fn App.read_at(app: App, bot: botbox.bots.Bot) -> i64 {
-    let at = bot.read_at
-    for (id, seen) in app.read { if id == bot.id { at = std.num.max(at, seen) } }
+fn App.read_at(app: App, bot: botbox.bots.Bot) -> i64 { app.seen_until(bot.id, bot.read_at) }
+
+/// The same for a bot or a group whose file says `read_at`.
+fn App.seen_until(app: App, id: str, read_at: i64) -> i64 {
+    let at = read_at
+    for (one, seen) in app.read { if one == id { at = std.num.max(at, seen) } }
     at
 }
 
-/// The person goes on from the open bot, so its last word is no news any more.
+/// The person goes on from the open bot or group, so its last word is no news any more.
 fn App.leave_bot(mut app: App) {
-    if app.page != .Talk || app.bot() is .None { return }
-    let .Some(bot) = app.bot() else { return }
-    if bot.last_by != .Bot || bot.last_at <= app.read_at(bot) { return }
-    app.read.retain({ one => one.0 != bot.id })
-    app.read.push((bot.id.clone(), bot.last_at))
-    app.orders.push(.Read { id: bot.id.clone(), at: bot.last_at })
+    if app.page != .Talk { return }
+    let news: Option<i64> = if app.group() is .Some(group) { if app.has_news(group) { .Some(group.last_at) } else { .None } }
+        else if app.bot() is .Some(bot) && bot.last_by == .Bot && bot.last_at > app.read_at(bot) { .Some(bot.last_at) } else { .None }
+    let .Some(at) = news else { return }
+    let id = app.open.clone()
+    app.read.retain({ one => one.0 != id })
+    app.read.push((id.clone(), at))
+    app.orders.push(.Read { id, at })
 }

@@ -33,6 +33,9 @@ pub struct Part {
     /// Nanoseconds since 1970.
     pub at: i64
     pub piece: Piece
+    /// In a group, the bot that it comes from, and what it was called then. Else empty.
+    pub by: str = ""
+    pub name: str = ""
 }
 
 pub fn parts_of(text: str) -> Vec<Part> {
@@ -49,9 +52,11 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
     let time: Option<std.time.Timestamp> = try std.time.parse_rfc3339(text_at(value, "at"))
     let at = if time is .Some(known) { known.ns } else { 0 }
     let text = text_at(value, "text")
+    let by = text_at(value, "bot")
+    let name = if by == "" { "" } else { text_at(value, "name") }
     match text_at(value, "kind") {
         "person" => parts.push(Part { at, piece: .Person { text } })
-        "bot" => if text.trim() != "" { parts.push(Part { at, piece: .Bot { text: if is_no_find(parts, text) { NOTHING_FOUND } else { text } } }) }
+        "bot" => if text.trim() != "" { parts.push(Part { at, by, name, piece: .Bot { text: if is_no_find(parts, text) { NOTHING_FOUND } else { text } } }) }
         "routine" => parts.push(Part { at, piece: .Watch { name: text_at(value, "name"), count: text_at(value, "count") } })
         "step" => {
             let deed = Deed { id: text_at(value, "id"), tool: text_at(value, "tool"), about: about_deed(text_at(value, "tool"), text_at(value, "about")), answer: .None, wrong: false }
@@ -64,7 +69,7 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
         "answer" => take_answer(mut parts, text_at(value, "id"), text, text_at(value, "wrong") == "yes")
         "end" => {
             let why = text_at(value, "why")
-            if why != "done" { parts.push(Part { at, piece: .Ended { why, text } }) }
+            if why != "done" { parts.push(Part { at, by, name, piece: .Ended { why, text } }) }
         }
         "fresh" => if parts.len() > 0 && parts[parts.len() - 1].piece != .Fresh { parts.push(Part { at, piece: .Fresh }) }
         _ => {}
@@ -147,16 +152,22 @@ priv fn bare(line: str) -> str {
 
 /// What was said last, on one line, by whom, and when. Why a run broke off counts as a word of the bot.
 pub fn last_word(parts: Vec<Part>) -> (str, Speaker, i64) {
+    if last_said(parts) is .Some((at, text, by)) { (text.clone(), by, parts[at].at) } else { ("", .Nobody, 0) }
+}
+
+/// The same with the place of that part.
+priv fn last_said(parts: Vec<Part>) -> Option<(u64, str, Speaker)> {
     let at = parts.len()
     while at > 0 {
         at -= 1
         let (text, by): (str, Speaker) = match parts[at].piece {
             .Person { text } => (text.clone(), .Person)
             .Bot { text } => (text.clone(), .Bot)
-            .Ended { text, .. } => (text.clone(), .Bot)
+            // That a round is used up is no word of a bot.
+            .Ended { why, text } => if why == WHY_TURNS { continue } else { (text.clone(), .Bot) }
             _ => continue
         }
-        if text.trim() != "" { return (bare(first_line(text)), by, parts[at].at) }
+        if text.trim() != "" { return .Some((at, bare(first_line(text)), by)) }
     }
-    ("", .Nobody, 0)
+    .None
 }

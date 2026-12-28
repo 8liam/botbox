@@ -93,6 +93,13 @@ priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.N
         facts.push(seen)
         browsers.push(open)
     }
+    let stands = [Stand { id: kept[at].id.clone(), facts: facts[at], note: kept[at].note.clone() } for at in 0..kept.len()]
+    let turns = tend_groups(home, stands)
+    for at in 0..kept.len() {
+        if !turns.contains(kept[at].id) { continue }
+        facts[at].due = true
+        kept[at].quiet_since = now
+    }
     let moves = moves_for(facts, making, MOST_AWAKE)
     for at in 0..kept.len() {
         take_move(home, mut kept[at], moves[at], now)

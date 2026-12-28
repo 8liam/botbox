@@ -1,15 +1,17 @@
-// The talk with a bot, and the box for the next message.
+// The talk with a bot or a group, and the box for the next message.
 namespace botbox
 
-fn draw_talk(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
+fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
-    draw_bar(app, bot, layout, mut v)
+    let group = app.group()
+    let bot = app.bot()
+    if group is .Some(one) { draw_group_bar(app, one, layout, mut v) } else if bot is .Some(one) { draw_bar(app, one, layout, mut v) } else { return }
     let wide = layout.paper_w
     botbox.widgets.at(mut v, "talk-place", 0.0, TOPBAR, wide, layout.chat_h) { mut v =>
         v.stack("talk", ui.Box { w: .Fixed(wide), h: .Fixed(layout.chat_h) }) { mut v =>
             if app.rows.is_empty() {
                 v.col("empty", ui.Box { w: .Fixed(wide), h: .Fill, pad: ui.Insets { left: layout.chat_x, top: 0.0, right: layout.paper_w - layout.chat_x - layout.chat_w, bottom: 0.0 } }) { mut v =>
-                    botbox.widgets.empty_state(mut v, kit, "words", .Bot, EMPTY_TITLE, EMPTY_DETAIL, { mut v => v.spacer("none", .Fixed(0.0), .Fixed(0.0)) })
+                    botbox.widgets.empty_state(mut v, kit, "words", .Bot, EMPTY_TITLE, if group is .Some(_) { GROUP_EMPTY_DETAIL } else { EMPTY_DETAIL }, { mut v => v.spacer("none", .Fixed(0.0), .Fixed(0.0)) })
                 }
             } else {
                 botbox.widgets.lane(mut v, "rows", app.lane) { at, mut v =>
@@ -26,8 +28,15 @@ fn draw_talk(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>
             }
         }
     }
-    botbox.widgets.at(mut v, "box-place", layout.box_x, TOPBAR + layout.chat_h, layout.box_w, layout.box_h) { mut v => if app.old == "" { draw_box(app, bot, layout, mut v) } else { draw_old_bar(app, layout, mut v) } }
-    if layout.side_w > 0.0 { draw_side(app, bot, layout, mut v) }
+    botbox.widgets.at(mut v, "box-place", layout.box_x, TOPBAR + layout.chat_h, layout.box_w, layout.box_h) { mut v =>
+        if group is .Some(one) { draw_box(app, one.name, one.turn is .Some(_) || !one.unsent.is_empty(), .None, layout, mut v) }
+        else if app.old != "" { draw_old_bar(app, layout, mut v) }
+        else if bot is .Some(one) { draw_box(app, one.name, one.now.phase == .Working || !one.unsent.is_empty() && one.now.phase != .Making, .Some(one.model.clone()), layout, mut v) }
+    }
+    if group is .Some(one) {
+        draw_mentions(app, layout, mut v)
+        if layout.side_w > 0.0 { draw_members(app, one, layout, mut v) }
+    } else if bot is .Some(one) && layout.side_w > 0.0 { draw_side(app, one, layout, mut v) }
 }
 
 priv fn draw_bar(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
@@ -59,8 +68,8 @@ priv fn draw_old_bar(app: App, layout: Layout, mut v: ui.View<Msg>) {
     }
 }
 
-/// While the bot works, the button stops it. A message goes in line behind the ones before it.
-priv fn draw_box(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
+/// While somebody works, the button stops it. A message goes in line behind the ones before it.
+priv fn draw_box(app: App, name: str, working: bool, model: Option<str>, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let style = v.style(ui.Style {
@@ -70,13 +79,14 @@ priv fn draw_box(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<
     })
     v.col("box", ui.Box { style, w: .Fixed(layout.box_w), h: .Fixed(layout.box_h) }) { mut v =>
         v.col("text", ui.Box { h: .Hug, pad: ui.Insets { left: BOX_PAD_X, top: BOX_PAD_TOP, right: BOX_PAD_X, bottom: BOX_GAP } }) { mut v =>
-            botbox.input.input_view(mut v, "input", app.text, botbox.widgets.input_look(kit, .Prose), "$MESSAGE ${bot.name}", .Submits) { move heard => .Text { heard } }
+            botbox.input.input_view(mut v, "input", app.text, botbox.widgets.input_look(kit, .Prose), "$MESSAGE $name", .Submits) { move heard => .Text { heard } }
         }
         v.row("under", ui.Box { h: .Fixed(BOX_BAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: BOX_PAD_X, top: 0.0, right: BOX_BAR_PAD, bottom: 0.0 } }) { mut v =>
-            botbox.icons.mark(mut v, "mark", kit.marks, if is_gpt(bot.model) { .OpenAi } else { .Claude }, botbox.theme.ICON)
-            botbox.widgets.line(mut v, kit, "model", model_name(bot.model), botbox.widgets.Line { text: .Small, color: colors.dim })
+            if model is .Some(one) {
+                botbox.icons.mark(mut v, "mark", kit.marks, if is_gpt(one) { .OpenAi } else { .Claude }, botbox.theme.ICON)
+                botbox.widgets.line(mut v, kit, "model", model_name(one), botbox.widgets.Line { text: .Small, color: colors.dim })
+            }
             v.spacer("space", .Fill, .Fixed(0.0))
-            let working = bot.now.phase == .Working || !bot.unsent.is_empty() && bot.now.phase != .Making
             if working { box_button(kit, "stop", .Square, STOP, false, .Stop, mut v) }
             if !working || app.text.text().trim() != "" { box_button(kit, "send", .ArrowUp, SEND, app.text.text().trim() != "", .Send, mut v) }
         }
@@ -117,7 +127,7 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     match laid.row {
         .Said { part, index } => match part.piece {
-            .Person(_) => draw_person(laid.pages[0], false, kit, mut v)
+            .Person(_) => draw_person(laid.pages[0], "", kit, mut v)
             .Bot(_) => v.col("bot", ui.Box { pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
                 botbox.prose.draw(mut v, kit, "text", laid.pages[0], width - 2.0 * INSET, botbox.prose.Seen {}) { move tap => .Tap { tap } }
             }
@@ -125,7 +135,7 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
             .Ended { why, .. } => v.col("end", ui.Box { h: .Hug, gap: SIGN_IN_ROOM }) { mut v =>
                 draw_ended(kit, why, laid.pages[0], width, mut v)
                 if why == "signed-out" {
-                    v.row("sign-in", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: SIGN_IN, icon: .Some(.Key) }, .SignIn) }
+                    v.row("sign-in", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: SIGN_IN, icon: .Some(.Key) }, .SignIn { bot: if part.by == "" { app.open.clone() } else { part.by.clone() } }) }
                 }
             }
             .Watch { .. } => draw_ended(kit, "watch", laid.pages[0], width, mut v)
@@ -135,19 +145,22 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
                 botbox.widgets.divider(mut v, kit, "after")
             }
         }
-        .Unsent(_) => draw_person(laid.pages[0], true, kit, mut v)
-        .Step { browser, step } => draw_step(app, browser, step, laid, width, mut v)
-        .Doing { phase, since, .. } => draw_doing(app, phase, since, laid.pages[0], width, mut v)
+        .Unsent(_) => draw_person(laid.pages[0], if app.group() is .Some(_) { GROUP_QUEUED } else { QUEUED }, kit, mut v)
+        .Step { bot, browser, step } => draw_step(app, bot, browser, step, laid, width, mut v)
+        .Doing { phase, since, name, .. } => draw_doing(app, phase, since, name, laid.pages[0], width, mut v)
+        .Head { bot, name } => draw_head(app, bot, name, mut v)
+        .Check { bot, browser, .. } => draw_check(app, bot, browser, laid.pages[0], width, mut v)
     }
 }
 
-priv fn draw_person(page: botbox.prose.Page, waits: bool, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().bubble), pad: ui.Insets.xy(BUBBLE_PAD, BUBBLE_PAD_Y), opacity: if waits { 0.6 } else { 1.0 } })
+/// `waits` says what the message waits for, and is empty when it does not.
+priv fn draw_person(page: botbox.prose.Page, waits: str, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().bubble), pad: ui.Insets.xy(BUBBLE_PAD, BUBBLE_PAD_Y), opacity: if waits != "" { 0.6 } else { 1.0 } })
     let inner = std.f32.ceil(page.width) + 2.0
     v.row("person", ui.Box { h: .Hug, justify: .End, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
-        if waits {
+        if waits != "" {
             botbox.icons.icon(mut v, "icon", .Clock, botbox.theme.ICON_SMALL, kit.colors().dim)
-            botbox.widgets.line(mut v, kit, "waits", QUEUED, botbox.widgets.Line { text: .Small, color: kit.colors().dim })
+            botbox.widgets.line(mut v, kit, "waits", waits, botbox.widgets.Line { text: .Small, color: kit.colors().dim })
         }
         v.col("bubble", ui.Box { style, w: .Fixed(inner + 2.0 * BUBBLE_PAD), h: .Fixed(page.height + 2.0 * BUBBLE_PAD_Y) }) { mut v =>
             botbox.prose.draw(mut v, kit, "text", page, inner, botbox.prose.Seen {}) { move tap => .Tap { tap } }
@@ -194,7 +207,7 @@ priv fn draw_deeds(app: App, deeds: Vec<botbox.bots.Deed>, index: u64, laid: Lai
             let deed = deeds[at]
             let page: view botbox.prose.Page = laid.pages[at - first]
             let open = page.height > 0.0
-            let running = deed.answer is .None && app.bot() is .Some(bot) && bot.now.phase == .Working
+            let running = deed.answer is .None && app.is_working()
             let (name, icon) = deed_words(deed.tool)
             v.col("deed-$at", ui.Box { h: .Hug }) { mut v =>
                 let hovered = v.hover_within(v.scope_id().child("line"))
@@ -224,7 +237,7 @@ priv fn draw_deeds(app: App, deeds: Vec<botbox.bots.Deed>, index: u64, laid: Lai
 priv fn draw_ended(kit: botbox.widgets.Kit, why: str, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
     let colors = kit.colors()
     let (icon, ink): (botbox.icons.Icon, ui.Color) = match why {
-        "stopped" => (.Square, colors.dim)
+        other if other == botbox.bots.WHY_STOPPED || other == botbox.bots.WHY_TURNS || other == botbox.bots.WHY_LEFT => (.Square, colors.dim)
         "limit" => (.Gauge, colors.warning)
         "signed-out" => (.Key, colors.warning)
         "watch" => (.AlarmClock, colors.dim)
@@ -236,16 +249,16 @@ priv fn draw_ended(kit: botbox.widgets.Kit, why: str, page: botbox.prose.Page, w
     }
 }
 
-priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
+priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, name: str, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
-    let words = match phase {
+    let words = if name != "" { doing_words(phase, name) } else { match phase {
         .Making => MAKING
         .Waiting => NO_ROOM
         .Starting => STARTING
         .Failed => "Its computer did not start. The next try comes by itself."
         _ => if since > 0 { "$WORKING for ${took(since, app.wall_ns)}" } else { WORKING }
-    }
+    } }
     v.col("doing", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
         v.row("line", ui.Box { h: .Fixed(DEED), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
             match phase {
@@ -263,8 +276,17 @@ priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, page: botbox.
     }
 }
 
+/// The same in a group, where it needs a name.
+fn doing_words(phase: botbox.bots.Phase, name: str) -> str {
+    match phase {
+        .Waiting => "$name starts as soon as another bot is done"
+        .Starting => "$name is starting its computer"
+        _ => "$name is working"
+    }
+}
+
 /// The exact content of a step, and the two answers under all of it.
-priv fn draw_step(app: App, browser: str, step: botbox.bots.Step, laid: Laid, width: f32, mut v: ui.View<Msg>) {
+priv fn draw_step(app: App, bot: str, browser: str, step: botbox.bots.Step, laid: Laid, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let inner = width - 2.0 * STEP_PAD
@@ -293,9 +315,9 @@ priv fn draw_step(app: App, browser: str, step: botbox.bots.Step, laid: Laid, wi
             }
         }
         v.row("answers", ui.Box { h: .Fixed(STEP_FOOTER), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
-            botbox.widgets.button(mut v, kit, "allow", botbox.widgets.Button { label: ALLOW, kind: .Primary, size: .Large, disabled: !app.is_settled(step.id) }, .Decide { browser: browser.clone(), step: step.id.clone(), yes: true })
-            botbox.widgets.button(mut v, kit, "deny", botbox.widgets.Button { label: DENY, size: .Large }, .Decide { browser: browser.clone(), step: step.id.clone(), yes: false })
-            if app.looked.any({ one => one.step == step.id && one.whole_ns is .None }) { botbox.widgets.line(mut v, kit, "unread", UNREAD, botbox.widgets.Line { text: .Small, color: colors.dim }) }
+            botbox.widgets.button(mut v, kit, "allow", botbox.widgets.Button { label: ALLOW, kind: .Primary, size: .Large, disabled: !app.is_settled(bot, step.id) }, .Decide { bot: bot.clone(), browser: browser.clone(), step: step.id.clone(), yes: true })
+            botbox.widgets.button(mut v, kit, "deny", botbox.widgets.Button { label: DENY, size: .Large }, .Decide { bot: bot.clone(), browser: browser.clone(), step: step.id.clone(), yes: false })
+            if app.looked.any({ one => one.step == step_key(bot, step.id) && one.whole_ns is .None }) { botbox.widgets.line(mut v, kit, "unread", UNREAD, botbox.widgets.Line { text: .Small, color: colors.dim }) }
         }
     }
 }

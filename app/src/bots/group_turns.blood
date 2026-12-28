@@ -1,0 +1,265 @@
+// Whose turn it is in a group. This is the plain part: it knows the talk of the group and what is known
+// about the running turn, and touches no file.
+namespace botbox.bots
+
+/// A bot in a group.
+@derive(Eq, Show)
+pub struct Member {
+    pub id: str
+    pub name: str
+}
+
+/// A line in the talk of a group. The keeper writes them all.
+@derive(Eq, Show)
+pub struct GroupLine {
+    /// Nobody when a turn did not end well, or when the line cannot be read.
+    pub by: Speaker = .Nobody
+    /// The message of the person or the turn that it comes from, so that nothing gets in twice.
+    pub id: str = ""
+    pub bot: str = ""
+    pub name: str = ""
+    pub why: str = ""
+    pub text: str = ""
+}
+
+/// The turn of one bot.
+@derive(Eq, Show)
+pub struct Turn {
+    pub bot: str
+    pub name: str
+    /// The engine knows the turn by it, so handing it over twice counts once.
+    pub id: str
+    /// The lines of the talk that go to the bot. 0 until it is ready to take them.
+    pub upto: u64 = 0
+    /// The bot has taken them.
+    pub handed: bool = false
+}
+
+/// How far a group is.
+@derive(Eq, Show)
+pub struct Round {
+    /// Lines of the talk that the queue already knows of.
+    pub seen: u64 = 0
+    /// Turns until the person has to say something again.
+    pub left: u64 = 0
+    pub queue: Vec<str> = []
+    pub turn: Option<Turn> = .None
+    /// How many lines each bot has been given.
+    pub read: Vec<(str, u64)> = []
+}
+
+/// How a turn ended.
+@derive(Eq, Show)
+pub struct TurnEnd {
+    pub why: str
+    /// Why, in words. Empty when all is well.
+    pub text: str = ""
+    /// The last thing that the bot said.
+    pub answer: str = ""
+}
+
+/// The members that a text names with an `@`, in its order. Of two names that fit, the longer one is
+/// meant. Capital letters do not matter.
+pub fn named_in(text: str, members: Vec<Member>) -> Vec<str> {
+    let low = text.lower()
+    let named: Vec<str> = []
+    let from: u64 = 0
+    loop {
+        let found: Option<u64> = try low.find_from("@", from)
+        let .Some(sign) = found else { return named }
+        from = sign + 1
+        // An `@` within a word is part of an address.
+        if sign > 0 && is_in_word(low, std.text.char_start_before(low, sign)) { continue }
+        let (best, longest): (str, u64) = ("", 0)
+        for member in members {
+            let name = member.name.trim().lower()
+            if name.len() > longest && low.matches_at(from, name) && !is_in_word(low, from + name.len()) {
+                best = member.id.clone()
+                longest = name.len()
+            }
+        }
+        if longest > 0 && !named.contains(best) { named.push(best) }
+    }
+}
+
+/// Whether a letter or a digit begins at this place.
+priv fn is_in_word(text: str, at: u64) -> bool {
+    if at >= text.len() { return false }
+    for letter in text[at..].chars() { return std.text.is_alphanumeric(letter) }
+    false
+}
+
+/// Puts the bots in line that the new lines are for. The person speaks to all when no bot is named, and
+/// a bot only to those that it names.
+fn Round.hear(mut round: Round, talk: Vec<GroupLine>, members: Vec<Member>) {
+    for at in round.seen..talk.len() {
+        let line = talk[at]
+        if line.by == .Nobody { continue }
+        let wanted = named_in(line.text, members)
+        if line.by == .Person {
+            round.left = MOST_TURNS
+            if wanted.is_empty() { wanted = [member.id.clone() for member in members] }
+        }
+        for bot in wanted { if bot != line.bot && !round.queue.contains(bot) { round.queue.push(bot.clone()) } }
+    }
+    round.seen = talk.len()
+}
+
+fn Round.read_by(round: Round, bot: str) -> u64 {
+    for (one, count) in round.read { if one == bot { return count } }
+    0
+}
+
+/// What the others said since the last turn of this bot: who, or nothing for the person, and the words.
+/// Of very much only the newest.
+fn Round.news_for(round: Round, bot: str, talk: Vec<GroupLine>, upto: u64) -> Vec<(str, str)> {
+    let news: Vec<(str, str)> = []
+    let room = MOST_NEWS_BYTES
+    let at = std.num.min(upto, talk.len())
+    while at > round.read_by(bot) {
+        at -= 1
+        let line = talk[at]
+        if line.by == .Nobody || line.bot == bot || line.text.trim() == "" { continue }
+        let text = if line.text.len() <= MOST_NEWS_BYTES { line.text.clone() } else { "${line.text[..char_start(line.text, MOST_NEWS_BYTES)]}$NEWS_CUT" }
+        if text.len() > room && !news.is_empty() { break }
+        room = room.saturating_sub(text.len())
+        // A bot without a name must not pass for the person.
+        news.push((if line.by == .Person { "" } else if line.name.trim() == "" { line.bot.clone() } else { line.name.clone() }, text))
+    }
+    news.reverse()
+    news
+}
+
+priv fn char_start(text: str, at: u64) -> u64 {
+    let start = at
+    while start > 0 && !text.is_char_boundary(start) { start -= 1 }
+    start
+}
+
+/// Gives the turn to the next bot in line that has something to read. True when the turns are used up
+/// while bots still wait. They are sent away then.
+fn Round.begin(mut round: Round, talk: Vec<GroupLine>, members: Vec<Member>, stamp: str) -> bool {
+    if round.turn is .Some(_) { return false }
+    while !round.queue.is_empty() {
+        let bot = round.queue[0].clone()
+        round.queue = round.queue[1..].to_vec()
+        let known = members.find({ member => member.id == bot })
+        let .Some(member) = known else { continue }
+        if round.news_for(bot, talk, talk.len()).is_empty() { continue }
+        if round.left == 0 {
+            round.queue = []
+            return true
+        }
+        round.left -= 1
+        round.turn = .Some(Turn { bot: bot.clone(), name: member.name.clone(), id: "$stamp-$bot" })
+        return false
+    }
+    false
+}
+
+/// The turn is over. What a bot got in a turn that broke off, it gets again in its next one.
+fn Round.finish(mut round: Round, why: str) {
+    let .Some(turn) = round.turn.take() else { return }
+    if turn.upto == 0 || why != WHY_DONE && why != WHY_STOPPED { return }
+    round.read.retain({ one => one.0 != turn.bot })
+    round.read.push((turn.bot.clone(), turn.upto))
+}
+
+/// The line that the group gets for a turn. None when the bot had nothing to add.
+fn line_of(turn: Turn, end: TurnEnd) -> Option<GroupLine> {
+    let line = GroupLine { id: turn.id.clone(), bot: turn.bot.clone(), name: turn.name.clone() }
+    if end.why != WHY_DONE { return .Some(GroupLine { why: end.why.clone(), text: end.text.clone(), ..line }) }
+    if end.answer.trim() == "" || is_pass(end.answer) { .None } else { .Some(GroupLine { by: .Bot, text: end.answer.clone(), ..line }) }
+}
+
+/// The word of a bot that has nothing to add.
+fn is_pass(text: str) -> bool { text.trim() == PASS || text.trim() == "$PASS." }
+
+/// How the turn stands when the bot's own file does not say that it is over. `facts` are from before the
+/// file was read.
+fn broken_off(turn: Turn, facts: Facts, note: str) -> Option<TurnEnd> {
+    if turn.handed && (!facts.awake || facts.ready && !facts.busy) { return .Some(TurnEnd { why: WHY_LOST, text: LOST_TURN }) }
+    if !facts.awake && facts.held_back { return .Some(TurnEnd { why: WHY_NO_START, text: if note == "" { NO_START } else { note.clone() } }) }
+    .None
+}
+
+/// The bot's lines of this turn, out of its own talk in the group.
+fn lines_of_turn(talk: str, turn: str) -> Vec<str> {
+    let lines: Vec<str> = []
+    let own = "\"id\":${quote(turn)}"
+    for line in talk.lines() {
+        if line.contains("\"kind\":\"turn\"") {
+            lines = []
+            if !line.contains(own) { continue }
+        }
+        lines.push(line.clone())
+        if line.contains("\"kind\":\"end\"") && line.contains(own) { return lines }
+    }
+    lines
+}
+
+/// How the bot says that the turn ended. None while it goes on.
+fn end_of_turn(talk: str, turn: str) -> Option<TurnEnd> {
+    if !talk.contains(quote(turn)) { return .None }
+    let answer = ""
+    for line in lines_of_turn(talk, turn) {
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+        let .Some(value) = parsed else { continue }
+        match text_at(value, "kind") {
+            "bot" => if text_at(value, "text").trim() != "" { answer = text_at(value, "text") }
+            "end" => if text_at(value, "id") == turn { return .Some(TurnEnd { why: text_at(value, "why"), text: text_at(value, "text"), answer }) }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// The order that gives a bot its turn. Who said what stays apart from the words, so no bot can speak as
+/// the person.
+fn turn_order(group: str, turn: Turn, members: Vec<Member>, news: Vec<(str, str)>) -> str {
+    let others = std.text.join([quote(member.name) for member in members if member.id != turn.bot], ",")
+    let said = std.text.join([("{\"from\":${quote(from)},\"text\":${quote(text)}}") for (from, text) in news], ",")
+    "{\"do\":\"say\",\"id\":${quote(turn.id)},\"room\":${quote(group)},\"me\":${quote(turn.name)},\"others\":[$others],\"said\":[$said]}"
+}
+
+fn round_text(round: Round) -> str {
+    let queue = std.text.join([quote(bot) for bot in round.queue], ",")
+    let read = std.text.join([("[${quote(bot)},$count]") for (bot, count) in round.read], ",")
+    let turn = if round.turn is .Some(turn) { "{\"bot\":${quote(turn.bot)},\"name\":${quote(turn.name)},\"id\":${quote(turn.id)},\"upto\":${turn.upto},\"handed\":${turn.handed}}" } else { "null" }
+    "{\"seen\":${round.seen},\"left\":${round.left},\"queue\":[$queue],\"turn\":$turn,\"read\":[$read]}\n"
+}
+
+/// None when it is no such text.
+fn round_in(text: str) -> Option<Round> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(value) = parsed else { return .None }
+    let (.Some(queue), .Some(read)) = (value.get_view("queue"), value.get_view("read")) else { return .None }
+    let round = Round { seen: number_at(value, "seen"), left: number_at(value, "left") }
+    for at in 0..queue.len() { if queue.at_view(at) is .Some(bot) { round.queue.push((bot.as_str() ?? "").clone()) } }
+    for at in 0..read.len() {
+        let .Some(one) = read.at_view(at) else { continue }
+        let (.Some(bot), .Some(count)) = (one.at_view(0), one.at_view(1)) else { continue }
+        round.read.push(((bot.as_str() ?? "").clone(), count.as_u64() ?? 0))
+    }
+    if value.get_view("turn") is .Some(turn) && text_at(turn, "id") != "" {
+        round.turn = .Some(Turn { bot: text_at(turn, "bot"), name: text_at(turn, "name"), id: text_at(turn, "id"), upto: number_at(turn, "upto"), handed: flag_at(turn, "handed") })
+    }
+    .Some(round)
+}
+
+fn group_lines_in(text: str) -> Vec<GroupLine> { [group_line_in(line) for line in text.lines()] }
+
+/// A line that cannot be read keeps its place, because the bots are counted by lines.
+priv fn group_line_in(text: str) -> GroupLine {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(value) = parsed else { return GroupLine {} }
+    let by: Speaker = match text_at(value, "kind") { "person" => .Person, "bot" => .Bot, _ => .Nobody }
+    GroupLine { by, id: text_at(value, "id"), bot: text_at(value, "bot"), name: text_at(value, "name"), why: text_at(value, "why"), text: text_at(value, "text") }
+}
+
+fn group_line_text(line: GroupLine, at: str) -> str {
+    let kind = match line.by { .Person => "person", .Bot => "bot", .Nobody => "end" }
+    let bot = if line.bot == "" { "" } else { ",\"bot\":${quote(line.bot)},\"name\":${quote(line.name)}" }
+    let why = if line.why == "" { "" } else { ",\"why\":${quote(line.why)}" }
+    "{\"at\":${quote(at)},\"kind\":\"$kind\",\"id\":${quote(line.id)}$bot$why,\"text\":${quote(line.text)}}\n"
+}
