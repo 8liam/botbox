@@ -8,7 +8,7 @@ The agent runs on the Mac, on your own Claude or ChatGPT plan or with an API key
 
 ## How it works
 
-- The computer is a virtual machine that runs [T3 OS](https://github.com/pingdotgg/t3os), through the [ARM64 port](https://github.com/KeystoneScience/t3os-mac-legacy) for Apple silicon.
+- The computer is a virtual machine that runs [T3 OS](https://github.com/pingdotgg/t3os), through the [ARM64 port](https://github.com/KeystoneScience/t3os-mac) for Apple silicon.
 - The process behind the machine runs in a macOS sandbox that denies it every outgoing connection. Root inside the machine cannot change that.
 - The one way out is a small proxy on the Mac. It serves the sites on your list, on ports 80 and 443 and at public IPv4 addresses, and refuses everything else. Every request is in a log.
 - With `botbox say`, Claude Code runs on the Mac as Anthropic ships it, with the sign-in that you already have. It gets the browser, a shell and the files of the machine as tools, and nothing else: no tool of its own, no connector of your account, no setting of yours. It stands in a macOS sandbox. Your sign-in never enters the machine, and botbox does not read it. The model does not get your name, e-mail address or folders either.
