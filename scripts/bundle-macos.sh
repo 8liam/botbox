@@ -77,6 +77,7 @@ cat >"$app/Contents/Info.plist" <<PLIST
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>LSMinimumSystemVersion</key><string>$OLDEST_MACOS</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSRemovableVolumesUsageDescription</key><string>Your bots and their computers are kept on this drive.</string>
 </dict>
 </plist>
 PLIST
@@ -84,7 +85,8 @@ plutil -lint -s "$app/Contents/Info.plist"
 
 # Ad hoc signatures. On another Mac, macOS blocks the app if it was downloaded. The engine goes first, as the bundle seals it.
 for program in "${BINARIES[@]:1}"; do codesign --force --sign - "$app/Contents/MacOS/$program"; done
-codesign --force --sign - "$app"
+# macOS keeps the permissions of the app by this requirement. Without it they would end with each build.
+codesign --force --sign - --requirements "=designated => identifier \"$IDENTIFIER\"" "$app"
 codesign --verify --strict --deep "$app"
 
 bundle="$PWD/$target/$NAME.app"

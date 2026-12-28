@@ -108,6 +108,11 @@ const FRAME_MS: i64 = 8
 
 const NEW_BOT: str = "New bot"
 const NO_BOTS: str = "No bots yet"
+const LOCKED_TITLE: str = "Botbox cannot open its files"
+const LOCKED_DETAIL: str = "Your bots are on a drive that macOS has not let Botbox read. In System Settings, under Privacy & Security, open Files & Folders, find Botbox and turn on Removable Volumes. This page goes away by itself when it works."
+const OPEN_SETTINGS: str = "Open System Settings"
+const NO_SETTINGS: str = "System Settings could not be opened."
+const DRIVE_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
 const NEW_TITLE: str = "What should this bot do?"
 const NEW_DETAIL: str = "It gets a sealed computer of its own with a browser. It cannot reach this Mac, your network, your other bots or your accounts."
 const NAME_LABEL: str = "Name"

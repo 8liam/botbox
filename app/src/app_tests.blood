@@ -112,3 +112,16 @@ test "names of price watches, money and the plan" {
     let watch = botbox.bots.Watch { name: "a", address: "https://shop.example/", next: 7_200, failures: 0, known: 3 }
     assert watch_words(watch, 0) == "3 offers known, looks in 2 h"
 }
+
+test "files that cannot be read are not the same as no bots" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        app.see(botbox.bots.Seen { bots: [], reach: .Locked { why: "denied" } })
+        assert app.page == .Talk
+        app.inbox.push(.OpenSettings)
+        app.turn(SECOND, 0)
+        assert app.wants_settings
+        app.see(botbox.bots.Seen { bots: [] })
+        assert app.page == .New
+    }
+}

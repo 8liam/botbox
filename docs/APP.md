@@ -44,6 +44,10 @@ What it says when it refuses is shown to the person.
 - A step that waits is shown with every field in full. "Allow once" works after all of it was on the
   screen and 1.5 seconds have passed. The answer names exactly this content, and the engine does
   nothing when the page has changed since.
+- macOS asks once whether the app may read a drive that is not the built-in one. The answer belongs to
+  the app's identifier, so it holds after a new build. Any program signed with the same identifier
+  would have it too. When the files cannot be read, the window says so. Test this with `open`: an app
+  started from a terminal has the terminal's permissions.
 - The window never sees the person's sign-in or the API key. The bots use the Claude Code that is
   already signed in on this Mac. Only when it is not does the window offer "Sign in with Claude
   Code", which opens a Terminal with the sign-in of Claude Code itself.

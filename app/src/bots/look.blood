@@ -47,10 +47,21 @@ pub enum Order {
     Give { id: str, browser: str }
 }
 
+/// Whether the files of the bots can be read. macOS asks the person first when they are on another drive.
+@derive(Eq, Show)
+pub enum Reach {
+    /// Nobody has looked yet, or macOS still waits for an answer.
+    Unknown
+    Open
+    /// Not readable, and why.
+    Locked { why: str }
+}
+
 /// One look at everything.
 @derive(Eq)
 pub struct Seen {
     pub bots: Vec<Bot>
+    pub reach: Reach = .Open
     /// The talk of this bot.
     pub talk_of: str = ""
     pub parts: Vec<Part> = []
@@ -89,10 +100,11 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
             .Err(.Closed) => return
         }
         last_look = std.sys.Clock.now()
-        wake_keeper(home)
         let now = std.sync.Mutex.with(wish) { mut wanted => wanted.clone() }
         let look = look_around(home, viewer, now, mut known)
         look.trouble = trouble
+        // A keeper could not read the files either.
+        if look.reach == .Open { wake_keeper(home) }
         if shown is .Some(before) && before == look { continue }
         shown = .Some(look.clone())
         if seen.try_send(look).is_ok() { Bell.ring() }
@@ -108,6 +120,8 @@ pub fn look_once(home: Home, viewer: str, wish: Wish) -> Seen needs { std.sys.Fs
 }
 
 priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) -> Seen needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let listed = try std.sys.Fs.list("${home.folder}/$BOTS_FOLDER")
+    if listed is .Err(error) { return Seen { bots: [], reach: .Locked { why: trouble_of("The folder of the bots", error).text } } }
     let has_keeper = is_locked("${home.folder}/$KEEPER_LOCK")
     let seen = Seen { bots: [], talk_of: wish.bot.clone() }
     for id in names_in("${home.folder}/$MAKING_FOLDER") {
@@ -143,6 +157,8 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
 
 priv const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
 priv const LONGEST_ID: u64 = 7
+/// The last second that fits when it is counted in nanoseconds.
+priv const LAST_SECOND: i64 = 9_223_372_035
 
 /// The name of a new bot's folder: the second it is made in, with 36 digits. It has to be short,
 /// because macOS allows only 103 letters for the whole name of a socket in there.
@@ -164,7 +180,7 @@ pub fn time_of(id: str) -> i64 {
         let digit: i64 = if letter >= '0' && letter <= '9' { (letter - '0').to_i64() } else if letter >= 'a' && letter <= 'z' { (letter - 'a').to_i64() + 10 } else { return 0 }
         seconds = seconds * 36 + digit
     }
-    seconds * 1_000_000_000
+    if seconds > LAST_SECOND { 0 } else { seconds * 1_000_000_000 }
 }
 
 priv fn sites_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [line.trim().clone() for line in word_in("$folder/$SITES_FILE").lines() if line.trim() != ""] }

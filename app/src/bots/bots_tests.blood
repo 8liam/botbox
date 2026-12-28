@@ -72,6 +72,8 @@ test "the id of a bot is short and says when it was made" {
     assert time_of(id) == 1_798_444_933_000_000_000
     assert time_of("no id") == 0
     assert time_of("a much longer name") == 0
+    // Too far away for nanoseconds.
+    assert time_of("zzzzzzz") == 0
 }
 
 test "sites are names, or the sign for all of them" {

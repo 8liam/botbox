@@ -15,7 +15,7 @@ fn draw_list(app: App, mut v: ui.View<Msg>) {
                 v.spacer("space", .Fill, .Fixed(0.0))
                 botbox.widgets.icon_button(mut v, kit, "new", botbox.widgets.IconButton { icon: .Plus, tip: .BelowEnd }, NEW_BOT, .New)
             }
-            if app.seen.bots.is_empty() {
+            if app.seen.reach == .Open && app.seen.bots.is_empty() {
                 v.row("none", ui.Box { h: .Fixed(LIST_TOP), align: .Center, justify: .Center }) { mut v =>
                     botbox.widgets.line(mut v, kit, "words", NO_BOTS, botbox.widgets.Line { text: .Small, color: colors.dim })
                 }

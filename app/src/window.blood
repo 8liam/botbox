@@ -122,6 +122,10 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
         let is_due = clock >= session.app.now_ns + session.app.quiet_ns()
         if exchange(mut session.app, wish, orders, seen, newest, clock, host) || is_due { runner.invalidate(ui.app.MAIN) }
         for link in std.mem.take(mut session.app.links) { open_link(mut session.app, link) }
+        if std.mem.replace(mut session.app.wants_settings, false) {
+            let opened = try ui.desktop.open_url(DRIVE_SETTINGS)
+            if opened is .Err(_) { session.app.say(NO_SETTINGS) }
+        }
         focus = session.app.take_focus()
         // What was drawn anew has to be on the screen before it can get the keyboard.
         if focus.is_some() { runner.wake_now() }

@@ -54,6 +54,7 @@ enum Msg {
     CloseDialog
     Remove { id: str }
     CloseToast
+    OpenSettings
 }
 
 struct App {
@@ -62,7 +63,7 @@ struct App {
     now_ns: u64 = 0
     /// The time of day, in nanoseconds since 1970.
     wall_ns: i64 = 0
-    seen: botbox.bots.Seen = botbox.bots.Seen { bots: [] }
+    seen: botbox.bots.Seen = botbox.bots.Seen { bots: [], reach: .Unknown }
     open: str = ""
     page: Page = .Talk
     text: botbox.input.Field
@@ -94,6 +95,8 @@ struct App {
     toast: Option<(str, u64)> = .None
     orders: Vec<botbox.bots.Order> = []
     links: Vec<str> = []
+    /// The page of the system settings with the permissions for drives is wanted.
+    wants_settings: bool = false
     focus: Option<ui.Id> = .None
     inbox: Vec<Msg> = []
     /// Draws something in the place of the window buttons, for pictures.
@@ -169,7 +172,7 @@ fn App.quiet_ns(app: App) -> u64 {
 fn App.is_counting(app: App) -> bool { app.bot() is .Some(bot) && bot.now.phase is .Working | .Starting | .Making }
 
 /// What gets the keyboard next. A new bot is not in the list at once, and its box is only drawn then.
-fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.page == .Talk && app.bot() is .None { .None } else { app.focus.take() } }
+fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .Talk && app.bot() is .None { .None } else { app.focus.take() } }
 
 fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
     let tended = app.text.tend(app.now_ns, host).with(app.name.tend(app.now_ns, host)).with(app.job.tend(app.now_ns, host)).with(app.sites.tend(app.now_ns, host))
@@ -198,7 +201,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.seen.parts = if known { parts } else { [] }
         app.seen.more = if known { more } else { botbox.bots.More {} }
     }
-    if app.open == "" && app.page == .Talk {
+    if app.seen.reach == .Open && app.open == "" && app.page == .Talk {
         if app.seen.bots.is_empty() {
             app.page = .New
             app.focus = .Some(name_id())
@@ -328,6 +331,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .CloseDialog => app.deleting = false
         .Remove(id) => app.orders.push(.Forget { id: id.clone() })
         .CloseToast => app.toast = .None
+        .OpenSettings => app.wants_settings = true
     }
 }
 

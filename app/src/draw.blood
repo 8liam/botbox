@@ -14,11 +14,11 @@ fn draw(app: App, mut v: ui.View<Msg>) {
         let layout = app.layout()
         botbox.widgets.at(mut v, "main-place", layout.main_x, 0.0, layout.main_w, app.size.h) { mut v =>
             v.stack("main", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(app.size.h) }) { mut v =>
-                match app.page {
+                if app.seen.reach is .Locked(why) { draw_locked(app, why, layout, mut v) } else { match app.page {
                     .Talk => if app.bot() is .Some(bot) { draw_talk(app, bot, layout, mut v) }
                     .New | .Edit => draw_form(app, layout, mut v)
                     .Watch => draw_watch_form(app, layout, mut v)
-                }
+                } }
             }
         }
         draw_list(app, mut v)
@@ -49,6 +49,22 @@ priv fn window_buttons(mut v: ui.View<Msg>, kit: botbox.widgets.Kit) {
     let style = v.style(ui.Style { corners: .Capsule, bg: .Some(kit.colors().raised_pressed) })
     v.row("window-buttons", ui.Box { w: .Hug, gap: 8.0, pad: ui.Insets { left: 20.0, top: 20.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         for at in 0..3u64 { v.row_ix(at, ui.Box { style, w: .Fixed(12.0), h: .Fixed(12.0) }) { mut _v => } }
+    }
+}
+
+/// In the place of everything else when macOS does not let the app read its files.
+priv fn draw_locked(app: App, why: str, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    v.col("locked", ui.Box { w: .Fixed(layout.main_w), h: .Fixed(app.size.h), align: .Center, justify: .Center }) { mut v =>
+        v.col("words", ui.Box { w: .Fixed(FORM), h: .Hug, gap: botbox.theme.GAP_5 }) { mut v =>
+            botbox.widgets.line(mut v, kit, "title", LOCKED_TITLE, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })
+            botbox.widgets.paragraph(mut v, kit, "detail", LOCKED_DETAIL, botbox.widgets.Line { color: colors.soft })
+            botbox.widgets.paragraph(mut v, kit, "why", why, botbox.widgets.Line { text: .Small, color: colors.dim })
+            v.row("buttons", ui.Box { h: .Hug, justify: .End }) { mut v =>
+                botbox.widgets.button(mut v, kit, "settings", botbox.widgets.Button { label: OPEN_SETTINGS, kind: .Primary }, .OpenSettings)
+            }
+        }
     }
 }
 
