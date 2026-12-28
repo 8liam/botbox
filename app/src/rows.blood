@@ -5,7 +5,8 @@ namespace botbox
 /// What a row shows.
 @derive(Eq)
 enum Row {
-    Said { part: botbox.bots.Part, index: u64 }
+    /// `again` is what the button under a run that broke off sends. Empty without one.
+    Said { part: botbox.bots.Part, index: u64, again: str }
     Unsent { text: str }
     /// A step that waits for a yes or no, of which bot, and in which browser.
     Step { bot: str, browser: str, step: botbox.bots.Step }
@@ -99,7 +100,7 @@ priv fn App.wanted_rows(app: App) -> Vec<Row> {
     if app.group() is .Some(group) { return app.group_rows(group) }
     let rows: Vec<Row> = []
     let .Some(bot) = app.bot() else { return rows }
-    if app.seen.talk_of == app.open && app.seen.old == app.old { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index }) } }
+    if app.seen.talk_of == app.open && app.seen.old == app.old { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index, again: app.words_again(index) }) } }
     if app.old != "" { return rows }
     for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
     for browser in bot.now.browsers { if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) } }
@@ -134,7 +135,10 @@ priv fn App.unfolded_in(app: App, row: Row) -> Vec<str> {
 
 priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32) -> Laid needs { botbox.prose.Letters } {
     let (pages, height) = match row {
-        .Said { part, index } => lay_part(part, index, unfolded, theme, width)
+        .Said { part, index, again } => {
+            let (pages, height) = lay_part(part, index, unfolded, theme, width)
+            (pages, height + if again != "" && !has_sign_in(part) { botbox.theme.CONTROL + SIGN_IN_ROOM } else { 0.0 })
+        }
         .Unsent(text) => lay_person(text, theme, width)
         .Step { step, .. } => lay_step(step, theme, width)
         .Doing { phase, note, .. } => {
@@ -159,6 +163,9 @@ priv fn lay_person(text: str, theme: botbox.theme.Theme, width: f32) -> (Vec<bot
     let height = page.height + 2.0 * BUBBLE_PAD_Y + PART_GAP + 8.0
     ([page], height)
 }
+
+/// Its button is in one row with the other one.
+priv fn has_sign_in(part: botbox.bots.Part) -> bool { part.piece is .Ended { why, .. } && signed_out(why) is .Some(_) }
 
 priv fn lay_part(part: botbox.bots.Part, index: u64, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
     match part.piece {

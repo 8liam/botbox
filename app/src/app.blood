@@ -52,6 +52,8 @@ enum Msg {
     Day { at: u64 }
     ForgetNotes
     SignIn { service: botbox.bots.Service }
+    /// The same again after a run that ended at this time.
+    Again { at: i64, words: str }
     SaveForm
     Text { heard: botbox.input.Heard }
     Send
@@ -156,6 +158,8 @@ struct App {
     /// The steps that wait, and how much of them the person has had on the screen.
     looked: Vec<Looked> = []
     toast: Option<(str, u64)> = .None
+    /// When the run ended that the person asked for again last.
+    asked_again: i64 = -1
     orders: Vec<botbox.bots.Order> = []
     links: Vec<str> = []
     /// The page of the system settings with the permissions for drives is wanted.
@@ -408,6 +412,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .DropTimed(name) => app.orders.push(.Unschedule { id: app.open.clone(), name: name.clone() })
         .Day(at) => app.days[at] = !app.days[at]
         .ForgetNotes => app.orders.push(.ForgetNotes { id: app.open.clone() })
+        .Again { at, words } => app.ask_again(at, words)
         .SignIn(service) => app.orders.push(.SignIn { service })
         .SaveForm => app.save_form()
         .Text(heard) => app.hear_text(heard)

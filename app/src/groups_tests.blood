@@ -182,3 +182,22 @@ test "a bot at work for a group has nothing to stop in its own talk" {
         }
     }
 }
+
+test "a bot whose turn broke off is asked again by its name" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        let lost = botbox.bots.Part { at: 2, by: "two", name: "Two Lee", piece: .Ended { why: "lost", text: "Gone." } }
+        let person = botbox.bots.Part { at: 3, piece: .Person { text: "@One hello" } }
+        app.seen.parts = [said(""), lost.clone(), said("one"), person.clone()]
+        assert app.words_again(1) == "@Two Lee Try again."
+        for text in ["@Two Lee Try again.", "Hello all"] {
+            app.seen.parts[3].piece = .Person { text: text.clone() }
+            assert app.words_again(1) == ""
+        }
+        app.seen.parts = [said(""), lost.clone(), said("two")]
+        assert app.words_again(1) == ""
+        app.seen.parts = [lost]
+        app.seen.groups[0].members = ["one"]
+        assert app.words_again(0) == ""
+    }
+}

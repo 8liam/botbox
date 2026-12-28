@@ -1,0 +1,42 @@
+// After a run that broke off: the button that asks for the same thing again.
+namespace botbox
+
+const AGAIN_BUTTON: str = "Try again"
+priv const AGAIN_WORDS: str = "Try again."
+
+/// What the button under this part of the talk sends. Empty when there is no button: the person stopped
+/// the bot, or the talk has gone on since. A price watch comes again by itself.
+fn App.words_again(app: App, index: u64) -> str {
+    let part = app.seen.parts[index]
+    let .Ended { why, .. } = part.piece else { return "" }
+    if app.old != "" || why == botbox.bots.WHY_STOPPED || why == botbox.bots.WHY_TURNS || why == botbox.bots.WHY_LEFT { return "" }
+    let later = app.seen.parts[index + 1..]
+    if app.group() is .Some(group) {
+        let .Some(bot) = app.bot_named(part.by) else { return "" }
+        if !group.members.contains(bot.id) || !group.unsent.is_empty() || later.any({ one => one.by == bot.id }) { return "" }
+        // It gets all that it has not answered yet, so it needs no more than its name.
+        let words = "@${bot.name} $AGAIN_WORDS"
+        return if later.any({ one => one.piece is .Person(text) && (text == words || !text.contains("@")) }) { "" } else { words }
+    }
+    let .Some(bot) = app.bot() else { return "" }
+    if !later.is_empty() || !bot.unsent.is_empty() { return "" }
+    // The bot may never have got the message, so all of it goes out again.
+    let at = index
+    while at > 0 {
+        at -= 1
+        match app.seen.parts[at].piece {
+            .Person(text) => return text.clone()
+            .Watch { .. } | .Fresh => return ""
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// Once for each end, however often the button is pressed before the talk shows the message.
+fn App.ask_again(mut app: App, at: i64, words: str) {
+    if app.asked_again == at { return }
+    app.asked_again = at
+    app.orders.push(.Say { id: app.open.clone(), text: words.clone() })
+    app.lane.follows = true
+}

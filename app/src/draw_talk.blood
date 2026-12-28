@@ -142,7 +142,7 @@ priv fn capital(word: str) -> str {
 priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     match laid.row {
-        .Said { part, index } => match part.piece {
+        .Said { part, index, again } => match part.piece {
             .Person(_) => draw_person(laid.pages[0], "", kit, mut v)
             .Bot(_) => v.col("bot", ui.Box { pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
                 botbox.prose.draw(mut v, kit, "text", laid.pages[0], width - 2.0 * INSET, botbox.prose.Seen {}) { move tap => .Tap { tap } }
@@ -150,8 +150,11 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
             .Deeds(deeds) => draw_deeds(app, deeds, index, laid, width, mut v)
             .Ended { why, .. } => v.col("end", ui.Box { h: .Hug, gap: SIGN_IN_ROOM }) { mut v =>
                 draw_ended(kit, why, laid.pages[0], width, mut v)
-                if signed_out(why) is .Some(service) {
-                    v.row("sign-in", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => draw_sign_in(kit, service, mut v) }
+                if signed_out(why) is .Some(_) || again != "" {
+                    v.row("next", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v =>
+                        if signed_out(why) is .Some(service) { draw_sign_in(kit, service, mut v) }
+                        if again != "" { botbox.widgets.button(mut v, kit, "again", botbox.widgets.Button { label: AGAIN_BUTTON, icon: .Some(.RotateCcw), disabled: app.asked_again == part.at }, .Again { at: part.at, words: again.clone() }) }
+                    }
                 }
             }
             .Offers { offer, .. } => v.col("offer", ui.Box { h: .Hug, gap: SIGN_IN_ROOM }) { mut v =>
