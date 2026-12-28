@@ -134,12 +134,33 @@ pub fn major_of(version: str) -> u64 {
     number ?? 0
 }
 
+/// Whether a file is the note of a setup, whatever commit it names. The setup empties its folder, so
+/// another file with that name must not pass.
+pub fn is_setup_note(text: str) -> bool {
+    let words = text.split(" ")
+    if words.len() != 2 || words[0] != "begun" && words[0] != "built" && words[0] != "browsed" || words[1].len() != PORT_COMMIT.len() + 1 || !words[1].ends_with("\n") { return false }
+    for letter in words[1][..PORT_COMMIT.len()].chars() { if !(letter >= '0' && letter <= '9' || letter >= 'a' && letter <= 'f') { return false } }
+    true
+}
+
+/// Whether a command line belongs to a setup in this checkout: a program from there, the port's own
+/// program, or an SSH that Lima started. Somebody may have a file of it open in an editor.
+priv fn is_stray(command: str, checkout: str) -> bool {
+    if command.starts_with("$checkout/.local/") || command.contains(" $checkout/$PORT_PROGRAM ") { return true }
+    let program = command.split(" ")[0]
+    let is_ssh = program == "ssh:" || program == "ssh" || program.ends_with("/ssh")
+    is_ssh && [" ", "\"", "="].any({ before => command.contains("$before$checkout/.local/") })
+}
+
 /// The numbers of the programs in the answer of `ps` that a setup in this checkout started.
 pub fn strays_in(answer: str, checkout: str) -> Vec<u64> {
     let found: Vec<u64> = []
     for line in answer.lines() {
-        if !line.contains("$checkout/.local/") && !line.contains("$checkout/$PORT_PROGRAM ") { continue }
-        let pid: Option<u64> = try std.text.parse_u64(line.trim().split(" ")[0])
+        let words = line.trim()
+        let end: Option<u64> = try words.find(" ")
+        let .Some(at) = end else { continue }
+        if !is_stray(words[at..].trim(), checkout) { continue }
+        let pid: Option<u64> = try std.text.parse_u64(words[..at].clone())
         if pid is .Some(number) && number > 1 { found.push(number) }
     }
     found

@@ -58,6 +58,11 @@ test "a version is read by its first number" {
 }
 
 test "only programs of this checkout are strays" {
-    let answer = "  501 /a/t3os/.local/tools/bin/limactl hostagent\n  502 python3 /a/t3os/dev/guest bootstrap\n  503 /ab/t3os/.local/tools/bin/limactl\n  504 botbox setup /a 1 2\n  505 vim /a/t3os/README.md\n"
-    assert strays_in(answer, "/a/t3os") == [501, 502]
+    let answer = "  501 /a/t3os/.local/tools/bin/limactl hostagent\n  502 python3 /a/t3os/dev/guest bootstrap\n  503 /ab/t3os/.local/tools/bin/limactl\n  504 botbox setup /a 1 2\n  505 vim /a/t3os/README.md\n  506 /other/a/t3os/.local/tools/bin/limactl hostagent\n  507 tail -f /a/t3os/.local/lima/t3os/serial.log\n  508 ssh: /a/t3os/.local/lima/t3os/ssh.sock [mux]\n  509 /usr/bin/ssh -F /a/t3os/.local/lima/t3os/ssh.config lima\n  510 ssh: /other/a/t3os/.local/lima/t3os/ssh.sock [mux]\n"
+    assert strays_in(answer, "/a/t3os") == [501, 502, 508, 509]
+}
+
+test "only the note of a setup makes a folder its own" {
+    assert is_setup_note(stage_text(.Begun)) && is_setup_note(stage_text(.Browsed)) && is_setup_note("built ${std.text.repeat("0a", 20)}\n")
+    for other in ["", "begun\n", "begun of my notes\n", "mine $PORT_COMMIT\n", "begun $PORT_COMMIT", "begun ${std.text.repeat("zz", 20)}\n"] { assert !is_setup_note(other) }
 }

@@ -116,6 +116,8 @@ pub const IMAGE_BYTES: u64 = 929_249_792
 pub const PACKAGE_LINES: u64 = 1_596
 /// Below the port's local folder: what Lima downloaded, and where in there.
 pub const LIMA_CACHE: str = "Library"
+/// Beside a download: what Lima made of it.
+pub const LIMA_UNPACKED: str = "imgconv"
 pub const LIMA_DOWNLOADS: str = "Library/Caches/lima/download/by-url-sha256"
 /// In the new folder: how far the setup is, and all that its programs printed.
 pub const STAGE_FILE: str = "setup.txt"

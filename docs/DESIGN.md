@@ -124,9 +124,9 @@ A bot is a folder with a machine, ports, a list of sites, a browser profile and 
 - The commit names Lima, the image of Ubuntu, Chrome and the runtimes by their hashes. The packages of Ubuntu are signed and not pinned, so two machines made at different times can differ.
 - **The machine has no seal while it is made.** It needs the network to install its programs, and the port starts it. No agent and nothing of the person is in it then. From the last step on, the cleaning, it only starts under the seal.
 - First it looks for everything that this Mac lacks and says all of it at once, before any download. Apple's stand-ins for `git` and `python3` open a window when the tools are missing, so it asks `xcode-select` first.
-- The places in `bot.txt` are written last. A folder without them is one that broke off.
-- `setup.txt` says how far the folder is. It names a stage only while the machine is shut down well, and says `begun` while a step runs. So after a power cut the machine is built anew, and after a failed download of Chrome only that step is done again. Downloads that are whole are kept either way.
-- A setup that was killed leaves programs running. The next one holds the lock of the folder, so all programs with this checkout in their command line are its own, and it ends them first.
+- The places in `bot.txt` are written last. A folder without them is one that broke off, and `botbox new` refuses it.
+- `setup.txt` says how far the folder is. It names a stage only while the machine is shut down well, and says `begun` while a step runs. So after a power cut the machine is built anew, and after a failed download of Chrome only that step is done again. The image of Ubuntu is kept either way, unless Lima refused it when all of it was there. A folder is only emptied when this file in it is the note of a setup and neither the checkout nor its `.local` is a link.
+- A setup that was killed leaves programs running. The next one holds the lock of the folder, so all programs from this checkout are its own, and it ends them first. `botbox setup-end FOLDER` does only that.
 - `setup.log` has all that the programs printed.
 
 ## The broker

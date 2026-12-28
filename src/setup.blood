@@ -148,12 +148,17 @@ priv fn end_strays(checkout: str) needs { std.sys.Process, std.sys.Clock } fails
     }
 }
 
-/// Clears the folder for a new beginning. The downloads stay: the port and Lima compare their hashes.
+/// Clears the folder for a new beginning. What Lima downloaded stays, for it compares the hashes. The
+/// port's tools are small and it does not mend them. Lima does not mend its unpacked image either.
 priv fn clear_try(run: Run) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     try {
         std.sys.Fs.make_dir_all(run.bot.local)?
         for entry in std.sys.Fs.list(run.checkout)? { if entry.name != ".local" { std.sys.Fs.remove_tree("${run.checkout}/${entry.name}")? } }
-        for entry in std.sys.Fs.list(run.bot.local)? { if entry.name != "tools" && entry.name != LIMA_CACHE { std.sys.Fs.remove_tree("${run.bot.local}/${entry.name}")? } }
+        for entry in std.sys.Fs.list(run.bot.local)? { if entry.name != LIMA_CACHE { std.sys.Fs.remove_tree("${run.bot.local}/${entry.name}")? } }
+        let downloads = "${run.bot.local}/$LIMA_DOWNLOADS"
+        if std.sys.Fs.exists(downloads)? {
+            for entry in std.sys.Fs.list(downloads)? { if std.sys.Fs.exists("$downloads/${entry.name}/$LIMA_UNPACKED")? { std.sys.Fs.remove_tree("$downloads/${entry.name}/$LIMA_UNPACKED")? } }
+        }
     } catch { error => fail problem_of("what an earlier try left", error) }
     do_here(["/bin/chmod", "700", run.bot.local.clone()])?
 }
@@ -175,7 +180,12 @@ priv fn build(mut run: Run, signals: std.sys.SignalWatcher) needs { std.sys.Fs, 
         run_logged(mut run, signals, all)?
     }
     move_on(mut run.progress, .Tools)
-    run_port(mut run, signals, "bootstrap")?
+    let built: Result<(), Broke> = try run_port(mut run, signals, "bootstrap")
+    if built is .Err(broke) {
+        // All of Ubuntu is here and Lima does not take it, so the next try begins without it.
+        if run.progress.step == .System && !run.progress.full && run.progress.done >= IMAGE_BYTES { let _: Result<(), std.sys.IoError> = try std.sys.Fs.remove_tree("${run.bot.local}/$LIMA_CACHE") }
+        fail Broke { text: broke.text.clone(), clean: broke.clean }
+    }
     run_port(mut run, signals, "stop")?
 }
 
@@ -223,6 +233,24 @@ priv fn go_on(mut run: Run, signals: std.sys.SignalWatcher, from: Stage)
     }
 }
 
+/// A setup empties these folders, so they have to be where they seem to be.
+priv fn refuse_links(places: Vec<str>) needs { std.sys.Fs } fails { Problem } {
+    for place in places {
+        let there: Option<str> = try std.sys.Fs.resolve(place)
+        if there is .Some(real) && real != place { fail Problem { text: "$place is a link, and a setup does not empty another folder" } }
+    }
+}
+
+/// Ends what a killed setup left running. The folder stays as it is for the next try.
+pub fn end_setup(folder: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem } {
+    let kept: Option<str> = try std.sys.Fs.read_text("$folder/$STAGE_FILE")
+    if !is_setup_note(kept ?? "") { fail Problem { text: "$folder is not the folder of a setup" } }
+    let real = try { std.sys.Fs.resolve(folder)? } catch { error => fail problem_of("the folder of the setup", error) }
+    let lock = take_lock(bot_at(real)?)?
+    defer std.sys.Fs.close_quiet(move lock)
+    end_strays("$real/$CHECKOUT")?
+}
+
 /// Makes the folder, or goes on with one that a setup began. The places are written last, so a folder
 /// without them is one that broke off, and `botbox new` is not for it.
 pub fn set_up(folder: str, ssh_port: u16, watch_port: u16) -> u8
@@ -230,7 +258,8 @@ pub fn set_up(folder: str, ssh_port: u16, watch_port: u16) -> u8
     let places = "ssh $ssh_port\nwatch $watch_port\n"
     if !is_safe_path(folder) || read_places(places) is .None { fail Problem { text: "the new machine needs a full path without odd characters, and two ports of its own" } }
     let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(folder)
-    let ours = (found ?? []).any({ entry => entry.name == STAGE_FILE })
+    let kept: Option<str> = try std.sys.Fs.read_text("$folder/$STAGE_FILE")
+    let ours = is_setup_note(kept ?? "")
     if !ours && !(found ?? []).is_empty() { fail Problem { text: "$folder is there already" } }
     let real = try {
         std.sys.Fs.make_dir_all(folder)?
@@ -240,6 +269,7 @@ pub fn set_up(folder: str, ssh_port: u16, watch_port: u16) -> u8
     do_here(["/bin/chmod", "700", real.clone()])?
     let checkout = "$real/$CHECKOUT"
     let local = "$checkout/.local"
+    refuse_links([checkout.clone(), local.clone()])?
     let bot = Bot { folder: real.clone(), machine: "$local/lima/$MACHINE", limactl: "$local/tools/bin/limactl", local, ssh_port, watch_port, purse: real.clone() }
     if !ours { keep_stage(bot, .Begun)? }
     let lock = take_lock(bot)?

@@ -90,10 +90,15 @@ priv fn obey(words: Vec<str>) -> u8
         return 2
     }
     let rest = words[1..].to_vec()
-    // The one command that needs no Bot yet.
+    // These two need no Bot yet.
     if words[0] == "setup" {
         if rest.len() != 3 { fail Problem { text: "botbox setup FOLDER SSH WATCH" } }
         return set_up(rest[0], port_of(try std.text.parse_u64(rest[1]))?, port_of(try std.text.parse_u64(rest[2]))?)?
+    }
+    if words[0] == "setup-end" {
+        if rest.len() != 1 { fail Problem { text: "botbox setup-end FOLDER" } }
+        end_setup(rest[0])?
+        return 0
     }
     let bot = find_bot()?
     match words[0] {
