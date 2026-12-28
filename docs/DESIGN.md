@@ -13,7 +13,7 @@ The machine runs under [Lima](https://github.com/lima-vm/lima) with user-mode ne
 The guest has sudo, so a firewall inside it is no wall. The wall has to stand on the Mac:
 
 1. `botbox up` starts `limactl` with `sandbox-exec` and a profile that denies outgoing connections. Allowed are Lima's own Unix sockets and one fixed port of the Mac, the machine's SSH. A sandbox is inherited by every child, so it also covers the process that Lima leaves running. No admin rights are needed.
-2. An SSH reverse tunnel gives the guest `127.0.0.1:3128`, which leads to the proxy on the Mac.
+2. An SSH reverse tunnel gives the guest `127.0.0.1:3128`, which leads to the proxy on the Mac. The machine's clock stands still while the Mac sleeps, and no time server can be reached through the seal, so the Mac sets the clock over SSH when it finds that time went by unseen.
 3. The proxy serves only sites on a list that a person keeps, and asks no DNS server about any other name: the owner of a domain reads the names that are looked up. For a site on the list it looks the name up itself, refuses the name when any IPv4 answer is not public, and connects to exactly the address it checked. A name that changes its answer later gains nothing.
 
 IPv6 is refused. Machines at home have public IPv6 addresses, and nothing tells them apart from the internet.

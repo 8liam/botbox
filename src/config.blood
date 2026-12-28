@@ -191,6 +191,8 @@ pub const HOME_FILE: str = "home.txt"
 pub const HOME_LIMIT_SEC: u64 = 10
 /// The provider of this home can give it another address. The run looks again this often.
 pub const HOME_LOOK_NS: u64 = 300 * SECOND_NS
+/// When this much time went by between two looks at the machine, the Mac slept or its clock was put right.
+pub const CLOCK_JUMP_NS: u64 = 5 * SECOND_NS
 /// Addresses, text and the zone's own record. The last takes another way through the gateway.
 pub const LOOKUP_KINDS: [u16; 3] = [1, 16, 6]
 

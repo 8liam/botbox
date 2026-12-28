@@ -94,6 +94,13 @@ pub fn give_browser(bot: Bot) needs { std.sys.Process } fails { Problem } {
     if output.status != .Code(0) { fail Problem { text: "the machine did not take its browser settings: ${tame(output.stderr)}" } }
 }
 
+/// The machine stands still while the Mac sleeps, its clock too, and the seal keeps time servers away from it.
+pub fn set_guest_clock(bot: Bot) needs { std.sys.Process, std.sys.Clock } fails { Problem } {
+    let script = "sudo -n date -s @${std.sys.Clock.wall().ns / SECOND_NS.to_i64()} >/dev/null\n"
+    let output = run_in_guest(bot, script, ASK_LIMIT_NS)?
+    if output.status != .Code(0) { fail Problem { text: "the clock of the machine was not set: ${tame(output.stderr)}" } }
+}
+
 /// The words that run one line in the machine with the caller's own input and output.
 pub fn attached_command(bot: Bot, line: str, terminal: bool) -> std.sys.Command {
     let words = ssh_words(bot, false)
