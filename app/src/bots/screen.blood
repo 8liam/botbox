@@ -30,7 +30,7 @@ priv fn fill(line: std.os.Fd, mut stream: Stream, count: u64, wish: std.sync.Mut
     true
 }
 
-priv fn still_wanted(wish: std.sync.Mutex<Wish>, wanted: Wish) -> bool { std.sync.Mutex.with(wish) { mut now => now.bot == wanted.bot && now.browser == wanted.browser } }
+priv fn still_wanted(wish: std.sync.Mutex<Wish>, wanted: Wish) -> bool { std.sync.Mutex.with(wish) { mut now => now.viewed == wanted.viewed && now.browser == wanted.browser } }
 
 priv fn take_number(mut stream: Stream, at: u64) -> u64 { stream.held.byte(at).to_u64() * 256 + stream.held.byte(at + 1).to_u64() }
 
@@ -38,13 +38,13 @@ priv fn take_number(mut stream: Stream, at: u64) -> u64 { stream.held.byte(at).t
 pub fn stream_pictures(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, newest: std.sync.Mutex<Option<Picture>>) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, Bell } {
     while !std.tasks.scope_cancelled() {
         let wanted = std.sync.Mutex.with(wish) { mut now => now.clone() }
-        if wanted.bot != "" && wanted.browser != "" { stream_one(home, viewer, wish, wanted, newest) }
+        if wanted.viewed != "" && wanted.browser != "" { stream_one(home, viewer, wish, wanted, newest) }
         std.sys.Clock.sleep(std.time.millis(LOOK_PAUSE_MS))
     }
 }
 
 priv fn stream_one(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, wanted: Wish, newest: std.sync.Mutex<Option<Picture>>) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, Bell } {
-    let .Some(page) = page_of(home.bot(wanted.bot)) else { return }
+    let .Some(page) = page_of(home.bot(wanted.viewed)) else { return }
     let .Some(line) = call(page.port) else { return }
     defer std.sys.Net.close_quiet(move line)
     let asked: Option<()> = try {
@@ -57,7 +57,7 @@ priv fn stream_one(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, wanted: 
     let (width, height) = (take_number(mut stream, 0), take_number(mut stream, 2))
     stream.held.consume(4)
     if width == 0 || height == 0 || width > MOST_SCREEN_SIDE || height > MOST_SCREEN_SIDE { return }
-    let picture = Picture { bot: wanted.bot.clone(), browser: wanted.browser.clone(), width, height, pixels: [255 for _ in 0..width * height * 4] }
+    let picture = Picture { bot: wanted.viewed.clone(), browser: wanted.browser.clone(), width, height, pixels: [255 for _ in 0..width * height * 4] }
     let last: u64 = 0
     let fresh = false
     loop {

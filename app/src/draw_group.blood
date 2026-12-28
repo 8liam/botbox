@@ -98,6 +98,14 @@ fn draw_members(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.Vi
             if !app.seen.more.old.is_empty() {
                 v.col("old", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: SECTION_SPACE - LINE_SPACE, right: out, bottom: 0.0 } }) { mut v => draw_old_talks(app, width, mut v) }
             }
+            // The last, so nothing moves when the turn goes to another one.
+            if app.live() is .Some((bot, browser)) {
+                v.col("live-place", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: SECTION_SPACE - LINE_SPACE, right: out, bottom: 0.0 } }) { mut v =>
+                    heading(kit, "${botbox.bots.plain(bot.name)}'s browser", mut v)
+                    v.spacer("space", .Fixed(0.0), .Fixed(botbox.theme.GAP_2))
+                    draw_live(app, browser, width, mut v)
+                }
+            }
         }
     }
 }

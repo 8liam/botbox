@@ -218,10 +218,19 @@ fn App.bot(app: App) -> Option<botbox.bots.Bot> {
     .None
 }
 
-/// The browser on the screen: one that needs the person or has their hand, else the one used last.
-fn App.browser(app: App) -> Option<botbox.bots.Browser> {
-    let .Some(bot) = app.bot() else { return .None }
-    if app.page != .Talk || bot.now.browsers.is_empty() { return .None }
+/// The browser of the open bot that is on the screen.
+fn App.browser(app: App) -> Option<botbox.bots.Browser> { if app.page == .Talk && app.bot() is .Some(bot) { shown_of(bot) } else { .None } }
+
+/// The browser on the screen and its bot, which in a group is the one that has the turn.
+fn App.live(app: App) -> Option<(botbox.bots.Bot, botbox.bots.Browser)> {
+    if app.page != .Talk || app.old != "" && app.bot() is .None { return .None }
+    let worker: Option<botbox.bots.Bot> = if app.group() is .Some(group) { if group.turn is .Some(turn) && app.is_on(turn) { app.bot_named(turn.bot) } else { .None } } else { app.bot() }
+    if worker is .Some(bot) && shown_of(bot) is .Some(browser) { .Some((bot.clone(), browser.clone())) } else { .None }
+}
+
+/// One that needs the person or has their hand, else the one used last.
+priv fn shown_of(bot: botbox.bots.Bot) -> Option<botbox.bots.Browser> {
+    if bot.now.browsers.is_empty() { return .None }
     for browser in bot.now.browsers { if browser.step is .Some(_) || browser.asked is .Some(_) || browser.mine { return .Some(browser.clone()) } }
     // A price watch has a browser of its own, and the one of the talk may still be empty then.
     let best = bot.now.browsers[0].clone()
@@ -231,8 +240,8 @@ fn App.browser(app: App) -> Option<botbox.bots.Browser> {
 
 /// What the tasks beside the window have to look after.
 fn App.wish(app: App) -> botbox.bots.Wish {
-    let browser = if app.browser() is .Some(found) { found.name.clone() } else { "" }
-    botbox.bots.Wish { bot: app.open.clone(), old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front }
+    let (viewed, browser) = if app.live() is .Some((bot, found)) { (bot.id.clone(), found.name.clone()) } else { ("", "") }
+    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front }
 }
 
 /// Two bots can have steps with the same name.

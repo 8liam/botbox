@@ -160,7 +160,7 @@ that gets into the talk only once. So nothing is said twice when the keeper ends
 is deleted gets the name `.gone-ID` first, and the next keeper goes on with it when this one ends in the
 middle.
 
-What a bot did in its turn shows while it is at work. Afterwards only its answer stays in the group. A
+What a bot did in its turn shows while it is at work, and its browser at the right, live. Afterwards only its answer stays in the group. A
 step that waits is answered in the group by the same rules as in the bot's own talk. When a site wants a
 person, a button leads to the bot, because its browser is there.
 

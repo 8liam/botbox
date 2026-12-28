@@ -16,8 +16,9 @@ pub struct Wish {
     pub old: str = ""
     /// How many times the person asked for what was before in the open talk.
     pub earlier: u64 = 0
-    /// The browser on the screen. Empty when none is.
+    /// The browser on the screen, and its bot. Empty when none is.
     pub browser: str = ""
+    pub viewed: str = ""
     /// The person has the mouse and the keyboard of that browser.
     pub control: bool = false
     /// The form of a bot is open, which says whose plan a bot can use.

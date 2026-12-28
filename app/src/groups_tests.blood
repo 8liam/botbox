@@ -201,3 +201,20 @@ test "a bot whose turn broke off is asked again by its name" {
         assert app.words_again(0) == ""
     }
 }
+
+test "a group shows the browser of the bot that has the turn" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        let turn = botbox.bots.Turn { bot: "two", name: "Two Lee", id: "1-two", room: "g", handed: true }
+        app.seen.bots[1].now = botbox.bots.Now { phase: .Working, room: "g", browsers: [named("b7", .Some(4), false)] }
+        app.seen.groups[0].turn = .None
+        assert app.live() is .None && app.wish().browser == ""
+        app.seen.groups[0].turn = .Some(turn)
+        assert app.wish().viewed == "two" && app.wish().browser == "b7" && app.wish().bot == "g" && app.browser() is .None
+        // It is still at something else.
+        app.seen.bots[1].now.room = "h"
+        assert app.live() is .None
+        app.show("two")
+        assert app.wish().viewed == "two" && app.wish().browser == "b7"
+    }
+}

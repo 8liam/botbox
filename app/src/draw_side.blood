@@ -41,17 +41,19 @@ priv fn draw_side_bar(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View
 }
 
 /// The browser as it is now. With the control, the mouse and the keyboard over it go to the machine.
-priv fn draw_live(app: App, browser: botbox.bots.Browser, width: f32, mut v: ui.View<Msg>) {
+fn draw_live(app: App, browser: botbox.bots.Browser, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(colors.raised), border_w: botbox.theme.HAIRLINE, border: .Some(if app.control { colors.info } else { colors.raised_edge }), clip_children: true })
     v.col("live", ui.Box { style, w: .Fixed(width), h: .Hug }) { mut v =>
-        let (w, h): (f32, f32) = if app.screen is .Some(shown) { (shown.width, shown.height) } else { (16.0, 10.0) }
+        // The picture of another browser is not shown under this name.
+        let screen: Option<Shown> = if app.screen is .Some(shown) && shown.browser == browser.name { .Some(shown.clone()) } else { .None }
+        let (w, h): (f32, f32) = if screen is .Some(shown) { (shown.width, shown.height) } else { (16.0, 10.0) }
         let high = std.f32.round((width - 2.0) * h / w)
         let scale = w / (width - 2.0)
         let ground = v.style(ui.Style { bg: .Some(colors.code) })
         v.stack("screen", ui.Box { style: ground, w: .Fixed(width - 2.0), h: .Fixed(high) }) { mut v =>
-            if app.screen is .Some(shown) { v.image("pixels", ui.Size { w: width - 2.0, h: high }, ui.ImageId { raw: shown.image.to_u32() }) }
+            if screen is .Some(shown) { v.image("pixels", ui.Size { w: width - 2.0, h: high }, ui.ImageId { raw: shown.image.to_u32() }) }
             else { v.row("wait", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => botbox.widgets.loading(mut v, kit, "words", "Opening the picture") } }
         }
         v.describe(0, "The bot's browser")

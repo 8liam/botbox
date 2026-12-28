@@ -168,7 +168,7 @@ test "what the person looks at stays there when earlier messages come before it"
     }
 }
 
-priv fn named(name: str, used: Option<u64>, mine: bool) -> botbox.bots.Browser { botbox.bots.Browser { name: name.clone(), asked: .None, step: .None, busy: false, mine, used } }
+fn named(name: str, used: Option<u64>, mine: bool) -> botbox.bots.Browser { botbox.bots.Browser { name: name.clone(), asked: .None, step: .None, busy: false, mine, used } }
 
 test "the browser that was used last is shown, and none while all are empty" {
     provide { botbox.input.Glyphs.Columns(LETTER) } {

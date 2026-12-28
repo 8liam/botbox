@@ -63,7 +63,7 @@ fn exchange(
     let wished = app.wish()
     std.sync.Mutex.with(wish) { mut wanted => if wanted != wished { wanted = wished.clone() } }
     let newest = std.sync.Mutex.with(newest) { mut place => place.take() }
-    if newest is .Some(picture) && picture.bot == wished.bot && picture.browser == wished.browser {
+    if newest is .Some(picture) && picture.bot == wished.viewed && picture.browser == wished.browser {
         let id = ui.WindowHost.image(host, app.image, picture.pixels.view_of(), picture.width, picture.height)
         if id != 0 {
             app.image = id
