@@ -3,7 +3,6 @@ namespace botbox
 
 fn draw_talk(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
-    let colors = kit.colors()
     draw_bar(app, bot, layout, mut v)
     let wide = layout.chat_x + layout.chat_w + CLEARANCE
     botbox.widgets.at(mut v, "talk-place", 0.0, TOPBAR, wide, layout.chat_h) { mut v =>
@@ -251,16 +250,14 @@ priv fn draw_step(app: App, browser: str, step: botbox.bots.Step, laid: Laid, wi
             botbox.widgets.line(mut v, kit, "title", "Allow this step?", botbox.widgets.Line { weight: .Medium, color: colors.ink })
         }
         botbox.prose.draw(mut v, kit, "what", laid.pages[0], inner, botbox.prose.Seen {}) { move tap => .Tap { tap } }
-        if !step.fields.is_empty() {
-            let ground = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(colors.code), pad: ui.Insets.all(ANSWER_PAD) })
-            v.col("fields", ui.Box { style: ground, h: .Hug }) { mut v =>
-                for at in 0..step.fields.len() {
-                    v.row_ix(at, ui.Box { h: .Fixed(field_height(laid.pages, at)) }) { mut v =>
-                        v.col("name", ui.Box { w: .Fixed(FIELD_NAME), h: .Hug }) { mut v =>
-                            botbox.prose.draw(mut v, kit, "text", laid.pages[2 * at + 1], FIELD_NAME - FIELD_GAP, botbox.prose.Seen {}) { move tap => .Tap { tap } }
-                        }
-                        botbox.prose.draw(mut v, kit, "value", laid.pages[2 * at + 2], inner - FIELD_NAME - 2.0 * ANSWER_PAD, botbox.prose.Seen {}) { move tap => .Tap { tap } }
+        let ground = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(colors.code), pad: ui.Insets.all(ANSWER_PAD) })
+        v.col("fields", ui.Box { style: ground, h: .Hug }) { mut v =>
+            for at in 0..shown_fields(step).len() {
+                v.row_ix(at, ui.Box { h: .Fixed(field_height(laid.pages, at)) }) { mut v =>
+                    v.col("name", ui.Box { w: .Fixed(FIELD_NAME), h: .Hug }) { mut v =>
+                        botbox.prose.draw(mut v, kit, "text", laid.pages[2 * at + 1], FIELD_NAME - FIELD_GAP, botbox.prose.Seen {}) { move tap => .Tap { tap } }
                     }
+                    botbox.prose.draw(mut v, kit, "value", laid.pages[2 * at + 2], inner - FIELD_NAME - 2.0 * ANSWER_PAD, botbox.prose.Seen {}) { move tap => .Tap { tap } }
                 }
             }
         }
@@ -270,6 +267,7 @@ priv fn draw_step(app: App, browser: str, step: botbox.bots.Step, laid: Laid, wi
             }
         }
         v.row("answers", ui.Box { h: .Fixed(STEP_FOOTER), gap: botbox.theme.GAP_2, align: .Center, justify: .End }) { mut v =>
+            if app.looked.any({ one => one.step == step.id && one.whole_ns is .None }) { botbox.widgets.line(mut v, kit, "unread", UNREAD, botbox.widgets.Line { text: .Small, color: colors.dim }) }
             botbox.widgets.button(mut v, kit, "deny", botbox.widgets.Button { label: DENY }, .Decide { browser: browser.clone(), step: step.id.clone(), yes: false })
             botbox.widgets.button(mut v, kit, "allow", botbox.widgets.Button { label: ALLOW, kind: .Primary, disabled: !app.is_settled(step.id) }, .Decide { browser: browser.clone(), step: step.id.clone(), yes: true })
         }

@@ -105,9 +105,11 @@ struct App {
 @derive(Eq)
 struct Looked {
     step: str
-    top: bool = false
-    end: bool = false
-    /// When both were seen.
+    /// How far down from its top it was on the screen, without a gap.
+    down_to: f32 = 0.0
+    /// It takes another height when the window changes, and has to be looked at again then.
+    height: f32 = 0.0
+    /// When all of it had been seen.
     whole_ns: Option<u64> = .None
 }
 

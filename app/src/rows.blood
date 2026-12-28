@@ -50,23 +50,28 @@ priv fn App.look_at_steps(mut app: App) {
         app.looked = before
         return
     }
-    for at in 0..app.rows.len() {
-        let .Step { step, .. } = app.rows[at].row else { continue }
-        // The first part of the lane is the room above the talk.
-        let (top, end) = (app.lane.top_of(at + 1), app.lane.top_of(at + 2) - PART_GAP)
-        let known = before.find({ one => one.step == step.id })
-        let looked = if known is .Some(one) { one.clone() } else {
-            app.lane.scroll_to(app.lane.limit())
-            app.lane.follows = top >= app.lane.offset
-            if !app.lane.follows { app.lane.scroll_to(top) }
-            Looked { step: step.id.clone() }
-        }
-        if top >= app.lane.offset - 1.0 { looked.top = true }
-        if end <= app.lane.offset + app.lane.shown + 1.0 { looked.end = true }
-        if looked.top && looked.end && looked.whole_ns is .None { looked.whole_ns = .Some(app.now_ns) }
+    let places: Vec<(str, f32, f32)> = []
+    // The first part of the lane is the room above the talk.
+    for at in 0..app.rows.len() { if app.rows[at].row is .Step { step, .. } { places.push((step.id.clone(), app.lane.top_of(at + 1), app.lane.top_of(at + 2) - PART_GAP)) } }
+    if places.find({ place => !before.any({ one => one.step == place.0 }) }) is .Some((_, top, _)) {
+        app.lane.scroll_to(app.lane.limit())
+        app.lane.follows = top >= app.lane.offset
+        if !app.lane.follows { app.lane.scroll_to(top) }
+    }
+    // Only now does the lane stand where it is drawn.
+    for (id, top, end) in places {
+        let height = end - top
+        let known = before.find({ one => one.step == id && one.height == height })
+        let looked = if known is .Some(one) { one.clone() } else { Looked { step: id.clone(), height } }
+        looked.down_to = seen_down_to(looked.down_to, app.lane.offset - top, app.lane.offset + app.lane.shown - top)
+        if looked.down_to >= height - 1.0 && looked.whole_ns is .None { looked.whole_ns = .Some(app.now_ns) }
         app.looked.push(looked)
     }
 }
+
+/// What was seen of a step from its top on, once the part between `first` and `last` is on the screen.
+/// A part behind a gap does not count.
+fn seen_down_to(before: f32, first: f32, last: f32) -> f32 { if last > before && first <= before + 1.0 { last } else { before } }
 
 priv fn App.wanted_rows(app: App) -> Vec<Row> {
     let rows: Vec<Row> = []
@@ -171,7 +176,7 @@ fn first_deed(count: u64, index: u64, unfolded: Vec<str>) -> u64 { if count <= D
 priv fn lay_step(step: botbox.bots.Step, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
     let inner = width - 2.0 * STEP_PAD
     let pages: Vec<botbox.prose.Page> = [botbox.prose.plain_page(step_words(step), theme, .Body, inner)]
-    for (name, value) in step.fields {
+    for (name, value) in shown_fields(step) {
         // Both in full: whoever says yes has to have seen all of it.
         pages.push(botbox.prose.plain_page(botbox.bots.plain(name), theme, .Body, FIELD_NAME - FIELD_GAP, .Dim))
         pages.push(botbox.prose.plain_page(if value == "" { "empty" } else { botbox.bots.plain(value) }, theme, .Body, inner - FIELD_NAME - 2.0 * ANSWER_PAD, if value == "" { .Faint } else { .Strong }))
@@ -186,17 +191,26 @@ fn field_height(pages: Vec<botbox.prose.Page>, at: u64) -> f32 { std.num.max(pag
 /// Of the box with the fields and the room under it.
 fn fields_height(pages: Vec<botbox.prose.Page>, step: botbox.bots.Step) -> f32 {
     let height: f32 = 0.0
-    for at in 0..step.fields.len() { height += field_height(pages, at) }
-    if height > 0.0 { height += 2.0 * ANSWER_PAD + STEP_GAP }
+    for at in 0..shown_fields(step).len() { height += field_height(pages, at) }
+    height += 2.0 * ANSWER_PAD + STEP_GAP
     if step.hidden > 0 { height += NOTE_ROW + STEP_GAP }
     height
 }
 
+/// The words of the page never stand in a sentence of ours, for they could end it and say something
+/// else about where it all goes. So those on the button are the first field.
+fn shown_fields(step: botbox.bots.Step) -> Vec<(str, str)> {
+    let fields: Vec<(str, str)> = [(BUTTON_WORDS, if step.act.trim() == "" { "a button without words" } else { on_one_line(step.act.trim()) })]
+    for (name, value) in step.fields { fields.push((on_one_line(name), value.clone())) }
+    fields
+}
+
+priv fn on_one_line(text: str) -> str { text.replace("\n", LINE_BREAK_SIGN) }
+
 fn step_words(step: botbox.bots.Step) -> str {
-    let act = if step.act.trim() == "" { "a button without words" } else { "\"${botbox.bots.plain(step.act.trim())}\"" }
     let site = if step.site == "" { "a page without an address" } else { step.site.clone() }
     let to = if step.to == step.site { "" } else if step.to == "" { ", which sends it to an unknown address" } else { ", which sends it to ${step.to}" }
-    "The bot wants to press $act at $site$to."
+    "The bot wants to press a button at $site$to."
 }
 
 /// Where the parts of the window are.

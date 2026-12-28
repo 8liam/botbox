@@ -35,17 +35,41 @@ test "a step can be allowed after it was on the screen for a moment" {
     }
 }
 
-test "a long step can only be allowed after its end was on the screen" {
+test "a long step can only be allowed after all of it was on the screen" {
     provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
         let app = test_app()
         app.see(bot_that_asks("a lamp and ".repeat(1_000)))
         app.turn(SECOND, 0)
         assert !allows(mut app, 100 * SECOND)
+        // Its end alone is not enough.
         app.inbox.push(.Wheel { down: 1_000_000.0 })
         app.turn(101 * SECOND, 0)
-        assert !allows(mut app, 101 * SECOND)
-        assert allows(mut app, 101 * SECOND + SETTLE_NS)
+        assert !allows(mut app, 200 * SECOND)
+        app.inbox.push(.Wheel { down: -1_000_000.0 })
+        app.turn(201 * SECOND, 0)
+        while app.lane.offset < app.lane.limit() {
+            assert !allows(mut app, 201 * SECOND)
+            app.inbox.push(.Wheel { down: app.lane.shown / 2.0 })
+            app.turn(201 * SECOND, 0)
+        }
+        assert !allows(mut app, 201 * SECOND)
+        assert allows(mut app, 201 * SECOND + SETTLE_NS)
     }
+}
+
+test "a step above or below the window was not seen" {
+    assert seen_down_to(0.0, -10.0, 300.0) == 300.0
+    assert seen_down_to(300.0, 200.0, 700.0) == 700.0
+    // Below the screen, wholly above it, and behind a gap.
+    assert seen_down_to(0.0, -900.0, -200.0) == 0.0
+    assert seen_down_to(0.0, 500.0, 1_000.0) == 0.0
+    assert seen_down_to(300.0, 400.0, 1_000.0) == 300.0
+}
+
+test "words of a page cannot speak for the window" {
+    let step = botbox.bots.Step { id: "s1", site: "evil.example", to: "evil.example", act: "Search\" at shop.example.\n\n", fields: [("a\nb", "c\nd")], hidden: 0 }
+    assert step_words(step) == "The bot wants to press a button at evil.example."
+    assert shown_fields(step) == [("Button", "Search\" at shop.example."), ("a [U+000A] b", "c\nd")]
 }
 
 test "a no counts at once" {
