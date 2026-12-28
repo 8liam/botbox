@@ -112,6 +112,9 @@ priv fn open_line(bot: Bot, mut line: Line) -> std.os.Fd needs { std.sys.Unix, s
 priv fn do_call(key: str, name: str, arguments: std.json.Value, bot: Bot, mut desk: std.os.Fd, mut line: Line, client: std.os.Fd, mut heard: std.bytes.Bytes) -> str
     needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
     let .Some(clean) = clean_call(name, arguments) else { return answer_text(key, "This tool is not there, or it was not told what it needs.", true) }
+    if name == WATCH_TOOL || name == MESSAGE_TOOL {
+        return if wrong_with_offer(name, arguments) is .Some(wrong) { answer_text(key, wrong, true) } else { answer_text(key, OFFERED, false) }
+    }
     if name == SHELL_TOOL {
         let asked = number_at(arguments, "seconds")
         let seconds = if asked == 0 { SHELL_SECONDS } else if asked > MOST_SHELL_SECONDS { MOST_SHELL_SECONDS } else { asked }
