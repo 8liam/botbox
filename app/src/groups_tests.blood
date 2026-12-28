@@ -147,6 +147,22 @@ test "Enter takes the name out of the menu, and sends after that" {
     }
 }
 
+test "Up in an empty box brings back what the person wrote last" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        let up = heard(.Do { action: .Move { motion: .Up, extend: false } })
+        app.inbox.push(up.clone())
+        app.turn(2 * TICK, 0)
+        assert app.text.text() == ""
+        app.seen.parts = [said(""), said("one")]
+        app.inbox.push(up.clone())
+        app.inbox.push(heard(.Typed { text: "b" }))
+        app.inbox.push(up)
+        app.turn(3 * TICK, 0)
+        assert app.text.text() == "ab"
+    }
+}
+
 test "a group needs a name and two bots" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = open_group()
