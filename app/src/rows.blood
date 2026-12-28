@@ -189,6 +189,11 @@ priv fn lay_part(part: botbox.bots.Part, index: u64, unfolded: Vec<str>, theme: 
             let height = page.height + PART_GAP + if why == "signed-out" { botbox.theme.CONTROL + SIGN_IN_ROOM } else { 0.0 }
             ([page], height)
         }
+        .Waits(text) => {
+            let page = botbox.prose.plain_page(botbox.bots.plain(text), theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
+            let height = page.height + PART_GAP
+            ([page], height)
+        }
         .Watch { name, count } => {
             let page = botbox.prose.plain_page("The price watch \"${botbox.bots.plain(name)}\" saw ${if count == "1" { "a new offer" } else { "$count new offers" }}.", theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
             let height = page.height + PART_GAP

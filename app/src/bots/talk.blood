@@ -20,6 +20,8 @@ pub enum Piece {
     Bot { text: str }
     /// Things done one after the other, without a word between them.
     Deeds { deeds: Vec<Deed> }
+    /// The model's service does not answer, and the program keeps trying. Only ever the last piece.
+    Waits { text: str }
     /// The run is over, and not because the bot was done.
     Ended { why: str, text: str }
     /// A price watch saw something new, and the bot looks into it.
@@ -54,6 +56,7 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
     let text = text_at(value, "text")
     let by = text_at(value, "bot")
     let name = if by == "" { "" } else { text_at(value, "name") }
+    if parts.len() > 0 && parts[parts.len() - 1].piece is .Waits(_) { parts.truncate(parts.len() - 1) }
     match text_at(value, "kind") {
         "person" => parts.push(Part { at, piece: .Person { text } })
         "bot" => if text.trim() != "" { parts.push(Part { at, by, name, piece: .Bot { text: if is_no_find(parts, text) { NOTHING_FOUND } else { text } } }) }
@@ -66,6 +69,7 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
                 parts[parts.len() - 1].piece = .Deeds { deeds }
             } else { parts.push(Part { at, piece: .Deeds { deeds: [deed] } }) }
         }
+        "wait" => parts.push(Part { at, by, name, piece: .Waits { text } })
         "answer" => take_answer(mut parts, text_at(value, "id"), text, text_at(value, "wrong") == "yes")
         "end" => {
             let why = text_at(value, "why")

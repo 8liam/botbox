@@ -154,6 +154,7 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
                     v.row("sign-in", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: SIGN_IN, icon: .Some(.Key) }, .SignIn { bot: if part.by == "" { app.open.clone() } else { part.by.clone() } }) }
                 }
             }
+            .Waits(_) => draw_ended(kit, "waits", laid.pages[0], width, mut v)
             .Watch { .. } => draw_ended(kit, "watch", laid.pages[0], width, mut v)
             .Fresh => v.row("fresh", ui.Box { h: .Fixed(FORGOT_ROW), gap: botbox.theme.GAP_3, align: .Center }) { mut v =>
                 botbox.widgets.divider(mut v, kit, "before")
@@ -261,6 +262,7 @@ priv fn draw_ended(kit: botbox.widgets.Kit, why: str, page: botbox.prose.Page, w
         "limit" => (.Gauge, colors.warning)
         "signed-out" => (.Key, colors.warning)
         "watch" => (.AlarmClock, colors.dim)
+        "waits" => (.CircleAlert, colors.warning)
         _ => (.CircleAlert, colors.danger)
     }
     v.row("ended", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>

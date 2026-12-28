@@ -23,6 +23,15 @@ test "a run that broke off is shown, and forgetting twice counts once" {
     assert parts[0].piece == .Ended { why: "limit", text: "used up" }
 }
 
+test "that a service does not answer shows until something else is said" {
+    let wait = "{\"kind\":\"person\",\"text\":\"hello\"}\n{\"kind\":\"wait\",\"text\":\"Claude is busy.\"}"
+    let parts = parts_of(wait)
+    assert parts.len() == 2 && parts[1].piece == .Waits { text: "Claude is busy." }
+    assert last_word(parts).0 == "hello"
+    let after = parts_of("$wait\n{\"kind\":\"bot\",\"text\":\"Hi.\"}")
+    assert after.len() == 2 && after[1].piece == .Bot { text: "Hi." }
+}
+
 test "the word on a bot survives its file" {
     let step = Step { id: "7", site: "shop.example", to: "pay.example", act: "Buy \"now\"", fields: [("card", "none\n")], hidden: 2 }
     let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false }] }
