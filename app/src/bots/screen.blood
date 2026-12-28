@@ -1,0 +1,113 @@
+// The live picture of a bot's browser, as the engine streams it.
+namespace botbox.bots
+
+/// Straight RGBA.
+pub struct Picture {
+    pub bot: str
+    pub browser: str
+    pub width: u64
+    pub height: u64
+    pub pixels: Vec<u8>
+}
+
+/// A connection that is read piece by piece.
+priv struct Stream {
+    held: std.bytes.Bytes
+}
+
+/// Waits until this many bytes are there. False when the stream ended, or when `goes_on` says no.
+priv fn fill(line: std.os.Fd, mut stream: Stream, count: u64, wish: std.sync.Mutex<Wish>, wanted: Wish) -> bool needs { std.sys.Net, std.sys.Clock } {
+    while stream.held.len() < count {
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(line, mut stream.held, CHUNK_BYTES)
+        match got {
+            .Ok(read) => if read == 0 { return false }
+            .Err(error) => {
+                if error.kind != .WouldBlock || std.tasks.scope_cancelled() || !still_wanted(wish, wanted) { return false }
+                std.sys.Clock.sleep(std.time.millis(4))
+            }
+        }
+    }
+    true
+}
+
+priv fn still_wanted(wish: std.sync.Mutex<Wish>, wanted: Wish) -> bool { std.sync.Mutex.with(wish) { mut now => now.bot == wanted.bot && now.browser == wanted.browser } }
+
+priv fn take_number(mut stream: Stream, at: u64) -> u64 { stream.held.byte(at).to_u64() * 256 + stream.held.byte(at + 1).to_u64() }
+
+/// Shows the browser of the wish for as long as it is wished for.
+pub fn stream_pictures(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, newest: std.sync.Mutex<Option<Picture>>) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, Bell } {
+    while !std.tasks.scope_cancelled() {
+        let wanted = std.sync.Mutex.with(wish) { mut now => now.clone() }
+        if wanted.bot != "" && wanted.browser != "" { stream_one(home, viewer, wish, wanted, newest) }
+        std.sys.Clock.sleep(std.time.millis(LOOK_PAUSE_MS))
+    }
+}
+
+priv fn stream_one(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, wanted: Wish, newest: std.sync.Mutex<Option<Picture>>) needs { std.sys.Fs, std.sys.Net, std.sys.Clock, Bell } {
+    let .Some(page) = page_of(home.bot(wanted.bot)) else { return }
+    let .Some(line) = call(page.port) else { return }
+    defer std.sys.Net.close_quiet(move line)
+    let asked: Option<()> = try {
+        std.sys.Net.send(line, head_text(page, viewer, "GET", "/pixels/${wanted.browser}", 0))?
+        std.sys.Net.set_nonblocking(line, true)?
+    }
+    if asked is .None { return }
+    let stream = Stream { held: std.bytes.Bytes.new() }
+    if !skip_head(line, mut stream, wish, wanted) || !fill(line, mut stream, 4, wish, wanted) { return }
+    let (width, height) = (take_number(mut stream, 0), take_number(mut stream, 2))
+    stream.held.consume(4)
+    if width == 0 || height == 0 || width > MOST_SCREEN_SIDE || height > MOST_SCREEN_SIDE { return }
+    let picture = Picture { bot: wanted.bot.clone(), browser: wanted.browser.clone(), width, height, pixels: [255 for _ in 0..width * height * 4] }
+    let last: u64 = 0
+    let fresh = false
+    loop {
+        // What is there already goes into one picture, and not more of them than an eye can use.
+        if fresh && (stream.held.len() < 8 || std.sys.Clock.now() - last >= FRAME_NS) {
+            last = std.sys.Clock.now()
+            fresh = false
+            std.sync.Mutex.with(newest) { mut place => place = .Some(Picture { pixels: picture.pixels.clone(), bot: picture.bot.clone(), browser: picture.browser.clone(), width, height }) }
+            Bell.ring()
+        }
+        if !fill(line, mut stream, 8, wish, wanted) { return }
+        let (x, y, w, h) = (take_number(mut stream, 0), take_number(mut stream, 2), take_number(mut stream, 4), take_number(mut stream, 6))
+        stream.held.consume(8)
+        if w == 0 || h == 0 { continue }
+        if x + w > width || y + h > height { return }
+        let size = w * h * 4
+        if !fill(line, mut stream, size, wish, wanted) { return }
+        put_part(mut picture, stream.held.view_range(0, size), x, y, w, h)
+        stream.held.consume(size)
+        fresh = true
+    }
+}
+
+/// Copies a changed part into the picture. The fourth byte of the stream means nothing.
+priv fn put_part(mut picture: Picture, part: [u8], x: u64, y: u64, w: u64, h: u64) {
+    let from: u64 = 0
+    for row in 0..h {
+        let to = ((y + row) * picture.width + x) * 4
+        for _ in 0..w {
+            picture.pixels[to] = part[from]
+            picture.pixels[to + 1] = part[from + 1]
+            picture.pixels[to + 2] = part[from + 2]
+            to += 4
+            from += 4
+        }
+    }
+}
+
+/// Reads the head of the answer. False unless it is a good one.
+priv fn skip_head(line: std.os.Fd, mut stream: Stream, wish: std.sync.Mutex<Wish>, wanted: Wish) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let end: u64 = 4
+    loop {
+        if !fill(line, mut stream, end, wish, wanted) { return false }
+        if stream.held.byte(end - 4) == '\r' && stream.held.byte(end - 3) == '\n' && stream.held.byte(end - 2) == '\r' && stream.held.byte(end - 1) == '\n' { break }
+        end += 1
+        if end > MOST_HEAD_BYTES { return false }
+    }
+    let good = std.text.from_utf8_lossy(stream.held.view_range(0, end)).starts_with("HTTP/1.1 200")
+    stream.held.consume(end)
+    good
+}
+
+priv const MOST_HEAD_BYTES: u64 = 8_192

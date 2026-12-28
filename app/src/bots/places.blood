@@ -1,0 +1,86 @@
+// Where the files of the bots are, and the small things that are done with files.
+namespace botbox.bots
+
+/// Something the person has to know.
+@derive(Eq, Show)
+pub struct Trouble { pub text: str }
+
+pub struct Home {
+    pub folder: str
+    /// The program that runs one bot.
+    pub engine: str
+    /// This program, for the keeper.
+    pub own: str
+}
+
+priv fn trouble_of(what: str, error: std.sys.IoError) -> Trouble { Trouble { text: "$what: ${error.kind.message()} (${error.path})" } }
+
+/// Finds the folder of the app and makes it when it is not there yet.
+pub fn find_home() -> Home needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let folder = if std.sys.Env.var_non_empty(HOME_VARIABLE) is .Some(other) { other } else {
+        let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail Trouble { text: "HOME is not set" } }
+        "$home/$APP_FOLDER"
+    }
+    try {
+        for part in [BOTS_FOLDER, MAKING_FOLDER] { std.sys.Fs.make_dir_all("$folder/$part")? }
+        let own = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
+        let beside = "${folder_of(own)}/$ENGINE_NAME"
+        // The sandbox compares real paths, so a link in the folder's name would be in its way.
+        Home { folder: std.sys.Fs.resolve(folder)?, engine: std.sys.Env.var_non_empty(ENGINE_VARIABLE) ?? beside, own }
+    } catch { error => fail trouble_of("the folder of the app", error) }
+}
+
+priv fn folder_of(path: str) -> str {
+    let parts = path.split("/")
+    parts.truncate(parts.len() - 1)
+    std.text.join(parts, "/")
+}
+
+pub fn Home.bot(home: Home, id: str) -> str { "${home.folder}/$BOTS_FOLDER/$id" }
+
+fn Home.making(home: Home, id: str) -> str { "${home.folder}/$MAKING_FOLDER/$id" }
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    let there: Option<bool> = try std.sys.Fs.exists(path)
+    there == .Some(true)
+}
+
+/// The text of a file, trimmed. Empty when there is none.
+priv fn word_in(path: str) -> str needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    (text ?? "").trim().clone()
+}
+
+/// Names in a folder, in the order of the alphabet.
+priv fn names_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(folder)
+    let names: Vec<str> = []
+    for entry in found ?? [] { if !entry.name.starts_with(".") { names.push(entry.name.clone()) } }
+    names.sort()
+    names
+}
+
+/// The last line of a log that says something.
+priv fn last_line(path: str) -> str needs { std.sys.Fs } {
+    let last = ""
+    for line in word_in(path).lines() { if line.trim() != "" { last = line.trim().clone() } }
+    last
+}
+
+/// The end of a file that may be long, from the start of a line on.
+priv fn tail_of(path: str, most: u64) -> str needs { std.sys.Fs } {
+    let read: Option<str> = try {
+        let file = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move file)
+        let size = std.sys.Fs.size(file)?
+        let from = if size > most { size - most } else { 0 }
+        let bytes = std.bytes.Bytes.new()
+        while bytes.len() < size - from { if std.sys.Fs.read_at(file, from + bytes.len(), size - from - bytes.len(), mut bytes)? == 0 { break } }
+        let text = std.text.from_utf8_lossy(bytes)
+        if from == 0 { text } else {
+            let cut: Option<u64> = try text.find("\n")
+            if cut is .Some(at) { text[at + 1..].clone() } else { "" }
+        }
+    }
+    read ?? ""
+}

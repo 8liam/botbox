@@ -1,0 +1,198 @@
+// The keeper: a process of its own that starts and stops the machines and hands the messages over.
+// So bots go on when the window is closed. The window and the keeper only share files.
+namespace botbox.bots
+
+/// What the keeper remembers of a bot.
+priv struct Kept {
+    id: str
+    /// When it was started here, or 0.
+    started: u64 = 0
+    /// When it was sent to rest, or 0.
+    leaving: u64 = 0
+    /// Since when nothing happened.
+    quiet_since: u64
+    /// Starts that failed in a row, and when the next one may be tried.
+    failures: u64 = 0
+    next_try: u64 = 0
+    note: str = ""
+    /// What the file says now.
+    told: str = ""
+}
+
+/// A new process needs a moment before it holds its lock.
+priv const START_GRACE_NS: u64 = 5_000_000_000
+priv const SHELL: str = "/bin/sh"
+
+/// `$0` is the engine, `$1` the folder of the bot. The engine must not end with the keeper.
+priv const START_SCRIPT: str = "set -m; BOTBOX_HOME=\"$1\" /usr/bin/nohup \"$0\" up >\"$1/up.log\" 2>&1 </dev/null &"
+priv const REST_SCRIPT: str = "set -m; BOTBOX_HOME=\"$1\" /usr/bin/nohup \"$0\" down >/dev/null 2>&1 </dev/null &"
+/// `$1` is the prepared machine, `$2` the new folder, `$3` and `$4` its ports, `$5` where the word goes.
+priv const MAKE_SCRIPT: str = "set -m; (BOTBOX_HOME=\"$1\" /usr/bin/nohup \"$0\" new \"$2\" \"$1\" \"$3\" \"$4\" >\"$5/log.txt\" 2>&1; echo $? >\"$5/done.txt\") </dev/null >/dev/null 2>&1 &"
+priv const KEEPER_SCRIPT: str = "set -m; /usr/bin/nohup \"$0\" keeper >\"$1/keeper.log\" 2>&1 </dev/null &"
+
+priv fn run_script(script: str, words: Vec<str>) -> bool needs { std.sys.Process } {
+    let all: Vec<str> = [SHELL, "-c", script.clone()]
+    for word in words { all.push(word.clone()) }
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.argv_command(all))
+    ran is .Some(output) && output.status == .Code(0)
+}
+
+/// Somebody holds the lock in this file.
+priv fn is_locked(path: str) -> bool needs { std.sys.Fs } {
+    if !is_there(path) { return false }
+    let free: Option<bool> = try {
+        let lock = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move lock)
+        let taken: Result<(), std.sys.IoError> = try std.sys.Fs.lock(lock, .SharedNonBlocking)
+        taken.is_ok()
+    }
+    free == .Some(false)
+}
+
+/// Starts the keeper unless it runs. The window calls this at its start and then every now and then.
+pub fn wake_keeper(home: Home) needs { std.sys.Fs, std.sys.Process } {
+    if is_locked("${home.folder}/$KEEPER_LOCK") { return }
+    let _ = run_script(KEEPER_SCRIPT, [home.own.clone(), home.folder.clone()])
+}
+
+/// When this program was built. A keeper of an older build ends, and the window starts a new one.
+priv fn build_of(home: Home) -> i64 needs { std.sys.Fs } {
+    let stat: Option<std.sys.Stat> = try std.sys.Fs.stat(home.own)
+    if stat is .Some(known) { known.modified.ns } else { 0 }
+}
+
+/// The work of the keeper. Ends at once when there is one already.
+pub fn keep(home: Home) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { Trouble } {
+    let lock = try { std.sys.Fs.open("${home.folder}/$KEEPER_LOCK", .ReadWriteCreateNoFollow)? } catch { error => fail trouble_of("the lock of the keeper", error) }
+    defer std.sys.Fs.close_quiet(move lock)
+    let taken: Result<(), std.sys.IoError> = try std.sys.Fs.lock(lock, .ExclusiveNonBlocking)
+    if taken.is_err() { return }
+    let build = build_of(home)
+    let kept: Vec<Kept> = []
+    while build_of(home) == build {
+        keep_turn(home, mut kept)
+        std.sys.Clock.sleep(std.time.millis(KEEPER_PAUSE_MS))
+    }
+}
+
+priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
+    let making = make_bots(home)
+    let now = std.sys.Clock.now()
+    let known: Vec<Kept> = []
+    for id in names_in("${home.folder}/$BOTS_FOLDER") {
+        // A folder without its places is one that is being copied.
+        if !is_there("${home.bot(id)}/$PLACES_FILE") { continue }
+        let before = kept.find({ one => one.id == id })
+        known.push(if before is .Some(one) { one.clone() } else { Kept { id: id.clone(), quiet_since: now } })
+    }
+    kept = known
+    let facts: Vec<Facts> = []
+    let browsers: Vec<Vec<Browser>> = []
+    for at in 0..kept.len() {
+        let (seen, open) = look_at(home, mut kept[at], now)
+        facts.push(seen)
+        browsers.push(open)
+    }
+    let moves = moves_for(facts, making, MOST_AWAKE)
+    for at in 0..kept.len() {
+        take_move(home, mut kept[at], moves[at], now)
+        tell(home, mut kept[at], facts[at], moves[at], browsers[at])
+    }
+}
+
+/// Finds out what holds for one bot.
+priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+    let folder = home.bot(one.id)
+    let locked = is_locked("$folder/$ENGINE_LOCK")
+    let state: Option<str> = if locked && one.leaving == 0 { give_order(folder, "{\"do\":\"state\"}") } else { .None }
+    if !locked { one.leaving = 0 }
+    if one.started > 0 {
+        let running_for = now - one.started
+        if state is .Some(_) {
+            one.started = 0
+            one.failures = 0
+            one.note = ""
+            one.quiet_since = now
+        } else if !locked && running_for > START_GRACE_NS || running_for > START_LIMIT_NS {
+            one.started = 0
+            let reason = last_line("$folder/$ENGINE_LOG")
+            one.note = if reason == "" { "The machine did not start." } else { reason }
+            one.next_try = now + wait_after(one.failures)
+            one.failures += 1
+        }
+    }
+    let gone = is_there("$folder/$GONE_FILE")
+    let open = if state is .Some(_) { browsers_of(folder, KEEPER_VIEWER) ?? [] } else { [] }
+    let asks = false
+    for browser in open { asks = asks || browser.asked is .Some(_) || browser.step is .Some(_) || browser.busy }
+    let due = !gone && (!names_in("$folder/$OUTBOX").is_empty() || has_due_routine(folder))
+    let busy = state == .Some("busy")
+    if busy || asks || due { one.quiet_since = now }
+    let seen = Facts {
+        awake: locked || one.started > 0, ready: state is .Some(_), busy, asks, due, told_to_rest: gone || is_there("$folder/$REST_FILE")
+        idle_ns: now - one.quiet_since, held_back: now < one.next_try
+    }
+    (seen, open)
+}
+
+/// A minute after the first failure, twice as long after each further one.
+priv fn wait_after(failures: u64) -> u64 {
+    let wait = RETRY_NS
+    for _ in 0..failures { if wait < LONGEST_RETRY_NS { wait = wait * 2 } }
+    if wait > LONGEST_RETRY_NS { LONGEST_RETRY_NS } else { wait }
+}
+
+/// The engine does the routines itself, but only while it runs.
+priv fn has_due_routine(folder: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    for name in names_in("$folder/$ROUTINES_FOLDER") {
+        if !name.ends_with(".json") { continue }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(word_in("$folder/$ROUTINES_FOLDER/$name"))
+        if parsed is .Some(routine) && number_at(routine, "next").to_i64() <= now { return true }
+    }
+    false
+}
+
+priv fn take_move(home: Home, mut one: Kept, next: Move, now: u64) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
+    let folder = home.bot(one.id)
+    match next {
+        .Start => {
+            one.note = ""
+            one.started = now
+            if !run_script(START_SCRIPT, [home.engine.clone(), folder.clone()]) { one.started = 1 }
+        }
+        .Rest => {
+            if one.leaving > 0 && now - one.leaving < START_LIMIT_NS { return }
+            one.leaving = now
+            one.started = 0
+            let _ = run_script(REST_SCRIPT, [home.engine.clone(), folder.clone()])
+        }
+        .Hand => hand_over(folder)
+        .Wait | .Nothing => {
+            if is_locked("$folder/$ENGINE_LOCK") { return }
+            // The wish is fulfilled.
+            if is_there("$folder/$REST_FILE") { let _: Option<()> = try std.sys.Fs.remove("$folder/$REST_FILE") }
+            if is_there("$folder/$GONE_FILE") { let _: Option<()> = try std.sys.Fs.remove_tree(folder) }
+        }
+    }
+}
+
+/// Gives the bot its messages, the oldest first. One that it does not take stays for the next turn.
+priv fn hand_over(folder: str) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+    for name in names_in("$folder/$OUTBOX") {
+        let place = "$folder/$OUTBOX/$name"
+        let text = word_in(place)
+        if text != "" && give_order(folder, "{\"do\":\"say\",\"text\":${quote(text)}}") != .Some("taken") { return }
+        let _: Option<()> = try std.sys.Fs.remove(place)
+    }
+}
+
+/// Writes the word on a bot down when it is a new one.
+priv fn tell(home: Home, mut one: Kept, facts: Facts, next: Move, browsers: Vec<Browser>) needs { std.sys.Fs } {
+    let phase: Phase = if one.leaving > 0 { .Resting } else if one.started > 0 { .Starting } else if facts.ready { if facts.busy { .Working } else { .Ready } } else if facts.awake { .Starting }
+        else if next == .Wait { .Waiting } else if one.note != "" && facts.due { .Failed } else { .Resting }
+    let text = now_text(Now { phase, note: if phase == .Failed { one.note.clone() } else { "" }, browsers: browsers.clone() })
+    if text == one.told { return }
+    let kept: Option<()> = try std.sys.Fs.write_atomic("${home.bot(one.id)}/$NOW_FILE", text)
+    if kept.is_some() { one.told = text }
+}

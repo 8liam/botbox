@@ -1,0 +1,70 @@
+// Makes new bots: a copy of the prepared machine, with a name and a job.
+namespace botbox.bots
+
+/// Goes on with the bots in the making, one at a time. Returns how many machines that takes now.
+priv fn make_bots(home: Home) -> u64 needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    for id in names_in("${home.folder}/$MAKING_FOLDER") {
+        let place = home.making(id)
+        // The window writes the name last.
+        if !is_there("$place/$NAME_FILE") { continue }
+        if !is_there("$place/$STARTED_FILE") {
+            begin_making(home, id)
+            return 1
+        }
+        match word_in("$place/$DONE_FILE") {
+            "" => return 1
+            "0" => end_making(home, id)
+            // The window shows why, and the person decides.
+            _ => {}
+        }
+    }
+    0
+}
+
+priv fn begin_making(home: Home, id: str) needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    let place = home.making(id)
+    let begun: Option<()> = try std.sys.Fs.write_atomic("$place/$STARTED_FILE", "")
+    if begun is .None { return }
+    let used: Vec<u16> = []
+    for other in names_in("${home.folder}/$BOTS_FOLDER") {
+        let places = word_in("${home.bot(other)}/$PLACES_FILE")
+        for name in ["ssh", "watch"] { if port_in(places, name) is .Some(port) { used.push(port) } }
+    }
+    let port = free_pair(used)
+    if !run_script(MAKE_SCRIPT, [home.engine.clone(), "${home.folder}/$PREPARED_FOLDER", home.bot(id), "$port", "${port + 1}", place.clone()]) {
+        let _: Option<()> = try std.sys.Fs.write_atomic("$place/$DONE_FILE", "1")
+    }
+}
+
+/// The first of two ports that no bot has and nobody listens on.
+priv fn free_pair(used: Vec<u16>) -> u16 needs { std.sys.Net } {
+    let port = FIRST_PORT
+    while port < LAST_PORT {
+        let first = port.to_u16()
+        if !used.contains(first) && !used.contains(first + 1) && is_free(first) && is_free(first + 1) { return first }
+        port += 2
+    }
+    LAST_PORT.to_u16()
+}
+
+priv fn is_free(port: u16) -> bool needs { std.sys.Net } {
+    let taken: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})
+    match move taken {
+        .Ok(listener) => {
+            std.sys.Net.close_quiet(move listener)
+            true
+        }
+        .Err(_) => false
+    }
+}
+
+/// What the person wrote moves in with the machine.
+priv fn end_making(home: Home, id: str) needs { std.sys.Fs } {
+    let place = home.making(id)
+    let folder = home.bot(id)
+    let moved: Option<()> = try {
+        for name in [JOB_FILE, MODEL_FILE, SITES_FILE, OUTBOX, NAME_FILE] { if is_there("$place/$name") { std.sys.Fs.rename("$place/$name", "$folder/$name")? } }
+        std.sys.Fs.remove_tree(place)?
+    }
+    if moved is .None { return }
+}

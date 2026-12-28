@@ -1,0 +1,87 @@
+// Names of files, limits and times.
+namespace botbox.bots
+
+/// Below the person's home folder.
+priv const APP_FOLDER: str = ".botbox-app"
+/// Another folder in its place, for tests.
+priv const HOME_VARIABLE: str = "BOTBOX_APP_HOME"
+/// The engine, when it is not beside this program.
+priv const ENGINE_VARIABLE: str = "BOTBOX_ENGINE"
+priv const ENGINE_NAME: str = "botbox"
+
+/// A machine that no agent has used. New bots get a copy of it.
+priv const PREPARED_FOLDER: str = "prepared"
+priv const BOTS_FOLDER: str = "bots"
+/// Bots that the keeper still has to make.
+priv const MAKING_FOLDER: str = "making"
+priv const KEEPER_LOCK: str = "keeper.lock"
+priv const KEEPER_LOG: str = "keeper.log"
+
+// Files of a bot that the window writes.
+priv const NAME_FILE: str = "name.txt"
+/// One file for each message that the bot has not been given yet.
+priv const OUTBOX: str = "outbox"
+/// The person wants the machine to rest now.
+priv const REST_FILE: str = "rest"
+/// The person deletes the bot.
+priv const GONE_FILE: str = "gone"
+
+/// The rule that opens every public site. A new bot starts with it: it is there to look around, and
+/// its machine holds nothing of the person.
+pub const EVERY_SITE: str = "*"
+
+/// The keeper writes this one.
+priv const NOW_FILE: str = "now.json"
+
+// Files of a bot that belong to the engine.
+priv const JOB_FILE: str = "job.txt"
+priv const MODEL_FILE: str = "model.txt"
+priv const SITES_FILE: str = "sites.txt"
+priv const PLACES_FILE: str = "bot.txt"
+priv const TALK_FILE: str = "talk.jsonl"
+priv const TALK_SOCKET: str = "talk.sock"
+priv const ENGINE_LOCK: str = "botbox.lock"
+priv const ENGINE_LOG: str = "up.log"
+priv const WATCH_FILE: str = "watch.txt"
+priv const ROUTINES_FOLDER: str = "routines"
+priv const BOT_VARIABLE: str = "BOTBOX_HOME"
+
+// Files of a bot in the making.
+priv const MAKING_LOG: str = "log.txt"
+priv const DONE_FILE: str = "done.txt"
+priv const STARTED_FILE: str = "started"
+
+/// Machines that run at once. One takes 0.7 to 1.5 GB when idle and up to 4.8 GB after hard work.
+pub const MOST_AWAKE: u64 = 2
+/// A machine rests after this long without anything to do.
+priv const REST_AFTER_NS: u64 = 1_200_000_000_000
+/// And after this long when another bot waits for the room.
+priv const YIELD_AFTER_NS: u64 = 30_000_000_000
+/// How long a start may take. It is about five seconds.
+priv const START_LIMIT_NS: u64 = 120_000_000_000
+priv const MAKE_LIMIT_NS: u64 = 300_000_000_000
+/// After a failed start, doubled each time up to the longest.
+priv const RETRY_NS: u64 = 60_000_000_000
+priv const LONGEST_RETRY_NS: u64 = 3_600_000_000_000
+
+priv const KEEPER_PAUSE_MS: i64 = 300
+priv const LOOK_PAUSE_MS: i64 = 250
+priv const ORDER_LIMIT_NS: u64 = 3_000_000_000
+priv const MOST_ANSWER_BYTES: u64 = 4_194_304
+priv const CHUNK_BYTES: u64 = 65_536
+/// The end of a long talk that the window reads.
+priv const MOST_TALK_BYTES: u64 = 1_048_576
+
+/// New bots get pairs of ports from here on: the first for the machine, the second for its screens.
+priv const FIRST_PORT: u64 = 60_800
+priv const LAST_PORT: u64 = 60_998
+
+pub const MOST_NAME_LETTERS: u64 = 40
+
+/// How this window calls itself at a bot's screens, and how the keeper does.
+priv const VIEWER_BYTES: u64 = 8
+priv const KEEPER_VIEWER: str = "0000000000000000"
+
+/// Frames of a screen a second, at most.
+priv const FRAME_NS: u64 = 66_000_000
+priv const MOST_SCREEN_SIDE: u64 = 4_096

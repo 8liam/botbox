@@ -1,0 +1,252 @@
+// What runs beside the window: it looks after the files of the bots and carries out what the person
+// does. The window only draws what comes from here.
+namespace botbox.bots
+
+/// Wakes the window.
+pub service Bell {
+    fn ring()
+}
+
+/// What the window shows, so that only this is looked up.
+@derive(Eq)
+pub struct Wish {
+    /// The open bot. Empty when none is.
+    pub bot: str = ""
+    /// The browser on the screen. Empty when none is.
+    pub browser: str = ""
+    /// The person has the mouse and the keyboard of that browser.
+    pub control: bool = false
+}
+
+/// Something the person does.
+@derive(Eq, Show)
+pub enum Order {
+    Create { id: str, name: str, job: str, first: str }
+    /// Removes a bot whose making failed.
+    Forget { id: str }
+    Say { id: str, text: str }
+    /// Ends the run and drops the messages that wait.
+    Stop { id: str }
+    Fresh { id: str }
+    Rest { id: str }
+    Delete { id: str }
+    Describe { id: str, name: str, job: str, model: str, sites: Vec<str> }
+    /// Yes or no to a step that waits.
+    Answer { id: str, browser: str, step: str, yes: bool }
+    /// Go on without the person's help on this site.
+    Skip { id: str, browser: str }
+    /// Moves of the person's hand, in the words of the engine.
+    Hands { id: str, browser: str, moves: Vec<str> }
+    Give { id: str, browser: str }
+}
+
+/// One look at everything.
+@derive(Eq)
+pub struct Seen {
+    pub bots: Vec<Bot>
+    /// The talk of this bot.
+    pub talk_of: str = ""
+    pub parts: Vec<Part> = []
+    /// Something that did not work.
+    pub trouble: str = ""
+}
+
+/// The files of a talk only grow, so they are read again when their length has changed.
+priv struct Known {
+    id: str
+    size: u64
+    parts: Vec<Part>
+}
+
+/// Names that sort by time.
+priv fn new_message_name() -> str needs { std.sys.Clock } { "${std.sys.Clock.wall().ns / 1_000_000}.txt" }
+
+/// Looks and obeys until the channel is closed.
+pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.sync.Channel<Order>, seen: std.sync.Channel<Seen>)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, Bell } {
+    let known: Vec<Known> = []
+    let shown: Option<Seen> = .None
+    let last_look: u64 = 0
+    loop {
+        let trouble = ""
+        match orders.recv_timeout(LOOK_PAUSE_NS) {
+            .Ok(order) => {
+                let done: Result<(), Trouble> = try obey(home, viewer, order)
+                if done is .Err(wrong) { trouble = wrong.text.clone() }
+                // The hand has to feel light, so looking has to wait for a while.
+                if order is .Hands { .. } && std.sys.Clock.now() - last_look < LOOK_PAUSE_NS { continue }
+            }
+            .Err(.Timeout) => {}
+            .Err(.Closed) => return
+        }
+        last_look = std.sys.Clock.now()
+        wake_keeper(home)
+        let now = std.sync.Mutex.with(wish) { mut wanted => wanted.clone() }
+        let look = look_around(home, viewer, now, mut known)
+        look.trouble = trouble
+        if shown is .Some(before) && before == look { continue }
+        shown = .Some(look.clone())
+        if seen.try_send(look).is_ok() { Bell.ring() }
+    }
+}
+
+priv const LOOK_PAUSE_NS: u64 = 250_000_000
+
+/// One look at all the bots.
+pub fn look_once(home: Home, viewer: str, wish: Wish) -> Seen needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let known: Vec<Known> = []
+    look_around(home, viewer, wish, mut known)
+}
+
+priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) -> Seen needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let has_keeper = is_locked("${home.folder}/$KEEPER_LOCK")
+    let seen = Seen { bots: [], talk_of: wish.bot.clone() }
+    for id in names_in("${home.folder}/$MAKING_FOLDER") {
+        let place = home.making(id)
+        if !is_there("$place/$NAME_FILE") { continue }
+        let done = word_in("$place/$DONE_FILE")
+        let failed = done != "" && done != "0"
+        seen.bots.push(Bot {
+            id: id.clone(), name: word_in("$place/$NAME_FILE"), job: word_in("$place/$JOB_FILE"), model: "", sites: sites_in(place), unsent: unsent_in(place), last: "", last_at: time_of(id)
+            now: Now { phase: if failed { .Failed } else { .Making }, note: if failed { last_line("$place/$MAKING_LOG") } else { "" } }
+        })
+    }
+    for id in names_in("${home.folder}/$BOTS_FOLDER") {
+        let folder = home.bot(id)
+        if !is_there("$folder/$NAME_FILE") || is_there("$folder/$GONE_FILE") { continue }
+        let parts = read_talk(folder, id, mut known)
+        let (last, last_at) = last_word(parts)
+        // What a keeper said that is gone does not hold.
+        let now = if has_keeper { now_in(word_in("$folder/$NOW_FILE")) } else { Now {} }
+        if id == wish.bot {
+            if now.phase.is_awake() && now.phase != .Starting && browsers_of(folder, viewer) is .Some(open) { now.browsers = open }
+            seen.parts = parts
+        }
+        seen.bots.push(Bot {
+            id: id.clone(), name: word_in("$folder/$NAME_FILE"), job: word_in("$folder/$JOB_FILE"), model: word_in("$folder/$MODEL_FILE"), sites: sites_in(folder), now, unsent: unsent_in(folder), last
+            last_at: if last_at > 0 { last_at } else { time_of(id) }
+        })
+    }
+    seen.bots.sort_by_key({ one => -one.last_at })
+    seen
+}
+
+priv const DIGITS: str = "0123456789abcdefghijklmnopqrstuvwxyz"
+priv const LONGEST_ID: u64 = 7
+
+/// The name of a new bot's folder: the second it is made in, with 36 digits. It has to be short,
+/// because macOS allows only 103 letters for the whole name of a socket in there.
+pub fn id_for(wall_ns: i64) -> str {
+    let left = std.num.max(wall_ns / 1_000_000_000, 0).to_u64()
+    let id = ""
+    while left > 0 {
+        id = "${DIGITS[left % 36..left % 36 + 1]}$id"
+        left = left / 36
+    }
+    id
+}
+
+/// When the bot with this folder was made, in nanoseconds since 1970. 0 when the name says nothing.
+pub fn time_of(id: str) -> i64 {
+    if id.len() > LONGEST_ID { return 0 }
+    let seconds: i64 = 0
+    for letter in id.chars() {
+        let digit: i64 = if letter >= '0' && letter <= '9' { (letter - '0').to_i64() } else if letter >= 'a' && letter <= 'z' { (letter - 'a').to_i64() + 10 } else { return 0 }
+        seconds = seconds * 36 + digit
+    }
+    seconds * 1_000_000_000
+}
+
+priv fn sites_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [line.trim().clone() for line in word_in("$folder/$SITES_FILE").lines() if line.trim() != ""] }
+
+/// The sites in what the person typed, or the first word that cannot be one. The engine looks at
+/// each rule again.
+pub fn sites_of(text: str) -> Result<Vec<str>, str> {
+    let sites: Vec<str> = []
+    for word in std.text.ascii_lower_str(text).replace(",", " ").replace("\n", " ").split(" ") {
+        if word == "" || sites.contains(word) { continue }
+        let name = if word.starts_with("*.") { word[2..].clone() } else { word.clone() }
+        if word != EVERY_SITE && (!name.contains(".") || name.contains("*") || name.contains("/") || name.contains(":")) { return .Err(word.clone()) }
+        sites.push(word.clone())
+    }
+    .Ok(sites)
+}
+
+priv fn unsent_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [word_in("$folder/$OUTBOX/$name") for name in names_in("$folder/$OUTBOX")] }
+
+priv fn read_talk(folder: str, id: str, mut known: Vec<Known>) -> Vec<Part> needs { std.sys.Fs } {
+    let stat: Option<std.sys.Stat> = try std.sys.Fs.stat("$folder/$TALK_FILE")
+    let size = if stat is .Some(found) { found.len } else { 0 }
+    for at in 0..known.len() {
+        if known[at].id != id { continue }
+        if known[at].size != size {
+            known[at].parts = parts_of(tail_of("$folder/$TALK_FILE", MOST_TALK_BYTES))
+            known[at].size = size
+        }
+        return known[at].parts.clone()
+    }
+    let parts = if size == 0 { [] } else { parts_of(tail_of("$folder/$TALK_FILE", MOST_TALK_BYTES)) }
+    known.push(Known { id: id.clone(), size, parts: parts.clone() })
+    parts
+}
+
+pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } fails { Trouble } {
+    try {
+        match order {
+            .Create { id, name, job, first } => {
+                let place = home.making(id)
+                std.sys.Fs.make_dir_all("$place/$OUTBOX")?
+                if job.trim() != "" { std.sys.Fs.write_atomic("$place/$JOB_FILE", "${job.trim()}\n")? }
+                if first.trim() != "" { std.sys.Fs.write_atomic("$place/$OUTBOX/${new_message_name()}", first)? }
+                std.sys.Fs.write_atomic("$place/$SITES_FILE", "$EVERY_SITE\n")?
+                // The keeper begins when it sees the name.
+                std.sys.Fs.write_atomic("$place/$NAME_FILE", "${name.trim()}\n")?
+            }
+            .Forget(id) => std.sys.Fs.remove_tree(home.making(id))?
+            .Say { id, text } => {
+                let place = if is_there(home.making(id)) { home.making(id) } else { home.bot(id) }
+                std.sys.Fs.make_dir_all("$place/$OUTBOX")?
+                std.sys.Fs.write_atomic("$place/$OUTBOX/${new_message_name()}", text)?
+            }
+            .Stop(id) => {
+                let folder = home.bot(id)
+                for name in names_in("$folder/$OUTBOX") { std.sys.Fs.remove("$folder/$OUTBOX/$name")? }
+                let _ = give_order(folder, "{\"do\":\"stop\"}")
+            }
+            .Fresh(id) => {
+                let said = give_order(home.bot(id), "{\"do\":\"fresh\"}")
+                if said != .Some("fresh") { fail std.sys.io(.Invalid, "the bot has to be awake, and not in the middle of something") }
+            }
+            .Rest(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$REST_FILE", "")?
+            .Delete(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$GONE_FILE", "")?
+            .Describe { id, name, job, model, sites } => {
+                let folder = home.bot(id)
+                std.sys.Fs.write_atomic("$folder/$JOB_FILE", "${job.trim()}\n")?
+                std.sys.Fs.write_atomic("$folder/$MODEL_FILE", "${model.trim()}\n")?
+                std.sys.Fs.write_atomic("$folder/$SITES_FILE", "${std.text.join(sites, "\n")}\n")?
+                std.sys.Fs.write_atomic("$folder/$NAME_FILE", "${name.trim()}\n")?
+            }
+            .Answer { id, browser, step, yes } => {
+                if !act_on(home.bot(id), viewer, if yes { "allow" } else { "refuse" }, browser, step) { fail std.sys.io(.Invalid, "the step is gone or has changed") }
+            }
+            .Skip { id, browser } => { let _ = act_on(home.bot(id), viewer, "skip", browser, "") }
+            .Hands { id, browser, moves } => { let _ = act_on(home.bot(id), viewer, "hand", browser, std.text.join(moves, "\n")) }
+            .Give { id, browser } => { let _ = act_on(home.bot(id), viewer, "give", browser, "") }
+        }
+    } catch { error => fail Trouble { text: "That did not work: ${error.path}." } }
+}
+
+/// Keeps the control of the browser on the screen for as long as the person wants it: the engine
+/// takes it back when nobody asks for it any more.
+pub fn hold_control(home: Home, viewer: str, wish: std.sync.Mutex<Wish>) needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let held = ""
+    while !std.tasks.scope_cancelled() {
+        let now = std.sync.Mutex.with(wish) { mut wanted => wanted.clone() }
+        if now.control && now.browser != "" {
+            let kept = act_on(home.bot(now.bot), viewer, if held == now.browser { "renew" } else { "take" }, now.browser, "")
+            held = if kept { now.browser.clone() } else { "" }
+            if !kept { std.sync.Mutex.with(wish) { mut wanted => if wanted == now { wanted.control = false } } }
+        } else { held = "" }
+        std.sys.Clock.sleep(std.time.millis(LOOK_PAUSE_MS))
+    }
+}

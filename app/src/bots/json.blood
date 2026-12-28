@@ -1,0 +1,36 @@
+// Small helpers around JSON.
+namespace botbox.bots
+
+priv fn quote(text: str) -> str { std.json.Value.Str { value: text.clone() }.encode() }
+
+priv fn text_at(value: std.json.Value, key: str) -> str { if value.get_view(key) is .Some(found) { (found.as_str() ?? "").clone() } else { "" } }
+
+priv fn number_at(value: std.json.Value, key: str) -> u64 { if value.get_view(key) is .Some(found) { found.as_u64() ?? 0 } else { 0 } }
+
+priv fn flag_at(value: std.json.Value, key: str) -> bool { if value.get_view(key) is .Some(found) { found.as_bool() ?? false } else { false } }
+
+/// A machine can write anything into its texts. Characters that hide or turn text are shown by their
+/// numbers, so that the person sees what is there.
+pub fn plain(text: str) -> str {
+    let out = ""
+    for letter in text.chars() {
+        let code = letter
+        if is_hiding(code) { out.push("[U+${std.text.ascii_upper_str(hex_of(code))}]") } else { out.push_char(letter) }
+    }
+    out
+}
+
+priv fn hex_of(code: u32) -> str {
+    let digits = std.enc.hex_str([(code / 65_536).to_u8(), (code / 256 % 256).to_u8(), (code % 256).to_u8()])
+    if digits.starts_with("00") { digits[2..].clone() } else { digits }
+}
+
+priv const HIDING: [(u32, u32); 17] = [
+    (0x0000, 0x0009), (0x000b, 0x001f), (0x007f, 0x009f), (0x00ad, 0x00ad), (0x034f, 0x034f), (0x061c, 0x061c), (0x115f, 0x1160), (0x17b4, 0x17b5),
+    (0x180e, 0x180e), (0x200b, 0x200f), (0x2028, 0x202e), (0x2060, 0x206f), (0x3164, 0x3164), (0xfe00, 0xfe0f), (0xfeff, 0xfeff), (0xffa0, 0xffa0), (0xe0000, 0xe0fff),
+]
+
+priv fn is_hiding(code: u32) -> bool {
+    for (first, last) in HIDING { if code >= first && code <= last { return true } }
+    false
+}

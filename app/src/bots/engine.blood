@@ -1,0 +1,93 @@
+// Talks to the engine of a running bot: orders over its socket, and the list of its browsers and
+// what a person does with them over its page on this Mac.
+namespace botbox.bots
+
+/// Sends and reads until the other side is done. None when it is not there or takes too long.
+priv fn converse(line: std.os.Fd, words: str) -> Option<str> needs { std.sys.Net, std.sys.Clock } {
+    let heard = std.bytes.Bytes.new()
+    let whole: Option<()> = try {
+        std.sys.Net.send(line, words)?
+        std.sys.Net.set_nonblocking(line, true)?
+        let started = std.sys.Clock.now()
+        loop {
+            let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(line, mut heard, CHUNK_BYTES)
+            match got {
+                .Ok(count) => if count == 0 { break }
+                .Err(error) => {
+                    if error.kind != .WouldBlock || std.sys.Clock.now() - started > ORDER_LIMIT_NS { fail error }
+                    std.sys.Clock.sleep(std.time.millis(1))
+                }
+            }
+            if heard.len() > MOST_ANSWER_BYTES { fail std.sys.io(.Invalid, "the answer of the engine") }
+        }
+    }
+    if whole is .None { return .None }
+    .Some(std.text.from_utf8_lossy(heard))
+}
+
+/// Gives one order to a running bot. None when it does not run.
+priv fn give_order(folder: str, order: str) -> Option<str> needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Unix.connect("$folder/$TALK_SOCKET")
+    let line = match move connected { .Ok(open) => open, .Err(_) => return .None }
+    defer std.sys.Net.close_quiet(move line)
+    let .Some(said) = converse(line, "$order\n") else { return .None }
+    if said.trim() == "" { .None } else { .Some(said.trim().clone()) }
+}
+
+/// The way to the page of a bot.
+priv struct Page {
+    port: u16
+    token: str
+}
+
+priv fn page_of(folder: str) -> Option<Page> needs { std.sys.Fs } {
+    let token = word_in("$folder/$WATCH_FILE")
+    if token == "" { return .None }
+    let .Some(port) = port_in(word_in("$folder/$PLACES_FILE"), "watch") else { return .None }
+    .Some(Page { port, token })
+}
+
+/// The port in a line such as `ssh 60800`.
+pub fn port_in(text: str, name: str) -> Option<u16> {
+    for line in text.lines() {
+        if !line.starts_with("$name ") { continue }
+        let number: Option<u64> = try std.text.parse_u64(line[name.len() + 1..])
+        if number is .Some(port) && port > 0 && port <= 65_535 { return .Some(port.to_u16()) }
+    }
+    .None
+}
+
+priv fn head_text(page: Page, viewer: str, method: str, path: str, length: u64) -> str {
+    "$method $path HTTP/1.1\r\nHost: 127.0.0.1:${page.port}\r\nX-Botbox-Token: ${page.token}\r\nX-Botbox-Viewer: $viewer\r\nContent-Length: $length\r\n\r\n"
+}
+
+priv fn call(port: u16) -> Option<std.os.Fd> needs { std.sys.Net } {
+    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)
+    match move connected { .Ok(line) => .Some(move line), .Err(_) => .None }
+}
+
+/// Asks the page. None unless the answer is a good one.
+priv fn ask_page(page: Page, viewer: str, method: str, path: str, body: str) -> Option<str> needs { std.sys.Net, std.sys.Clock } {
+    let .Some(line) = call(page.port) else { return .None }
+    defer std.sys.Net.close_quiet(move line)
+    let .Some(said) = converse(line, "${head_text(page, viewer, method, path, body.len())}$body") else { return .None }
+    if !said.starts_with("HTTP/1.1 2") { return .None }
+    let end: Option<u64> = try said.find("\r\n\r\n")
+    let .Some(at) = end else { return .None }
+    .Some(said[at + 4..].clone())
+}
+
+/// The browsers that run now, as this viewer may use them.
+priv fn browsers_of(folder: str, viewer: str) -> Option<Vec<Browser>> needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let .Some(page) = page_of(folder) else { return .None }
+    let .Some(said) = ask_page(page, viewer, "GET", "/windows", "") else { return .None }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(said)
+    let .Some(list) = parsed else { return .None }
+    browsers_in(list)
+}
+
+/// `act` is one of take, renew, give, skip, allow, refuse and hand.
+priv fn act_on(folder: str, viewer: str, act: str, browser: str, body: str) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
+    let .Some(page) = page_of(folder) else { return false }
+    ask_page(page, viewer, "POST", "/$act/$browser", body).is_some()
+}
