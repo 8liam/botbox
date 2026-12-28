@@ -100,7 +100,8 @@ pub fn start_machine(bot: Bot, gap: Gap, wait_sec: u64) needs { std.sys.Fs, std.
     // Half a machine is worse than none.
     let stopped: Result<(), Problem> = if started is .Err(_) { try end_failed(bot) } else { try stop_machine(bot) }
     let left = if stopped is .Err(problem) { " It may still run: ${problem.text}" } else { "" }
-    let why = if started is .Err(problem) { problem.text.clone() } else { "the machine came up without its seal and was stopped." }
+    // The app shows the last line, and Lima's words tell a person nothing.
+    let why = if started is .Err(problem) { "${problem.text}\nIts computer did not come up." } else { "the machine came up without its seal and was stopped." }
     fail Problem { text: "$why$left" }
 }
 
