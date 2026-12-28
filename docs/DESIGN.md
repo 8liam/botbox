@@ -96,7 +96,7 @@ What stays open: the agent can repeat into the machine whatever stands in its co
 
 ## Talks and groups
 
-The direct talk with the person lies in the bot's folder. A bot can also take part in groups with other bots. Whoever runs a group hands each bot its turns, and botbox keeps the bot's side of it in `rooms/NAME`: a session of the agent program and a `talk.jsonl` of its own, so a group knows nothing of the direct talk and nothing of another group. All talks of a bot share its machine, its notes, its limits and its share of the day, and are worked on one after the other.
+The direct talk with the person lies in the bot's folder. A bot can also take part in groups with other bots. Whoever runs a group hands each bot its turns, and botbox keeps the bot's side of it in `rooms/NAME`: a session of the agent program and a `talk.jsonl` of its own, so a group knows nothing of the direct talk and nothing of another group. All talks of a bot share its machine, its notes, its limits and its share of the day, and are worked on one after the other. The order `room` tells which of the rooms is worked on now, so an app can show what the bot asks for in the right place.
 
 An order for a turn holds what was said since the last one, each entry with its speaker. The agent gets it as one JSON object in a line. A bot's text cannot leave its own line, so it cannot pass for the person's. The standing text of a turn says that only the person's lines are instructions and that other bots are read like a page. That is a request to a model and no wall. What follows from it:
 

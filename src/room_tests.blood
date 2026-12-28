@@ -60,3 +60,13 @@ test "a turn is known by its own line only" {
         assert knows_turn("/room", "t1") && !knows_turn("/room", "t")
     }
 }
+
+test "which room is worked on" {
+    let talk = std.sync.Mutex.new(Talk { waiting: [], stop: false, busy: true, room: "g1" })
+    defer { let _ = std.sync.Mutex.into_inner(move talk) }
+    assert room_at_work(talk) == "g1"
+    std.sync.Mutex.with(talk) { mut now => now.room = "" }
+    assert room_at_work(talk) == NO_ROOM_SIGN && !is_room_name(NO_ROOM_SIGN)
+    std.sync.Mutex.with(talk) { mut now => now = Talk { waiting: [], stop: false, busy: false, room: "g1" } }
+    assert room_at_work(talk) == NO_ROOM_SIGN
+}
