@@ -223,6 +223,7 @@ nobody is signed in there, it says so and has the button for it.
 | Key | Does |
 |---|---|
 | Cmd+N | new bot |
+| Cmd+Shift+N | new group |
 | Cmd+1 to 9 | opens a bot or a group, in the order of the list from the top, with the sentence last |
 | Cmd+Shift+] and [ | the next one and the one before |
 | Cmd+E | edits the open bot or group |
@@ -235,8 +236,12 @@ nobody is signed in there, it says so and has the button for it.
 | Cmd+Q | ends the app. The bots go on |
 
 While a question such as "Delete bot" is open, only Escape works. While the person has the mouse of a
-bot's browser, the other keys go there. The library makes the menu bar and takes no items from an app, so
-only Close and Quit are in a menu. The settings list the keys.
+bot's browser, the other keys go there. The settings list the keys.
+
+**Menus** (`app/menus.blood`, `native/menu.c`): the library makes the menu bar and takes no items from an app, so
+the app puts its own in with AppKit. An item only shows a key, and a click on it sends that key to the
+window. The keys themselves pass by the menus. So `App.message_of` alone says what a command does and
+whether it can do anything now, and an item that cannot is grey.
 
 **Closing** (`native/window.c`) hides the app, like Cmd+H, and it goes on telling the person what is new. A
 click on its icon in the Dock or on a notification shows the window again. The library ends the app

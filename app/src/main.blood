@@ -3,7 +3,7 @@ namespace botbox
 
 pub fn main() -> u8 {
     provide {
-        std.sys.Host, ui.WindowHost, native.WindowSys, std.tasks.Tasks = std.tasks.PoolTasks, ui.desktop.DesktopSys, ui.desktop.Host.Live
+        std.sys.Host, ui.WindowHost, native.WindowSys, native.MenuSys, std.tasks.Tasks = std.tasks.PoolTasks, ui.desktop.DesktopSys, ui.desktop.Host.Live
     } {
         let mode = try { parse_arguments(std.os.args())? } catch { bad => return refuse("${bad.text}\n\n$USAGE") }
         let ended: Result<(), WindowFailed> = match mode {

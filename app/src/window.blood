@@ -45,7 +45,7 @@ fn kit_for(host: u64, appearance: botbox.look.Appearance) -> botbox.widgets.Kit 
 /// Opens the window and stays until it closes.
 fn run_window()
     needs {
-        ui.WindowHost, ui.desktop.Host, native.WindowSys, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock,
+        ui.WindowHost, ui.desktop.Host, native.WindowSys, native.MenuSys, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock,
         std.sys.Process, std.sys.Random, std.tasks.Tasks
     } fails { WindowFailed } {
     let home = try { botbox.bots.find_home()? } catch { trouble => fail WindowFailed { reason: trouble.text.clone() } }
@@ -92,7 +92,7 @@ priv fn open_and_run(
     seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
     shelf: std.sync.Mutex<botbox.bots.Shelf>, doorbell: std.os.Fd,
 )
-    needs { ui.WindowHost, ui.desktop.Host, native.WindowSys, std.sys.Net, std.sys.Clock, std.sys.Process } fails { WindowFailed } {
+    needs { ui.WindowHost, ui.desktop.Host, native.WindowSys, native.MenuSys, std.sys.Net, std.sys.Clock, std.sys.Process } fails { WindowFailed } {
     let appearance = system_look()
     let runner = ui.app.Runner.open<ui.app.Main, Msg>()
     defer runner.close()
@@ -103,6 +103,7 @@ priv fn open_and_run(
     if !runner.is_open(ui.app.MAIN) { fail WindowFailed { reason: NO_WINDOW } }
     let size = if native.keep_window(TITLE) is .Some((w, h)) { Room { w, h } } else { Room { w: WIDTH, h: HEIGHT } }
     let _ = native.close_hides(TITLE)
+    fill_menus()
     let host = runner.window_handle(ui.app.MAIN)
     botbox.prose.load_faces(host)
     let kit = kit_for(host, appearance)
@@ -119,7 +120,7 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
     seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
     shelf: std.sync.Mutex<botbox.bots.Shelf>, doorbell: std.os.Fd,
 )
-    needs { ui.WindowHost, ui.desktop.Host, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Net, std.sys.Clock } {
+    needs { ui.WindowHost, ui.desktop.Host, native.MenuSys, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Net, std.sys.Clock } {
     let host = runner.window_handle(ui.app.MAIN)
     // Something the window drew only now, and that gets the keyboard next.
     let focus: Option<ui.Id> = .None
@@ -134,6 +135,7 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
         if exchange(mut session.app, wish, orders, seen, newest, clock, host) || is_due || recalled { runner.invalidate(ui.app.MAIN) }
         put_wanted(mut session.app, shelf)
         show_calls(session.app, mut badge)
+        native.allow_items(session.app.open_commands())
         if tell(mut session.app, mut tidings) { runner.wake_now() }
         for link in std.mem.take(mut session.app.links) { open_link(mut session.app, link) }
         if std.mem.replace(mut session.app.wants_settings, false) {

@@ -104,3 +104,23 @@ test "the menu with the models hears the keys, and the message box under it does
         assert !app.choosing && app.page == .Talk
     }
 }
+
+test "the menu bar offers what its key can do now" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        app.inbox.push(.Open { id: "idle" })
+        app.turn(app.now_ns + 1, 0)
+        assert app.message_of(.Stop) is .None && app.message_of(.FindNext) is .None
+        assert app.message_of(.Edit) is .Some(.Edit) && app.message_of(.NewGroup) is .Some(.NewGroup)
+        press(mut app, .Char { ch: 'n' }, ui.Mods { cmd: true, shift: true })
+        assert app.page == .NewGroup && app.message_of(.Edit) is .None
+        app.deleting = true
+        assert app.open_commands() == 0
+    }
+}
+
+test "no two commands have the same key" {
+    let all = commands()
+    for at in 0..all.len() { for other in at + 1..all.len() { assert !(all[at].key == all[other].key && all[at].shift == all[other].shift) } }
+}

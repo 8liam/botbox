@@ -1,5 +1,5 @@
-// The keys that work anywhere in the window. The library makes the menu bar itself and takes no items
-// from an app, so these keys stand in no menu. Close, Quit and Minimize are in its menus.
+// The keys that work anywhere in the window. Those with Cmd stand in the menus, except the ones for the
+// places in the list.
 namespace botbox
 
 /// The bots and groups in the order in which the list names them, from the top to the bottom.
@@ -35,21 +35,8 @@ fn hear_keys(app: App, mut v: ui.View<Msg>) {
     if app.deleting || app.clearing { return }
     if app.finding is .Some(_) { v.key(.Escape, none, .Find { event: .Close }) } else if app.mention() is .Some(_) { v.key(.Escape, none, .Menu { event: .Close }) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page == .Settings || app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
     let command = ui.Mods { cmd: true }
-    // In the form itself it would wipe out what was typed.
-    if app.page != .New { v.key(.Char { ch: 'n' }, command, .New) }
+    for keyed in commands() { if app.message_of(keyed.command) is .Some(msg) { v.key(.Char { ch: keyed.key }, ui.Mods { cmd: true, shift: keyed.shift }, msg) } }
     let ids = app.in_line()
     for at in 0..std.num.min(ids.len(), NUMBER_KEYS) { v.key(.Char { ch: '1' + at.to_u32() }, command, .Open { id: ids[at].clone() }) }
-    let shifted = ui.Mods { cmd: true, shift: true }
-    if neighbour(ids, app.open, true) is .Some(id) { v.key(.Char { ch: ']' }, shifted, .Open { id }) }
-    if neighbour(ids, app.open, false) is .Some(id) { v.key(.Char { ch: '[' }, shifted, .Open { id }) }
-    if app.page != .Settings { v.key(.Char { ch: ',' }, command, .Settings) }
-    if app.page != .Talk { return }
-    if app.can_find() { v.key(.Char { ch: 'f' }, command, .OpenFind) }
-    if app.finding is .Some(_) {
-        v.key(.Char { ch: 'g' }, command, .Find { event: .Next })
-        v.key(.Char { ch: 'g' }, shifted, .Find { event: .Previous })
-    }
-    if app.has_selection() { v.key(.Char { ch: 'c' }, command, .CopySelected) }
-    if app.can_edit() { v.key(.Char { ch: 'e' }, command, .Edit) }
-    if app.can_stop() { v.key(.Char { ch: '.' }, command, .Stop) }
+    if app.page == .Talk && app.has_selection() { v.key(.Char { ch: 'c' }, command, .CopySelected) }
 }

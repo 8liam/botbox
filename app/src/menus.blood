@@ -1,0 +1,83 @@
+// What a key with Cmd does, and where it stands in the menu bar. The menus only show these keys and send
+// them to the window, so there is one place that says what can be done now.
+namespace botbox
+
+@derive(Eq, Show)
+enum Command { Settings, NewBot, NewGroup, Find, FindNext, FindPrevious, Next, Previous, Edit, Stop }
+
+struct Keyed { command: Command, title: str, key: u32, shift: bool = false }
+
+/// A menu that the app adds to, and at which place from the top. `new_at` is its place from the left
+/// when the library does not make it.
+priv struct MenuPart { menu: str, new_at: Option<u64> = .None, at: u64, begins_with_line: bool = false, ends_with_line: bool = false, items: Vec<Keyed> }
+
+priv fn menu_parts() -> Vec<MenuPart> {
+    [
+        MenuPart { menu: TITLE, at: 0, ends_with_line: true, items: [Keyed { command: .Settings, title: SETTINGS, key: ',' }] }
+        MenuPart { menu: FILE_MENU, new_at: .Some(1), at: 0, items: [Keyed { command: .NewBot, title: NEW_BOT, key: 'n' }, Keyed { command: .NewGroup, title: NEW_GROUP, key: 'n', shift: true }] }
+        MenuPart {
+            menu: EDIT_MENU, at: EDIT_MENU_ITEMS, begins_with_line: true
+            items: [Keyed { command: .Find, title: FIND_ITEM, key: 'f' }, Keyed { command: .FindNext, title: FIND_NEXT, key: 'g' }, Keyed { command: .FindPrevious, title: FIND_PREVIOUS, key: 'g', shift: true }]
+        }
+        MenuPart {
+            menu: CHAT_MENU, new_at: .Some(4), at: 0
+            items: [
+                Keyed { command: .Next, title: NEXT_CHAT, key: ']', shift: true }, Keyed { command: .Previous, title: PREVIOUS_CHAT, key: '[', shift: true }
+                Keyed { command: .Edit, title: EDIT_CHAT, key: 'e' }, Keyed { command: .Stop, title: STOP_CHAT, key: '.' }
+            ]
+        }
+    ]
+}
+
+/// Every one of them, in the order of their numbers.
+fn commands() -> Vec<Keyed> {
+    let all: Vec<Keyed> = []
+    for part in menu_parts() { for item in part.items { all.push(item.clone()) } }
+    all
+}
+
+/// What the command does now. None while it can do nothing.
+fn App.message_of(app: App, command: Command) -> Option<Msg> {
+    // A question comes first: nothing else may open while it is there.
+    if app.deleting || app.clearing || app.seen.reach != .Open { return .None }
+    let talks = app.page == .Talk
+    match command {
+        .Settings => if app.page != .Settings { .Some(.Settings) } else { .None }
+        // In the form itself it would wipe out what was typed.
+        .NewBot => if app.page != .New { .Some(.New) } else { .None }
+        .NewGroup => if app.page != .NewGroup { .Some(.NewGroup) } else { .None }
+        .Find => if app.can_find() { .Some(.OpenFind) } else { .None }
+        .FindNext => if talks && app.finding is .Some(_) { .Some(.Find { event: .Next }) } else { .None }
+        .FindPrevious => if talks && app.finding is .Some(_) { .Some(.Find { event: .Previous }) } else { .None }
+        .Next => if neighbour(app.in_line(), app.open, true) is .Some(id) { .Some(.Open { id }) } else { .None }
+        .Previous => if neighbour(app.in_line(), app.open, false) is .Some(id) { .Some(.Open { id }) } else { .None }
+        .Edit => if talks && app.can_edit() { .Some(.Edit) } else { .None }
+        .Stop => if talks && app.can_stop() { .Some(.Stop) } else { .None }
+    }
+}
+
+/// One bit for each command that can do something now.
+fn App.open_commands(app: App) -> u64 {
+    let bits: u64 = 0
+    let all = commands()
+    for at in 0..all.len() { if app.message_of(all[at].command) is .Some(_) { bits |= 1 << at } }
+    bits
+}
+
+fn fill_menus() needs { native.MenuSys } {
+    let number: u64 = 0
+    for part in menu_parts() {
+        if part.new_at is .Some(at) { native.add_menu(part.menu, at) }
+        let place = part.at
+        if part.begins_with_line {
+            native.add_menu_item(part.menu, .None, place)
+            place += 1
+        }
+        for item in part.items {
+            native.add_menu_item(part.menu, .Some(native.MenuItem { title: item.title.clone(), key: item.key, shift: item.shift, number }), place)
+            place += 1
+            number += 1
+        }
+        if part.ends_with_line { native.add_menu_item(part.menu, .None, place) }
+    }
+}

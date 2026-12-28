@@ -1,0 +1,33 @@
+/// Items of the app in the menu bar.
+namespace native
+
+pub shareable extern service MenuSys {
+    priv fn menu(title: [u8], at: i64) = "botbox_menu"
+    priv fn item(menu: [u8], title: [u8], key: u32, shift: i32, number: i32, at: i64) = "botbox_menu_item"
+    priv fn allow(numbers: u64) = "botbox_menu_allow"
+}
+
+/// A click on the item sends Command and this key to the window, which hears them as if they were typed.
+pub struct MenuItem {
+    pub title: str
+    /// One sign of ASCII.
+    pub key: u32
+    pub shift: bool = false
+    /// The bit of the item in `allow_items`, below 64.
+    pub number: u64
+}
+
+/// Puts a new menu into the menu bar, at this place from the left.
+pub fn add_menu(title: str, at: u64) needs { MenuSys } { MenuSys.menu(std.bytes.of_str(title), at.to_i64()) }
+
+/// Puts an item into the menu with this title, at this place from the top. Without an item it is a line.
+pub fn add_menu_item(menu: str, item: Option<MenuItem>, at: u64) needs { MenuSys } {
+    let .Some(item) = item else {
+        MenuSys.item(std.bytes.of_str(menu), std.bytes.of_str(""), 0, 0, 0, at.to_i64())
+        return
+    }
+    MenuSys.item(std.bytes.of_str(menu), std.bytes.of_str(item.title), item.key, if item.shift { 1 } else { 0 }, item.number.to_i32(), at.to_i64())
+}
+
+/// The items that can be clicked now, one bit for each number.
+pub fn allow_items(numbers: u64) needs { MenuSys } { MenuSys.allow(numbers) }

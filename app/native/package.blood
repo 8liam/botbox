@@ -5,7 +5,7 @@ Package {
     ffi: Ffi {
         symbols: ["botbox_*"]
         common: Link {
-            c_sources: ["window.c"]
+            c_sources: ["window.c", "menu.c"]
             c_flags: ["-std=gnu11", "-Wall", "-Wextra"]
             libs: ["objc"]
         }
