@@ -258,7 +258,7 @@ The first copy is what the machine had before its first run under this rule. Nob
 
 ## Routines
 
-`botbox routine add NAME MINUTES ADDRESS` looks at a page with prices again and again while `botbox up` runs. It suits the results of a shopping search, a shelf of a shop or a page of deals.
+`botbox routine add NAME MINUTES ADDRESS` looks at a page with prices again and again while `botbox up` runs. It suits the results of a shopping search, a shelf of a shop or a page of deals. It reads prices in dollars, pounds and euros and does not tell them apart.
 
 1. The page opens through the same desk as an agent's, with the same waiting. A site that asks for a person or refuses counts as a failure, and nobody is asked.
 2. Plain code reads the lowest price of each thing with its name, 200 at most, and only prices with a `$` sign. Discounts, delivery and weekly rates are left out where the words around them say so. It was tried on a shopping search, two shops and a page of deals.
