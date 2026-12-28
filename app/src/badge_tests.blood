@@ -1,0 +1,19 @@
+// Tests of the number on the icon in the Dock.
+namespace botbox
+
+test "the icon counts the bots that need the person, and is clean without one" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0), ui.desktop.Host.Memory } {
+        let app = test_app()
+        let shown: u64 = 0
+        show_calls(app, mut shown)
+        let seen = bot_that_asks("a lamp")
+        seen.bots.push(botbox.bots.Bot { id: "two", now: botbox.bots.Now { phase: .Failed }, ..seen.bots[0].clone() })
+        seen.bots.push(botbox.bots.Bot { id: "three", now: botbox.bots.Now {}, ..seen.bots[0].clone() })
+        app.see(seen)
+        show_calls(app, mut shown)
+        show_calls(app, mut shown)
+        app.see(botbox.bots.Seen { bots: [app.seen.bots[2].clone()] })
+        show_calls(app, mut shown)
+        assert ui.desktop.MemoryDesktopCtrl.badge_history() == [Option<str>.Some("2"), .None]
+    }
+}

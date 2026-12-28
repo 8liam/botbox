@@ -1,0 +1,100 @@
+namespace botbox.input
+
+priv const SOMEWHERE: ui.Rect = ui.Rect { x: 40.0, y: 60.0, w: 100.0, h: 60.0 }
+
+priv fn window_event(kind: ui.InputKind, mods: ui.Mods) -> ui.InputEvent {
+    ui.InputEvent { kind: kind.clone(), x: 16.0, y: 5.0, rect: SOMEWHERE, mods, time_ns: 0 }
+}
+
+/// Sends an event the way the window does. `false` when the input leaves it to the window.
+priv fn send_event(mut field: Field, kind: ui.InputKind, mods: ui.Mods) -> bool needs { Glyphs, Clipboard } {
+    let .Some(heard) = hear(field, window_event(kind, mods), .Submits) else { return false }
+    let _ = field.receive(heard)
+    true
+}
+
+test "events of the window reach the text" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        assert send_event(mut field, .Focus, PLAIN)
+        assert send_event(mut field, .Text { text: "ab" }, PLAIN)
+        // The space bar comes as a key.
+        assert send_event(mut field, .Key { key: .Space, repeat: false }, SHIFT)
+        assert send_event(mut field, .Text { text: "c" }, PLAIN)
+        assert send_event(mut field, .Key { key: .Enter, repeat: false }, SHIFT)
+        assert send_event(mut field, .Composing { text: "に", caret: 3 }, PLAIN)
+        assert field.text() == "ab c\nに"
+        assert send_event(mut field, .Composing { text: "", caret: 0 }, PLAIN)
+        assert field.text() == "ab c\n"
+        assert send_event(mut field, .Blur, PLAIN)
+        assert !field.is_focused()
+    }
+}
+
+test "what is not for the input stays with the window" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("ab", TEN_LETTERS)
+        assert !send_event(mut field, .Key { key: .Tab, repeat: false }, PLAIN)
+        assert !send_event(mut field, .Key { key: .Escape, repeat: false }, PLAIN)
+        assert !send_event(mut field, .Key { key: .Space, repeat: false }, CONTROL)
+        assert !send_event(mut field, .KeyUp { key: .Enter }, PLAIN)
+        assert !send_event(mut field, .Move, PLAIN)
+        // There is nothing to scroll.
+        assert !send_event(mut field, .Wheel { dx: 0.0, dy: 5.0, precise: true }, PLAIN)
+        // Both open a menu of the caller, and the text stays.
+        for (button, mods) in [(ui.Button.Right, PLAIN), (ui.Button.Left, CONTROL)] {
+            assert hear(field, window_event(.Down { button, clicks: 1 }, mods), .Submits) is .Some(heard) && heard.event == .Menu { x: 16.0, y: 5.0 }
+            assert send_event(mut field, .Down { button, clicks: 1 }, mods)
+        }
+        assert field.selection() == Selection.at(2)
+    }
+}
+
+test "the mouse drags only while its button is down" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("abcdef", TEN_LETTERS)
+        assert send_event(mut field, .Down { button: .Left, clicks: 1 }, PLAIN)
+        assert caret_of(field) == 2
+        assert send_event(mut field, .Move, PLAIN)
+        assert send_event(mut field, .Up { button: .Left }, PLAIN)
+        assert !send_event(mut field, .Move, PLAIN)
+    }
+}
+
+test "the input takes the width the window gave it" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two three", Shape { width: 1_000.0, ..TEN_LETTERS })
+        assert field.rows.list.len() == 1
+        assert send_event(mut field, .Focus, PLAIN)
+        assert rows_of(field) == ["one two ", "three"]
+    }
+}
+
+test "the system learns where the caret is, in its own units" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("🦀a", TEN_LETTERS)
+        assert field.ime_cursor() == ui.ImeCursor.inactive()
+        assert send_event(mut field, .Focus, PLAIN)
+        // The crab counts as two units and is two letters wide.
+        assert field.ime_cursor() == ui.ImeCursor.at(ui.Rect.new(70.0, 60.0, CARET_WIDTH, 20.0), 3, 3)
+        assert send_event(mut field, .Composing { text: "に", caret: 3 }, PLAIN)
+        assert field.ime_cursor() == ui.ImeCursor.at(ui.Rect.new(90.0, 60.0, CARET_WIDTH, 20.0), 3, 3)
+        assert send_event(mut field, .Text { text: "二" }, PLAIN)
+        assert hit(mut field, .Char { ch: 'a' }, COMMAND) == .Moved
+        assert field.ime_cursor().sel_start == 0 && field.ime_cursor().sel_end == 4
+    }
+}
+
+test "the caret blinks only with the keyboard" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        assert !field.tick(1) && !field.tick(600_000_001)
+        assert send_event(mut field, .Focus, PLAIN)
+        assert !field.tick(1)
+        assert field.tick(600_000_001)
+        assert !field.blink.visible
+        // A key shows it at once.
+        assert send_event(mut field, .Text { text: "a" }, PLAIN)
+        assert field.blink.visible
+    }
+}

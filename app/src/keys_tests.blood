@@ -1,0 +1,181 @@
+// Tests of the keys that work anywhere in the window.
+namespace botbox
+
+priv fn standing(id: str, phase: botbox.bots.Phase, last_at: i64, next: Option<i64> = .None) -> botbox.bots.Bot {
+    botbox.bots.Bot { id: id.clone(), name: id.clone(), job: "", model: "", sites: [], now: botbox.bots.Now { phase }, unsent: [], last: "Done.", last_by: .Bot, last_at, read_at: 5, next }
+}
+
+priv fn full_list() -> botbox.bots.Seen {
+    let bots: Vec<botbox.bots.Bot> = [standing("idle", .Resting, 1), standing("late", .Resting, 1, .Some(9_000)), standing("soon", .Resting, 1, .Some(5_000)), standing("busy", .Working, 9), standing("news", .Resting, 9), standing("failed", .Failed, 1)]
+    botbox.bots.Seen { bots, groups: [botbox.bots.Group { id: "trip", name: "Trip", members: ["idle", "busy"] }] }
+}
+
+/// What a key does in the window as it is. All of it is drawn: what lies on top takes the keys.
+priv fn press(mut app: App, key: ui.KeyIn, mods: ui.Mods) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    let scene = ui.Scene.open_in<Msg>(WINDOW_ID, NODES, WIDTH, HEIGHT)
+    defer scene.close()
+    let screen = ui.FakeShell {}
+    let _ = scene.step_with(app, mut screen, ui.OutlineText {}, draw)
+    scene.input_with(mut app, .Key { key, mods }, draw, { mut app, move msg, move cmds =>
+        app.inbox.push(msg)
+        cmds
+    })
+    app.turn(app.now_ns + 1, 0)
+}
+
+test "the keys go by the order of the list" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        assert app.in_line() == ["failed", "news", "busy", "trip", "soon", "late", "idle"]
+        press(mut app, .Char { ch: '4' }, ui.Mods { cmd: true })
+        assert app.open == "trip"
+        press(mut app, .Char { ch: ']' }, ui.Mods { cmd: true, shift: true })
+        assert app.open == "soon"
+        press(mut app, .Char { ch: '[' }, ui.Mods { cmd: true, shift: true })
+        assert app.open == "trip"
+        press(mut app, .Char { ch: '9' }, ui.Mods { cmd: true })
+        assert app.open == "trip"
+    }
+}
+
+test "after the last one comes the first" {
+    let ids: Vec<str> = ["a", "b"]
+    assert neighbour(ids, "b", true) == .Some("a") && neighbour(ids, "a", false) == .Some("b")
+    assert neighbour(ids, "", true) == .Some("a") && neighbour(ids, "", false) == .Some("b")
+    assert neighbour([], "a", true) == .None
+}
+
+test "keys for editing, stopping and leaving" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        let command = ui.Mods { cmd: true }
+        press(mut app, .Char { ch: '1' }, command)
+        app.orders = []
+        // Nothing runs there.
+        press(mut app, .Char { ch: '.' }, command)
+        assert app.orders.is_empty()
+        press(mut app, .Char { ch: '3' }, command)
+        press(mut app, .Char { ch: '.' }, command)
+        assert app.orders == [botbox.bots.Order.Stop { id: "busy" }]
+        press(mut app, .Char { ch: 'e' }, command)
+        assert app.page == .Edit
+        press(mut app, .Escape, ui.Mods {})
+        assert app.page == .Talk
+        press(mut app, .Char { ch: ',' }, command)
+        assert app.page == .Settings
+        press(mut app, .Escape, ui.Mods {})
+        assert app.page == .Talk
+        press(mut app, .Char { ch: 'n' }, command)
+        app.name.set_text("Wick")
+        press(mut app, .Char { ch: 'n' }, command)
+        assert app.page == .New && app.name.text() == "Wick"
+    }
+}
+
+test "while a question is there only Escape works" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        let open = app.open.clone()
+        app.deleting = true
+        press(mut app, .Char { ch: '4' }, ui.Mods { cmd: true })
+        assert app.open == open && app.deleting
+        press(mut app, .Escape, ui.Mods {})
+        assert !app.deleting
+    }
+}
+
+test "the menu with the models hears the keys, and the message box under it does not" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        app.inbox.push(.Open { id: "idle" })
+        app.inbox.push(.Models)
+        app.turn(app.now_ns + 1, 0)
+        app.orders = []
+        press(mut app, .Up, ui.Mods {})
+        press(mut app, .Enter, ui.Mods {})
+        assert !app.choosing && app.orders == [botbox.bots.Order.UseModel { id: "idle", model: MODELS[5].clone() }]
+        app.inbox.push(.Models)
+        app.turn(app.now_ns + 1, 0)
+        press(mut app, .Escape, ui.Mods {})
+        assert !app.choosing && app.page == .Talk
+    }
+}
+
+test "the menu bar offers what its key can do now" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        app.inbox.push(.Open { id: "idle" })
+        app.turn(app.now_ns + 1, 0)
+        assert app.message_of(.Stop) is .None && app.message_of(.FindNext) is .None
+        assert app.message_of(.Edit) is .Some(.Edit) && app.message_of(.NewGroup) is .Some(.NewGroup)
+        press(mut app, .Char { ch: 'n' }, ui.Mods { cmd: true, shift: true })
+        assert app.page == .NewGroup && app.message_of(.Edit) is .None
+        app.deleting = true
+        assert app.open_commands() == 0
+    }
+}
+
+test "the right button on the list opens the bot and asks before anything is gone" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        app.inbox.push(.MenuOf { id: "busy" })
+        app.turn(app.now_ns + 1, 0)
+        assert [choice.title.clone() for choice in app.choices] == [EDIT, CLEAR, "", DELETE] && app.open != "busy"
+        for msg in app.choices[3].does { app.inbox.push(msg.clone()) }
+        app.turn(app.now_ns + 1, 0)
+        assert app.open == "busy" && app.deleting && app.orders.is_empty()
+        assert app.choices_for("nobody").is_empty()
+    }
+}
+
+test "the right button on a text field cuts, copies and pastes there" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        app.text.set_text("two lamps")
+        let menu: Msg = .Text { heard: botbox.input.Heard { event: .Menu { x: 32.0, y: 4.0 }, rect: ui.Rect.zero() } }
+        app.inbox.push(menu.clone())
+        app.turn(app.now_ns + 1, 0)
+        assert [choice.title.clone() for choice in app.choices] == [SELECT_ALL]
+        for msg in app.choices[0].does { app.inbox.push(msg.clone()) }
+        app.inbox.push(menu.clone())
+        app.turn(app.now_ns + 1, 0)
+        assert [choice.title.clone() for choice in app.choices] == [CUT, COPY, "", SELECT_ALL]
+        for msg in app.choices[0].does { app.inbox.push(msg.clone()) }
+        app.turn(app.now_ns + 1, 0)
+        assert app.text.text() == "" && botbox.input.Clipboard.read() == .Some("two lamps")
+        app.text.set_text("red blue")
+        app.inbox.push(menu)
+        app.turn(app.now_ns + 1, 0)
+        assert [choice.title.clone() for choice in app.choices] == [PASTE, "", SELECT_ALL]
+        for msg in app.choices[0].does { app.inbox.push(msg.clone()) }
+        app.turn(app.now_ns + 1, 0)
+        assert app.text.text() == "redtwo lamps blue"
+    }
+}
+
+test "the menu in the Dock names all in the order of the list, each by a number that stays" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(full_list())
+        let dock = Dock {}
+        let items = dock.items(app)
+        assert items.len() == app.in_line().len() && [dock.ids[item.1].clone() for item in items] == app.in_line()
+        assert items.any({ item => item.0.ends_with("($FAILED)") })
+        let gone = app.in_line()[0].clone()
+        app.seen.bots.retain({ bot => bot.id != gone })
+        for (_, number) in dock.items(app) { assert number > 0 }
+        assert dock.ids[0] == gone && !app.open_from_outside(gone) && app.open_from_outside("idle")
+    }
+}
+
+test "no two commands have the same key" {
+    let all = commands()
+    for at in 0..all.len() { for other in at + 1..all.len() { assert !(all[at].key == all[other].key && all[at].shift == all[other].shift) } }
+}

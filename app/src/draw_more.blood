@@ -1,0 +1,143 @@
+// The parts of the column at the right that stand under the browser: the facts, the price watches and
+// the notes.
+namespace botbox
+
+/// The word for what a bot's computer does, and its colour.
+fn state_of(phase: botbox.bots.Phase) -> (str, botbox.widgets.Tone) {
+    match phase {
+        .Making => ("Being made", .Quiet)
+        .Resting => ("Off", .Quiet)
+        .Waiting => ("In line", .Quiet)
+        .Starting => ("Starting", .Quiet)
+        .Ready | .Working => ("On", .Quiet)
+        .Failed => (FAILED, .Danger)
+    }
+}
+
+priv fn heading(kit: botbox.widgets.Kit, text: str, mut v: ui.View<Msg>) {
+    botbox.widgets.line(mut v, kit, "title", text, botbox.widgets.Line { text: .Small, color: kit.colors().dim })
+}
+
+/// The first lines of a text that may be long.
+priv fn clipped(kit: botbox.widgets.Kit, text: str, lines: f32, faint: bool, mut v: ui.View<Msg>) {
+    let clip = v.style(ui.Style { clip_children: true })
+    v.col("words", ui.Box { style: clip, h: .Hug, max_h: lines * kit.theme.line_height(.Body) }) { mut v =>
+        botbox.widgets.paragraph(mut v, kit, "text", text, botbox.widgets.Line { color: if faint { kit.colors().dim } else { kit.colors().soft } })
+    }
+}
+
+fn draw_facts(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let more = app.seen.more
+    v.col("facts", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v => heading(kit, ABOUT, mut v) }
+        let (word, tone) = state_of(bot.now.phase)
+        let plan = plan_words(more.plan)
+        fact(kit, "computer", "Computer", word, tone, width, mut v)
+        fact(kit, "sites", SITES_LABEL, site_words(bot.sites), .Quiet, width, mut v)
+        fact(kit, "today", "Today", "${money(more.used)} of ${money(more.share)}", if more.used >= more.share { .Warning } else { .Quiet }, width, mut v)
+        if plan != "" { fact(kit, "plan", "Your plan", plan, .Quiet, width, mut v) }
+        fact(kit, "talk", "Last word", if bot.last == "" { "None yet" } else { age(bot.last_at, app.wall_ns) }, .Quiet, width, mut v)
+    }
+    v.col("job", ui.Box { w: .Fixed(width), h: .Hug, gap: botbox.theme.GAP_1 }) { mut v =>
+        heading(kit, JOB_LABEL, mut v)
+        clipped(kit, if bot.job == "" { NO_JOB } else { bot.job }, JOB_LINES, bot.job == "", mut v)
+    }
+}
+
+priv fn site_words(sites: Vec<str>) -> str {
+    if sites.is_empty() { return NO_SITES }
+    if sites.contains(botbox.bots.EVERY_SITE) { return ALL_SITES }
+    if sites.len() == 1 { sites[0].clone() } else { "${sites[0]} and ${sites.len() - 1} more" }
+}
+
+priv fn fact(kit: botbox.widgets.Kit, key: str, name: str, word: str, tone: botbox.widgets.Tone, width: f32, mut v: ui.View<Msg>) {
+    let (ink, _) = tone.colors(kit.colors())
+    v.row(key, ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v =>
+        botbox.widgets.line(mut v, kit, "name", name, botbox.widgets.Line { color: kit.colors().ink })
+        v.spacer("space", .Fill, .Fixed(0.0))
+        botbox.widgets.line(mut v, kit, "word", word, botbox.widgets.Line { color: ink, max_w: width * 0.6 })
+    }
+}
+
+/// The pages that the bot looks at by itself.
+fn draw_watches(app: App, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let watches = app.seen.more.watches
+    v.col("watches", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v =>
+            heading(kit, WATCHES, mut v)
+            v.spacer("space", .Fill, .Fixed(0.0))
+            botbox.widgets.icon_button(mut v, kit, "new", botbox.widgets.IconButton { icon: .Plus, tip: .BelowEnd }, NEW_WATCH, .NewWatch)
+        }
+        if watches.is_empty() { botbox.widgets.line(mut v, kit, "none", NO_WATCHES, botbox.widgets.Line { color: colors.dim, max_w: width }) }
+        for watch in watches {
+            v.row(watch.name, ui.Box { h: .Fixed(WATCH_ROW), gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
+                let room = width - WATCH_BUTTONS
+                v.col("words", ui.Box { w: .Fixed(room), h: .Hug }) { mut v =>
+                    botbox.widgets.line(mut v, kit, "name", watch.name, botbox.widgets.Line { color: colors.ink, max_w: room })
+                    botbox.widgets.line(mut v, kit, "state", watch_words(watch, app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead), botbox.widgets.Line { text: .Small, color: if watch.failures > 0 { colors.warning } else { colors.dim }, max_w: room })
+                }
+                v.spacer("space", .Fill, .Fixed(0.0))
+                botbox.widgets.icon_button(mut v, kit, "now", botbox.widgets.IconButton { icon: .Eye, tip: .BelowEnd }, LOOK_NOW, .LookNow { name: watch.name.clone() })
+                botbox.widgets.icon_button(mut v, kit, "end", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, END_WATCH, .Unwatch { name: watch.name.clone() })
+            }
+        }
+    }
+}
+
+/// What the bot wrote down for itself.
+fn draw_notes(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    v.col("notes", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v =>
+            heading(kit, NOTES, mut v)
+            v.spacer("space", .Fill, .Fixed(0.0))
+            if bot.now.phase == .Ready { botbox.widgets.icon_button(mut v, kit, "forget", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, FORGET_NOTES, .ForgetNotes) }
+        }
+        clipped(kit, botbox.bots.plain(app.seen.more.notes), NOTE_LINES, false, mut v)
+    }
+}
+
+/// Talks that were put away. A click opens one in the middle.
+fn draw_old_talks(app: App, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    v.col("old-talks", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v => heading(kit, OLD_TALKS, mut v) }
+        for talk in app.seen.more.old {
+            let bright = talk.name == app.old || v.hover_within(v.scope_id().child(talk.name))
+            v.row(talk.name, ui.Box { h: .Fixed(OLD_ROW), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+                v.on_click(.OpenOld { name: talk.name.clone() })
+                botbox.widgets.line(mut v, kit, "title", botbox.bots.plain(talk.title), botbox.widgets.Line { color: if bright { colors.ink } else { colors.soft }, max_w: width - OLD_DAY })
+                v.spacer("space", .Fill, .Fixed(0.0))
+                botbox.widgets.line(mut v, kit, "day", botbox.bots.day_words(talk.at, app.wall_ns, app.seen.ahead), botbox.widgets.Line { text: .Small, color: colors.dim })
+            }
+        }
+    }
+}
+
+/// How a price watch stands, in a few words. The page does not say in which currency its prices are.
+fn watch_words(watch: botbox.bots.Watch, now: i64, ahead: i64) -> str {
+    let next = if watch.next <= now { "looks now" } else { "looks ${back_words(.Some(watch.next), now, ahead)}" }
+    if watch.failures > 0 { return "${watch.failures} failed, $next" }
+    if watch.known == 0 { return "New, $next" }
+    "${watch.known} ${if watch.known == 1 { "offer" } else { "offers" }} from ${watch.lowest / 100}.${watch.lowest % 100 / 10}${watch.lowest % 10}, $next"
+}
+
+/// Dollars and cents, rounded down.
+fn money(amount: u64) -> str {
+    let cents = amount / (botbox.bots.DOLLAR / 100)
+    if cents % 100 == 0 { "$$${cents / 100}" } else { "$$${cents / 100}.${cents % 100 / 10}${cents % 10}" }
+}
+
+/// The two limits that every plan has.
+fn plan_words(plan: Vec<botbox.bots.PlanUse>) -> str {
+    let words: Vec<str> = []
+    for one in plan {
+        if one.name == "five_hour" { words.push("5 h ${one.percent}%") }
+        if one.name == "seven_day" { words.push("week ${one.percent}%") }
+    }
+    std.text.join(words, ", ")
+}

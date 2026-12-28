@@ -1,0 +1,60 @@
+// The bar that finds text in what lies under it.
+namespace botbox.widgets
+
+priv const FIND_WIDTH: f32 = 340.0
+pub const FIND_HEIGHT: f32 = 28.0
+priv const PREVIOUS_MATCH: str = "Previous match"
+priv const NEXT_MATCH: str = "Next match"
+
+@derive(Eq)
+pub enum FindEvent {
+    Typed(botbox.input.Heard)
+    Next
+    Previous
+    Close
+}
+
+/// What the bar says.
+@derive(Eq)
+pub struct FindLook {
+    /// In the empty field.
+    pub placeholder: str
+    /// Such as `2/14`, or that nothing was found.
+    pub count: str
+    /// There is something to step to.
+    pub steps: bool
+}
+
+/// Hangs in the upper right corner of a part that is `width` points wide. Call it in the stack of
+/// that part. The field has the id of [[find_input]].
+@inline
+pub fn find_bar<Msg>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, width: f32, field: botbox.input.Field, look: FindLook, send: |move FindEvent| -> Msg,
+) {
+    v.scope(key, |move event: FindEvent| -> Msg { send(move event) }) { mut v => draw_find_bar(mut v, kit, width, field, look) }
+}
+
+/// The text field of a [[find_bar]], for the keyboard. `bar` is the id of the bar.
+pub fn find_input(bar: ui.Id) -> ui.Id { bar.child("place").child("bar").child("field").child("input") }
+
+priv fn draw_find_bar(mut v: ui.View<FindEvent>, kit: Kit, width: f32, field: botbox.input.Field, look: FindLook) {
+    let colors = kit.colors()
+    let wide = std.num.min(FIND_WIDTH, width - 2.0 * botbox.theme.GAP_3)
+    at(mut v, "place", width - wide - botbox.theme.GAP_3, 0.0, wide, FIND_HEIGHT) { mut v =>
+        let style = v.style(panel_style(kit, botbox.theme.RADIUS, 0.0))
+        v.row("bar", ui.Box { style, w: .Fixed(wide), h: .Fixed(FIND_HEIGHT), gap: botbox.theme.GAP_1, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            botbox.icons.icon(mut v, "icon", .Search, botbox.theme.ICON, colors.icon)
+            v.spacer("space", .Fixed(2.0), .Fixed(0.0))
+            v.col("field", ui.Box { w: .Fill }) { mut v =>
+                botbox.input.input_view(mut v, "input", field, input_look(kit, .Body), look.placeholder, .Submits, |move heard| .Typed(move heard))
+                v.on_key(.Escape, ui.Mods {}, .Close)
+                v.on_key(.Enter, ui.Mods { shift: true }, .Previous)
+            }
+            line(mut v, kit, "count", look.count, Line { text: .Small, color: colors.dim })
+            let button = IconButton { icon: .ArrowUp, size: botbox.theme.CONTROL_SMALL, icon_size: botbox.theme.ICON_SMALL, tip: .BelowEnd, disabled: !look.steps }
+            icon_button(mut v, kit, "previous", button, PREVIOUS_MATCH, .Previous)
+            icon_button(mut v, kit, "next", IconButton { icon: .ArrowDown, ..button }, NEXT_MATCH, .Next)
+            icon_button(mut v, kit, "close", IconButton { icon: .Cross, disabled: false, ..button }, CLOSE, .Close)
+        }
+    }
+}

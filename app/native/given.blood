@@ -1,0 +1,44 @@
+/// A file that the person gives: dropped on the window, or chosen in the panel of macOS.
+namespace native
+
+pub shareable extern service GivenSys {
+    priv fn take(title: [u8], most: u64) -> i32 = "botbox_take_files"
+    priv fn ask_file() = "botbox_ask_file"
+    priv fn is_given() -> i32 = "botbox_is_given"
+    priv fn given(mut name: [u8], mut name_length: u64, mut data: [u8], mut data_length: u64) -> i32 = "botbox_given"
+}
+
+pub enum Given {
+    File { name: str, bytes: Vec<u8> }
+    TooBig
+    Unreadable
+}
+
+priv const NAME_ROOM: u64 = 1_024
+
+/// The window with this title takes files that are dropped on it, up to this many bytes. False when it
+/// cannot.
+pub fn take_files(title: str, most: u64) -> bool needs { GivenSys } { GivenSys.take(std.bytes.of_str(title), most) != 0 }
+
+/// Asks for a file and waits. `given_file` has it then.
+pub fn ask_file() needs { GivenSys } { GivenSys.ask_file() }
+
+/// What was given since the last call, with the same limit as in `take_files`.
+pub fn given_file(most: u64) -> Option<Given> needs { GivenSys } {
+    if GivenSys.is_given() == 0 { return .None }
+    provide { std.mem.Arena } {
+        let name: [u8] = std.slice.new<u8>(NAME_ROOM, 0u8)
+        let data: [u8] = std.slice.new<u8>(most, 0u8)
+        let name_length: u64 = 0
+        let data_length: u64 = 0
+        match GivenSys.given(mut name, mut name_length, mut data, mut data_length) {
+            1 => {
+                let bytes: Vec<u8> = Vec.with_capacity_u8(data_length)
+                bytes.push_bytes(data[0u64..data_length])
+                .Some(.File { name: std.text.from_utf8_lossy(name[0u64..name_length]), bytes })
+            }
+            2 => .Some(.TooBig)
+            _ => .Some(.Unreadable)
+        }
+    }
+}

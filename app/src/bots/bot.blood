@@ -1,0 +1,101 @@
+// What the window knows about a bot.
+namespace botbox.bots
+
+/// What a bot and its machine are doing.
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    /// Its machine is being made.
+    Making
+    /// The machine is off. A message starts it.
+    Resting
+    /// It has something to do, and no room to run.
+    Waiting
+    Starting
+    Ready
+    Working
+    /// It could not be started or made.
+    Failed
+}
+
+priv const PHASES: [(Phase, str); 7] = [
+    (.Making, "making"), (.Resting, "resting"), (.Waiting, "waiting"), (.Starting, "starting"), (.Ready, "ready"), (.Working, "working"), (.Failed, "failed"),
+]
+
+pub fn Phase.is_awake(phase: Phase) -> bool { phase is .Starting | .Ready | .Working }
+
+/// A step that waits for the person's yes or no.
+@derive(Eq, Show)
+pub struct Step {
+    /// Names exactly this step with exactly this content.
+    pub id: str
+    pub site: str
+    /// Where the page sends it. Mostly the same site.
+    pub to: str
+    /// The words on the button.
+    pub act: str
+    pub fields: Vec<(str, str)>
+    /// Fields that the page sends and does not show.
+    pub hidden: u64
+}
+
+/// A browser that runs in a bot's machine.
+@derive(Eq, Show)
+pub struct Browser {
+    pub name: str
+    /// The site that asks for a person, or none.
+    pub asked: Option<str>
+    pub step: Option<Step>
+    /// The agent is in the middle of a step.
+    pub busy: bool
+    /// This window has the mouse and the keyboard.
+    pub mine: bool
+    /// When the agent did something in it last: the higher, the later. 0 is an empty page, and an older
+    /// engine does not say.
+    pub used: Option<u64> = .None
+}
+
+/// The keeper's word on a bot.
+@derive(Eq, Show)
+pub struct Now {
+    pub phase: Phase = .Resting
+    /// Why it failed, or what it waits for.
+    pub note: str = ""
+    pub browsers: Vec<Browser> = []
+    /// The room of a group that it works in, or a dot for its own talk. Empty when nobody knows.
+    pub room: str = ""
+}
+
+/// Who said the last word in a talk.
+@derive(Copy, Eq, Show)
+pub enum Speaker { Nobody, Person, Bot }
+
+@derive(Eq, Show)
+pub struct Bot {
+    pub id: str
+    pub name: str
+    pub job: str
+    /// Empty for the engine's own choice.
+    pub model: str
+    /// The character that the person chose.
+    pub look: Option<u64> = .None
+    /// The sites its machine may open. `*` is every public one.
+    pub sites: Vec<str>
+    pub now: Now
+    /// Messages that the bot has not been given yet.
+    pub unsent: Vec<str>
+    /// What was said last, on one line.
+    pub last: str
+    pub last_by: Speaker = .Nobody
+    /// When that was, in nanoseconds since 1970. 0 when nothing was said.
+    pub last_at: i64
+    /// The last word that the person has had on the screen, on the same clock.
+    pub read_at: i64 = 0
+    /// When its next price watch looks, in seconds since 1970. None without a watch.
+    pub next: Option<i64> = .None
+}
+
+/// Whether the person is asked for something.
+pub fn Bot.asks(bot: Bot) -> bool {
+    for browser in bot.now.browsers { if browser.asked is .Some(_) || browser.step is .Some(_) { return true } }
+    false
+}

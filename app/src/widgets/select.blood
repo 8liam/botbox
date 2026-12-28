@@ -1,0 +1,119 @@
+// A button that shows a choice and opens a menu with the others. A screen keeps one [[Picker]] for
+// all its selects, because only one menu can be open.
+namespace botbox.widgets
+
+@derive(Copy, Eq, Show)
+pub enum SelectEvent {
+    /// `above` says that there is no room for the menu below.
+    Open { above: bool }
+    Menu { event: MenuEvent }
+}
+
+/// Which select is open. `Key` names the selects of the screen.
+@derive(Copy, Eq)
+pub struct Picker<Key> {
+    pub open: Option<Key> = .None
+    marked: Option<u64> = .None
+    above: bool = false
+}
+
+pub fn Picker.new<Key>() -> Picker<Key> { Picker {} }
+
+/// Takes what the select `key` heard. Returns the row the user chose.
+pub fn Picker.hear<Key: std.Eq + std.Clone>(mut picker: Picker<Key>, key: Key, event: SelectEvent) -> Option<u64> {
+    match event {
+        .Open(above) => {
+            // A click says so twice: when the button goes down, and when it comes up.
+            if picker.open is .Some(open) && open == key { return .None }
+            picker = Picker { open: .Some(key.clone()), above }
+        }
+        .Menu(.Mark(row)) => picker.marked = .Some(row)
+        .Menu(.Choose(row)) => {
+            picker = Picker {}
+            return .Some(row)
+        }
+        .Menu(.Close) => picker = Picker {}
+    }
+    .None
+}
+
+@derive(Copy, Eq)
+pub struct Select {
+    pub width: f32 = SELECT_WIDTH
+    /// Of the menu, when its rows need more room than the button.
+    pub menu_width: f32 = 0.0
+    pub disabled: bool = false
+    /// Where the menu goes. A dialog cuts off what reaches over its edge, so there the caller knows best.
+    pub opens: Opens = .Fitting
+}
+
+@derive(Copy, Eq)
+pub enum Opens {
+    /// Below, or above when the window ends too soon.
+    Fitting
+    Below
+    Above
+}
+
+/// `name` says what is chosen here, for a screen reader. `label` is the choice.
+@inline
+pub fn select<Msg, Key: std.Eq + std.Clone>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, name: str, label: str, look: Select, rows: Vec<MenuRow>, picker: Picker<Key>, id: Key,
+    send: |SelectEvent| -> Msg,
+) {
+    let open: Option<OpenMenu> = if picker.open is .Some(shown) && shown == id { .Some(OpenMenu { marked: picker.marked, above: picker.above }) } else { .None }
+    v.scope(key, |move event: SelectEvent| -> Msg { send(event) }) { mut v => draw_select(mut v, kit, name, label, look, rows, open) }
+}
+
+@derive(Copy, Eq)
+priv struct OpenMenu {
+    marked: Option<u64>
+    above: bool
+}
+
+priv fn draw_select(mut v: ui.View<SelectEvent>, kit: Kit, name: str, label: str, look: Select, rows: Vec<MenuRow>, open: Option<OpenMenu>) {
+    let colors = kit.colors()
+    let height = botbox.theme.CONTROL
+    let room = v.vp().h
+    let menu_h = std.num.min(menu_height(rows), SELECT_MENU_MAX)
+    v.stack("place", ui.Box { w: .Fixed(look.width), h: .Fixed(height) }) { mut v =>
+        let style = v.style(ui.Style {
+            radius: botbox.theme.RADIUS, bg: .Some(colors.field), pad: ui.Insets.xy(FIELD_PAD, 0.0)
+            hover_bg: .Some(if look.disabled { colors.field } else { colors.raised_hover })
+            pressed_bg: .Some(if look.disabled { colors.field } else { colors.raised_pressed })
+            border_w: botbox.theme.HAIRLINE, border: .Some(colors.field_edge), opacity: if look.disabled { DISABLED_OPACITY } else { 1.0 }
+        })
+        v.row("button", ui.Box { style, w: .Fixed(look.width), h: .Fixed(height), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+            if !look.disabled { v.on_click(.Open { above: look.opens == .Above }) }
+            let words = look.width - 2.0 * FIELD_PAD - botbox.theme.ICON_SMALL - botbox.theme.GAP_2
+            line(mut v, kit, "label", label, Line { color: colors.ink, max_w: words })
+            v.spacer("space", .Fill, .Fixed(0.0))
+            botbox.icons.icon(mut v, "arrows", .ChevronsUpDown, botbox.theme.ICON_SMALL, colors.icon)
+        }
+        if !look.disabled && open.is_none() {
+            v.on_input({ move event =>
+                let bottom = event.rect.y + event.rect.h
+                let fits = bottom + menu_h + MENU_OFFSET <= room || event.rect.y <= room - bottom
+                let above = look.opens == .Above || look.opens == .Fitting && !fits
+                match event.kind {
+                    .Down { button, .. } if button == .Left => .Send(.Open { above })
+                    .Key { key, .. } if (key == .Enter || key == .Space || key == .Down) && event.mods == ui.Mods {} => .Send(.Open { above })
+                    _ => .Pass
+                }
+            })
+        }
+        v.describe(if look.disabled { ui.DISABLED } else { 0 }, "$name: $label")
+        if open is .Some(menu_state) {
+            let width = std.num.max(look.menu_width, look.width)
+            let place = MenuPlace { width, side: if menu_state.above { .AboveEnd } else { .BelowEnd }, max_h: SELECT_MENU_MAX }
+            menu(mut v, kit, look.width, height, rows, menu_state.marked, place) { event => .Menu(event) }
+        }
+    }
+}
+
+/// The rows of a menu with plain names.
+pub fn name_rows(names: Vec<str>, chosen: Option<u64>) -> Vec<MenuRow> {
+    let rows: Vec<MenuRow> = []
+    for at in 0..names.len() { rows.push(.Item(MenuItem { label: names[at].clone(), chosen: chosen == .Some(at) })) }
+    rows
+}

@@ -1,0 +1,134 @@
+// Breaks text of several styles into lines.
+namespace botbox.prose
+
+/// What a piece of text is, for its colour.
+@derive(Copy, Eq, Show)
+pub enum Ink {
+    Plain
+    Strong
+    Dim
+    Faint
+    Link
+    /// Code within a sentence.
+    Code
+    Added
+    Removed
+    Tone(syntax.Tone)
+}
+
+@derive(Eq)
+priv struct Run {
+    text: str
+    font: ui.Font
+    ink: Ink
+    boxed: bool = false
+    struck: bool = false
+    link: Option<str> = .None
+}
+
+/// Text of one run in one line, from the left of the line.
+@derive(Eq, Show)
+priv struct Piece {
+    run: u64
+    text: str
+    x: f32
+    w: f32
+}
+
+@derive(Eq, Show)
+priv struct Line {
+    pieces: Vec<Piece> = []
+    width: f32 = 0.0
+    /// What parts it from the line before in a copy.
+    before: str = ""
+}
+
+/// One letter as it is seen, which may be several characters.
+@derive(Copy)
+priv struct Letter {
+    run: u64
+    start: u64
+    end: u64
+    left: f32
+    right: f32
+    first: u32
+}
+
+/// Lines no wider than `width`, one at least. A run of a line break alone ends its line.
+priv fn break_lines(runs: Vec<Run>, width: f32) -> Vec<Line> needs { Letters } {
+    let letters = letters_of(runs)
+    let lines: Vec<Line> = []
+    let start: u64 = 0
+    while start < letters.len() {
+        let (end, next) = line_end(letters, start, width)
+        let line = line_between(runs, letters, start, end)
+        if start > 0 {
+            line.before = if letters[start - 1].first == '\n' { "\n" } else if letters[start - 1].first == ' ' { " " } else { "" }
+        }
+        lines.push(move line)
+        start = next
+    }
+    if lines.is_empty() { lines.push(Line {}) }
+    lines
+}
+
+priv fn letters_of(runs: Vec<Run>) -> Vec<Letter> needs { Letters } {
+    let letters: Vec<Letter> = []
+    let x: f32 = 0.0
+    for index in 0..runs.len() {
+        let run = runs[index]
+        if run.text == LINE_BREAK {
+            letters.push(Letter { run: index, start: 0, end: 1, left: x, right: x, first: '\n' })
+            continue
+        }
+        if run.boxed { x += CODE_PAD }
+        let stops = botbox.input.stops_between(run.text, 0, run.text.len())
+        let places = Letters.offsets(run.text, stops, run.font)
+        for at in 0..stops.len() - 1 {
+            let (first, _) = ui.utf8_scalar(run.text, stops[at], run.text.len())
+            letters.push(Letter { run: index, start: stops[at], end: stops[at + 1], left: x + places[at], right: x + places[at + 1], first })
+        }
+        x += places[places.len() - 1]
+        if run.boxed { x += CODE_PAD }
+    }
+    letters
+}
+
+/// Where the line that begins at `start` ends, and where the next one begins.
+priv fn line_end(letters: Vec<Letter>, start: u64, width: f32) -> (u64, u64) {
+    let left = letters[start].left
+    let chance: Option<u64> = .None
+    for at in start..letters.len() {
+        let letter = letters[at]
+        if letter.first == '\n' { return (at, at + 1) }
+        if at > start && botbox.input.may_break(letters[at - 1].first, letter.first) { chance = .Some(at) }
+        let space = letter.first == ' ' || letter.first == '\t'
+        if at > start && !space && letter.right - left > width + LINE_SLACK {
+            let end = chance ?? at
+            return (end, end)
+        }
+    }
+    (letters.len(), letters.len())
+}
+
+priv fn line_between(runs: Vec<Run>, letters: Vec<Letter>, start: u64, end: u64) -> Line {
+    // Spaces hang over the edge.
+    let last = end
+    while last > start && letters[last - 1].first == ' ' { last -= 1 }
+    let line = Line {}
+    if last == start { return line }
+    let first = letters[start]
+    // The box around code begins the line, not its first letter.
+    let left = first.left - (if runs[first.run].boxed && first.start == 0 { CODE_PAD } else { 0.0 })
+    let at = start
+    while at < last {
+        let from = letters[at]
+        let to = at
+        while to < last && letters[to].run == from.run { to += 1 }
+        let until = letters[to - 1]
+        line.pieces.push(Piece { run: from.run, text: runs[from.run].text[from.start..until.end].clone(), x: from.left - left, w: until.right - from.left })
+        at = to
+    }
+    line.width = letters[last - 1].right - left
+    line
+}

@@ -1,0 +1,93 @@
+namespace botbox.input
+
+priv fn click(mut field: Field, x: f32, y: f32, clicks: u32) needs { Glyphs, Clipboard, std.test.Asserts } {
+    let outcome = field.apply(.Press { x, y, clicks, extend: false })
+    if outcome != .Moved { std.test.fail_msg("a click moved nothing") }
+}
+
+test "a click puts the caret at the nearest edge of a letter" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two three four", TEN_LETTERS)
+        click(mut field, 14.0, 5.0, 1)
+        assert caret_of(field) == 1
+        click(mut field, 16.0, 25.0, 1)
+        assert caret_of(field) == 10
+        // Beside and below the text.
+        click(mut field, 500.0, 5.0, 1)
+        assert caret_place(field) == Place { offset: 8, at_end: true }
+        click(mut field, 500.0, 500.0, 1)
+        assert caret_of(field) == 18
+        click(mut field, -5.0, -5.0, 1)
+        assert caret_of(field) == 0
+    }
+}
+
+test "dragging selects, also backwards" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two three four", TEN_LETTERS)
+        click(mut field, 40.0, 5.0, 1)
+        assert field.apply(.Drag { x: 50.0, y: 25.0 }) == .Moved
+        assert field.selection() == Selection { anchor: 4, caret: 13 }
+        assert field.marks.selection.len() == 2
+        assert field.apply(.Drag { x: 0.0, y: 5.0 }) == .Moved
+        assert field.selection() == Selection { anchor: 4, caret: 0 }
+        assert field.apply(.Release) == .Nothing
+        assert field.apply(.Drag { x: 50.0, y: 5.0 }) == .Nothing
+        assert field.selection() == Selection { anchor: 4, caret: 0 }
+    }
+}
+
+test "Shift with a click moves the end of the selection" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two", TEN_LETTERS)
+        click(mut field, 10.0, 5.0, 1)
+        assert field.apply(.Press { x: 50.0, y: 5.0, clicks: 1, extend: true }) == .Moved
+        assert field.selection() == Selection { anchor: 1, caret: 5 }
+        assert field.apply(.Drag { x: 0.0, y: 5.0 }) == .Moved
+        assert field.selection() == Selection { anchor: 1, caret: 0 }
+    }
+}
+
+test "two clicks select a word and dragging adds whole words" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two three four", TEN_LETTERS)
+        click(mut field, 50.0, 5.0, 2)
+        assert selected_text(field) == "two"
+        assert field.apply(.Drag { x: 20.0, y: 25.0 }) == .Moved
+        assert selected_text(field) == "two three"
+        assert field.apply(.Drag { x: 10.0, y: 5.0 }) == .Moved
+        assert selected_text(field) == "one two"
+        assert caret_of(field) == 0
+    }
+}
+
+test "two clicks behind the text select its last word" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two\nthree", TEN_LETTERS)
+        click(mut field, 90.0, 5.0, 2)
+        assert selected_text(field) == "two"
+        let empty = Field.new("", TEN_LETTERS)
+        click(mut empty, 90.0, 5.0, 2)
+        assert empty.selection().is_empty()
+    }
+}
+
+test "three clicks select a line without its break and dragging adds whole lines" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two three\nfour\nfive", Shape { max_rows: 4, ..TEN_LETTERS })
+        click(mut field, 10.0, 25.0, 3)
+        assert selected_text(field) == "one two three"
+        assert field.apply(.Drag { x: 10.0, y: 45.0 }) == .Moved
+        assert selected_text(field) == "one two three\nfour"
+    }
+}
+
+test "a selection shows its rows and a selected line break" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("ab\ncd", TEN_LETTERS)
+        assert hit(mut field, .Char { ch: 'a' }, COMMAND) == .Moved
+        assert field.marks.selection == [
+            ui.Rect.new(0.0, 0.0, 2.0 * LETTER + SELECTED_BREAK_WIDTH, 20.0), ui.Rect.new(0.0, 20.0, 2.0 * LETTER, 20.0)
+        ]
+    }
+}

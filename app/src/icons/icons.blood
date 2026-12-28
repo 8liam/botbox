@@ -1,0 +1,130 @@
+// Draws an outline as strokes, and turns a mark into a picture for the graphics card.
+namespace botbox.icons
+
+/// Outlines are given in a box of this size.
+priv const BOX: f32 = 24.0
+/// The width of a line, in the same box.
+priv const LINE: f32 = 1.75
+priv const PATH_COMMANDS: u64 = 48
+/// Pixels of a mark for each point, enough for the sharpest screens.
+priv const MARK_PIXELS: u64 = 96
+/// Seconds for one turn of a spinner.
+priv const TURN_SECONDS: f32 = 1.0
+
+/// An icon in a square of `size` points.
+pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, size: f32, color: ui.Color) {
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c => stroke_outline(mut c, icon, size, color, .Still) }
+    v.decorative()
+}
+
+/// Like [[icon]], turning for as long as it is on the screen.
+pub fn spinning_icon<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, size: f32, color: ui.Color) {
+    let turn = ui.canvas.Drift.Spin { rad_per_s: 2.0 * std.f32.PI / TURN_SECONDS }
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c => stroke_outline(mut c, icon, size, color, turn) }
+    v.decorative()
+}
+
+priv fn stroke_outline(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color, drift: ui.canvas.Drift) {
+    let path = svg.path_buf_new(PATH_COMMANDS)
+    let outline = icon.outline()
+    let bytes = std.bytes.of_str(outline)
+    svg.parse_path_d(bytes.view_of(), svg.Span { start: 0, end: outline.len() }, mut path)
+    let scale = size / BOX
+    let style = ui.canvas.StrokeStyle { width: LINE * scale, ink, caps: ui.CAP_ROUND, drift }
+    let at = point(0.0, 0.0, scale)
+    let start = at
+    for command in path.cmds {
+        match command {
+            .Move { x, y } => {
+                at = point(x, y, scale)
+                start = at
+            }
+            .Line { x, y } => {
+                let to = point(x, y, scale)
+                c.line(at, dotted(at, to), style)
+                at = to
+            }
+            .Quad { cx, cy, x, y } => {
+                let to = point(x, y, scale)
+                c.quad_bezier(at, point(cx, cy, scale), to, style)
+                at = to
+            }
+            .Cubic { c1x, c1y, c2x, c2y, x, y } => {
+                let to = point(x, y, scale)
+                c.cubic_bezier(at, point(c1x, c1y, scale), point(c2x, c2y, scale), to, style)
+                at = to
+            }
+            .Close => {
+                if at != start { c.line(at, start, style) }
+                at = start
+            }
+        }
+    }
+}
+
+priv fn point(x: f64, y: f64, scale: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt { x: x.to_f32() * scale, y: y.to_f32() * scale }
+}
+
+/// Lucide writes a dot as a line of almost no length, which would not be drawn.
+priv fn dotted(from: ui.canvas.Pt, to: ui.canvas.Pt) -> ui.canvas.Pt {
+    let long = std.f32.abs(to.x - from.x) + std.f32.abs(to.y - from.y) > DOT
+    if long { to } else { ui.canvas.Pt { x: from.x + DOT, y: from.y } }
+}
+
+priv const DOT: f32 = 0.05
+
+/// The marks of one theme, on the graphics card of one window.
+@derive(Copy)
+pub struct Marks {
+    images: [ui.ImageId; 4] = [ui.ImageId.none(); 4]
+}
+
+/// Uploads the marks in the given colours. `host` is the handle of the window.
+pub fn Marks.upload(host: u64, claude: ui.Color, ink: ui.Color) -> Marks needs { ui.WindowHost } {
+    let marks = Marks {}
+    for at in 0..ALL_MARKS.len() {
+        let color = if ALL_MARKS[at] == .Claude { claude } else { ink }
+        let .Some(pixels) = mark_pixels(ALL_MARKS[at], color) else { continue }
+        let id = ui.WindowHost.image(host, 0, pixels.view_of(), MARK_PIXELS, MARK_PIXELS)
+        marks.images[at] = ui.ImageId { raw: id.to_u32() }
+    }
+    marks
+}
+
+/// Frees what [[Marks.upload]] took.
+pub fn Marks.release(marks: Marks, host: u64) needs { ui.WindowHost } {
+    for image in marks.images {
+        if !image.is_none() { let _ = ui.WindowHost.release_image(host, image.raw.to_u64()) }
+    }
+}
+
+pub fn mark<Msg>(mut v: ui.View<Msg>, key: str, marks: Marks, mark: Mark, size: f32) {
+    v.image(key, ui.Size { w: size, h: size }, marks.images[place_of(mark)])
+    v.decorative()
+}
+
+priv fn place_of(mark: Mark) -> u64 {
+    match mark { .Claude => 0, .OpenAi => 1, .GitHub => 2, .Botbox => 3 }
+}
+
+/// Straight RGBA. `None` only when a path is broken, which the tests rule out.
+priv fn mark_pixels(mark: Mark, color: ui.Color) -> Option<Vec<u8>> {
+    let (box, path) = mark.shape()
+    let source = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"$box\"><path fill=\"${hex(color)}\" fill-rule=\"evenodd\" d=\"$path\"/></svg>"
+    let bytes = std.bytes.of_str(source)
+    match try svg.render(bytes.view_of(), MARK_PIXELS, MARK_PIXELS) {
+        .Ok(surface) => .Some(surface.pixels.clone())
+        .Err(_) => .None
+    }
+}
+
+priv fn hex(color: ui.Color) -> str {
+    let text = "#"
+    for channel in [color.r, color.g, color.b] {
+        let encoded = if channel <= 0.0031308 { channel * 12.92 } else { 1.055 * std.f32.pow(channel, 1.0 / 2.4) - 0.055 }
+        let byte = std.f32.round(ui.clamp01(encoded) * 255.0).to_u8()
+        text = "$text${std.enc.hex_str([byte])}"
+    }
+    text
+}

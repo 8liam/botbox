@@ -1,0 +1,34 @@
+// How wide text is. The window asks the font, tests count columns.
+namespace botbox.input
+
+pub service Glyphs {
+    /// Where a caret stands before each of `stops`, bytes within `line`, in points from its left.
+    /// `line` has no line break. `zoom` is how much larger its letters are than those of the layer.
+    fn offsets(line: str, stops: Vec<u64>, zoom: f32) -> Vec<f32>
+}
+
+/// The fonts of a window. `host` is `Runner.window_handle` or the handle of a `ui.Window`.
+pub layer Glyphs.Window(host: u64, font: ui.Font): Glyphs needs { ui.WindowHost } {
+    fn offsets(line: str, stops: Vec<u64>, zoom: f32) -> Vec<f32> {
+        let measured: Vec<f32> = []
+        let face = if font.explicit_face || font.face != 0 { font.face } else { ui.FACE_REGULAR }
+        let found = ui.host_field_offsets(host, std.bytes.of_str(line), font.effective_pt() * zoom, face.to_u64(), stops, mut measured)
+        if found == stops.len() { measured } else { [0.0 for _ in stops] }
+    }
+}
+
+/// Every column as wide as the next. For tests.
+pub layer Glyphs.Columns(width: f32): Glyphs {
+    fn offsets(line: str, stops: Vec<u64>, zoom: f32) -> Vec<f32> { [columns(line, stop).to_f32() * width * zoom for stop in stops] }
+}
+
+priv fn columns(line: str, end: u64) -> u64 {
+    let count: u64 = 0
+    let at: u64 = 0
+    while at < end {
+        let next = std.text.next_grapheme(line, at)
+        count += std.text.grapheme_width(line[at..next])
+        at = next
+    }
+    count
+}

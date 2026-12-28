@@ -1,0 +1,78 @@
+// Dialogs in the middle of the window and sheets at its right edge. Draw them last, at the root of
+// the window.
+namespace botbox.widgets
+
+@derive(Eq)
+pub struct Dialog {
+    pub title: str
+    /// Under the title. Can be empty.
+    pub detail: str = ""
+    pub width: f32 = 440.0
+}
+
+/// `body` goes under the title and `footer` holds the buttons, right aligned.
+@inline
+pub fn dialog<Msg>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, dialog: Dialog, move close: Msg, body: |mut ui.View<Msg>| -> (),
+    footer: |mut ui.View<Msg>| -> (),
+) {
+    let colors = kit.colors()
+    let size = v.vp()
+    let width = std.num.min(dialog.width, size.w - 2.0 * DIALOG_MARGIN)
+    v.stack(key, ui.Box { h: .Fill }) { mut v =>
+        backdrop(mut v, kit, move close)
+        v.col("middle", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), align: .Center, justify: .Center }) { mut v =>
+            let panel = v.style(ui.Style { fade_enter: true, ..panel_style(kit, botbox.theme.RADIUS_LARGE, 0.0) })
+            v.col("panel", ui.Box { style: panel, w: .Fixed(width), max_h: size.h - 2.0 * DIALOG_MARGIN }) { mut v =>
+                let head = ui.Insets { left: DIALOG_PAD, top: DIALOG_PAD, right: DIALOG_PAD, bottom: DIALOG_PAD }
+                v.col("page", ui.Box { pad: head, gap: botbox.theme.GAP_2 }) { mut v =>
+                    line(mut v, kit, "title", dialog.title, Line { text: .Title, weight: .Semibold, color: colors.ink, max_w: width - 2.0 * DIALOG_PAD })
+                    if !dialog.detail.is_empty() { paragraph(mut v, kit, "detail", dialog.detail, Line { color: colors.dim }) }
+                    body(mut v)
+                }
+                let under = v.style(ui.Style { bg: .Some(colors.hover), pad: ui.Insets.xy(DIALOG_PAD, DIALOG_FOOTER_PAD) })
+                divider(mut v, kit, "line")
+                v.row("footer", ui.Box { style: under, gap: botbox.theme.GAP_2, justify: .End }) { mut v => footer(mut v) }
+            }
+        }
+    }
+}
+
+/// A page that slides over the right side of the window.
+@inline
+pub fn sheet<Msg: std.Clone>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, title: str, width: f32, move close: Msg, body: |mut ui.View<Msg>| -> (),
+) {
+    let colors = kit.colors()
+    let size = v.vp()
+    let wide = std.num.min(width, size.w)
+    v.stack(key, ui.Box { h: .Fill }) { mut v =>
+        backdrop(mut v, kit, close.clone())
+        v.row("right", ui.Box { w: .Fixed(size.w), h: .Fixed(size.h), justify: .End }) { mut v =>
+            let panel = v.style(ui.Style { fade_enter: true, ..panel_style(kit, 0.0, 0.0) })
+            v.col("panel", ui.Box { style: panel, w: .Fixed(wide), h: .Fill }) { mut v =>
+                let head = ui.Box { h: .Fixed(SHEET_HEADER), align: .Center, pad: ui.Insets.xy(botbox.theme.GAP_5, 0.0) }
+                v.row("head", head) { mut v =>
+                    line(mut v, kit, "title", title, Line { text: .Heading3, weight: .Semibold, color: colors.ink, max_w: wide - 80.0 })
+                    v.spacer("space", .Fill, .Fixed(0.0))
+                    icon_button(mut v, kit, "close", IconButton { icon: .Cross, tip: .BelowEnd }, CLOSE, move close)
+                }
+                divider(mut v, kit, "line")
+                v.scroll("page", ui.Box { h: .Fill, pad: ui.Insets.all(botbox.theme.GAP_5) }) { mut v => body(mut v) }
+            }
+        }
+    }
+}
+
+priv const CLOSE: str = "Close"
+
+/// Darkens the window under a dialog. A click on it closes the dialog.
+pub fn backdrop<Msg>(mut v: ui.View<Msg>, kit: Kit, move close: Msg) {
+    let size = v.vp()
+    let style = v.style(ui.Style { overlay: true, fade_enter: true, bg: .Some(kit.colors().scrim) })
+    v.stack("backdrop", ui.Box { style, w: .Fixed(size.w), h: .Fixed(size.h) }) { mut v =>
+        v.rect("area", ui.Box { h: .Fill })
+        v.on_click(move close)
+        v.decorative()
+    }
+}

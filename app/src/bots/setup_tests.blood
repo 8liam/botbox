@@ -1,0 +1,25 @@
+namespace botbox.bots
+
+priv const SAID: str = "step check 0\nstep code 1\nstep programs 41\n"
+
+test "the last step of the engine is the one that counts" {
+    assert read_setup("", SAID, "") == .Working { step: "programs", percent: 41 }
+    assert read_setup("", "", "") == .Working { step: "check", percent: 0 }
+    assert read_setup("", "step system 900\nstep\nwarning: 3 things\n", "") == .Working { step: "check", percent: 0 }
+    // The keeper gives it its name in a moment.
+    assert read_setup("0", SAID, "") == .Working { step: "programs", percent: 41 }
+}
+
+test "a failed setup says why in a sentence" {
+    let broken = "${SAID}botbox: the download broke off. Is this Mac online? (/a b/setup.log has the details)\n"
+    assert read_setup("1", broken, "/a b/setup.log") == .Failed { why: "The download broke off. Is this Mac online?", lacks: false, log: "/a b/setup.log" }
+    let lacking = "step check 0\nbotbox: the disk needs 49 GB free to begin, and it has 12 GB\n"
+    assert read_setup("4", lacking, "") == .Failed { why: "The disk needs 49 GB free to begin, and it has 12 GB.", lacks: true, log: "" }
+    assert read_setup("137", SAID, "") == .Failed { why: "", lacks: false, log: "" }
+}
+
+test "the new machine names one shared folder, however often it is told" {
+    let once = with_purse("ssh 60800\nwatch 60801", "/a/shared")
+    assert once == "ssh 60800\nwatch 60801\npurse /a/shared\n"
+    assert with_purse(once.trim().clone(), "/b/shared") == "ssh 60800\nwatch 60801\npurse /b/shared\n"
+}

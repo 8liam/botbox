@@ -1,0 +1,78 @@
+// What the app says: toasts, empty places and waiting.
+namespace botbox.widgets
+
+@derive(Eq)
+pub struct Toast {
+    pub text: str
+    pub tone: Tone = .Quiet
+    /// The label of its button, if it has one.
+    pub action: str = ""
+}
+
+@derive(Copy, Eq, Show)
+pub enum ToastEvent {
+    Act
+    Close
+}
+
+@inline
+pub fn toast<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, toast: Toast, send: |ToastEvent| -> Msg) {
+    v.scope(key, |move event: ToastEvent| -> Msg { send(event) }) { mut v => toast_card(mut v, kit, toast) }
+}
+
+priv fn toast_card(mut v: ui.View<ToastEvent>, kit: Kit, toast: Toast) {
+    let colors = kit.colors()
+    let (ink, _) = toast.tone.colors(colors)
+    let style = v.style(ui.Style { fade_enter: true, fade_exit: true, ..panel_style(kit, botbox.theme.RADIUS_CARD, 0.0) })
+    let pad = ui.Insets { left: 14.0, top: 10.0, right: 8.0, bottom: 10.0 }
+    v.row("card", ui.Box { style, w: .Fixed(TOAST_WIDTH), gap: botbox.theme.GAP_2, align: .Center, pad }) { mut v =>
+        if toast.tone != .Quiet { botbox.icons.icon(mut v, "icon", tone_icon(toast.tone), botbox.theme.ICON, ink) }
+        v.col("words", ui.Box { w: .Fill }) { mut v => paragraph(mut v, kit, "text", toast.text, Line { text: .Card, color: colors.ink }) }
+        if !toast.action.is_empty() {
+            button(mut v, kit, "act", Button { label: toast.action.clone(), size: .Small }, .Act)
+        }
+        icon_button(mut v, kit, "close", IconButton { icon: .Cross, size: botbox.theme.CONTROL_SMALL, icon_size: botbox.theme.ICON_SMALL, tip: .AboveEnd }, CLOSE, .Close)
+    }
+}
+
+pub fn tone_icon(tone: Tone) -> botbox.icons.Icon {
+    match tone {
+        .Quiet | .Info => .Info
+        .Success => .CircleCheck
+        .Warning => .TriangleAlert
+        .Danger => .CircleAlert
+        .Question => .ShieldQuestion
+    }
+}
+
+/// A place with nothing in it yet. `action` can hold a button.
+@inline
+pub fn empty_state<Msg>(
+    mut v: ui.View<Msg>, kit: Kit, key: str, icon: botbox.icons.Icon, title: str, detail: str,
+    action: |mut ui.View<Msg>| -> (),
+) {
+    let colors = kit.colors()
+    v.col(key, ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.col("words", ui.Box { w: .Fixed(EMPTY_WIDTH), align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
+            let style = v.style(ui.Style {
+                radius: botbox.theme.RADIUS, bg: .Some(colors.raised), border_w: botbox.theme.HAIRLINE, border: .Some(colors.raised_edge)
+            })
+            v.row("sign", ui.Box { style, w: .Fixed(EMPTY_ICON_BOX), h: .Fixed(EMPTY_ICON_BOX), align: .Center, justify: .Center }) { mut v =>
+                botbox.icons.icon(mut v, "icon", icon, botbox.theme.ICON, colors.icon)
+            }
+            line(mut v, kit, "title", title, Line { text: .Title, weight: .Semibold, color: colors.ink, max_w: EMPTY_WIDTH })
+            let centered = v.style(ui.Style { text_align: .Some(.Center), ..kit.theme.text(.Body, colors.dim) })
+            v.text_box("detail", detail, .Fill, .Hug, centered)
+            action(mut v)
+        }
+    }
+}
+
+/// Turns while something loads, with a word beside it.
+pub fn loading<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, text: str) {
+    let colors = kit.colors()
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(botbox.theme.CONTROL), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+        botbox.icons.spinning_icon(mut v, "icon", .Loader, botbox.theme.ICON, colors.dim)
+        line(mut v, kit, "text", text, Line { color: colors.dim })
+    }
+}

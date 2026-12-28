@@ -1,0 +1,61 @@
+// The keeper's word on a bot, as a file, and the engine's list of browsers.
+namespace botbox.bots
+
+/// Reads the engine's list of browsers. None when it is no such list.
+pub fn browsers_in(list: std.json.Value) -> Option<Vec<Browser>> {
+    if !list.is_array() { return .None }
+    let browsers: Vec<Browser> = []
+    for at in 0..list.len() {
+        let .Some(one) = list.at_view(at) else { continue }
+        let asked = text_at(one, "asked")
+        browsers.push(Browser {
+            name: text_at(one, "name"), asked: if asked == "" { .None } else { .Some(asked) }
+            step: if one.get_view("proposal") is .Some(proposal) { step_in(proposal) } else { .None }
+            busy: flag_at(one, "busy"), mine: flag_at(one, "mine"), used: if one.get_view("used") is .Some(_) { .Some(number_at(one, "used")) } else { .None }
+        })
+    }
+    .Some(browsers)
+}
+
+priv fn step_in(proposal: std.json.Value) -> Option<Step> {
+    let .Some(shown) = proposal.get_view("shown") else { return .None }
+    let .Some(list) = shown.get_view("fields") else { return .None }
+    let fields: Vec<(str, str)> = []
+    for at in 0..list.len() {
+        let .Some(field) = list.at_view(at) else { continue }
+        let (.Some(name), .Some(value)) = (field.at_view(0), field.at_view(1)) else { continue }
+        fields.push(((name.as_str() ?? "").clone(), (value.as_str() ?? "").clone()))
+    }
+    .Some(Step { id: text_at(proposal, "id"), site: text_at(shown, "site"), to: text_at(shown, "to"), act: text_at(shown, "act"), fields, hidden: number_at(shown, "hidden") })
+}
+
+priv fn browsers_text(browsers: Vec<Browser>) -> str {
+    let list: Vec<str> = []
+    for browser in browsers {
+        let step = if browser.step is .Some(step) {
+            let fields = [("[${quote(name)},${quote(value)}]") for (name, value) in step.fields]
+            "{\"id\":${quote(step.id)},\"shown\":{\"site\":${quote(step.site)},\"to\":${quote(step.to)},\"act\":${quote(step.act)},\"fields\":[${std.text.join(fields, ",")}],\"hidden\":${step.hidden}}}"
+        } else { "null" }
+        let asked = if browser.asked is .Some(site) { quote(site) } else { "null" }
+        let used = if browser.used is .Some(minute) { ",\"used\":$minute" } else { "" }
+        list.push("{\"name\":${quote(browser.name)},\"asked\":$asked,\"proposal\":$step,\"busy\":${browser.busy},\"mine\":${browser.mine}$used}")
+    }
+    "[${std.text.join(list, ",")}]"
+}
+
+pub fn now_text(now: Now) -> str {
+    let phase = ""
+    for (one, name) in PHASES { if one == now.phase { phase = name.clone() } }
+    "{\"phase\":${quote(phase)},\"note\":${quote(now.note)},\"room\":${quote(now.room)},\"browsers\":${browsers_text(now.browsers)}}\n"
+}
+
+/// A file that cannot be read says that the bot rests, which is what holds without a keeper.
+pub fn now_in(text: str) -> Now {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(value) = parsed else { return Now {} }
+    let now = Now { note: text_at(value, "note"), room: text_at(value, "room") }
+    let named = text_at(value, "phase")
+    for (phase, name) in PHASES { if name == named { now.phase = phase } }
+    if value.get_view("browsers") is .Some(list) { now.browsers = browsers_in(list) ?? [] }
+    now
+}

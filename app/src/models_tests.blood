@@ -1,0 +1,68 @@
+// Tests of the menu with the models.
+namespace botbox
+
+test "a model is chosen over the message box" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        let seen = bot_that_asks("a lamp")
+        seen.bots[0].model = MODELS[2].clone()
+        app.see(seen)
+        app.inbox.push(.Models)
+        app.turn(1, 0)
+        assert app.choosing && botbox.widgets.next_row(model_rows(MODELS[2]), .Some(app.marked), true) == .Some(5)
+        app.inbox.push(.Menu { event: .Choose { row: 5 } })
+        app.turn(2, 0)
+        assert !app.choosing && app.orders == [botbox.bots.Order.UseModel { id: "one", model: MODELS[3].clone() }]
+        app.orders = []
+        // The one it has now is no change, and words on the menu are nothing to choose.
+        for row in [3u64, 4] {
+            app.inbox.push(.Models)
+            app.inbox.push(.Menu { event: .Choose { row } })
+        }
+        app.turn(3, 0)
+        assert !app.choosing && app.orders.is_empty()
+    }
+}
+
+test "the menu tells which plan starts a new talk" {
+    let rows = model_rows(MODELS[3])
+    assert rows.len() == 8 && rows[0] == .Heading("$CLAUDE_PLAN$NEW_TALK") && rows[4] == .Heading(CHATGPT_PLAN)
+    assert rows[5] is .Item(item) && item.chosen
+}
+
+test "a new bot begins with a model whose program is here" {
+    assert MODELS[first_model([.Claude, .ChatGpt])] == MODELS[0] && MODELS[first_model([])] == MODELS[0]
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(botbox.bots.Seen { bots: [], services: [.ChatGpt] })
+        app.inbox.push(.New)
+        app.turn(1, 0)
+        assert app.model == MODELS_IN_ROW
+        app.inbox.push(.Model { at: 1 })
+        app.turn(2, 0)
+        app.name.set_text("Wick")
+        app.inbox.push(.SaveForm)
+        app.turn(3, 0)
+        assert app.orders.len() == 1 && app.orders[0] is .Create { model, .. } && model == MODELS[1]
+    }
+}
+
+test "the form tells when a program is missing" {
+    assert model_help(.Claude, false, false, true) == NO_CLAUDE && model_help(.ChatGpt, false, true, false) == NO_CODEX
+    assert model_help(.ChatGpt, true, false, false) == CODEX_HELP && model_help(.Claude, true, false, true) == "$CLAUDE_HELP$CHANGE_HELP"
+    assert model_help(.Claude, true, true, false) == CLAUDE_OUT && model_help(.ChatGpt, true, true, true) == CODEX_OUT
+}
+
+test "each program has its own button to sign in" {
+    assert signed_out("signed-out") == .Some(.Claude) && signed_out("codex-signed-out") == .Some(.ChatGpt) && signed_out("limit") == .None
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        assert !app.wish().plans
+        app.inbox.push(.New)
+        app.turn(1, 0)
+        assert app.wish().plans
+        app.inbox.push(.SignIn { service: .ChatGpt })
+        app.turn(2, 0)
+        assert app.orders.len() == 1 && app.orders[0] == .SignIn { service: .ChatGpt }
+    }
+}

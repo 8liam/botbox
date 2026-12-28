@@ -1,0 +1,133 @@
+namespace botbox.input
+
+test "an empty text has one row" {
+    provide { Glyphs.Columns(LETTER) } {
+        let field = Field.new("", TEN_LETTERS)
+        assert rows_of(field) == [""]
+        assert field.height() == 20.0
+    }
+}
+
+test "a row ends before the word that does not fit" {
+    provide { Glyphs.Columns(LETTER) } {
+        assert rows_of(Field.new("one two three four", TEN_LETTERS)) == ["one two ", "three four"]
+        // Spaces hang over the edge.
+        assert rows_of(Field.new("0123456789   abc", TEN_LETTERS)) == ["0123456789   ", "abc"]
+        assert rows_of(Field.new("a well-known-thing", TEN_LETTERS)) == ["a well-", "known-", "thing"]
+    }
+}
+
+test "a word longer than a row is cut, and never inside a letter" {
+    provide { Glyphs.Columns(LETTER) } {
+        assert rows_of(Field.new("a 0123456789abc", TEN_LETTERS)) == ["a ", "0123456789", "abc"]
+        let families = FAMILY.repeat(7)
+        assert rows_of(Field.new(families, TEN_LETTERS)) == [FAMILY.repeat(5), FAMILY.repeat(2)]
+        let narrow = Shape { width: 5.0, ..TEN_LETTERS }
+        assert rows_of(Field.new("ab", narrow)) == ["a", "b"]
+    }
+}
+
+test "text without spaces wraps between its characters" {
+    provide { Glyphs.Columns(LETTER) } {
+        assert rows_of(Field.new("日本語日本語", TEN_LETTERS)) == ["日本語日本", "語"]
+        // The full stop goes with the character before it.
+        assert rows_of(Field.new("日本語日本。", TEN_LETTERS)) == ["日本語日", "本。"]
+    }
+}
+
+test "line breaks make rows, also at the end" {
+    provide { Glyphs.Columns(LETTER) } {
+        assert rows_of(Field.new("a\n\nb\n", TEN_LETTERS)) == ["a", "", "b", ""]
+    }
+}
+
+test "a line longer than one look at the font wraps the same" {
+    provide { Glyphs.Columns(1.0) } {
+        let wide = Shape { width: 500.0, ..TEN_LETTERS }
+        let rows = rows_of(Field.new("word ".repeat(300), wide))
+        assert rows.len() == 3
+        assert rows[0].len() == 500
+    }
+}
+
+test "rows after an edit are those of the whole text" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two three\nfour five six seven eight\n\nnine", TEN_LETTERS)
+        // `rows_of` compares with rows made from nothing.
+        let edits: Vec<(u64, str)> = [(0, "x"), (7, " and"), (4, "\n"), (30, "longer than a row"), (18, "s")]
+        for (offset, text) in edits {
+            put_caret(mut field, offset)
+            assert field.apply(.Typed { text: text.clone() }) == .Changed
+            assert !rows_of(field).is_empty()
+        }
+        while !field.text().is_empty() {
+            put_caret(mut field, field.text().len() / 2)
+            if hit(mut field, .Backspace, OPTION) != .Changed || caret_of(field) == 0 {
+                assert hit(mut field, .Delete, COMMAND) == .Changed
+            }
+            assert !rows_of(field).is_empty()
+        }
+        while hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed { assert !rows_of(field).is_empty() }
+        assert field.text() == "one two three\nfour five six seven eight\n\nnine"
+    }
+}
+
+test "random edits leave the rows of the whole text" (seed: u64) {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let pieces: Vec<str> = ["a", " ", "\n", "word ", "日本", FAMILY, "-", "averylongwordthatwraps", ACCENTED, "  "]
+        let field = Field.new("", TEN_LETTERS)
+        let random = seed * 7_919 + 1
+        for _ in 0..200 {
+            random = random.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+            let pick = random >> 33
+            put_caret(mut field, pick % (field.text().len() + 1))
+            let outcome: Outcome = match pick % 5 {
+                0 => hit(mut field, .Backspace, PLAIN)
+                1 => hit(mut field, .Delete, OPTION)
+                _ => field.apply(.Typed { text: pieces[pick % pieces.len()].clone() })
+            }
+            assert outcome != .Submitted
+            assert !rows_of(field).is_empty()
+        }
+        while hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed { assert !rows_of(field).is_empty() }
+        assert field.text() == ""
+    }
+}
+
+test "the input grows between its limits and then scrolls" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", Shape { min_rows: 2, ..TEN_LETTERS })
+        assert field.height() == 40.0
+        for _ in 0..4 { assert hit(mut field, .Enter, SHIFT) == .Changed }
+        assert field.rows.list.len() == 5
+        assert field.height() == 60.0
+        // The caret is in the last row in view.
+        assert field.scrolled == 40.0
+        assert field.marks.caret.y == 40.0
+        assert field.can_scroll(-1.0) && !field.can_scroll(1.0)
+        assert field.apply(.Scroll { down: -100.0 }) == .Moved
+        assert field.scrolled == 0.0
+        assert field.marks.caret.y == 80.0
+        assert field.apply(.Scroll { down: -1.0 }) == .Nothing
+        assert field.apply(.Typed { text: "a" }) == .Changed
+        assert field.scrolled == 40.0
+    }
+}
+
+test "another width wraps the text again and keeps the caret" {
+    provide { Glyphs.Columns(LETTER) } {
+        let field = Field.new("one two three four", TEN_LETTERS)
+        field.set_shape(Shape { width: 50.0, ..TEN_LETTERS })
+        assert rows_of(field) == ["one ", "two ", "three ", "four"]
+        assert caret_of(field) == 18
+        assert field.on_last_row()
+    }
+}
+
+test "larger letters fill a row sooner and move the caret further" {
+    provide { Glyphs.Columns(LETTER) } {
+        let field = Field.new("one two three", Shape { zoom: 2.0, ..TEN_LETTERS })
+        assert rows_of(field) == ["one ", "two ", "three"]
+        assert x_of(field.rows, field.text(), 0, 3) == 6.0 * LETTER
+    }
+}

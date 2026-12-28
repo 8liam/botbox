@@ -1,0 +1,27 @@
+// Colours of code, after the theme "pierre", dark and light.
+namespace botbox.prose
+
+priv fn tone_color(tone: syntax.Tone, kit: botbox.widgets.Kit) -> ui.Color {
+    let colors = kit.colors()
+    match tone {
+        .Plain | .Space => colors.prose
+        .Keyword => code_color(kit, 0xff678d, 0xfc2b73)
+        .StringLit => code_color(kit, 0x5ecc71, 0x199f43)
+        .Comment => code_color(kit, 0x84848a, 0x84848a)
+        .Number => code_color(kit, 0x68cdf2, 0x1ca1c7)
+        .Type => code_color(kit, 0xd568ea, 0xc635e4)
+        .Function => code_color(kit, 0x9d6afb, 0x7b43f8)
+        .Property | .Variable => code_color(kit, 0xffa359, 0xd47628)
+        .Parameter => code_color(kit, 0xadadb1, 0x79797f)
+        .Constant => code_color(kit, 0xffd452, 0xd5a910)
+        .Operator => code_color(kit, 0x08c0ef, 0x08c0ef)
+        .Punctuation => code_color(kit, 0x79797f, 0x79797f)
+        .Info => code_color(kit, 0x69b1ff, 0x1a85d4)
+        .Addition => colors.added
+        .Deletion => colors.removed
+    }
+}
+
+priv fn code_color(kit: botbox.widgets.Kit, dark: u32, light: u32) -> ui.Color {
+    ui.Color.from_rgb(if kit.theme.is_dark() { dark } else { light }, 1.0)
+}

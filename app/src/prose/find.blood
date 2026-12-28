@@ -1,0 +1,41 @@
+// Finding words on a page. A line that was broken by the page counts as a space, and capitals do not
+// matter for the letters from a to z.
+namespace botbox.prose
+
+/// Where the words stand, from the top of the page. None overlap.
+pub fn Page.places_of(page: Page, words: str) -> Vec<(Spot, Spot)> {
+    let wanted = std.text.ascii_lower_str(words)
+    let found: Vec<(Spot, Spot)> = []
+    if wanted.is_empty() { return found }
+    let joined = ""
+    // The texts and where each of them begins in `joined`.
+    let begins: Vec<(u64, u64)> = []
+    for at in 0..page.texts.len() {
+        let written = page.texts[at]
+        if written.quiet { continue }
+        if !joined.is_empty() && !written.before.is_empty() { joined.push(" ") }
+        begins.push((joined.len(), at))
+        joined.push(std.text.ascii_lower_str(written.text))
+    }
+    let at: u64 = 0
+    while at + wanted.len() <= joined.len() {
+        if !joined.matches_at(at, wanted) {
+            at += 1
+            continue
+        }
+        found.push((page.spot_in(begins, at, false), page.spot_in(begins, at + wanted.len(), true)))
+        at += wanted.len()
+    }
+    found
+}
+
+/// The spot at a byte of the joined text. The end of a find belongs to the text before it.
+priv fn Page.spot_in(page: Page, begins: Vec<(u64, u64)>, byte: u64, is_end: bool) -> Spot {
+    let last = begins.len()
+    while last > 1 && (begins[last - 1].0 > byte || is_end && begins[last - 1].0 == byte) { last -= 1 }
+    let (begin, text) = begins[last - 1]
+    Spot { text, offset: std.num.min(byte - begin, page.texts[text].text.len()) }
+}
+
+/// How far down a spot is.
+pub fn Page.down_to(page: Page, spot: Spot) -> f32 { if spot.text < page.texts.len() { page.texts[spot.text].at.y } else { 0.0 } }

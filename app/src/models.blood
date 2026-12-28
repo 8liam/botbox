@@ -1,0 +1,112 @@
+// The menu with the models, over the message box. What is chosen counts from the next message on.
+namespace botbox
+
+fn App.can_choose_model(app: App) -> bool { app.page == .Talk && app.old == "" && app.bot() is .Some(_) && app.can_edit() }
+
+/// The models under the plan that pays for them. A talk cannot go from one plan to the other, and the
+/// menu says so before.
+fn model_rows(present: str) -> Vec<botbox.widgets.MenuRow> {
+    let rows: Vec<botbox.widgets.MenuRow> = []
+    for at in 0..MODELS.len() {
+        let model = MODELS[at]
+        let same = present == "" || is_gpt(model) == is_gpt(present)
+        if at % MODELS_IN_ROW == 0 { rows.push(.Heading("${if is_gpt(model) { CHATGPT_PLAN } else { CLAUDE_PLAN }}${if same { "" } else { NEW_TALK }}")) }
+        rows.push(.Item(botbox.widgets.MenuItem { label: model_name(model), mark: .Some(if is_gpt(model) { .OpenAi } else { .Claude }), chosen: model == present }))
+    }
+    rows
+}
+
+/// The place of a model among those rows, and back.
+priv fn row_of(at: u64) -> u64 { at + at / MODELS_IN_ROW + 1 }
+
+priv fn at_row(row: u64) -> Option<u64> { if row % (MODELS_IN_ROW + 1) == 0 { .None } else { .Some(row - row / (MODELS_IN_ROW + 1) - 1) } }
+
+fn App.open_models(mut app: App) {
+    let .Some(bot) = app.bot() else { return }
+    if !app.can_choose_model() { return }
+    app.choosing = !app.choosing
+    app.marked = row_of(MODELS.find_index({ one => one == bot.model }) ?? 0)
+}
+
+fn App.hear_models(mut app: App, event: botbox.widgets.MenuEvent) {
+    match event {
+        .Mark(row) => {
+            app.marked = row
+            return
+        }
+        .Choose(row) => if at_row(row) is .Some(at) && at < MODELS.len() && app.bot() is .Some(bot) && app.can_choose_model() && bot.model != MODELS[at] {
+            app.orders.push(.UseModel { id: bot.id.clone(), model: MODELS[at].clone() })
+        }
+        .Close => {}
+    }
+    app.choosing = false
+    app.focus = .Some(box_id())
+}
+
+fn draw_models(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
+    if !app.choosing || !app.can_choose_model() { return }
+    let rows = model_rows(bot.model)
+    let height = botbox.widgets.menu_height(rows)
+    let bottom = TOPBAR + layout.chat_h + layout.box_h - BOX_BAR - BOX_BAR_PAD - botbox.theme.GAP_2
+    v.scope("models", |move event: botbox.widgets.MenuEvent| -> Msg { .Menu { event } }) { mut v =>
+        botbox.widgets.dismiss_layer(mut v, "away", .Close)
+        botbox.widgets.at(mut v, "place", layout.box_x, std.num.max<f32>(bottom - height, 0.0), MODELS_MENU, height) { mut v =>
+            let style = v.style(botbox.widgets.panel_style(app.kit, botbox.theme.RADIUS, botbox.widgets.MENU_PAD))
+            v.col("panel", ui.Box { style, w: .Fixed(MODELS_MENU), h: .Hug }) { mut v =>
+                botbox.widgets.menu_rows(mut v, app.kit, "rows", rows, .Some(app.marked), MODELS_MENU - 2.0 * botbox.widgets.MENU_PAD, height)
+                // The layer takes the keys from all that lies under it, so they have to be in the panel.
+                botbox.widgets.menu_keys(mut v, rows, .Some(app.marked))
+            }
+        }
+    }
+}
+
+/// The usual model of the first plan whose program is on this Mac.
+fn first_model(services: Vec<botbox.bots.Service>) -> u64 {
+    MODELS.find_index({ model => services.contains(botbox.bots.service_of(model)) }) ?? 0
+}
+
+/// In the form of a bot: a row for each plan.
+fn draw_model_choice(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let service = botbox.bots.service_of(MODELS[app.model])
+    let is_out = app.seen.services.contains(service) && app.seen.signed_out.contains(service)
+    v.col("model", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+        botbox.widgets.field_label(mut v, kit, "label", MODEL_LABEL)
+        // One that is not in a row marks nothing there.
+        botbox.widgets.segments(mut v, kit, "claude", [model_name(model) for model in MODELS[..MODELS_IN_ROW]], app.model) { at => .Model { at } }
+        botbox.widgets.segments(mut v, kit, "gpt", [model_name(model) for model in MODELS[MODELS_IN_ROW..]], if app.model < MODELS_IN_ROW { MODELS.len() } else { app.model - MODELS_IN_ROW }) { at => .Model { at: at + MODELS_IN_ROW } }
+        botbox.widgets.paragraph(mut v, kit, "help", model_help(service, app.seen.services.contains(service), is_out, app.page == .Edit), botbox.widgets.Line { text: .Small, color: if is_out { kit.colors().warning } else { kit.colors().dim } })
+        if is_out { v.row("sign-in", ui.Box { h: .Hug }) { mut v => draw_sign_in(kit, service, mut v) } }
+    }
+}
+
+/// What the chosen model works with, and what is missing for it.
+fn model_help(service: botbox.bots.Service, is_here: bool, is_out: bool, editing: bool) -> str {
+    if !is_here { return if service == .Claude { NO_CLAUDE } else { NO_CODEX } }
+    if is_out { return if service == .Claude { CLAUDE_OUT } else { CODEX_OUT } }
+    "${if service == .Claude { CLAUDE_HELP } else { CODEX_HELP }}${if editing { CHANGE_HELP } else { "" }}"
+}
+
+/// In the form of a bot: its character, which is its sign and its colour everywhere.
+fn draw_look_choice(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    v.col("look", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+        botbox.widgets.field_label(mut v, kit, "label", LOOK_LABEL)
+        v.row("all", ui.Box { h: .Hug, gap: botbox.theme.GAP_1 }) { mut v =>
+            for at in 0..botbox.icons.LOOKS {
+                let on = at == app.look
+                let style = v.style(ui.Style {
+                    radius: botbox.theme.RADIUS, bg: .Some(if on { colors.pressed } else { ui.Color.clear() })
+                    hover_bg: .Some(if on { colors.pressed } else { colors.hover }), pressed_bg: .Some(colors.pressed)
+                })
+                v.row_ix(at, ui.Box { style, w: .Fixed(LOOK_BUTTON), h: .Fixed(LOOK_BUTTON), align: .Center, justify: .Center }) { mut v =>
+                    v.on_click(.Look { at })
+                    botbox.icons.character(mut v, "sign", kit.cast, at, on, LOOK_SIZE)
+                }
+                v.describe(if on { ui.SELECTED } else { 0 }, "$LOOK_LABEL ${at + 1}")
+            }
+        }
+    }
+}

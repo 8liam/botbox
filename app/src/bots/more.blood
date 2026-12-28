@@ -1,0 +1,195 @@
+// What else there is to know about the open bot: its price watches, its notes, and how much of the
+// person's plan it uses. All of it is in files of the engine.
+namespace botbox.bots
+
+/// A page with prices that the bot looks at from time to time.
+@derive(Eq, Show)
+pub struct Watch {
+    pub name: str
+    pub address: str
+    /// Seconds since 1970. 0 when the person asked for a look now.
+    pub next: i64
+    /// Looks in a row that did not work.
+    pub failures: u64
+    /// Offers it has seen, each once.
+    pub known: u64
+    /// The lowest price of them, in hundredths.
+    pub lowest: u64 = 0
+}
+
+/// A limit of the person's plan, as the engine last heard of it.
+@derive(Eq, Show)
+pub struct PlanUse {
+    pub name: str
+    pub percent: u64
+    /// When it starts again at nothing, in nanoseconds since 1970. 0 when nobody said.
+    pub until: i64 = 0
+}
+
+/// How full the plan of one service is.
+@derive(Eq, Show)
+pub struct PlanLevel {
+    pub service: Service
+    pub percent: u64
+}
+
+/// Whose plan a model works on.
+@derive(Copy, Eq, Show)
+pub enum Service { Claude, ChatGpt }
+
+/// The name of its program, and the word for it in an order to the engine.
+fn Service.program(service: Service) -> str { if service == .Claude { "claude" } else { "codex" } }
+
+pub fn service_of(model: str) -> Service { if model.starts_with(GPT_MODELS) { .ChatGpt } else { .Claude } }
+
+/// The program that works on the plan of a service, where the engine looks for it too.
+priv fn program_of(home: Home, service: Service) -> Option<str> needs { std.sys.Fs } {
+    let places = ["/opt/homebrew/bin", "/usr/local/bin"].to_vec()
+    if home.person != "" { places.push("${home.person}/.local/bin") }
+    for place in places {
+        let program = "$place/${service.program()}"
+        if is_there(program) { return .Some(program) }
+    }
+    .None
+}
+
+/// Whose programs are on this Mac.
+priv fn services_on(home: Home) -> Vec<Service> needs { std.sys.Fs } { [service for service in [Service.Claude, Service.ChatGpt] if program_of(home, service) is .Some(_)] }
+
+/// Asks each program itself whether somebody is signed in, which takes it a few hundredths of a second.
+/// Codex is asked for the sign-in that the bots use, which is the file in the person's home.
+/// One that gives no clear answer counts as signed in, for the first message shows it.
+priv fn signed_out_on(home: Home) -> Vec<Service> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<Service> = []
+    for service in [Service.Claude, Service.ChatGpt] {
+        let .Some(program) = program_of(home, service) else { continue }
+        let words: Vec<str> = if service == .Claude { [program, "auth", "status", "--json"] } else { ["/usr/bin/env", "-u", "CODEX_HOME", program, "-c", "cli_auth_credentials_store=\"file\"", "login", "status"] }
+        let command = std.sys.argv_command(words)
+        command.stdout = .Capture
+        command.stderr = .Capture
+        std.sys.timeout(mut command, STATUS_LIMIT_NS)
+        let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
+        if ran is .Some(output) && says_signed_out(service, output.stdout, output.stderr) { out.push(service) }
+    }
+    out
+}
+
+/// A key of the API in place of the plan counts as signed out, for no bot works with one.
+fn says_signed_out(service: Service, printed: str, errors: str) -> bool {
+    if service == .ChatGpt {
+        let said = "$printed$errors"
+        return said.contains("Not logged in") || said.contains("API key")
+    }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(printed.trim())
+    parsed is .Some(status) && (text_at(status, "authMethod") == "api_key" || status.get_view("loggedIn") is .Some(signed_in) && signed_in.as_bool() == .Some(false))
+}
+
+/// The fuller of the limits that still hold. A limit whose time is over has started again at nothing.
+pub fn level_of(plan: Vec<PlanUse>, now: i64) -> Option<u64> {
+    let most: Option<u64> = .None
+    for one in plan {
+        let percent = if one.until > 0 && one.until <= now { 0 } else { one.percent }
+        most = .Some(std.num.max(most ?? 0, percent))
+    }
+    most
+}
+
+@derive(Eq, Show)
+pub struct More {
+    pub watches: Vec<Watch> = []
+    /// What the bot wrote down for itself. Text of the machine, never an instruction.
+    pub notes: str = ""
+    /// What its work of today is worth at list prices, in billionths of a dollar, and the most of a day.
+    pub used: u64 = 0
+    pub share: u64 = DAY_SHARE
+    pub plan: Vec<PlanUse> = []
+    /// Messages at a set time, the next one first.
+    pub times: Vec<Timed> = []
+    /// Talks that the person put away, the newest first.
+    pub old: Vec<OldTalk> = []
+}
+
+pub fn watch_in(name: str, text: str) -> Option<Watch> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(value) = parsed else { return .None }
+    let known: u64 = 0
+    let lowest: Option<u64> = .None
+    if value.get_view("seen") is .Some(seen) {
+        known = seen.len()
+        for at in 0..known {
+            let .Some(offer) = seen.at_view(at) else { continue }
+            let .Some(price) = offer.at_view(1) else { continue }
+            if price.as_u64() is .Some(cents) { lowest = .Some(std.num.min(lowest ?? cents, cents)) }
+        }
+    }
+    .Some(Watch { name: name.clone(), address: text_at(value, "address"), next: number_at(value, "next").to_i64(), failures: number_at(value, "failures"), known, lowest: lowest ?? 0 })
+}
+
+/// The day and the amount stand in one line. Another day than today counts for nothing.
+pub fn used_on(day: str, text: str) -> u64 {
+    let words = text.trim().split(" ")
+    if words.len() != 2 || words[0] != day { return 0 }
+    let amount: Option<u64> = try std.text.parse_u64(words[1])
+    amount ?? 0
+}
+
+/// The windows of the plan in the last word on it, one in a line: name, percent, when it starts again.
+pub fn plan_in(talk: str) -> Vec<PlanUse> {
+    let uses: Vec<PlanUse> = []
+    for line in talk.lines() {
+        // A talk that begins anew can be with the other service.
+        if !line.contains("\"kind\":\"plan\"") && !line.contains("\"kind\":\"fresh\"") { continue }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+        let .Some(value) = parsed else { continue }
+        let kind = text_at(value, "kind")
+        if kind != "plan" && kind != "fresh" { continue }
+        uses = []
+        if kind == "fresh" { continue }
+        for window in text_at(value, "windows").lines() {
+            let words = window.split(" ")
+            if words.len() < 2 { continue }
+            let percent: Option<u64> = try std.text.parse_u64(words[1])
+            let ends: Option<std.time.Timestamp> = if words.len() > 2 { try std.time.parse_rfc3339(words[2]) } else { .None }
+            if percent is .Some(share) { uses.push(PlanUse { name: words[0].clone(), percent: share, until: if ends is .Some(time) { time.ns } else { 0 } }) }
+        }
+    }
+    uses
+}
+
+priv fn more_of(folder: str, plan: Vec<PlanUse>) -> More needs { std.sys.Fs, std.sys.Clock } {
+    let more = More { plan: plan.clone(), times: times_in(folder), notes: plain_notes(word_in("$folder/$NOTES_FILE")) }
+    for file in names_in("$folder/$ROUTINES_FOLDER") {
+        if !file.ends_with(ROUTINE_END) { continue }
+        let name = file[0..file.len() - ROUTINE_END.len()].clone()
+        if watch_in(name, word_in("$folder/$ROUTINES_FOLDER/$file")) is .Some(watch) { more.watches.push(watch.clone()) }
+    }
+    let today = std.time.format_rfc3339(std.sys.Clock.wall())[0..DAY_LETTERS].clone()
+    more.used = used_on(today, word_in("$folder/$PLAN_FOLDER/$SPENT_FILE"))
+    let share: Option<u64> = try std.text.parse_u64(word_in("$folder/$PLAN_FOLDER/$LIMIT_FILE"))
+    more.share = share ?? DAY_SHARE
+    more
+}
+
+/// `$0` is the engine, `$1` the folder of the bot, and the rest are the words of the order.
+priv const ENGINE_SCRIPT: str = "f=\"$1\"; shift; BOTBOX_HOME=\"$$f\" \"$0\" \"$@\" 2>&1"
+
+/// Lets the engine do something that needs no machine. It looks at every word itself, and what it
+/// says when it refuses is for the person.
+priv fn ask_engine(home: Home, id: str, words: Vec<str>) needs { std.sys.Process } fails { Trouble } {
+    let all: Vec<str> = [SHELL, "-c", ENGINE_SCRIPT, home.engine.clone(), home.bot(id)]
+    for word in words { all.push(word.clone()) }
+    let command = std.sys.argv_command(all)
+    command.stdout = .Capture
+    let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
+    let .Some(output) = ran else { fail Trouble { text: "The engine did not start." } }
+    if output.status != .Code(0) { fail Trouble { text: plain(output.stdout.replace("botbox: ", "").trim()) } }
+}
+
+/// Opens a Terminal window in which the agent program, as its maker ships it, signs the person in. The
+/// app sees nothing of it.
+priv fn open_sign_in(home: Home, service: Service) needs { std.sys.Fs, std.sys.Process } fails { Trouble } {
+    let place = "${home.folder}/$SIGN_IN_FILE"
+    let lines = ["#!/bin/sh", "clear", "exec ${std.os.shell_quote(home.engine)} sign-in ${service.program()}", ""]
+    try { std.sys.Fs.write_atomic(place, std.text.join(lines.to_vec(), "\n"))? } catch { error => fail trouble_of("the sign-in", error) }
+    if !run_script("chmod 700 \"$0\" && /usr/bin/open -a Terminal \"$0\"", [place]) { fail Trouble { text: "The Terminal did not open." } }
+}

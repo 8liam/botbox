@@ -1,0 +1,123 @@
+// Where the caret goes, and keeping it in view.
+namespace botbox.input
+
+priv fn caret_place(field: Field) -> Place { Place { offset: field.content.selection.caret, at_end: field.at_end } }
+
+priv fn caret_row(field: Field) -> u64 { row_index(field.rows, caret_place(field)) }
+
+priv fn shown_rows(field: Field) -> u64 {
+    std.num.clamp(field.rows.list.len(), field.shape.min_rows, std.num.max(field.shape.min_rows, field.shape.max_rows))
+}
+
+priv fn move_caret(mut field: Field, motion: Motion, extend: bool) -> Outcome needs { Glyphs } {
+    let selection = field.content.selection
+    let from = selection.caret
+    if !selection.is_empty() && !extend {
+        // An arrow leaves the selection at the edge it points to.
+        match motion {
+            .Left => return arrive(mut field, Place { offset: selection.start() }, false)
+            .Right => return arrive(mut field, Place { offset: selection.end() }, false)
+            .Up | .PageUp => from = selection.start()
+            .Down | .PageDown => from = selection.end()
+            _ => {}
+        }
+        if from != selection.caret {
+            field.content.selection = Selection.at(from)
+            field.at_end = false
+            field.aim = .None
+        }
+    }
+    let rows: i64 = match motion {
+        .Up => -1
+        .Down => 1
+        .PageUp => -page(field)
+        .PageDown => page(field)
+        _ => return arrive(mut field, destination(field, motion, from), extend)
+    }
+    move_rows(mut field, rows, extend)
+}
+
+/// Rows a page moves: one less than there are, so that one stays in sight.
+priv fn page(field: Field) -> i64 { std.num.max(shown_rows(field), 2).to_i64() - 1 }
+
+/// Puts the caret somewhere, with what it passed selected or not.
+priv fn arrive(mut field: Field, place: Place, extend: bool) -> Outcome needs { Glyphs } {
+    let anchor = if extend { field.content.selection.anchor } else { place.offset }
+    select(mut field.content, anchor, place.offset)
+    field.at_end = place.at_end
+    after_caret(mut field)
+    .Moved
+}
+
+priv fn move_rows(mut field: Field, rows: i64, extend: bool) -> Outcome needs { Glyphs } {
+    let text: view str = field.content.text
+    let index = caret_row(field)
+    let aim = field.aim ?? x_of(field.rows, text, index, field.content.selection.caret)
+    let last = field.rows.list.len().to_i64() - 1
+    let wanted = index.to_i64() + rows
+    let target = std.num.clamp(wanted, 0, last).to_u64()
+    // Beyond the first or last row the caret goes to the edge of the text, as in macOS.
+    let place = if target == index {
+        Place { offset: if rows < 0 { 0 } else { text.len() } }
+    } else {
+        place_at_x(field.rows, text, target, aim)
+    }
+    let outcome = arrive(mut field, place, extend)
+    field.aim = .Some(aim)
+    outcome
+}
+
+/// Where a motion along the text ends. Motions between rows are `move_rows`.
+priv fn destination(field: Field, motion: Motion, from: u64) -> Place {
+    let text: view str = field.content.text
+    let len = text.len()
+    let offset = match motion {
+        .Left => ui.edit_step(text, 0, len, from, false, .Grapheme)
+        .Right => ui.edit_step(text, 0, len, from, true, .Grapheme)
+        .WordLeft => ui.edit_step(text, 0, len, from, false, .Word)
+        .WordRight => ui.edit_step(text, 0, len, from, true, .Word)
+        .LineStart => line_start(text, from)
+        .LineEnd => line_end(text, from)
+        .TextStart => 0
+        .TextEnd => len
+        .RowStart => field.rows.list[caret_row(field)].start
+        .RowEnd => {
+            let row = field.rows.list[caret_row(field)]
+            return Place { offset: row.end, at_end: row.wraps }
+        }
+        .Up | .Down | .PageUp | .PageDown => from
+    }
+    Place { offset }
+}
+
+/// Scrolls just so far that the row of the caret is in view.
+priv fn reveal(mut field: Field) {
+    let height = field.shape.row_height
+    let top = caret_row(field).to_f32() * height
+    let view_height = field.height()
+    if top < field.scrolled { field.scrolled = top }
+    if top + height > field.scrolled + view_height { field.scrolled = top + height - view_height }
+    limit_scroll(mut field)
+}
+
+priv fn scroll_room(field: Field) -> f32 {
+    std.num.max(field.rows.list.len().to_f32() * field.shape.row_height - field.height(), 0.0)
+}
+
+priv fn limit_scroll(mut field: Field) {
+    field.scrolled = std.num.clamp(field.scrolled, 0.0, scroll_room(field))
+}
+
+/// Whether there is more text in that direction. Else the wheel is for what the input stands in.
+pub fn Field.can_scroll(field: Field, down: f32) -> bool {
+    if down < 0.0 { field.scrolled > 0.0 } else { field.scrolled < scroll_room(field) }
+}
+
+priv fn scroll(mut field: Field, down: f32) -> Outcome needs { Glyphs } {
+    let before = field.scrolled
+    field.scrolled += down
+    limit_scroll(mut field)
+    if field.scrolled == before { return .Nothing }
+    settle(mut field)
+    .Moved
+}

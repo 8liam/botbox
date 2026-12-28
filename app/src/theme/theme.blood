@@ -1,0 +1,44 @@
+// The look a screen draws with. The window makes one when the theme or the text size changes and
+// hands it to every screen.
+namespace botbox.theme
+
+@derive(Copy, Eq)
+pub struct Theme {
+    pub colors: Colors
+    pub appearance: botbox.look.Appearance
+    /// How much larger than normal text is.
+    pub text_scale: f32 = 1.0
+}
+
+pub fn Theme.new(
+    palette: botbox.look.Palette,
+    appearance: botbox.look.Appearance,
+    text_size: botbox.look.TextSize,
+) -> Theme {
+    Theme { colors: Colors.of(palette, appearance), appearance, text_scale: text_size.rem() / NORMAL_REM }
+}
+
+pub fn Theme.is_dark(theme: Theme) -> bool { theme.appearance == .Dark }
+
+pub fn Theme.font(theme: Theme, text: Text, weight: Weight = .Regular) -> ui.Font {
+    let (size, _) = text.measures()
+    ui.Font.sized(size * theme.text_scale, if text.is_code() { ui.FACE_MONO } else { weight.face() })
+}
+
+/// The height of one row of text. Give it to the box around text, which has no height of its own
+/// besides that of the letters.
+pub fn Theme.line_height(theme: Theme, text: Text) -> f32 {
+    let (_, height) = text.measures()
+    std.f32.round(height * theme.text_scale)
+}
+
+/// The height of one row of text for a size the user chose, for a part that has no theme at hand.
+pub fn line_height_at(text: Text, size: botbox.look.TextSize) -> f32 {
+    let (_, height) = text.measures()
+    std.f32.round(height * size.rem() / NORMAL_REM)
+}
+
+/// The style of plain text.
+pub fn Theme.text(theme: Theme, text: Text, color: ui.Color, weight: Weight = .Regular) -> ui.Style {
+    ui.Style { font: theme.font(text, weight), color: .Some(color) }
+}

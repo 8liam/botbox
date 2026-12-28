@@ -1,0 +1,46 @@
+// An offer of a bot in the talk: what it says, and the form that it fills in.
+namespace botbox
+
+const OFFER_BUTTON: str = "Set up"
+const OFFER_TAKEN: str = "Done"
+
+/// All that the person would say yes to.
+fn offer_words(offer: botbox.bots.Offer) -> str {
+    match offer {
+        .Watch { name, page, hours } => "Watch prices: ${botbox.bots.plain(name)}. ${EVERY[every_of(hours)].1}, on ${botbox.bots.plain(page)}"
+        .Message(timed) => "${timed_words(timed)}: \"${botbox.bots.plain(timed.text)}\""
+    }
+}
+
+/// The place in the list of the form that comes next to these hours.
+priv fn every_of(hours: u64) -> u64 {
+    for at in 0..EVERY.len() { if hours * 60 <= EVERY[at].0 { return at } }
+    EVERY.len() - 1
+}
+
+/// Whether the bot does that already.
+fn App.has_taken(app: App, offer: botbox.bots.Offer) -> bool {
+    match offer {
+        .Watch { page, .. } => app.seen.more.watches.any({ watch => watch.address == page })
+        .Message(timed) => app.seen.more.times.any({ one => one.text == timed.text })
+    }
+}
+
+/// Opens the form with what the bot wrote in it. Saving is the person's.
+fn App.take_offer(mut app: App, offer: botbox.bots.Offer) needs { botbox.input.Glyphs } {
+    match offer {
+        .Watch { name, page, hours } => {
+            app.open_watch(name, page)
+            app.every = every_of(hours)
+        }
+        .Message(timed) => app.open_timed(.Some(timed.clone()))
+    }
+}
+
+/// Opens the form of a price watch.
+fn App.open_watch(mut app: App, name: str, page: str) needs { botbox.input.Glyphs } {
+    app.page = .Watch
+    app.watch_name.set_text(name)
+    app.watch_page.set_text(page)
+    app.focus = .Some(name_id())
+}

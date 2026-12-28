@@ -1,0 +1,13 @@
+/// Long text: markdown and code, laid out here and painted as one part. Heights are known before
+/// anything is drawn, so a long conversation can draw only what is visible.
+Package {
+    name: "botbox.prose"
+    deps: [
+        Dep { name: "md", source: .Blood }
+        Dep { name: "botbox.input", allow_ffi: true }
+        Dep { name: "botbox.theme", allow_ffi: true }
+        Dep { name: "botbox.widgets", allow_ffi: true }
+        Dep { name: "syntax", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+}

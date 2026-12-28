@@ -1,0 +1,150 @@
+// Buttons with a label, and square ones with an icon.
+namespace botbox.widgets
+
+@derive(Copy, Eq, Show)
+pub enum ButtonKind {
+    /// The one thing to do here.
+    Primary
+    Outline
+    /// Without a border until the pointer is on it.
+    Ghost
+    Danger
+    DangerOutline
+}
+
+@derive(Copy, Eq, Show)
+pub enum ButtonSize {
+    Small
+    Normal
+    Large
+}
+
+@derive(Eq)
+pub struct Button {
+    pub label: str
+    pub kind: ButtonKind = .Outline
+    pub size: ButtonSize = .Normal
+    pub icon: Option<botbox.icons.Icon> = .None
+    /// Behind the label, such as an arrow that says a menu opens.
+    pub trailing: Option<botbox.icons.Icon> = .None
+    pub disabled: bool = false
+    /// Takes the whole width.
+    pub wide: bool = false
+    /// Works on it, with a spinner in place of the icon.
+    pub busy: bool = false
+}
+
+priv struct Paint {
+    fill: ui.Color
+    hover: ui.Color
+    pressed: ui.Color
+    text: ui.Color
+    border: ui.Color
+}
+
+pub fn button<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, button: Button, move msg: Msg) {
+    let paint = button_paint(kit.colors(), button.kind)
+    let off = button.disabled || button.busy
+    let opacity: f32 = if off { DISABLED_OPACITY } else { 1.0 }
+    let (height, pad) = button_measures(button.size)
+    let style = v.style(ui.Style {
+        radius: botbox.theme.RADIUS
+        pad: ui.Insets.xy(pad, 0.0)
+        bg: .Some(paint.fill)
+        hover_bg: .Some(if off { paint.fill } else { paint.hover })
+        pressed_bg: .Some(if off { paint.fill } else { paint.pressed })
+        border_w: botbox.theme.HAIRLINE
+        // A half clear border over a half clear fill would stand out as a dark rim.
+        border: .Some(if off && paint.border == paint.fill { ui.Color.clear() } else { paint.border })
+        opacity
+    })
+    let box = ui.Box {
+        style, w: if button.wide { .Fill } else { .Hug }, h: .Fixed(height), gap: BUTTON_GAP, align: .Center, justify: .Center
+    }
+    v.row(key, box) { mut v =>
+        if !off { v.on_click(move msg) }
+        if button.busy {
+            botbox.icons.spinning_icon(mut v, "busy", .Loader, botbox.theme.ICON_SMALL, paint.text)
+        } else if button.icon is .Some(icon) {
+            botbox.icons.icon(mut v, "icon", icon, botbox.theme.ICON, paint.text)
+        }
+        let text: botbox.theme.Text = if button.size == .Small { .Small } else { .Body }
+        line(mut v, kit, "label", button.label, Line { text, weight: .Medium, color: paint.text })
+        if button.trailing is .Some(icon) {
+            botbox.icons.icon(mut v, "trailing", icon, botbox.theme.ICON_SMALL, paint.text)
+        }
+    }
+    v.describe(if off { ui.DISABLED } else { 0 }, button.label)
+}
+
+/// Height, and room at both ends.
+priv fn button_measures(size: ButtonSize) -> (f32, f32) {
+    match size {
+        .Small => (botbox.theme.CONTROL_SMALL, 8.0)
+        .Normal => (botbox.theme.CONTROL, 10.0)
+        .Large => (botbox.theme.CONTROL_LARGE, 12.0)
+    }
+}
+
+priv fn button_paint(colors: botbox.theme.Colors, kind: ButtonKind) -> Paint {
+    match kind {
+        .Primary => Paint {
+            fill: colors.primary, hover: colors.primary_hover, pressed: colors.primary_hover
+            text: colors.on_primary, border: colors.primary
+        }
+        .Outline => Paint {
+            fill: colors.field, hover: colors.raised_hover, pressed: colors.raised_pressed
+            text: colors.ink, border: colors.field_edge
+        }
+        .Ghost => Paint {
+            fill: ui.Color.clear(), hover: colors.raised_hover, pressed: colors.raised_pressed
+            text: colors.soft, border: ui.Color.clear()
+        }
+        .Danger => Paint {
+            fill: colors.danger_fill, hover: colors.danger, pressed: colors.danger
+            text: colors.on_danger, border: colors.danger_fill
+        }
+        .DangerOutline => Paint {
+            fill: colors.field, hover: colors.danger_wash, pressed: colors.danger_wash
+            text: colors.danger, border: colors.field_edge
+        }
+    }
+}
+
+@derive(Copy, Eq)
+pub struct IconButton {
+    pub icon: botbox.icons.Icon
+    pub size: f32 = botbox.theme.CONTROL
+    pub icon_size: f32 = botbox.theme.ICON
+    /// `None` is the colour of icons.
+    pub color: Option<ui.Color> = .None
+    /// What it opens is open.
+    pub on: bool = false
+    pub disabled: bool = false
+    /// Where its hint shows.
+    pub tip: Side = .Below
+}
+
+/// A square button. `name` shows as a hint under the pointer and is what a screen reader says.
+pub fn icon_button<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, button: IconButton, name: str, move msg: Msg) {
+    let colors = kit.colors()
+    let id = v.scope_id().child(key)
+    let hovered = v.is_hovered(id) && !button.disabled
+    let resting = if button.on { colors.raised_hover } else { ui.Color.clear() }
+    let style = v.style(ui.Style {
+        radius: botbox.theme.RADIUS_ROW
+        bg: .Some(resting)
+        hover_bg: .Some(if button.disabled { resting } else { colors.raised_hover })
+        pressed_bg: .Some(if button.disabled { resting } else { colors.raised_pressed })
+        opacity: if button.disabled { DISABLED_OPACITY } else { 1.0 }
+    })
+    let color = button.color ?? (if hovered || button.on { colors.ink } else { colors.icon })
+    v.stack(key, ui.Box { style, w: .Fixed(button.size), h: .Fixed(button.size) }) { mut v =>
+        if !button.disabled { v.on_click(move msg) }
+        v.row("center", ui.Box { w: .Fixed(button.size), h: .Fixed(button.size), align: .Center, justify: .Center }) { mut v =>
+            botbox.icons.icon(mut v, "icon", button.icon, button.icon_size, color)
+        }
+        if hovered { tooltip(mut v, kit, name, button.size, button.size, button.tip) }
+    }
+    v.describe(if button.disabled { ui.DISABLED } else { 0 }, name)
+}

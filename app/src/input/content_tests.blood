@@ -1,0 +1,190 @@
+namespace botbox.input
+
+test "letters typed in a row are one step to undo" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        type_letters(mut field, "one two")
+        assert field.text() == "one two"
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        assert field.text() == ""
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND_SHIFT) == .Changed
+        assert field.text() == "one two"
+        assert caret_of(field) == 7
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND_SHIFT) == .Moved
+    }
+}
+
+test "moving the caret ends an undo step" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        type_letters(mut field, "ab")
+        assert hit(mut field, .Left, PLAIN) == .Moved
+        assert hit(mut field, .Right, PLAIN) == .Moved
+        type_letters(mut field, "cd")
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        assert field.text() == "ab"
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        assert field.text() == ""
+    }
+}
+
+test "a line break, a paste and a replaced selection are steps of their own" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        type_letters(mut field, "a")
+        assert hit(mut field, .Enter, SHIFT) == .Changed
+        type_letters(mut field, "b")
+        Clipboard.write("XY")
+        assert hit(mut field, .Char { ch: 'v' }, COMMAND) == .Changed
+        assert hit(mut field, .Char { ch: 'a' }, COMMAND) == .Moved
+        assert field.apply(.Typed { text: "z" }) == .Changed
+        assert field.text() == "z"
+        let seen: Vec<str> = []
+        for _ in 0..5 {
+            assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+            seen.push(field.text().to_owned())
+        }
+        assert seen == ["a\nbXY", "a\nb", "a\n", "a", ""]
+    }
+}
+
+test "undo brings the selection back" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two", TEN_LETTERS)
+        assert hit(mut field, .Left, OPTION_SHIFT) == .Moved
+        assert field.apply(.Typed { text: "2" }) == .Changed
+        assert field.text() == "one 2"
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        assert field.text() == "one two"
+        assert field.selection() == Selection { anchor: 7, caret: 4 }
+    }
+}
+
+test "deletions in a row are one step, in both directions" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("abcdef", TEN_LETTERS)
+        for _ in 0..3 { assert hit(mut field, .Backspace, PLAIN) == .Changed }
+        assert field.text() == "abc"
+        put_caret(mut field, 0)
+        for _ in 0..2 { assert hit(mut field, .Delete, PLAIN) == .Changed }
+        assert field.text() == "c"
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        assert field.text() == "abc"
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        assert field.text() == "abcdef"
+        assert caret_of(field) == 6
+    }
+}
+
+test "a new edit forgets what could be redone" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        type_letters(mut field, "ab")
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        type_letters(mut field, "c")
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND_SHIFT) == .Moved
+        assert field.text() == "c"
+    }
+}
+
+test "the history keeps to its limits and always has the last step" {
+    let history = History {}
+    for at in 0..UNDO_STEPS_MAX + 5 {
+        record(mut history, .Whole, Edit { start: at, removed: "", added: "x" }, Selection.at(at), Selection.at(at + 1))
+    }
+    assert history.done.len() == UNDO_STEPS_MAX
+    assert history.done[0].edit.start == 5
+    assert history.held == UNDO_STEPS_MAX
+    let large = "y".repeat(UNDO_BYTES_MAX + 1)
+    record(mut history, .Whole, Edit { start: 0, removed: "", added: move large }, Selection {}, Selection {})
+    assert history.done.len() == 1
+    assert history.held == UNDO_BYTES_MAX + 1
+}
+
+test "pasted line breaks of other systems become plain ones" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        Clipboard.write("a\r\nb\rc")
+        assert hit(mut field, .Char { ch: 'v' }, COMMAND) == .Changed
+        assert field.text() == "a\nb\nc"
+    }
+}
+
+test "copy and cut write the selection, and nothing without one" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two", TEN_LETTERS)
+        assert hit(mut field, .Char { ch: 'c' }, COMMAND) == .Nothing
+        assert hit(mut field, .Char { ch: 'x' }, COMMAND) == .Nothing
+        assert Clipboard.read() is .None
+        assert hit(mut field, .Char { ch: 'v' }, COMMAND) == .NoText
+        assert hit(mut field, .Left, OPTION_SHIFT) == .Moved
+        assert hit(mut field, .Char { ch: 'c' }, COMMAND) == .Nothing
+        assert Clipboard.read() == .Some("two")
+        assert field.text() == "one two"
+        assert hit(mut field, .Char { ch: 'x' }, COMMAND) == .Changed
+        assert field.text() == "one "
+        assert hit(mut field, .Char { ch: 'v' }, COMMAND) == .Changed
+        assert field.text() == "one two"
+    }
+}
+
+test "a composition shows its text and becomes one step" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("a", TEN_LETTERS)
+        assert field.apply(.Composing { text: "に", caret: 3 }) == .Changed
+        assert field.apply(.Composing { text: "にほん", caret: 9 }) == .Changed
+        assert field.text() == "aにほん"
+        assert field.is_composing()
+        assert field.line_to_caret() is .None
+        assert field.marks.marked.len() == 1
+        // Three wide letters behind one narrow one.
+        assert field.marks.marked[0].x == LETTER && field.marks.marked[0].w == 6.0 * LETTER
+        assert field.apply(.Typed { text: "日本" }) == .Changed
+        assert field.text() == "a日本"
+        assert !field.is_composing()
+        assert field.marks.marked.is_empty()
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        assert field.text() == "a"
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Moved
+    }
+}
+
+test "a composition that is given up leaves no step" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("a", TEN_LETTERS)
+        assert field.apply(.Composing { text: "´", caret: 2 }) == .Changed
+        assert field.apply(.Composing { text: "", caret: 0 }) == .Changed
+        assert field.text() == "a"
+        assert !field.is_composing()
+        assert field.apply(.Composing { text: "", caret: 0 }) == .Moved
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Moved
+    }
+}
+
+test "a composition over a selection brings it back with undo" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("one two", TEN_LETTERS)
+        assert hit(mut field, .Left, OPTION_SHIFT) == .Moved
+        assert field.apply(.Composing { text: "´", caret: 2 }) == .Changed
+        assert field.apply(.Typed { text: "é" }) == .Changed
+        assert field.text() == "one é"
+        assert hit(mut field, .Char { ch: 'z' }, COMMAND) == .Changed
+        assert field.text() == "one two"
+        assert selected_text(field) == "two"
+    }
+}
+
+test "a click or lost focus keeps what an input method had" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        assert field.apply(.Composing { text: "に", caret: 3 }) == .Changed
+        assert field.apply(.Press { x: 0.0, y: 5.0, clicks: 1, extend: false }) == .Moved
+        assert !field.is_composing()
+        assert field.text() == "に"
+        assert caret_of(field) == 0
+        assert field.apply(.Composing { text: "ほ", caret: 3 }) == .Changed
+        assert field.apply(.Blur) == .Nothing
+        assert !field.is_composing()
+        assert field.text() == "ほに"
+    }
+}

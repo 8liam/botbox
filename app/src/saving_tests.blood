@@ -1,0 +1,33 @@
+namespace botbox
+
+priv const FILE_STEP: str = "{\"kind\":\"step\",\"id\":\"a\",\"tool\":\"offer_file\",\"about\":\"{\\\"path\\\":\\\"Mouse prices.csv\\\"}\"}"
+priv const FILE_ANSWER: str = "{\"kind\":\"answer\",\"id\":\"a\",\"wrong\":\"\",\"text\":\"kept 17-Mouse prices.csv 12400\\nThe person sees it.\"}"
+
+test "a file of a bot has a button that saves it" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.turn(0, 0)
+        app.seen.parts = botbox.bots.parts_of("$FILE_STEP\n$FILE_ANSWER")
+        assert app.seen.parts.len() == 2
+        let .File(offered) = app.seen.parts[1].piece else { assert false; return }
+        let file = offered.clone()
+        assert file_words(file) == "Mouse prices.csv, 12 KB" && file.place == "17-Mouse prices.csv"
+        app.inbox.push(.SaveFile { bot: "one", file: file.clone() })
+        app.turn(1, 1)
+        assert app.saves == .Some(("one", file)) && app.orders.is_empty()
+    }
+}
+
+test "only an answer of the engine to this tool names a file" {
+    assert botbox.bots.parts_of(FILE_STEP).len() == 1
+    assert botbox.bots.parts_of("${FILE_STEP.replace("offer_file", "shell")}\n$FILE_ANSWER").len() == 1
+    for text in ["kept 17-../../a.csv 4", "kept a.csv 4", "kept 17-a.csv", "kept 17-a.csv x", "17-a.csv 4", "kept ", ""] {
+        assert botbox.bots.parts_of("$FILE_STEP\n{\"kind\":\"answer\",\"id\":\"a\",\"wrong\":\"\",\"text\":\"$text\"}").len() == 1
+    }
+    assert botbox.bots.parts_of("$FILE_STEP\n${FILE_ANSWER.replace("\"wrong\":\"\"", "\"wrong\":\"yes\"")}").len() == 1
+}
+
+test "the size of a file is said in short" {
+    assert [size_words(bytes) for bytes in [1u64, 999, 1_000, 1_499, 1_500, 1_999_999]] == ["1 byte", "999 bytes", "1 KB", "1 KB", "2 KB", "1.9 MB"].to_vec()
+}

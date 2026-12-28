@@ -1,0 +1,57 @@
+// Text on one line. The library wraps text that does not fit and never cuts it, so a line is cut
+// here, to a width the caller knows.
+namespace botbox.widgets
+
+priv const ELLIPSIS: str = "..."
+
+@derive(Copy, Eq)
+pub struct Line {
+    pub text: botbox.theme.Text = .Body
+    pub weight: botbox.theme.Weight = .Regular
+    pub color: ui.Color
+    /// Text wider than this ends in three dots. `0` never cuts.
+    pub max_w: f32 = 0.0
+}
+
+/// One line of text, as wide as its letters.
+pub fn line<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, text: str, look: Line) {
+    let font = kit.theme.font(look.text, look.weight)
+    let shown = if look.max_w > 0.0 { fitted(mut v, text, font, look.max_w) } else { text.clone() }
+    let style = v.style(ui.Style { font, color: .Some(look.color) })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(kit.theme.line_height(look.text)), align: .Center }) { mut v =>
+        v.text("text", shown, style)
+    }
+}
+
+/// Text that wraps at the width of its container.
+pub fn paragraph<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, text: str, look: Line) {
+    v.text_box(key, text, .Fill, .Hug, v.style(kit.theme.text(look.text, look.color, look.weight)))
+}
+
+/// `text`, or as much of its start as fits in `width` with three dots behind it.
+pub fn fitted<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> str {
+    let full = v.measure_text(text, font)
+    if full <= width { return text.clone() }
+    let room = width - v.measure_text(ELLIPSIS, font)
+    if room <= 0.0 { return ELLIPSIS }
+    // Starts from the share that would fit if all letters were as wide, which is close.
+    let low: u64 = 0
+    let high = text.len()
+    let guess = (text.len().to_f32() * room / full).to_u64()
+    while low < high {
+        let at = boundary_before(text, if guess > low && guess < high { guess } else { (low + high + 1) / 2 })
+        if at <= low { break }
+        if v.measure_text(text[0..at], font) <= room { low = at } else { high = at - 1 }
+        // The next try is close to this one, on the side that is still open.
+        guess = if low == at { low + NEAR_BYTES } else { high.saturating_sub(NEAR_BYTES) }
+    }
+    "${text[0..low].trim_end()}$ELLIPSIS"
+}
+
+priv const NEAR_BYTES: u64 = 2
+
+priv fn boundary_before(text: str, at: u64) -> u64 {
+    let found = at
+    while found > 0 && !text.is_char_boundary(found) { found -= 1 }
+    found
+}

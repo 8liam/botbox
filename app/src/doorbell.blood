@@ -1,0 +1,32 @@
+// Wakes the window when the backend, which runs in tasks of its own, has something to say. The
+// window sleeps until the system has an event for it, and only a descriptor can wake it from another
+// task. So the bell is a datagram to a socket of this machine. What it says does not matter: a
+// stranger that sends one makes the window look once at an empty list.
+namespace botbox
+
+priv const RING: [u8; 1] = [1]
+priv const RING_ROOM: u64 = 16
+
+priv layer Doorbell(port: u16): botbox.bots.Bell needs { std.sys.Net } {
+    fn ring() {
+        let rung: Option<()> = try press_doorbell(port)
+        // A full socket means that the window has been called already.
+        if rung.is_none() { return }
+    }
+}
+
+priv fn press_doorbell(port: u16) needs { std.sys.Net } fails { std.sys.IoError } {
+    let line = std.sys.dial_udp(std.sys.SocketAddr.localhost(port))?
+    defer std.sys.Net.close_quiet(move line)
+    std.sys.Net.send(line, RING)?
+}
+
+/// Takes the calls that wait, so that the descriptor falls silent.
+priv fn silence(doorbell: std.os.Fd) needs { std.sys.Net } {
+    let heard = std.bytes.Bytes.new()
+    loop {
+        let call: Option<std.sys.DatagramInfo> = try std.sys.Net.recv_from(doorbell, mut heard, RING_ROOM)
+        if call.is_none() { return }
+        heard.clear()
+    }
+}

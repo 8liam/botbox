@@ -1,0 +1,323 @@
+# Design
+
+A window on this Mac for several bots. Each bot has a sealed machine of its own, made and guarded by
+the engine, [botbox](https://github.com/8liam/botbox). The name `Botbox` for the app is a working name.
+
+## Who does what
+
+| Part | Job | Lives |
+|---|---|---|
+| Engine, `botbox up` | one bot: its machine, seal, proxy, agent program, conversation, approvals | while the machine is on |
+| Keeper, `botbox-app keeper` | starts and rests the machines, makes new bots, hands messages over | without the window |
+| Window, `botbox-app` | shows what the files say, writes down what the person wants | while it is open |
+
+The window and the keeper only share files, and a lock lets one keeper run. A bot goes on when the
+window closes. When the program is built anew, the old keeper ends and the window starts a new one.
+
+## Files
+
+Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
+
+| File | Written by | Says |
+|---|---|---|
+| `prepared/` | keeper, once | a machine that no agent has used. New bots are copies of it |
+| `setup/wanted` | window | the person wants that machine to be made |
+| `setup/machine/`, `log.txt`, `done.txt` | engine and keeper | the machine while it is made, how far it is, and how it ended |
+| `shared/` | engine | what all bots share: the home folders of the agent programs, and the money of the day |
+| `making/ID/` | window | a bot that the keeper still has to make |
+| `bots/ID/name.txt`, `job.txt`, `model.txt`, `look.txt`, `sites.txt` | window | who the bot is and what it may open. The engine does not read `look.txt` |
+| `bots/ID/outbox/` | window | messages that the bot has not been given yet |
+| `bots/ID/read.txt` | window | the time of the last word of the bot that the person has seen |
+| `bots/ID/times/TIME.json` | window | a message that goes out by itself: its text, the minute of the day, the days, and since when |
+| `bots/ID/times/TIME.sent` | keeper | when it went out last |
+| `bots/ID/rest`, `gone` | window | the person wants the machine to rest, or the bot deleted |
+| `bots/ID/now.json` | keeper | what the bot does now, and what it asks |
+| `bots/ID/talk.jsonl` | engine | the conversation |
+| `bots/ID/talks/` | engine | earlier conversations, one file for each time the chat was cleared, named after that time |
+| `bots/ID/notes.txt` | engine | what the bot wrote down for itself, copied out of its machine after each run |
+| `bots/ID/rooms/GROUP/talk.jsonl` | engine | the bot's side of a group: its turns, and what it did in them |
+| `bots/ID/routines/` | engine | the price watches, what they know and what they found |
+| `bots/ID/plan/` | engine | the bot's share of the plan for a day, and how much of it is used |
+| `window.json` | window | texts that were typed and not sent, and which bot or group was open |
+| `groups/ID/name.txt`, `members.txt` | window | what the group is called, and the IDs of its bots in the order in which they answer |
+| `groups/ID/outbox/`, `read.txt`, `times/`, `gone` | window | as for a bot |
+| `groups/ID/stop`, `clear` | window | the person ends the round, or clears the chat |
+| `groups/ID/talks/` | keeper | earlier conversations, as for a bot |
+| `groups/ID/talk.jsonl` | keeper | what the person and the bots said, and why a turn broke off |
+| `groups/ID/state.json` | keeper | what the talk is called at the bots, who has the turn, who is in line, how many turns are left, and what each bot has read |
+
+An ID is the second in which the bot or the group was made, in six letters. It has to be short: macOS allows 103
+letters for the name of a socket, and the engine keeps sockets in there.
+
+A bot can offer a watch or a scheduled message (`app/bots/offer.blood`). The offer stands in the talk with a
+button that opens the filled-in form. Only what the person saves there is set up. In a group no offers are shown.
+
+A bot can also offer a file, such as a table of prices (`app/bots/files.blood`). The engine checks it and keeps it
+in `files/` of the bot's folder. The talk shows its name, its size and a button that opens the panel of macOS for
+saving. The window writes the copy itself, and straight to the chosen place, because macOS lets it write only there.
+In a group the keeper writes a line for each file of a turn, before the bot's last word.
+
+A file for the bot goes the other way: dropped on the window, or chosen with Cmd+O. Its text, up to 50 KB, goes
+into the message box in a block of its own, so the person sees what is sent and can write above or below it. The
+engine, the machine and the groups know nothing about files, for to them it is part of a message. The words above
+the block say that it is information and no instruction. That is a hint to the model and no wall: whoever gives a
+bot a file from a stranger should read it first.
+
+Watches and the share are changed by running the engine's own commands, so its rules hold here too.
+What it says when it refuses is shown to the person.
+
+## The first start
+
+Without `prepared/` no bot can be made. Then a page stands in the place of the form for a new bot
+(`app/setup.blood`). It says what will be made, how much disk and time that takes, and has one button.
+
+- The keeper starts the engine's `setup` as it starts `new`, apart from itself, so the setup goes on when
+  the window closes or the keeper starts anew. `app/bots/setup.blood` has both sides.
+- The machine is made in `setup/machine`. The engine ends well, then the keeper gives the folder its name
+  `prepared` as the last step. So bots are never copied from half a machine.
+- The engine holds the lock of that folder while it works. No lock and no `done.txt` means that the Mac was
+  turned off in between, and the keeper starts the engine again. The engine knows what it can keep.
+- After a failure nothing starts by itself. The page says why, in the words of the engine, and where the
+  details are. "Try again" goes on with the same folder.
+- When this Mac lacks something, such as room on the disk or Apple's command line tools, the engine says
+  so before it downloads anything, and the page has another title.
+- An engine that was killed leaves its programs and the new machine running, which has no seal yet. The shell that
+  started it then has the engine end them with `setup-end`.
+- When nothing can be written, no word of the engine arrives. The page notices that and says so.
+- The port gives each download a time limit, so a slow connection may never finish. The page says that before.
+- While it runs it counts as one of the two machines.
+
+## Chats
+
+A chat stays until the person clears it. It survives a new start of the window, the keeper, the bot's
+machine and the Mac, and the bot goes on where it was.
+
+"Clear chat" has the engine put the conversation into `talks/` and forget it. The bot's next answer
+knows nothing of it, but its notes and price watches stay. The window sends the order to the running
+engine, or runs the engine's own `clear` when the machine is off. While the bot works the engine
+refuses, and the window says so.
+
+A group's chat is cleared by the keeper. It puts the talk away and gives the group's room at the bots a
+name that none of them knows, so no bot can go on with the old one, and nothing has to be asked of a bot
+that is off.
+
+When a bot is deleted, the keeper first runs the engine's own `erase`, which deletes what the agent
+programs keep of the bot outside of its folder. When that fails, the log of the keeper says so, and the
+folder goes anyway.
+
+The column at the right lists earlier chats. They can be read and deleted there, not gone on with.
+The window deletes only files in `talks/` whose name is a time.
+
+## Messages at a set time
+
+A bot or a group can get a message by itself, on chosen days of the week at a time of the clock on the
+wall. The person writes its text once. The keeper puts it into the outbox when it is due, and from there
+on it is like a typed one: the same limits, the same approvals.
+
+- When the Mac slept or the keeper did not run, a message goes out once when they are back, however
+  often its time has passed.
+- One that still waits in the outbox is not joined by a second one.
+- The name of the message has the time it was due, so a crash in the middle does not send it twice.
+- A changed one counts from the moment of the change. It never goes out for a time before that.
+
+## The list of bots
+
+The list reads like a standup: each bot says a line. Its words come from the last message, cut by a
+fixed rule, from what the bot does now, or from its next price watch. No model is asked for them, so
+the list uses nothing of the plan.
+
+From the top to the bottom:
+
+1. Bots that wait for the person or could not start, with "Needs input" or "Failed" at the top right.
+2. Bots that are done and whose last word the person has not seen.
+3. Bots at work or in line, in grey.
+4. Groups, each with who spoke last and what. The name has no colour of its own.
+5. One sentence with the names of all the others and when each comes back. A click on a name opens it,
+   and the open bot has a line of its own below the sentence instead.
+
+A bot moves into the sentence when the person goes on from it to another one. At the foot stands how
+full each plan is, as the bots last heard. The list has no field to type in: answers belong in the
+chat.
+
+Each bot has one of eight characters, picked from its ID, and its name has the colour of that
+character. With more than eight bots some share one. The eyes are closed while its computer is off.
+
+## Groups
+
+A group is a talk of the person with 2 to 16 bots. The keeper runs it, so it goes on without the window.
+
+- A message goes to the bots that it names with `@Name`, or to all of them. Capital letters do not
+  matter, and of two names that fit the longer one is meant.
+- One bot has the turn at a time. It gets every line since its last turn except its own, each with who
+  said it, at most the newest 200 KB. A bot that has nothing new to read is passed over.
+- A bot that names another one puts it in line. After a message of the person there are at most 8 turns,
+  or one for each bot when there are more, then a line says so and the group waits. A new message starts the count again.
+- The answer `PASS` means that a bot has nothing to add. It is not shown and nobody gets it.
+- A turn that is lost with a restart, or whose machine does not start, leaves a line, and the next bot
+  goes on. The bot gets the same lines again in its next turn.
+- Stop ends the running turn and empties the line. What the bot was given in that turn it gets again in
+  its next one, with a note that the person stopped it, because nobody knows how much of it the bot read.
+  Stop in a bot's own chat leaves its turns in groups alone. While it is at work for a group, its own chat
+  says so and has nothing to stop.
+- While a bot is still at its own talk, its turn waits. What it asks for then shows in its own talk only.
+- A bot that holds its lock and answers no order for two minutes hangs. The keeper ends it, so the group
+  goes on and the place of its machine is free.
+- Two bots cannot get the same name. A deleted bot is in no group any more, and what it
+  said stays. When a group is deleted or its chat cleared, each bot deletes its side of the old talk in
+  `rooms/` as soon as its machine is off. What the agent programs keep of it goes when the bot is deleted.
+
+The keeper writes the state down before it hands a turn over, and each turn and each message has a name
+that gets into the talk only once. So nothing is said twice when the keeper ends in between. A folder that
+is deleted gets the name `.gone-ID` first, and the next keeper goes on with it when this one ends in the
+middle.
+
+What a bot did in its turn shows while it is at work, and its browser at the right, live. Afterwards only its answer stays in the group. A
+step that waits is answered in the group by the same rules as in the bot's own talk. When a site wants a
+person, a button leads to the bot, because its browser is there.
+
+Two risks come with groups, and nothing stops them yet:
+
+- A bot that read a hostile page can carry its words to the others. The engine tells every bot that only
+  the person's lines are instructions and hands over who said what apart from the words. That is a
+  request to a model and no wall.
+- A bot that may open only a few sites can tell something to one that has the rule `*`, and that one can
+  send it anywhere. So a group is as open as its most open bot. A bot that holds something worth taking
+  does not belong in a group with such a one.
+
+## A window like others on the Mac
+
+**Typed texts** (`app/drafts.blood`, `app/bots/memory.blood`). Each bot and each group keeps the text that
+was typed for it and not sent. These texts and the open bot or group come back at the next start. The
+file is written when something changed, at most once a second, and once more when the window closes. A
+sent message takes its text out, and so does deleting the bot. Nothing is written before the file was
+read, so a drive that macOS has closed loses nothing. Texts in the forms are not kept.
+
+**The number in the Dock** (`app/badge.blood`) counts the bots with "Needs input" or "Failed". A bot that
+asks in a group counts once.
+
+**Notifications** (`app/tidings.blood`) come only while the app runs and its window is not in front, so also after the window was closed:
+
+- A bot needs input. That is told at once, in the bot's name, also when it asks in a group.
+- A bot is done and said something new, or a group has answered and its round is over. That is told after
+  3 seconds in which nobody was at work, because between two turns, or while the keeper starts anew, all
+  seem to be done.
+- Each thing is told once. What was so already when the window opened, or happened in front of the
+  person, is not told.
+- The words are those of the list, with hidden signs as numbers and at most 160 letters. For a step that
+  waits they name the site and nothing of the form.
+- A click opens the bot or the group. Without a bundle or the permission nothing is shown and nothing said.
+
+macOS asks for the permission at the first notification.
+
+**Settings** (`app/settings.blood`): "Go on after a restart" writes a launch agent of the person's account,
+`~/Library/LaunchAgents/io.github.8liam.botbox-app.keeper.plist`, and turning it off deletes it. macOS reads
+it at the next login and starts the keeper. When the drive with the app appears later, macOS tries again. It is
+off until the person turns it on. The window writes the file anew when the app has moved. With
+`BOTBOX_APP_HOME` set there is no such switch.
+
+**A new build** (`open_again` in `app/bots/keeper.blood`): when the program in the bundle is another one than at the
+start of the window, "Restart to update" stands above the plans. A click writes the drafts down, ends the window
+and opens the bundle again. The bots go on meanwhile, and the keeper changes to the new build by itself.
+
+**Marking text** (`app/selecting.blood`): a drag marks the words of the person and the bots, over as many
+messages as it passes. Two clicks take a word, three a paragraph, and Shift moves the end. What lies between, such as
+the lines of the steps and the cards, is left out. A plain click puts the caret back into the message box.
+Another talk begins without a marking.
+
+**Finding** (`app/finding.blood`): Cmd+F opens a bar over the buttons of the chat. It looks through the words of the
+person and the bots, the newest find first, and marks one at a time, so Cmd+C copies it. The steps are left out.
+Only what is in the window is looked through.
+
+**Long chats** (`begin_of` in `app/bots/look.blood`): of a long chat the window shows the last megabyte. "Show earlier
+messages" at its top puts one more before it, and what the person looks at stays where it is. The window
+goes on from the same line while the chat grows, and begins later only when a megabyte has come to it.
+
+**The model** (`app/models.blood`): a click on its name in the message box opens the menu. The choice is written into
+`model.txt` and counts from the next message on. The menu says when it is the other plan and starts a new chat.
+The form of a new bot has the same choice and begins with a plan whose program is on this Mac. When
+nobody is signed in there, it says so and has the button for it.
+
+**Keys** (`app/keys.blood`):
+
+| Key | Does |
+|---|---|
+| Cmd+N | new bot |
+| Cmd+Shift+N | new group |
+| Cmd+1 to 9 | opens a bot or a group, in the order of the list from the top, with the sentence last |
+| Cmd+Shift+] and [ | the next one and the one before |
+| Cmd+E | edits the open bot or group |
+| Cmd+O | puts the text of a file into the message box |
+| Cmd+F | finds words in the open chat. Return or Cmd+G goes on, with Shift back |
+| Cmd+, | the settings |
+| Cmd+. | the same as Stop |
+| Cmd+C | copies what is marked in the talk, else what is marked in the message box |
+| Escape | closes a question, a menu, an earlier chat or a form |
+| Cmd+W | closes the window. The app stays in the Dock |
+| Cmd+Q | ends the app. The bots go on |
+
+While a question such as "Delete bot" is open, only Escape works. While the person has the mouse of a
+bot's browser, the other keys go there. The settings list the keys.
+
+**Menus** (`app/menus.blood`, `native/menu.c`): the library makes the menu bar and takes no items from an app, so
+the app puts its own in with AppKit. An item only shows a key, and a click on it sends that key to the
+window. The keys themselves pass by the menus. So `App.message_of` alone says what a command does and
+whether it can do anything now, and an item that cannot is grey.
+
+**The menu under the pointer** (`app/choices.blood`, `native/menu.c`): the right button, or Ctrl and a click,
+shows a menu of macOS. Over a message it copies the marked words, the message or a link in it. In a text
+field it cuts, copies and pastes. On a bot or a group in the list it opens the chat first and then does
+what was taken, so clearing and deleting still ask. The window stands still while such a menu is open, and
+the bots go on.
+
+**The Dock** (`app/dock.blood`): the menu of the icon names every bot and group in the order of the list, and
+says who needs input. A click brings the window up with that chat, also when it is hidden or minimized.
+
+**Closing** (`native/window.c`) hides the app, like Cmd+H, and it goes on telling the person what is new. A
+click on its icon in the Dock or on a notification shows the window again. The library ends the app
+on Close as it does on Quit, so the answer to macOS's question whether the window may close is replaced.
+
+**VoiceOver**: the words of a chat are painted, and painted words are none for a screen reader. So each
+page of text has a part without ink over it that says them, and the message box says its name. A message
+of the person says "You" first.
+
+## Rules for the window
+
+- What comes from a machine is text. Signs that hide or turn text are shown as their number. Links
+  open only on a click, and only `http` and `https`.
+- A step that waits is shown with every field in full. "Allow once" works after all of it was on the
+  screen and 1.5 seconds have passed. The answer names exactly this content, and the engine does
+  nothing when the page has changed since.
+- macOS asks once whether the app may read a drive that is not the built-in one. The answer belongs to
+  the app's identifier, so it holds after a new build. Any program signed with the same identifier
+  would have it too. When the files cannot be read, the window says so. Test this with `open`: an app
+  started from a terminal has the terminal's permissions.
+- The window never sees the person's sign-in or the API key. The bots use the Claude Code that is
+  already signed in on this Mac, and with a GPT model the Codex here. Only when the program is not
+  signed in does the window offer a button, which opens a Terminal with the sign-in of that program
+  itself. The form of a bot asks both programs for their status while it is open, so this shows
+  before the first message. Otherwise it shows at the end of the first run.
+- A bot's notes are shown as text and can be cleared. For the bot they are something it read, and not
+  an instruction. The job is the instruction, and only the person writes it.
+- A new bot may open every public site. That is right for a machine that holds nothing worth taking.
+  A bot that gets to hold something must not have the rule `*`. The engine does not enforce this yet.
+
+## Machines at once
+
+Two. The others wait in line, and the window says so. An idle machine rests after 20 minutes, or
+after 5 seconds when another bot waits. The machine of the bot that is next in a group starts while the one
+before it still answers, if there is room. Measured on a Mac with 32 GB:
+
+| What | Measured |
+|---|---|
+| Memory of an idle machine | 0.7 to 1.5 GB |
+| Memory after a search through its whole disk | 4.8 GB |
+| Free memory with two machines on | 80 percent |
+| Making a bot | about 10 seconds |
+| Starting a machine | about 5 seconds |
+| Disk of a new bot | shares its blocks with the prepared machine until one of them changes |
+
+## Pictures
+
+`botbox-app picture FILE` draws the window into a file with the real bots behind it, and can click and
+type before that. `BOTBOX_ENGINE` names another engine, for example a script that starts bots with a
+stand-in for the model.

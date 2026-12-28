@@ -1,0 +1,215 @@
+// Names of files, limits and times.
+namespace botbox.bots
+
+/// Below the person's home folder.
+priv const APP_FOLDER: str = ".botbox-app"
+/// Another folder in its place, for tests.
+priv const HOME_VARIABLE: str = "BOTBOX_APP_HOME"
+/// The engine, when it is not beside this program.
+priv const ENGINE_VARIABLE: str = "BOTBOX_ENGINE"
+priv const ENGINE_NAME: str = "botbox"
+
+/// What the window keeps for its next start, and the least time between two writes of it.
+priv const KEPT_FILE: str = "window.json"
+priv const KEEP_PAUSE_NS: u64 = 1_000_000_000
+
+/// A machine that no agent has used. New bots get a copy of it.
+priv const PREPARED_FOLDER: str = "prepared"
+/// The setup of that machine, and the folder in there that becomes it.
+priv const SETUP_FOLDER: str = "setup"
+priv const NEW_MACHINE: str = "machine"
+/// The person wants the setup.
+priv const WANTED_FILE: str = "wanted"
+/// Of the engine, in the new folder: all that the programs of the setup printed.
+/// Written only to see whether that works.
+priv const TRIED_FILE: str = "tried.txt"
+priv const TRIED_BYTES: u64 = 8_192
+priv const SETUP_UNWRITTEN: str = "Nothing can be written into the folder of the bots. Is the disk full? It goes on by itself when there is room."
+priv const SETUP_LOG: str = "setup.log"
+/// The engine ends like this when this Mac lacks something.
+priv const SETUP_LACKS: str = "4"
+priv const FIRST_STEP: str = "check"
+/// How the engine begins when it says what went wrong.
+priv const ENGINE_SAYS: str = "botbox: "
+/// Between the end of the engine and the file that says so.
+priv const DONE_GRACE_MS: i64 = 1_000
+/// The home folders of the agent programs and the money of the day, for all bots.
+priv const SHARED_FOLDER: str = "shared"
+priv const BOTS_FOLDER: str = "bots"
+/// Bots that the keeper still has to make.
+priv const MAKING_FOLDER: str = "making"
+priv const KEEPER_LOCK: str = "keeper.lock"
+
+/// Where macOS looks for programs to start at login, and the name of the keeper there.
+priv const LOGIN_FOLDER: str = "Library/LaunchAgents"
+priv const BUNDLE: str = "io.github.8liam.botbox-app"
+priv const LOGIN_LABEL: str = "io.github.8liam.botbox-app.keeper"
+priv const KEEPER_LOG: str = "keeper.log"
+
+// Files of a bot that the window writes.
+priv const NAME_FILE: str = "name.txt"
+/// One file for each message that the bot has not been given yet.
+priv const OUTBOX: str = "outbox"
+/// The person wants the machine to rest now.
+priv const REST_FILE: str = "rest"
+/// The person deletes the bot.
+priv const GONE_FILE: str = "gone"
+
+/// The last word that the person has had on the screen, in nanoseconds since 1970.
+priv const READ_FILE: str = "read.txt"
+
+/// The rule that opens every public site. A new bot starts with it: it is there to look around, and
+/// its machine holds nothing of the person.
+pub const EVERY_SITE: str = "*"
+
+/// The keeper writes this one.
+priv const NOW_FILE: str = "now.json"
+
+// Messages at a set time. The window writes the first file, and the keeper when it went out last.
+priv const TIMES_FOLDER: str = "times"
+priv const TIMED_END: str = ".json"
+priv const SENT_END: str = ".sent"
+priv const MOST_TIMES: u64 = 20
+priv const SECOND_NS: i64 = 1_000_000_000
+priv const MINUTE_NS: i64 = 60 * SECOND_NS
+pub const DAY_MINUTES: u64 = 1_440
+/// A week, and the day on which it began.
+priv const DAYS_TO_TRY: i64 = 8
+
+// Groups. The name, the outbox and what was read are files as those of a bot.
+priv const GROUPS_FOLDER: str = "groups"
+/// In front of the name of a folder that is being deleted. Nobody else looks at names with a dot.
+priv const TRASH_SIGN: str = ".gone-"
+/// The IDs of the bots in it, one in a line.
+priv const MEMBERS_FILE: str = "members.txt"
+/// The person ends the round.
+priv const STOP_FILE: str = "stop"
+priv const CLEAR_FILE: str = "clear"
+/// Whose turn it is, and what each bot has read. The keeper writes it.
+priv const STATE_FILE: str = "state.json"
+/// Turns of bots after a message of the person, but at least one for each. Two bots could go on for ever.
+priv const MOST_TURNS: u64 = 8
+/// As many as the engine takes.
+pub const MOST_MEMBERS: u64 = 16
+/// Of what a bot gets to read in one turn. The engine takes orders of two million, and a letter can
+/// become six in there.
+priv const MOST_NEWS_BYTES: u64 = 200_000
+priv const NEWS_CUT: str = "\n[The rest was too long.]"
+/// What a bot answers when it has nothing to add.
+priv const PASS: str = "PASS"
+
+// Why a turn ended. The first two are words of the engine.
+priv const WHY_DONE: str = "done"
+pub const WHY_STOPPED: str = "stopped"
+/// Not an end: the line of a group with a file of a bot.
+priv const WHY_FILE: str = "file"
+pub const WHY_TURNS: str = "turns"
+pub const WHY_LEFT: str = "left"
+priv const WHY_LOST: str = "lost"
+priv const WHY_NO_START: str = "no-start"
+priv const WHY_REFUSED: str = "refused"
+priv const TURNS_USED: str = "The bots have used up their turns. Write again and they go on."
+/// What a bot reads below the lines that the person has stopped before it was done with them.
+priv const STOPPED_NOTE: str = "[The person pressed Stop here. Nothing above is to be done any more, unless the person asks for it again.]"
+priv const LEFT_GROUP: str = "Is not in this group any more."
+priv const LOST_TURN: str = "Its computer was turned off in the middle of its turn."
+priv const NO_START: str = "Its computer did not start."
+priv const REFUSED_TURN: str = "Its engine did not take the turn. It may be too old for groups."
+
+// Files of a bot that belong to the engine.
+priv const JOB_FILE: str = "job.txt"
+priv const MODEL_FILE: str = "model.txt"
+/// The number of its character. The engine does not read it.
+priv const LOOK_FILE: str = "look.txt"
+/// In the folder of a bot, while its machine runs. Lima writes it.
+priv const MACHINE_PID_FILE: str = "t3os/.local/lima/t3os/ha.pid"
+priv const SITES_FILE: str = "sites.txt"
+priv const PLACES_FILE: str = "bot.txt"
+priv const TALK_FILE: str = "talk.jsonl"
+/// The bot's side of each group that it is in.
+priv const ROOMS_FOLDER: str = "rooms"
+/// Between the ID of a group and the time of its last clear. No ID has it.
+priv const ROOM_SIGN: str = "-"
+/// Talks that were put away, and how the names of their files end.
+priv const OLD_TALKS_FOLDER: str = "talks"
+/// Files that the bot offers.
+priv const FILES_FOLDER: str = "files"
+priv const TALK_END: str = ".jsonl"
+/// Nanoseconds since 1970 have this many digits at most.
+priv const OLD_NAME_LETTERS: u64 = 19
+/// More than this many are not listed. Their files stay.
+priv const MOST_OLD_TALKS: u64 = 50
+priv const DAY_NS: i64 = 86_400_000_000_000
+priv const MONTHS: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+priv const TALK_SOCKET: str = "talk.sock"
+priv const ENGINE_LOCK: str = "botbox.lock"
+priv const ENGINE_LOG: str = "up.log"
+priv const WATCH_FILE: str = "watch.txt"
+priv const ROUTINES_FOLDER: str = "routines"
+/// Ends the name of a routine's file.
+priv const ROUTINE_END: str = ".json"
+priv const NOTES_FILE: str = "notes.txt"
+priv const PLAN_FOLDER: str = "plan"
+priv const SPENT_FILE: str = "spent.txt"
+priv const LIMIT_FILE: str = "limit.txt"
+/// Of a time in the words of RFC 3339.
+priv const DAY_LETTERS: u64 = 10
+/// Billionths of a dollar, in which the engine counts.
+pub const DOLLAR: u64 = 1_000_000_000
+/// What the engine takes when nobody said another one.
+pub const DAY_SHARE: u64 = 5 * DOLLAR
+/// Opened in a Terminal for the sign-in.
+priv const SIGN_IN_FILE: str = "sign-in.command"
+priv const BOT_VARIABLE: str = "BOTBOX_HOME"
+
+/// The names of the models that run on the ChatGPT plan start like this.
+priv const GPT_MODELS: str = "gpt-"
+/// Says how far this Mac is from universal time.
+priv const ZONE_FILE: str = "/etc/localtime"
+
+// Files of a bot in the making.
+priv const MAKING_LOG: str = "log.txt"
+priv const DONE_FILE: str = "done.txt"
+priv const STARTED_FILE: str = "started"
+
+/// Machines that run at once. One takes 0.7 to 1.5 GB when idle and up to 4.8 GB after hard work.
+pub const MOST_AWAKE: u64 = 2
+/// A machine rests after this long without anything to do.
+priv const REST_AFTER_NS: u64 = 1_200_000_000_000
+/// And after this long when another bot waits for the room. That one has work, and this one has none. It
+/// only takes long enough for the bot to get the next message of a talk that goes on.
+priv const YIELD_AFTER_NS: u64 = 5_000_000_000
+/// How long a start may take. It is about five seconds.
+priv const START_LIMIT_NS: u64 = 120_000_000_000
+priv const MAKE_LIMIT_NS: u64 = 300_000_000_000
+/// After a failed start, doubled each time up to the longest. The first one is short, for a machine that
+/// hung while it booted comes up on the next try, and somebody may be waiting for an answer.
+priv const RETRY_NS: u64 = 10_000_000_000
+priv const LONGEST_RETRY_NS: u64 = 3_600_000_000_000
+
+/// How often the form of a bot asks whether somebody is signed in, and how long an answer may take.
+priv const STATUS_PAUSE_NS: u64 = 2_000_000_000
+priv const STATUS_LIMIT_NS: u64 = 1_000_000_000
+
+priv const KEEPER_PAUSE_MS: i64 = 300
+priv const LOOK_PAUSE_MS: i64 = 250
+priv const ORDER_LIMIT_NS: u64 = 3_000_000_000
+priv const MOST_ANSWER_BYTES: u64 = 4_194_304
+priv const CHUNK_BYTES: u64 = 65_536
+/// The end of a long talk that the window reads.
+priv const MOST_TALK_BYTES: u64 = 1_048_576
+priv const LINE_END: u8 = 10
+
+/// New bots get pairs of ports from here on: the first for the machine, the second for its screens.
+priv const FIRST_PORT: u64 = 60_800
+priv const LAST_PORT: u64 = 60_998
+
+pub const MOST_NAME_LETTERS: u64 = 40
+
+/// How this window calls itself at a bot's screens, and how the keeper does.
+priv const VIEWER_BYTES: u64 = 8
+priv const KEEPER_VIEWER: str = "0000000000000000"
+
+/// Frames of a screen a second, at most.
+priv const FRAME_NS: u64 = 66_000_000
+priv const MOST_SCREEN_SIDE: u64 = 4_096

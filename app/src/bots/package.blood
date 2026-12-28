@@ -1,0 +1,9 @@
+/// The bots: what the window knows about them, and the keeper that starts and stops their machines.
+/// It has no interface, so it builds and is tested without one.
+Package {
+    name: "botbox.bots"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
+    deps: [
+        Dep { name: "time", source: .Blood, caps: [.Fs] }
+    ]
+}

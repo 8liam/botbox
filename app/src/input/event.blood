@@ -1,0 +1,69 @@
+// What reaches the input and what came of it.
+namespace botbox.input
+
+/// Where a key takes the caret.
+@derive(Copy, Eq, Show)
+pub enum Motion {
+    Left
+    Right
+    WordLeft
+    WordRight
+    /// The edges of the row on the screen.
+    RowStart
+    RowEnd
+    /// The edges of the line between two line breaks, however many rows it takes.
+    LineStart
+    LineEnd
+    Up
+    Down
+    PageUp
+    PageDown
+    TextStart
+    TextEnd
+}
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    Move { motion: Motion, extend: bool }
+    /// Deletes the selection, else what lies between the caret and where the motion ends.
+    Delete { motion: Motion }
+    BreakLine
+    /// The caller sends the text. The input changes nothing.
+    Submit
+    SelectAll
+    Copy
+    Cut
+    Paste
+    Undo
+    Redo
+}
+
+/// Points are counted from the top left corner of the input.
+@derive(Eq, Show)
+pub enum Event {
+    Typed { text: str }
+    /// What an input method has so far, with the caret in bytes within it. Empty when it gave up.
+    Composing { text: str, caret: u64 }
+    Do { action: Action }
+    /// The left button went down, for the `clicks`th time in a row.
+    Press { x: f32, y: f32, clicks: u32, extend: bool }
+    Drag { x: f32, y: f32 }
+    Release
+    Scroll { down: f32 }
+    /// The right button went down. The caller shows a menu, the input changes nothing.
+    Menu { x: f32, y: f32 }
+    Focus
+    Blur
+}
+
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    Nothing
+    /// The caret, the selection or the scroll position moved.
+    Moved
+    /// The text is another one.
+    Changed
+    Submitted
+    /// Paste was asked for and the clipboard has no text. It may have files or a picture.
+    NoText
+}
