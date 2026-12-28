@@ -83,6 +83,16 @@ test "a routine is added once and with sense" {
     }
 }
 
+test "a page has brought all when no offer is new or changed" {
+    let before: Vec<Offer> = [offer("lamp", 100), offer("desk", 200)]
+    let fewer: Vec<Offer> = [offer("desk", 200)]
+    let others: Vec<Offer> = [offer("lamp", 100), offer("chair", 200)]
+    let cheaper: Vec<Offer> = [offer("lamp", 90)]
+    assert !brings_new(fewer, before) && !brings_new(before, before)
+    // As many as before, and still others.
+    assert brings_new(others, before) && brings_new(cheaper, before)
+}
+
 test "an answer without a find is one, and no answer is none" {
     for (answer, find) in [(" NOTHING.\n", ""), ("A lamp for 1.00", "A lamp for 1.00")] {
         let kept: Result<str, Problem> = try find_in(answer)

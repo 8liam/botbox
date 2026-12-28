@@ -33,9 +33,11 @@ priv const OFFERS_QUESTION: str = r#"() => {
   const named = new Map();
   const wordsOf = one => {
     if (!named.has(one)) {
+      // A link within a drawing names no thing.
+      const own = one instanceof HTMLElement ? one.getAttribute('title') || one.innerText : '';
       // A name with the price in it would be another name after each change, so only the words before
       // the first price count, or else those after the last one.
-      const parts = clean((one.getAttribute('title') || one.innerText).replace(saying, ' ')).replace(price, '\n').split('\n').map(clean);
+      const parts = clean(own.replace(saying, ' ')).replace(price, '\n').split('\n').map(clean);
       const words = (parts[0].length >= 14 ? parts[0] : parts[parts.length - 1]).replace(label, '').replace(stars, '').replace(rating, '');
       named.set(one, words.length >= 14 && words.length < 300 && !/https?:/.test(words) && !colours.test(words) ? words : '');
     }
@@ -59,7 +61,7 @@ priv const OFFERS_QUESTION: str = r#"() => {
     for (let steps = 0; box && box !== document.body && steps < 12; steps++, box = above(box)) {
       const all = [box, ...find(box, naming).slice(0, 30)].filter(one => one !== box || box.matches('h1,h2,h3,h4,a[href]')).map(wordsOf);
       for (const words of all) {
-        if (often.get(words) < 5) { if (words.length > name.length) name = words; }
+        if ((often.get(words) || 0) < 5) { if (words.length > name.length) name = words; }
         else if (words.length > badge.length) badge = words;
       }
       // No other name before the next one of its kind: a thing in many colours, and no badge.
@@ -71,7 +73,8 @@ priv const OFFERS_QUESTION: str = r#"() => {
     // Many amounts are a list of things, and the amount is of none of them.
     if (isFilter(text) || [...text.matchAll(price)].length > 20) continue;
     const cents = lowest(text), key = name.slice(0, 160), known = offers.get(key);
-    const to = box.closest('a[href]') || find(box, 'a[href]')[0];
+    // The address of a link within a drawing is no text.
+    const to = [box.closest('a[href]'), ...find(box, 'a[href]')].find(one => one && typeof one.href === 'string');
     if (Number.isFinite(cents) && (!known || cents < known[1])) offers.set(key, [key, cents, text.slice(0, 200), to ? to.href.slice(0, 300) : '']);
   }
   return [...offers.values()];
@@ -107,6 +110,9 @@ priv fn ask_desk(desk: std.os.Fd, mut heard: std.bytes.Bytes, number: u64, metho
 
 priv fn call_params(tool: str, arguments: str) -> str { "{\"name\":\"$tool\",\"arguments\":$arguments}" }
 
+/// Whether one of these offers was not there before, or has another price now.
+fn brings_new(offers: Vec<Offer>, before: Vec<Offer>) -> bool { offers.any({ offer => !before.any({ one => one.name == offer.name && one.cents == offer.cents }) }) }
+
 /// Opens the page and reads its prices, until they are there.
 priv fn read_offers(desk: std.os.Fd, address: str) -> Vec<Offer> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { Problem } {
     try {
@@ -123,7 +129,7 @@ priv fn read_offers(desk: std.os.Fd, address: str) -> Vec<Offer> needs { std.sys
             let answer = ask_desk(desk, mut heard, 3 + look, "tools/call", call_params("browser_evaluate", "{\"function\":${quote(OFFERS_QUESTION)}}"))?
             if result_in(text_of(answer)) is .Some(list) {
                 let offers = offers_in(list)
-                if !offers.is_empty() && offers.len() <= found.len() { return offers }
+                if !offers.is_empty() && !brings_new(offers, found) { return offers }
                 found = offers
             }
         }
