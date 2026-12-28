@@ -24,6 +24,8 @@ pub struct Window {
     pub proposal: Option<Proposal>
     /// The agent is in the middle of a step.
     pub busy: bool
+    /// The minute of its last step, on the clock of this process, or 0 while its page is still empty.
+    pub used: u64 = 0
     /// Names the viewer that has control, or is empty.
     holder: str
     renewed: u64
@@ -75,6 +77,7 @@ pub fn begin_step(windows: std.sync.Mutex<Vec<Window>>, name: str, now: u64) -> 
         for at in 0..all.len() {
             if all[at].name == name && !all[at].is_held(now) {
                 all[at].busy = true
+                all[at].used = now / MINUTE_NS + 1
                 begun = true
             }
         }

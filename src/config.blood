@@ -16,6 +16,7 @@ pub const CHECKOUT: str = "t3os"
 pub const MACHINE: str = "t3os"
 
 pub const SECOND_NS: u64 = 1_000_000_000
+pub const MINUTE_NS: u64 = 60 * SECOND_NS
 
 /// Where the machine's own SSH answers on this Mac. The seal lets the machine's process reach this
 /// port and no other, so it has to be known before the start. A Bot folder can name another one.

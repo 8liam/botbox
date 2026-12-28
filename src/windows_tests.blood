@@ -67,3 +67,13 @@ test "a clock that another thread read later does no harm" {
     assert may_ask(asks, "a.example", 5000)
     assert !may_ask(asks, "a.example", 4000)
 }
+
+test "a browser says when it was used last, and that it never was" {
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    open_window(windows, "a")
+    open_window(windows, "b")
+    let _ = begin_step(windows, "b", T)
+    let all = all_windows(windows)
+    assert all[0].used == 0 && all[1].used == T / MINUTE_NS + 1
+}
