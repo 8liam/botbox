@@ -131,6 +131,7 @@ test "a screen reader gets the words of a page without its signs" {
 test "a new line that a person typed stays one, and code stays as it is" {
     assert with_breaks("milk\neggs\n\nand tea") == "milk  \neggs  \n\nand tea  "
     assert with_breaks("see\n```\na\n```\nb") == "see  \n```\na\n```\nb  "
+    assert with_breaks("````md\n```\na\nb\n````\nc") == "````md\n```\na\nb\n````\nc  " && with_breaks("~~~\na\n```\n~~~\nb") == "~~~\na\n```\n~~~\nb  "
     provide { Letters.Columns(8.0) } {
         assert typed_page("milk\neggs\ntea", dark(), 400.0).all_text() == "milk\neggs\ntea"
         assert typed_page("| a | b |\n| --- | --- |\n| 1 | 2 |", dark(), 400.0).all_text() == page_of("| a | b |\n| --- | --- |\n| 1 | 2 |", dark(), 400.0).all_text()

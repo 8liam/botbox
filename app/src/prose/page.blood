@@ -98,16 +98,29 @@ pub fn typed_page(text: str, theme: botbox.theme.Theme, width: f32) -> Page need
 /// Two spaces at the end of a line are a break in markdown. In a block of code they would be part of it.
 fn with_breaks(text: str) -> str {
     let lines: Vec<str> = []
-    let in_code = false
+    // The signs that the open block of code began with. Only as many of them end it.
+    let fence = ""
     for line in text.split("\n") {
-        let is_fence = line.trim_start().starts_with(FENCE)
-        if is_fence { in_code = !in_code }
-        lines.push(if in_code || is_fence || line.trim() == "" { line.clone() } else { "$line  " })
+        let signs = fence_of(line)
+        let was_in_code = fence != ""
+        if !was_in_code { fence = signs.clone() } else if signs.starts_with(fence) && line.trim() == signs { fence = "" }
+        lines.push(if was_in_code || fence != "" || line.trim() == "" { line.clone() } else { "$line  " })
     }
     std.text.join(lines, "\n")
 }
 
-priv const FENCE: str = "```"
+/// Three or more signs that begin or end a block of code, or nothing.
+priv fn fence_of(line: str) -> str {
+    let start = line.trim_start()
+    for sign in ["`", "~"] {
+        let signs = ""
+        while start[signs.len()..].starts_with(sign) { signs.push(sign) }
+        if signs.len() >= LEAST_FENCE { return signs }
+    }
+    ""
+}
+
+priv const LEAST_FENCE: u64 = 3
 
 /// Text as it is, without markdown.
 pub fn plain_page(text: str, theme: botbox.theme.Theme, look: botbox.theme.Text, width: f32, ink: Ink = .Plain) -> Page needs { Letters } {

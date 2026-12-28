@@ -174,6 +174,9 @@ const FILE_MENU: str = "File"
 const EDIT_MENU: str = "Edit"
 const EDIT_MENU_ITEMS: u64 = 7
 const CHAT_MENU: str = "Chat"
+const GIVE_FILE: str = "Give a file"
+/// About 15,000 tokens, which every bot of a group reads.
+const MOST_GIVEN_BYTES: u64 = 50_000
 const FIND_ITEM: str = "Find"
 const FIND_NEXT: str = "Find next"
 const FIND_PREVIOUS: str = "Find previous"
@@ -181,10 +184,10 @@ const NEXT_CHAT: str = "Next in the list"
 const PREVIOUS_CHAT: str = "Previous in the list"
 const EDIT_CHAT: str = "Edit bot or group"
 const STOP_CHAT: str = "Stop"
-const KEY_WORDS: [(str, str); 13] = [
+const KEY_WORDS: [(str, str); 14] = [
     ("\u{2318}N", "New bot"), ("\u{21e7}\u{2318}N", "New group"), ("\u{2318}1 to \u{2318}9", "Open a bot or group of the list"), ("\u{21e7}\u{2318}]", "Next in the list")
     ("\u{21e7}\u{2318}[", "Previous in the list"), ("Return", "Send"), ("\u{21e7}Return", "New line"), ("\u{2318}.", "Stop")
-    ("\u{2318}C", "Copy the marked text"), ("\u{2318}F", "Find in the chat")
+    ("\u{2318}C", "Copy the marked text"), ("\u{2318}F", "Find in the chat"), ("\u{2318}O", "Give the bot a file with text")
     ("\u{2318}E", "Edit the open bot or group"), ("\u{2318},", "Settings"), ("Esc", "Close")
 ]
 

@@ -57,6 +57,12 @@ in `files/` of the bot's folder. The talk shows its name, its size and a button 
 saving. The window writes the copy itself, and straight to the chosen place, because macOS lets it write only there.
 In a group the keeper writes a line for each file of a turn, before the bot's last word.
 
+A file for the bot goes the other way: dropped on the window, or chosen with Cmd+O. Its text, up to 50 KB, goes
+into the message box in a block of its own, so the person sees what is sent and can write above or below it. The
+engine, the machine and the groups know nothing about files, for to them it is part of a message. The words above
+the block say that it is information and no instruction. That is a hint to the model and no wall: whoever gives a
+bot a file from a stranger should read it first.
+
 Watches and the share are changed by running the engine's own commands, so its rules hold here too.
 What it says when it refuses is shown to the person.
 

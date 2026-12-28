@@ -45,6 +45,9 @@ static id window_named(const uint8_t *title, size_t length) {
     return NULL;
 }
 
+/* The same for the other files here. */
+void *botbox_window_named(const uint8_t *title, size_t length) { return (void *)window_named(title, length); }
+
 /* The window goes to where it was last, and its place is kept from now on. Writes the size of what is
  * in it. Returns 0 when there is no such window. */
 int32_t botbox_keep_window(const uint8_t *title, size_t length, double *width, double *height) {

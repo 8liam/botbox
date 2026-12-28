@@ -149,7 +149,7 @@ priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32)
             (pages, height + if again != "" && !has_sign_in(part) { botbox.theme.CONTROL + SIGN_IN_ROOM } else { 0.0 })
         }
         .Earlier => (Vec.new<botbox.prose.Page>(), botbox.theme.CONTROL + PART_GAP)
-        .Unsent(text) => lay_person(folded(text) ?? text, theme, width)
+        .Unsent(text) => lay_person(text, theme, width)
         .Step { step, .. } => lay_step(step, theme, width)
         .Doing { phase, note, .. } => {
             let page = botbox.prose.plain_page(if phase == .Failed { botbox.bots.plain(note) } else { "" }, theme, .Body, width - 2.0 * INSET - 24.0, .Dim)

@@ -41,6 +41,8 @@ enum Msg {
     TakeOffer { offer: botbox.bots.Offer }
     /// Asks where a file of a bot goes, and saves it there.
     SaveFile { bot: str, file: botbox.bots.GivenFile }
+    /// Asks for a file whose text goes into the message box.
+    AskFile
     WatchName { heard: botbox.input.Heard }
     WatchPage { heard: botbox.input.Heard }
     Every { at: u64 }
@@ -181,6 +183,7 @@ struct App {
     choices: Vec<Choice> = []
     /// A file that the person wants to save, and the bot that it comes from.
     saves: Option<(str, botbox.bots.GivenFile)> = .None
+    wants_file: bool = false
     /// The page of the system settings with the permissions for drives is wanted.
     wants_settings: bool = false
     focus: Option<ui.Id> = .None
@@ -374,6 +377,7 @@ fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.seen.more = botbox.bots.More {}
     app.seen.talk_of = ""
     app.rows = []
+    app.unfolded = []
     app.selecting = .None
     app.finding = .None
     app.lane = botbox.widgets.Lane { follows: true }
@@ -462,6 +466,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Look(at) => app.look = at
         .NewWatch => app.open_watch("", "")
         .TakeOffer(offer) => app.take_offer(offer)
+        .AskFile => app.wants_file = true
         .SaveFile { bot, file } => app.saves = .Some((bot.clone(), file.clone()))
         .WatchName(heard) => if app.watch_name.receive(heard) == .Submitted { app.save_form() }
         .WatchPage(heard) => if app.watch_page.receive(heard) == .Submitted { app.save_form() }

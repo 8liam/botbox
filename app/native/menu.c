@@ -70,6 +70,12 @@ static void post_key(id window, id keys, unsigned long with) {
     ((void (*)(id, SEL, id, BOOL))objc_msgSend)(application(), sel_registerName("postEvent:atStart:"), event, NO);
 }
 
+/* Wakes the loop with a key that means nothing. */
+void botbox_wake(void *window) {
+    static const uint8_t f35[] = {0xEF, 0x9C, 0xA6};
+    post_key((id)window, text_of(f35, sizeof f35), 0);
+}
+
 static void send_keys(id self, SEL message, id item) {
     (void)self, (void)message;
     id window = hearing_window();
@@ -108,8 +114,7 @@ static void take_dock(id self, SEL message, id item) {
         if (!says_yes(window, "isMiniaturized") && !says_yes(window, "canBecomeMainWindow")) continue;
         tell(window, "deminiaturize:", NULL);
         tell(window, "makeKeyAndOrderFront:", NULL);
-        static const uint8_t f35[] = {0xEF, 0x9C, 0xA6};
-        post_key(window, text_of(f35, sizeof f35), 0);
+        botbox_wake((void *)window);
         return;
     }
 }
