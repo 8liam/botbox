@@ -7,7 +7,17 @@ test "usage is counted from the first word to the last" {
     let usage = read_usage(last, read_usage(first, none))
     assert usage == Usage { input: 10, output: 50, cache_read: 100, cache_short: 20, cache_long: 10 }
     let .Some(price) = price_at("claude-opus-5-6") else { fail Problem { text: "no price" } }
-    assert cost_of(price, usage) == 10 * 4_000 + 50 * 20_000 + 100 * 400 + 20 * 5_000 + 10 * 8_000
+    assert cost_of(price, usage) == 10 * 4_000 + 50 * 20_000 + 100 * 200 + 20 * 5_000 + 10 * 8_000
+}
+
+test "a long input makes everything of a small model dearer" {
+    let .Some(price) = price_at("claude-haiku-5-5") else { fail Problem { text: "no price" } }
+    let short = Usage { input: 1_000, output: 10, cache_read: 99_000, cache_short: 0, cache_long: 0 }
+    assert cost_of(price, short) == 1_000 * 100 + 10 * 500 + 99_000 * 10
+    let long = Usage { input: 1_001, output: 10, cache_read: 99_000, cache_short: 0, cache_long: 0 }
+    assert cost_of(price, long) == 1_001 * 500 + 10 * 2_500 + 99_000 * 50
+    assert most_it_costs(price, 100_000, 1_000) == 100_000 * 200 + 1_000 * 500
+    assert most_it_costs(price, 100_001, 1_000) == 100_001 * 1_000 + 1_000 * 2_500
 }
 
 test "a day holds its limit and a new day starts empty" {
@@ -50,4 +60,6 @@ test "dollars are written with cents" {
     assert dollars(5 * DOLLAR) == "5.00"
     assert dollars(1_239_999_999) == "1.23"
     assert dollars(9_999_999) == "0.00"
+    assert fine_dollars(9_999_999) == "0.009999"
+    assert fine_dollars(12 * DOLLAR + 1_000) == "12.000001"
 }

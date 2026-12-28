@@ -253,11 +253,12 @@ priv fn take_order(client: std.os.Fd, passes: std.sync.Mutex<Vec<Pass>>) -> Opti
     .Some((read_order(letter, bytes.view_range(length, whole))?, name, letter.token.clone()))
 }
 
-/// Sends the order and carries the answer back. Answers what it cost, or none when nobody knows. An
-/// answer that broke off costs its input and as much output as it could have had.
-priv fn fulfil(client: std.os.Fd, broker: Broker, key: str, order: Order, passes: std.sync.Mutex<Vec<Pass>>, token: str) -> Option<u64>
+/// Sends the order and carries the answer back. Answers what the service counted, or none when nobody
+/// knows. An answer that broke off counts its input and as much output as it could have had.
+priv fn fulfil(client: std.os.Fd, broker: Broker, key: str, order: Order, passes: std.sync.Mutex<Vec<Pass>>, token: str) -> Option<Usage>
     needs { std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock } {
-    let answer = Answer { waiting: std.bytes.Bytes.new(), status: .None, usage: Usage { input: 0, output: 0, cache_read: 0, cache_short: 0, cache_long: 0 }, begun: false, counted: false }
+    let nothing = Usage { input: 0, output: 0, cache_read: 0, cache_short: 0, cache_long: 0 }
+    let answer = Answer { waiting: std.bytes.Bytes.new(), status: .None, usage: nothing, begun: false, counted: false }
     let done: Result<(), std.sys.IoError> = try {
         let child = fetch(broker.upstream)?
         let carried: Result<(), std.sys.IoError> = try {
@@ -272,9 +273,9 @@ priv fn fulfil(client: std.os.Fd, broker: Broker, key: str, order: Order, passes
         // The client may be gone too.
         let _: Result<(), std.sys.IoError> = try std.sys.Net.send(client, refusal_text(refuse(502, "the model's service did not answer")))
     }
-    if answer.status is .Some(status) && status >= 400 { return .Some(0) }
+    if answer.status is .Some(status) && status >= 400 { return .Some(nothing) }
     if answer.begun && !answer.counted { answer.usage.output = order.max_tokens }
-    if answer.begun || answer.counted { .Some(cost_of(order.price, answer.usage)) } else { .None }
+    if answer.begun || answer.counted { .Some(answer.usage) } else { .None }
 }
 
 /// One request, from its first byte to the last of the answer.
@@ -289,9 +290,11 @@ priv fn serve_order(client: std.os.Fd, broker: Broker, passes: std.sync.Mutex<Ve
         settle(broker.folder, till, day, aside, 0)?
         fail refuse(503, "the log is not writable")
     }
-    let cost = fulfil(client, broker, key, order, passes, token) ?? aside
+    let used = fulfil(client, broker, key, order, passes, token)
+    let cost = if used is .Some(usage) { cost_of(order.price, usage) } else { aside }
     settle(broker.folder, till, day, aside, cost)?
-    note(broker.folder, "model $model for $name cost ${dollars(cost)} dollars")?
+    let counted = if used is .Some(usage) { usage_words(usage) } else { "nobody knows how many tokens, so all that was set aside" }
+    note(broker.folder, "model $model for $name cost ${fine_dollars(cost)} dollars: $counted")?
 }
 
 priv fn work_orders(waiting: std.sync.Channel<std.os.Fd>, broker: Broker, passes: std.sync.Mutex<Vec<Pass>>, till: std.sync.Mutex<bool>)

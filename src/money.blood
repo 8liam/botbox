@@ -7,21 +7,29 @@ priv struct Price {
     model: str
     input: u64
     output: u64
+    /// Of input that the service kept from an earlier request.
+    cache_read: u64
+    /// How many times dearer everything is once the input passes `LONG_INPUT` tokens.
+    long_times: u64
 }
 
-/// Models that the broker lets through. List prices of December 2026, the higher one where a model
-/// has two.
+/// Models that the broker lets through. List prices of December 2026.
 priv const PRICES: [Price; 9] = [
-    Price { model: "claude-fable-5-2", input: 8_000, output: 40_000 },
-    Price { model: "claude-fable-5-1", input: 10_000, output: 50_000 },
-    Price { model: "claude-opus-5-6", input: 4_000, output: 20_000 },
-    Price { model: "claude-opus-5-5", input: 4_000, output: 20_000 },
-    Price { model: "claude-opus-5", input: 5_000, output: 25_000 },
-    Price { model: "claude-sonnet-5-6", input: 2_000, output: 10_000 },
-    Price { model: "claude-sonnet-5-5", input: 2_000, output: 10_000 },
-    Price { model: "claude-haiku-5-5", input: 500, output: 2_500 },
-    Price { model: "claude-haiku-4-5", input: 1_000, output: 5_000 },
+    Price { model: "claude-fable-5-2", input: 8_000, output: 40_000, cache_read: 200, long_times: 1 },
+    Price { model: "claude-fable-5-1", input: 10_000, output: 50_000, cache_read: 250, long_times: 1 },
+    Price { model: "claude-opus-5-6", input: 4_000, output: 20_000, cache_read: 200, long_times: 1 },
+    Price { model: "claude-opus-5-5", input: 4_000, output: 20_000, cache_read: 200, long_times: 1 },
+    Price { model: "claude-opus-5", input: 5_000, output: 25_000, cache_read: 500, long_times: 1 },
+    Price { model: "claude-sonnet-5-6", input: 2_000, output: 10_000, cache_read: 100, long_times: 1 },
+    Price { model: "claude-sonnet-5-5", input: 2_000, output: 10_000, cache_read: 100, long_times: 1 },
+    Price { model: "claude-haiku-5-5", input: 100, output: 500, cache_read: 10, long_times: 5 },
+    Price { model: "claude-haiku-4-5", input: 1_000, output: 5_000, cache_read: 100, long_times: 1 },
 ]
+
+/// Input of all kinds counts here, also what the service had kept.
+priv const LONG_INPUT: u64 = 100_000
+
+priv fn times_at(price: u64, input_tokens: u64) -> u64 { if input_tokens > LONG_INPUT { PRICES[price].long_times } else { 1 } }
 
 priv const DATE_DIGITS: u64 = 8
 
@@ -41,7 +49,7 @@ pub fn price_at(model: str) -> Option<u64> {
 
 /// Set aside before a request leaves. An input that the service keeps for an hour costs twice as much.
 pub fn most_it_costs(price: u64, input_tokens: u64, max_tokens: u64) -> u64 {
-    input_tokens * PRICES[price].input * 2 + max_tokens * PRICES[price].output
+    (input_tokens * PRICES[price].input * 2 + max_tokens * PRICES[price].output) * times_at(price, input_tokens)
 }
 
 /// What the model's service counted.
@@ -57,7 +65,8 @@ pub struct Usage {
 
 pub fn cost_of(price: u64, usage: Usage) -> u64 {
     let input = PRICES[price].input
-    usage.input * input + usage.output * PRICES[price].output + usage.cache_read * input / 10 + usage.cache_short * input * 5 / 4 + usage.cache_long * input * 2
+    let once = usage.input * input + usage.output * PRICES[price].output + usage.cache_read * PRICES[price].cache_read + usage.cache_short * input * 5 / 4 + usage.cache_long * input * 2
+    once * times_at(price, usage.input + usage.cache_read + usage.cache_short + usage.cache_long)
 }
 
 priv fn number(value: std.json.Value, key: str) -> Option<u64> {
@@ -148,4 +157,16 @@ pub fn dollars(amount: u64) -> str {
     let cents = amount / (DOLLAR / 100)
     let rest = cents % 100
     "${cents / 100}.${rest / 10}${rest % 10}"
+}
+
+/// Dollars to the millionth, for the log. A request often costs less than a cent.
+pub fn fine_dollars(amount: u64) -> str {
+    let millionths = amount / (DOLLAR / 1_000_000)
+    let rest = "${millionths % 1_000_000}"
+    "${millionths / 1_000_000}.${"0".repeat(6 - rest.len())}$rest"
+}
+
+/// What the service counted, so that a bill can be checked against the log.
+pub fn usage_words(usage: Usage) -> str {
+    "${usage.input} in, ${usage.output} out, ${usage.cache_read} from the cache, ${usage.cache_short} kept for minutes, ${usage.cache_long} kept for an hour"
 }
