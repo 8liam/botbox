@@ -35,11 +35,13 @@ fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters }
     let wanted = app.wanted_rows()
     let before = std.mem.take(mut app.rows)
     // In most frames nothing is new, and a long talk would take long to go through piece by piece.
-    app.rows = if app.are_laid(before, wanted, layout.chat_w) { before } else { app.lay_again(before, wanted, layout.chat_w) }
+    let anew = !app.are_laid(before, wanted, layout.chat_w)
+    app.rows = if anew { app.lay_again(before, wanted, layout.chat_w) } else { before }
     let heights: Vec<f32> = [CHAT_TOP]
     for row in app.rows { heights.push(row.height) }
     heights.push(CHAT_BOTTOM)
     app.lane.set(heights, layout.chat_h, .None)
+    if anew { app.look_for_words() }
     app.mark_rows()
     app.look_at_steps()
 }

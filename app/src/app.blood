@@ -55,6 +55,8 @@ enum Msg {
     /// The mouse over the words of the talk.
     Point { pointing: Pointing }
     CopySelected
+    OpenFind
+    Find { event: botbox.widgets.FindEvent }
     Thumb { drag: botbox.widgets.ThumbDrag }
     /// Puts the column at the right away, or back.
     Solo
@@ -134,6 +136,7 @@ struct App {
     grabbed: f32 = 0.0
     rows: Vec<Laid> = []
     selecting: Option<Selecting> = .None
+    finding: Option<Finding> = .None
     unfolded: Vec<str> = []
     deleting: bool = false
     clearing: bool = false
@@ -305,6 +308,7 @@ fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.seen.talk_of = ""
     app.rows = []
     app.selecting = .None
+    app.finding = .None
     app.lane = botbox.widgets.Lane { follows: true }
     app.screen = .None
     app.marked = 0
@@ -322,6 +326,7 @@ priv fn App.read_talk(mut app: App, name: str) {
     app.seen.talk_of = ""
     app.rows = []
     app.selecting = .None
+    app.finding = .None
     app.unfolded = []
     app.lane = botbox.widgets.Lane { follows: name == "" }
     if name == "" { app.focus = .Some(box_id()) }
@@ -352,6 +357,8 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Pick(id) => app.pick(id)
         .Menu(event) => app.hear_menu(event)
         .Models => app.open_models()
+        .OpenFind => app.open_find()
+        .Find(event) => app.hear_find(event)
         .Edit => if app.group() is .Some(group) {
             app.page = .EditGroup
             app.name.set_text(group.name)

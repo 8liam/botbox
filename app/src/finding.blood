@@ -1,0 +1,112 @@
+// Cmd+F: finds words in the open chat. What is found is marked like something the mouse selected, so
+// Cmd+C copies it. The steps of the bot are not looked through.
+namespace botbox
+
+/// The bar over the buttons of the chat, so it covers no words.
+struct Finding {
+    field: botbox.input.Field
+    /// From the top of the talk to its end.
+    places: Vec<(TalkSpot, TalkSpot)> = []
+    /// The one that is marked, or behind the last one.
+    at: u64 = 0
+}
+
+fn App.can_find(app: App) -> bool { app.page == .Talk && !app.rows.is_empty() }
+
+fn App.open_find(mut app: App) needs { botbox.input.Glyphs } {
+    if !app.can_find() { return }
+    if app.finding is .None { app.finding = .Some(Finding { field: botbox.widgets.one_line("") }) }
+    app.focus = .Some(find_id())
+}
+
+fn App.close_find(mut app: App) {
+    if app.finding is .None { return }
+    app.finding = .None
+    app.selecting = .None
+    if app.old == "" { app.focus = .Some(box_id()) }
+}
+
+fn App.hear_find(mut app: App, event: botbox.widgets.FindEvent) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    let .Some(now) = app.finding.take() else { return }
+    match event {
+        .Typed(heard) => {
+            let outcome = now.field.receive(heard)
+            app.finding = .Some(now)
+            match outcome {
+                .Submitted => app.step_find(true)
+                .Changed => {
+                    app.look_for_words()
+                    app.go_to_newest()
+                }
+                _ => {}
+            }
+        }
+        .Next | .Previous => {
+            app.finding = .Some(now)
+            app.step_find(event == .Next)
+        }
+        .Close => {
+            app.finding = .Some(now)
+            app.close_find()
+        }
+    }
+}
+
+/// Looks through the rows as they are now.
+fn App.look_for_words(mut app: App) {
+    let .Some(now) = app.finding.take() else { return }
+    let places: Vec<(TalkSpot, TalkSpot)> = []
+    for row in 0..app.rows.len() {
+        if text_place(app.rows[row]) is .None { continue }
+        for (first, last) in app.rows[row].pages[0].places_of(now.field.text()) { places.push((TalkSpot { row, spot: first }, TalkSpot { row, spot: last })) }
+    }
+    now.at = std.num.min(now.at, places.len())
+    now.places = places
+    app.finding = .Some(now)
+}
+
+/// The newest message is the one that is looked for most.
+priv fn App.go_to_newest(mut app: App) {
+    let .Some(now) = app.finding.take() else { return }
+    now.at = if now.places.is_empty() { 0 } else { now.places.len() - 1 }
+    app.finding = .Some(now)
+    app.show_find()
+}
+
+/// To the one below, or above. After the last comes the first.
+priv fn App.step_find(mut app: App, down: bool) {
+    let .Some(now) = app.finding.take() else { return }
+    let count = now.places.len()
+    if count > 0 { now.at = if down { if now.at + 1 >= count { 0 } else { now.at + 1 } } else if now.at == 0 { count - 1 } else { now.at - 1 } }
+    app.finding = .Some(now)
+    app.show_find()
+}
+
+priv fn App.show_find(mut app: App) {
+    let .Some(now) = app.finding else { return }
+    if now.at >= now.places.len() {
+        app.selecting = .None
+        return
+    }
+    let (first, last) = now.places[now.at]
+    app.selecting = .Some(Selecting { first, last, origin: (first, last), unit: .Letter, held: false })
+    let y = app.lane.top_of(first.row + 1) + app.rows[first.row].pages[0].down_to(first.spot)
+    // Only when it is not in sight already.
+    if y < app.lane.offset + FIND_ROOM || y > app.lane.offset + app.lane.shown - FIND_ROOM {
+        app.lane.follows = false
+        app.lane.scroll_to(y - app.lane.shown / 3.0)
+    }
+}
+
+fn find_id() -> ui.Id { botbox.widgets.find_input(main_id().child("find-place").child("find-stack").child("find")) }
+
+fn draw_find(app: App, layout: Layout, mut v: ui.View<Msg>) {
+    let .Some(now) = app.finding else { return }
+    let count = now.places.len()
+    let words = if now.field.text().is_empty() { "" } else if count == 0 { FIND_NONE } else { "${now.at + 1}/$count" }
+    botbox.widgets.at(mut v, "find-place", 0.0, (TOPBAR - botbox.widgets.FIND_HEIGHT) / 2.0, layout.paper_w, botbox.widgets.FIND_HEIGHT) { mut v =>
+        v.stack("find-stack", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(botbox.widgets.FIND_HEIGHT) }) { mut v =>
+            botbox.widgets.find_bar(mut v, app.kit, "find", layout.paper_w, now.field, botbox.widgets.FindLook { placeholder: FIND_HINT, count: words, steps: count > 1 }) { move event => .Find { event } }
+        }
+    }
+}

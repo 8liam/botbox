@@ -2,7 +2,7 @@
 namespace botbox.widgets
 
 priv const FIND_WIDTH: f32 = 340.0
-pub const FIND_HEIGHT: f32 = 40.0
+pub const FIND_HEIGHT: f32 = 28.0
 priv const PREVIOUS_MATCH: str = "Previous match"
 priv const NEXT_MATCH: str = "Next match"
 
@@ -40,8 +40,8 @@ pub fn find_input(bar: ui.Id) -> ui.Id { bar.child("place").child("bar").child("
 priv fn draw_find_bar(mut v: ui.View<FindEvent>, kit: Kit, width: f32, field: botbox.input.Field, look: FindLook) {
     let colors = kit.colors()
     let wide = std.num.min(FIND_WIDTH, width - 2.0 * botbox.theme.GAP_3)
-    at(mut v, "place", width - wide - botbox.theme.GAP_3, botbox.theme.GAP_2, wide, FIND_HEIGHT) { mut v =>
-        let style = v.style(panel_style(kit, botbox.theme.RADIUS_CARD, 0.0))
+    at(mut v, "place", width - wide - botbox.theme.GAP_3, 0.0, wide, FIND_HEIGHT) { mut v =>
+        let style = v.style(panel_style(kit, botbox.theme.RADIUS, 0.0))
         v.row("bar", ui.Box { style, w: .Fixed(wide), h: .Fixed(FIND_HEIGHT), gap: botbox.theme.GAP_1, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
             botbox.icons.icon(mut v, "icon", .Search, botbox.theme.ICON, colors.icon)
             v.spacer("space", .Fixed(2.0), .Fixed(0.0))

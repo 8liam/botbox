@@ -39,6 +39,7 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
         else if group is .Some(one) { draw_box(app, one.name, app.can_stop(), .None, layout, mut v) }
         else if bot is .Some(one) { draw_box(app, one.name, app.can_stop(), .Some(one.model.clone()), layout, mut v) }
     }
+    draw_find(app, layout, mut v)
     if group is .Some(one) {
         if app.old == "" { draw_mentions(app, layout, mut v) }
         if layout.side_w > 0.0 { draw_members(app, one, layout, mut v) }

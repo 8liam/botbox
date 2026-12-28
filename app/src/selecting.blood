@@ -32,7 +32,7 @@ enum Pointing {
 priv fn TalkSpot.precedes(one: TalkSpot, other: TalkSpot) -> bool { one.row < other.row || one.row == other.row && one.spot.precedes(other.spot) }
 
 /// Where the text of a row stands in it. None when nothing in the row can be selected.
-priv fn text_place(laid: Laid) -> Option<(f32, f32)> {
+fn text_place(laid: Laid) -> Option<(f32, f32)> {
     let .Said { part, .. } = laid.row else { return .None }
     match part.piece {
         .Person(_) => .Some((laid.width - bubble_width(laid.pages[0]) + BUBBLE_PAD, BUBBLE_PAD_Y))

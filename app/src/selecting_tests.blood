@@ -13,7 +13,7 @@ priv fn talk_of(texts: Vec<str>) -> botbox.bots.Seen {
     seen
 }
 
-priv fn open_talk(texts: Vec<str>) -> App needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+fn open_talk(texts: Vec<str>) -> App needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
     let app = test_app()
     app.see(talk_of(texts))
     app.see(talk_of(texts))

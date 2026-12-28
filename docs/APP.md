@@ -179,6 +179,10 @@ messages as it passes. Two clicks take a word, three a paragraph, and Shift move
 the lines of the steps and the cards, is left out. A plain click puts the caret back into the message box.
 Another talk begins without a marking.
 
+**Finding** (`app/finding.blood`): Cmd+F opens a bar over the buttons of the chat. It looks through the words of the
+person and the bots, the newest find first, and marks one at a time, so Cmd+C copies it. The steps are left out.
+Of a long chat only the last megabyte is in the window, and only that is looked through.
+
 **The model** (`app/models.blood`): a click on its name in the message box opens the menu. The choice is written into
 `model.txt` and counts from the next message on. The menu says when it is the other plan and starts a new chat.
 
@@ -190,6 +194,7 @@ Another talk begins without a marking.
 | Cmd+1 to 9 | opens a bot or a group, in the order of the list from the top, with the sentence last |
 | Cmd+Shift+] and [ | the next one and the one before |
 | Cmd+E | edits the open bot or group |
+| Cmd+F | finds words in the open chat. Return or Cmd+G goes on, with Shift back |
 | Cmd+, | the settings |
 | Cmd+. | the same as Stop |
 | Cmd+C | copies what is marked in the talk, else what is marked in the message box |

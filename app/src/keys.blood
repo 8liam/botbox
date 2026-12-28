@@ -33,7 +33,7 @@ fn hear_keys(app: App, mut v: ui.View<Msg>) {
     let none = ui.Mods {}
     // A question comes first: nothing else may open while it is there.
     if app.deleting || app.clearing { return }
-    if app.mention() is .Some(_) { v.key(.Escape, none, .Menu { event: .Close }) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page == .Settings || app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
+    if app.finding is .Some(_) { v.key(.Escape, none, .Find { event: .Close }) } else if app.mention() is .Some(_) { v.key(.Escape, none, .Menu { event: .Close }) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page == .Settings || app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
     let command = ui.Mods { cmd: true }
     // In the form itself it would wipe out what was typed.
     if app.page != .New { v.key(.Char { ch: 'n' }, command, .New) }
@@ -44,6 +44,11 @@ fn hear_keys(app: App, mut v: ui.View<Msg>) {
     if neighbour(ids, app.open, false) is .Some(id) { v.key(.Char { ch: '[' }, shifted, .Open { id }) }
     if app.page != .Settings { v.key(.Char { ch: ',' }, command, .Settings) }
     if app.page != .Talk { return }
+    if app.can_find() { v.key(.Char { ch: 'f' }, command, .OpenFind) }
+    if app.finding is .Some(_) {
+        v.key(.Char { ch: 'g' }, command, .Find { event: .Next })
+        v.key(.Char { ch: 'g' }, shifted, .Find { event: .Previous })
+    }
     if app.has_selection() { v.key(.Char { ch: 'c' }, command, .CopySelected) }
     if app.can_edit() { v.key(.Char { ch: 'e' }, command, .Edit) }
     if app.can_stop() { v.key(.Char { ch: '.' }, command, .Stop) }

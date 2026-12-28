@@ -1,0 +1,56 @@
+// Tests of finding words in the open chat.
+namespace botbox
+
+priv fn finds(text: str) -> Msg { .Find { event: .Typed(botbox.input.Heard { event: .Typed { text: text.clone() }, rect: ui.Rect.new(0.0, 0.0, 200.0, 20.0) }) } }
+
+priv fn hear_one(mut app: App, move msg: Msg) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    app.inbox.push(msg)
+    app.turn(app.now_ns + 1, 0)
+}
+
+test "the newest find is marked first, and the steps go round" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_talk(["A lamp?", "One **lam**p and another Lamp.", "Thanks", "No chair."])
+        hear_one(mut app, .OpenFind)
+        assert app.focus == .Some(find_id())
+        hear_one(mut app, finds("lamp"))
+        assert app.finding is .Some(now) && now.places.len() == 3 && now.at == 2
+        assert app.selected_text() == "Lamp"
+        hear_one(mut app, .Find { event: .Next })
+        assert app.selecting is .Some(first) && first.first.row == 0
+        hear_one(mut app, .Find { event: .Previous })
+        hear_one(mut app, .Find { event: .Previous })
+        assert app.selected_text() == "lamp" && app.finding is .Some(middle) && middle.at == 1
+        hear_one(mut app, finds("s"))
+        assert !app.has_selection() && app.finding is .Some(none) && none.places.is_empty()
+        hear_one(mut app, .Find { event: .Close })
+        assert app.finding is .None && app.focus == .Some(box_id())
+    }
+}
+
+test "a find far up is scrolled to, and one in sight moves nothing" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let texts: Vec<str> = ["The needle."]
+        for _ in 0..40 { texts.push("hay") }
+        let app = open_talk(texts)
+        let end = app.lane.offset
+        hear_one(mut app, .OpenFind)
+        hear_one(mut app, finds("hay"))
+        assert end > 0.0 && app.lane.offset == end
+        app.finding = .None
+        hear_one(mut app, .OpenFind)
+        hear_one(mut app, finds("needle"))
+        assert app.lane.offset == 0.0 && !app.lane.follows
+    }
+}
+
+test "words are found over a broken line and not over two paragraphs glued together" {
+    provide { botbox.prose.Letters.Columns(8.0) } {
+        let theme = botbox.theme.Theme.new(botbox.theme.builtin_palettes().dark, .Dark, .Medium)
+        let page = botbox.prose.page_of("one two three four\n\nfive", theme, 90.0)
+        assert page.places_of("two three four five").len() == 1 && page.places_of("fourfive").is_empty()
+        let (first, last) = page.places_of("THREE")[0]
+        assert page.text_between(first, last) == "three"
+        assert page.places_of("").is_empty()
+    }
+}
