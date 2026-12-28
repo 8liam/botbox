@@ -1,0 +1,63 @@
+# Design
+
+A window on this Mac for several bots. Each bot has a sealed machine of its own, made and guarded by
+the engine, [botbox](https://github.com/8liam/botbox). The name `Botbox` for the app is a working name.
+
+## Who does what
+
+| Part | Job | Lives |
+|---|---|---|
+| Engine, `botbox up` | one bot: its machine, seal, proxy, agent program, conversation, approvals | while the machine is on |
+| Keeper, `botbox-app keeper` | starts and rests the machines, makes new bots, hands messages over | without the window |
+| Window, `botbox-app` | shows what the files say, writes down what the person wants | while it is open |
+
+The window and the keeper only share files, and a lock lets one keeper run. A bot goes on when the
+window closes. When the program is built anew, the old keeper ends and the window starts a new one.
+
+## Files
+
+Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
+
+| File | Written by | Says |
+|---|---|---|
+| `prepared/` | a person, once | a machine that no agent has used. New bots are copies of it |
+| `making/ID/` | window | a bot that the keeper still has to make |
+| `bots/ID/name.txt`, `job.txt`, `model.txt`, `sites.txt` | window | who the bot is and what it may open |
+| `bots/ID/outbox/` | window | messages that the bot has not been given yet |
+| `bots/ID/rest`, `gone` | window | the person wants the machine to rest, or the bot deleted |
+| `bots/ID/now.json` | keeper | what the bot does now, and what it asks |
+| `bots/ID/talk.jsonl` | engine | the conversation |
+
+An ID is the second in which the bot was made, in six letters. It has to be short: macOS allows 103
+letters for the name of a socket, and the engine keeps sockets in there.
+
+## Rules for the window
+
+- What comes from a machine is text. Signs that hide or turn text are shown as their number. Links
+  open only on a click, and only `http` and `https`.
+- A step that waits is shown with every field in full. "Allow once" works after all of it was on the
+  screen and 1.5 seconds have passed. The answer names exactly this content, and the engine does
+  nothing when the page has changed since.
+- The window never sees the person's sign-in or the API key.
+- A new bot may open every public site. That is right for a machine that holds nothing worth taking.
+  A bot that gets to hold something must not have the rule `*`. The engine does not enforce this yet.
+
+## Machines at once
+
+Two. The others wait in line, and the window says so. An idle machine rests after 20 minutes, or
+after 30 seconds when another bot waits. Measured on a Mac with 32 GB:
+
+| What | Measured |
+|---|---|
+| Memory of an idle machine | 0.7 to 1.5 GB |
+| Memory after a search through its whole disk | 4.8 GB |
+| Free memory with two machines on | 80 percent |
+| Making a bot | about 10 seconds |
+| Starting a machine | about 5 seconds |
+| Disk of a new bot | shares its blocks with the prepared machine until one of them changes |
+
+## Pictures
+
+`botbox-app picture FILE` draws the window into a file with the real bots behind it, and can click and
+type before that. `BOTBOX_ENGINE` names another engine, for example a script that starts bots with a
+stand-in for the model.
