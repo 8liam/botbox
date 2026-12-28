@@ -89,8 +89,8 @@ test "a long input that was cut still says what it was about" {
 }
 
 test "a price watch and what it says" {
-    let watch = watch_in("lamps", "{\"address\":\"https://shop.example/\",\"rest\":3600,\"next\":7,\"failures\":1,\"seen\":[[\"a\",5]]}")
-    assert watch == .Some(Watch { name: "lamps", address: "https://shop.example/", next: 7, failures: 1, known: 1 })
+    let watch = watch_in("lamps", "{\"address\":\"https://shop.example/\",\"rest\":3600,\"next\":7,\"failures\":1,\"seen\":[[\"b\",9],[\"a\",5]]}")
+    assert watch == .Some(Watch { name: "lamps", address: "https://shop.example/", next: 7, failures: 1, known: 2, lowest: 5 })
     let parts = parts_of("""
         {"kind":"routine","name":"lamps","count":"2"}
         {"kind":"bot","text":"NOTHING"}

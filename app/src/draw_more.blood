@@ -77,7 +77,7 @@ fn draw_watches(app: App, width: f32, mut v: ui.View<Msg>) {
                 let room = width - WATCH_BUTTONS
                 v.col("words", ui.Box { w: .Fixed(room), h: .Hug }) { mut v =>
                     botbox.widgets.line(mut v, kit, "name", watch.name, botbox.widgets.Line { color: colors.ink, max_w: room })
-                    botbox.widgets.line(mut v, kit, "state", watch_words(watch, app.wall_ns), botbox.widgets.Line { text: .Small, color: if watch.failures > 0 { colors.warning } else { colors.dim }, max_w: room })
+                    botbox.widgets.line(mut v, kit, "state", watch_words(watch, app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead), botbox.widgets.Line { text: .Small, color: if watch.failures > 0 { colors.warning } else { colors.dim }, max_w: room })
                 }
                 v.spacer("space", .Fill, .Fixed(0.0))
                 botbox.widgets.icon_button(mut v, kit, "now", botbox.widgets.IconButton { icon: .Eye, tip: .BelowEnd }, LOOK_NOW, .LookNow { name: watch.name.clone() })
@@ -100,12 +100,12 @@ fn draw_notes(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-/// How a price watch stands, in a few words.
-fn watch_words(watch: botbox.bots.Watch, wall_ns: i64) -> str {
-    let minutes = (watch.next - wall_ns / SECOND_NS.to_i64()) / 60
-    let next = if minutes < 1 { "looks now" } else if minutes < 120 { "looks in $minutes min" } else { "looks in ${minutes / 60} h" }
-    let state = if watch.failures > 0 { "${watch.failures} failed" } else if watch.known == 0 { "new" } else if watch.known == 1 { "1 offer known" } else { "${watch.known} offers known" }
-    "$state, $next"
+/// How a price watch stands, in a few words. The page does not say in which currency its prices are.
+fn watch_words(watch: botbox.bots.Watch, now: i64, ahead: i64) -> str {
+    let next = if watch.next <= now { "looks now" } else { "looks ${back_words(.Some(watch.next), now, ahead)}" }
+    if watch.failures > 0 { return "${watch.failures} failed, $next" }
+    if watch.known == 0 { return "New, $next" }
+    "${watch.known} ${if watch.known == 1 { "offer" } else { "offers" }} from ${watch.lowest / 100}.${watch.lowest % 100 / 10}${watch.lowest % 10}, $next"
 }
 
 /// Dollars and cents, rounded down.
