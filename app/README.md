@@ -20,7 +20,8 @@ takes about 15 minutes and 49 GB of free disk, of which about 8 GB stay in use.
 - A group is a chat with several bots, on Claude and GPT mixed as you like. They answer one after the
   other and read each other. `@Name` asks only one.
 - Clear chat lets a bot forget. The old chat can still be read and deleted at the right.
-- Scheduled messages go out at a set time on the days you choose, while this Mac is awake.
+- Scheduled messages go out at a set time on the days you choose, while this Mac is awake. Price watches
+  look at a page every few hours. Ask a bot for either in the chat, and it fills in the form for you.
 - Settings has the switch for a start after a restart, and all keys.
 
 Everything lies in `~/.botbox-app`, which may be a link to a bigger disk. macOS asks once whether Botbox

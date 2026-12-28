@@ -154,6 +154,11 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
                     v.row("sign-in", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: SIGN_IN, icon: .Some(.Key) }, .SignIn { bot: if part.by == "" { app.open.clone() } else { part.by.clone() } }) }
                 }
             }
+            .Offers { offer, .. } => v.col("offer", ui.Box { h: .Hug, gap: SIGN_IN_ROOM }) { mut v =>
+                draw_ended(kit, "watch", laid.pages[0], width, mut v)
+                let taken = app.has_taken(offer)
+                v.row("take", ui.Box { h: .Hug, pad: ui.Insets.xy(INSET + 24.0, 0.0) }) { mut v => botbox.widgets.button(mut v, kit, "button", botbox.widgets.Button { label: if taken { OFFER_TAKEN } else { OFFER_BUTTON }, disabled: taken || app.old != "" }, .TakeOffer { offer: offer.clone() }) }
+            }
             .Waits(_) => draw_ended(kit, "waits", laid.pages[0], width, mut v)
             .Watch { .. } => draw_ended(kit, "watch", laid.pages[0], width, mut v)
             .Fresh => v.row("fresh", ui.Box { h: .Fixed(FORGOT_ROW), gap: botbox.theme.GAP_3, align: .Center }) { mut v =>

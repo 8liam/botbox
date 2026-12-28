@@ -1,0 +1,37 @@
+namespace botbox
+
+priv const WATCH_STEP: str = "{\"kind\":\"step\",\"id\":\"a\",\"tool\":\"offer_watch\",\"about\":\"{\\\"name\\\":\\\"Mouse prices\\\",\\\"page\\\":\\\"https://shop.example/search?q=mouse\\\",\\\"hours\\\":3}\"}"
+priv const MESSAGE_STEP: str = "{\"kind\":\"step\",\"id\":\"b\",\"tool\":\"offer_message\",\"about\":\"{\\\"text\\\":\\\"Any price errors?\\\",\\\"time\\\":\\\"08:30\\\",\\\"days\\\":[\\\"Monday\\\",\\\"Friday\\\"]}\"}"
+
+test "an offer of a bot fills in the form, and only saving it sets it up" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.turn(0, 0)
+        app.seen.parts = botbox.bots.parts_of("$WATCH_STEP\n$MESSAGE_STEP")
+        assert app.seen.parts.len() == 2
+        let offers = [offer.clone() for part in app.seen.parts if part.piece is .Offers { offer, .. }]
+        assert offer_words(offers[0]) == "Watch prices: Mouse prices. Every 3 hours, on https://shop.example/search?q=mouse"
+        assert offer_words(offers[1]) == "Mon and Fri at 8:30: \"Any price errors?\""
+        app.inbox.push(.TakeOffer { offer: offers[0].clone() })
+        app.turn(1, 1)
+        assert app.page is .Watch && app.watch_page.text() == "https://shop.example/search?q=mouse" && app.orders.is_empty()
+        app.inbox.push(.SaveForm)
+        app.turn(2, 2)
+        assert app.orders == [.Watch { id: "one", name: "mouse-prices", address: "https://shop.example/search?q=mouse", minutes: 180 }]
+        app.orders.clear()
+        app.inbox.push(.TakeOffer { offer: offers[1].clone() })
+        app.inbox.push(.SaveForm)
+        app.turn(3, 3)
+        assert app.orders.len() == 1 && app.orders[0] is .Schedule { timed, .. } && timed.minute == 510 && timed.days == [true, false, false, false, true, false, false].to_vec()
+        assert !app.has_taken(offers[1])
+        app.seen.more.times.push(botbox.bots.Timed { name: "1", text: "Any price errors?", minute: 510, days: [true; 7].to_vec() })
+        assert app.has_taken(offers[1])
+    }
+}
+
+test "an offer that the engine refused, or that is not whole, is not shown" {
+    assert botbox.bots.parts_of("$WATCH_STEP\n{\"kind\":\"answer\",\"id\":\"a\",\"wrong\":\"yes\",\"text\":\"no\"}").is_empty()
+    assert botbox.bots.parts_of("$WATCH_STEP\n{\"kind\":\"answer\",\"id\":\"a\",\"wrong\":\"\",\"text\":\"yes\"}").len() == 1
+    assert botbox.bots.parts_of(WATCH_STEP.replace("https", "http")).is_empty()
+}

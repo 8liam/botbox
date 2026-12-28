@@ -276,7 +276,8 @@ fn work_of(talk: str, turn: Turn) -> Vec<Part> {
     if !talk.contains(quote(turn.id)) { return parts }
     for part in parts_of(std.text.join(lines_of_turn(talk, turn.id), "\n")) {
         // Its last word goes to the group in a moment, and why it ended is said there too.
-        if part.piece is .Ended { .. } || part.piece is .Bot(text) && is_pass(text) { continue }
+        // An offer is for the direct talk.
+        if part.piece is .Ended { .. } | .Offers { .. } || part.piece is .Bot(text) && is_pass(text) { continue }
         parts.push(Part { by: turn.bot.clone(), name: turn.name.clone(), at: part.at, piece: part.piece.clone() })
     }
     parts

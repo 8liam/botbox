@@ -1,0 +1,61 @@
+// What a bot offers to do again and again. It only fills in a form: the person reads it there and
+// saves it, or does not.
+namespace botbox.bots
+
+@derive(Eq, Show)
+pub enum Offer {
+    /// A price watch.
+    Watch { name: str, page: str, hours: u64 }
+    /// A message at a set time.
+    Message { timed: Timed }
+}
+
+/// The names of the engine's tools for it.
+priv const WATCH_TOOL: str = "offer_watch"
+priv const MESSAGE_TOOL: str = "offer_message"
+priv const DAY_NAMES: [str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+/// How often a watch looks when the bot does not say.
+priv const OFFERED_HOURS: u64 = 3
+priv const NOON: u64 = 720
+
+priv fn is_offer(tool: str) -> bool { tool == WATCH_TOOL || tool == MESSAGE_TOOL }
+
+/// None when it is not whole, so that no one is asked to say yes to half of something.
+priv fn offer_in(tool: str, text: str) -> Option<Offer> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(value) = parsed else { return .None }
+    if tool == WATCH_TOOL {
+        let name = text_at(value, "name").trim()
+        let page = text_at(value, "page").trim()
+        if name == "" || !page.starts_with("https://") { return .None }
+        let hours: Option<u64> = if value.get_view("hours") is .Some(said) { said.as_u64() } else { .None }
+        return .Some(.Watch { name: name.clone(), page: page.clone(), hours: hours ?? OFFERED_HOURS })
+    }
+    let words = text_at(value, "text").trim()
+    if words == "" { return .None }
+    .Some(.Message { timed: Timed { text: words.clone(), minute: clock_in(text_at(value, "time")) ?? NOON, days: days_in(value) } })
+}
+
+/// Minutes after midnight in 08:30.
+priv fn clock_in(text: str) -> Option<u64> {
+    let parts = text.split(":")
+    if parts.len() != 2 { return .None }
+    let hour: Option<u64> = try std.text.parse_u64(parts[0])
+    let minute: Option<u64> = try std.text.parse_u64(parts[1])
+    let (.Some(hour), .Some(minute)) = (hour, minute) else { return .None }
+    if hour > 23 || minute > 59 { return .None }
+    .Some(hour * 60 + minute)
+}
+
+/// Every day when the bot named none.
+priv fn days_in(value: std.json.Value) -> Vec<bool> {
+    let days: Vec<bool> = [false; 7].to_vec()
+    if value.get_view("days") is .Some(list) {
+        for at in 0..list.len() {
+            let .Some(one) = list.at_view(at) else { continue }
+            let said = std.text.ascii_lower_str(one.as_str() ?? "")
+            for day in 0..DAY_NAMES.len() { if said == DAY_NAMES[day] { days[day] = true } }
+        }
+    }
+    if days.contains(true) { days } else { [true; 7].to_vec() }
+}

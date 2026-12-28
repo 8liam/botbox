@@ -37,6 +37,8 @@ enum Msg {
     Share { heard: botbox.input.Heard }
     /// Opens the form of a new price watch.
     NewWatch
+    /// Opens the form that a bot has filled in.
+    TakeOffer { offer: botbox.bots.Offer }
     WatchName { heard: botbox.input.Heard }
     WatchPage { heard: botbox.input.Heard }
     Every { at: u64 }
@@ -394,12 +396,8 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Share(heard) => if app.share.receive(heard) == .Submitted { app.save_form() }
         .Model(at) => app.model = at
         .Look(at) => app.look = at
-        .NewWatch => {
-            app.page = .Watch
-            app.watch_name.set_text("")
-            app.watch_page.set_text("")
-            app.focus = .Some(name_id())
-        }
+        .NewWatch => app.open_watch("", "")
+        .TakeOffer(offer) => app.take_offer(offer)
         .WatchName(heard) => if app.watch_name.receive(heard) == .Submitted { app.save_form() }
         .WatchPage(heard) => if app.watch_page.receive(heard) == .Submitted { app.save_form() }
         .Every(at) => app.every = at
