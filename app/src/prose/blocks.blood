@@ -176,9 +176,18 @@ priv fn add_piece(mut words: Vec<Words>, mut style: Style, piece: md.Inline) {
 /// Writes the host behind a link whose words are not just that, for they can name another one.
 priv fn name_host(mut words: Vec<Words>, target: str) {
     let host = host_of(target)
+    let short = if host.starts_with(WWW) { host[WWW.len()..].clone() } else { host.clone() }
     let label = ""
-    for one in words { if one.link == .Some(target.clone()) { label.push(one.text) } else { label = "" } }
-    if host != "" && label != host && label != target { words.push(Words { text: " ($host)" }) }
+    let before = ""
+    for one in words {
+        if one.link == .Some(target.clone()) { label.push(one.text) } else {
+            label = ""
+            before = one.text.clone()
+        }
+    }
+    if host == "" || label == host || label == short || label == target { return }
+    // In brackets already, as sources often are.
+    words.push(Words { text: if before.ends_with("(") { ", $short" } else { " ($short)" } })
 }
 
 /// Where an address leads. What stands before an `@` is a name for the server and no place.
@@ -190,6 +199,9 @@ fn host_of(address: str) -> str {
     let names = host.split("@")
     names[names.len() - 1].clone()
 }
+
+/// Says nothing about where a link leads.
+priv const WWW: str = "www."
 
 /// Stands alone in its words.
 priv const LINE_BREAK: str = "\n"

@@ -21,7 +21,8 @@ test "words carry their style and links their target" {
 }
 
 test "a link says where it leads when its words say something else" {
-    for (source, host) in [("[https://bank.example](https://evil.example/?d=1)", " (evil.example)"), ("[bank](https://bank.example@evil.example/)", " (evil.example)"), ("[**bank** x](https://evil.example?bank.example)", " (evil.example)"), ("[a.dev](https://a.dev/x)", ""), ("https://a.dev/x", "")] {
+    for (source, host) in [("[https://bank.example](https://evil.example/?d=1)", " (evil.example)"), ("[bank](https://bank.example@evil.example/)", " (evil.example)"), ("[**bank** x](https://evil.example?bank.example)", " (evil.example)"), ("[a.dev](https://a.dev/x)", ""), ("https://a.dev/x", "")
+        ("[a.dev](https://www.a.dev/x)", ""), ("[the bank](https://www.bank.example/)", " (bank.example)"), ("([the bank](https://www.bank.example/))", ", bank.example)")] {
         let .Paragraph { words, .. } = blocks_of(source)[0] else { assert false }
         let last = words[words.len() - 1].clone()
         assert if last.link is .None { last.text == host } else { host == "" }
