@@ -6,35 +6,72 @@ namespace botbox
 priv const OFFERS_QUESTION: str = r#"() => {
   const price = /(?:^|[^\w.])(?:AU?|US|NZ)?\$\s?(\d{1,3}(?:,\d{3})+|\d+)(\.\d{2})?(?!\d|[.,]\d)/g;
   // What stands around an amount that is no price: a discount, the delivery, a rate, a limit.
-  const before = /\b(delivery|shipping|postage|save|over|under|up to|spend)\W{0,3}(from|to)?\W*$/i;
+  const before = /\b(delivery|shipping|postage|save|over|under|up to|spend|min(imum)?\W{0,2}(order|spend))\W{0,3}(from|to)?\W*$/i;
   const after = /^\s*(off\b|\/|per\b|an?\s(day|week|month)|p\/?[wm]\b|weekly|monthly|cash\s?back)/i;
   const rating = /\s\d(\.\d)?\s?\(\d[\d,]*\).*$/;
+  // What shops write around a name. It comes and goes, and with it the same thing would look new.
+  const stars = /^[\d.\s]*out of 5( stars)?\W*([\d,.]+\s?k?\+?)?\s*((product )?(ratings?|reviews?))?[\s\-|]*/i;
+  const label = /^((sponsored|promoted|new listing)\b[\s:]*|more information on )/i;
+  const saying = /click to see the latest price for |\s*opens in a new (window|tab).*$/ig;
+  const used = /^\(?\d+ (used|new)\b.*offers?\)?$/i, colours = /^\+\d+ /;
+  // A box to choose prices with: "Up to $80", "$80 - $180", "$180 - $380".
+  const range = /\$\s?[\d.,]+\s?(-|\u2013|to)\s?(AU\s?)?\$\s?[\d.,]+/g;
+  const isFilter = text => (text.match(range) || []).length > (/\b(under|up to)\b.{0,5}\$/i.test(text) ? 0 : 2);
   const clean = text => (text || '').replace(/\s+/g, ' ').trim();
   const lowest = text => Math.min(...[...text.matchAll(price)]
     .filter(one => !before.test(text.slice(0, one.index + 1)) && !after.test(text.slice(one.index + one[0].length)))
     .map(one => Math.round(parseFloat(one[1].replace(/,/g, '') + (one[2] || '')) * 100)).filter(cents => cents > 0));
+  // Some shops build their things from parts with a tree of their own, which a search passes by.
+  const hosts = [], roots = [document.body];
+  for (const root of roots) for (const one of root.querySelectorAll('*')) if (one.shadowRoot) { hosts.push(one); roots.push(one.shadowRoot); }
+  const above = one => one.parentElement || one.getRootNode().host || null;
+  const holds = (box, one) => { for (; one; one = one.getRootNode().host) if (box.contains(one)) return true; return false; };
+  const partsOf = box => hosts.filter(one => holds(box, one)).map(one => one.shadowRoot);
+  const find = (box, what) => [box, ...partsOf(box)].flatMap(part => [...part.querySelectorAll(what)]);
+  const textOf = box => clean([box, ...partsOf(box).flatMap(part => [...part.children])].map(one => one.innerText || '').join(' '));
+  const naming = 'h1,h2,h3,h4,[role=heading],a[href],[title]';
+  const named = new Map();
+  const wordsOf = one => {
+    if (!named.has(one)) {
+      // A name with the price in it would be another name after each change, so only the words before
+      // the first price count, or else those after the last one.
+      const parts = clean((one.getAttribute('title') || one.innerText).replace(saying, ' ')).replace(price, '\n').split('\n').map(clean);
+      const words = (parts[0].length >= 14 ? parts[0] : parts[parts.length - 1]).replace(label, '').replace(stars, '').replace(rating, '');
+      named.set(one, words.length >= 14 && words.length < 300 && !/https?:/.test(words) && !colours.test(words) ? words : '');
+    }
+    return named.get(one);
+  };
+  // The same words at many places are a badge, such as the name of a sale.
+  const often = new Map();
+  for (const one of roots.flatMap(root => [...root.querySelectorAll(naming)]).slice(0, 5000)) often.set(wordsOf(one), (often.get(wordsOf(one)) || 0) + 1);
   const offers = new Map();
-  const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  while (walk.nextNode() && offers.size < 200) {
-    if (!walk.currentNode.data.includes('$')) continue;
-    let box = walk.currentNode.parentElement;
+  const amounts = [];
+  for (const root of roots) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walk.nextNode()) if (walk.currentNode.data.includes('$')) amounts.push(walk.currentNode);
+  }
+  for (const amount of amounts) {
+    if (offers.size >= 200) break;
+    let box = amount.parentElement;
     if (!box || box.closest('script,style,noscript,s,del,strike') || !box.checkVisibility({ visibilityProperty: true })) continue;
     // The smallest box around the price that also names a thing.
-    let name = '';
-    for (let steps = 0; box && box !== document.body && steps < 12; steps++, box = box.parentElement) {
-      for (const one of [box, ...[...box.querySelectorAll('h1,h2,h3,h4,[role=heading],a[href],[title]')].slice(0, 30)]) {
-        if (one === box && !box.matches('h1,h2,h3,h4,a[href]')) continue;
-        // A name with the price in it would be another name after each change, so only the words before
-        // the first price count, or else those after the last one.
-        const parts = clean(one.getAttribute('title') || one.innerText).replace(price, '\n').split('\n').map(clean);
-        const words = (parts[0].length >= 14 ? parts[0] : parts[parts.length - 1]).replace(rating, '');
-        if (words.length >= 14 && words.length < 300 && !/https?:/.test(words) && words.length > name.length) name = words;
+    let name = '', badge = '';
+    for (let steps = 0; box && box !== document.body && steps < 12; steps++, box = above(box)) {
+      const all = [box, ...find(box, naming).slice(0, 30)].filter(one => one !== box || box.matches('h1,h2,h3,h4,a[href]')).map(wordsOf);
+      for (const words of all) {
+        if (often.get(words) < 5) { if (words.length > name.length) name = words; }
+        else if (words.length > badge.length) badge = words;
       }
+      // No other name before the next one of its kind: a thing in many colours, and no badge.
+      if (!name && badge && all.filter(words => words === badge).length > 1) name = badge;
       if (name) break;
     }
-    if (!name) continue;
-    const text = clean(box.innerText), cents = lowest(text), key = name.slice(0, 160), known = offers.get(key);
-    const to = box.closest('a[href]') || box.querySelector('a[href]');
+    if (!name || used.test(name)) continue;
+    const text = textOf(box);
+    // Many amounts are a list of things, and the amount is of none of them.
+    if (isFilter(text) || [...text.matchAll(price)].length > 20) continue;
+    const cents = lowest(text), key = name.slice(0, 160), known = offers.get(key);
+    const to = box.closest('a[href]') || find(box, 'a[href]')[0];
     if (Number.isFinite(cents) && (!known || cents < known[1])) offers.set(key, [key, cents, text.slice(0, 200), to ? to.href.slice(0, 300) : '']);
   }
   return [...offers.values()];
@@ -79,14 +116,18 @@ priv fn read_offers(desk: std.os.Fd, address: str) -> Vec<Offer> needs { std.sys
         send_whole(desk, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")?
         let opened = ask_desk(desk, mut heard, 2, "tools/call", call_params("browser_navigate", "{\"url\":${quote(address)}}"))?
         if went_wrong(opened) || text_of(opened).contains(STATE_WORDS) { fail Problem { text: "the page did not open, or the site refuses" } }
+        // A page brings its things one after the other, so it is read until no more come.
+        let found: Vec<Offer> = []
         for look in 0..OFFER_LOOKS {
             std.sys.Clock.sleep(std.time.seconds(1))
             let answer = ask_desk(desk, mut heard, 3 + look, "tools/call", call_params("browser_evaluate", "{\"function\":${quote(OFFERS_QUESTION)}}"))?
             if result_in(text_of(answer)) is .Some(list) {
                 let offers = offers_in(list)
-                if !offers.is_empty() { return offers }
+                if !offers.is_empty() && offers.len() <= found.len() { return offers }
+                found = offers
             }
         }
+        if !found.is_empty() { return found }
     } catch {
         std.sys.IoError { .. } => fail Problem { text: "the browser did not answer" }
         Problem { text } => fail Problem { text }
