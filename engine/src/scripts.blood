@@ -1,0 +1,63 @@
+// A script of the agent in a page only reads. What it could send goes past the look at a step.
+namespace botbox
+
+priv const SCRIPT_REFUSED: str = "Nothing was sent: a script only reads here. Fill fields and click with browser_type and browser_click, one step each."
+
+/// Runs the agent's script. While it runs, and for a while after, whatever it calls to send is
+/// refused. The name in `sourceURL` stands in the list of callers, so what the page itself sends goes
+/// on. A question for data goes on too: opening an address does the same.
+priv const SCRIPT_GUARD: str = r#"async (element) => {
+  const SOURCE_LINE, WORDS_LINE;
+  const AT = Symbol.for('agent script'), MARK = 'agent-script.js';
+  if (window[AT]) clearTimeout(window[AT].timer);
+  else {
+    const undo = [], state = { held: 0, timer: 0, end() { for (const one of undo) one(); delete window[AT]; } };
+    const by_script = () => { const most = Error.stackTraceLimit; Error.stackTraceLimit = 200; const callers = String(new Error().stack); Error.stackTraceLimit = most; return callers.includes(MARK); };
+    const watch = (owner, name, sends) => {
+      const kept = owner && Object.getOwnPropertyDescriptor(owner, name);
+      if (!kept || typeof kept.value !== 'function' || !kept.configurable) return;
+      const judge = (given) => { if (sends(given) && by_script()) { state.held++; throw new Error(words); } };
+      const now = new Proxy(kept.value, { apply(target, self, given) { judge(given); return Reflect.apply(target, self, given); }, construct(target, given, kind) { judge(given); return Reflect.construct(target, given, kind); } });
+      Object.defineProperty(owner, name, { ...kept, value: now });
+      undo.push(() => { if (owner[name] === now) Object.defineProperty(owner, name, kept); });
+    };
+    const asks = way => /^(get|head|options)$/i.test(String(way || 'GET')), always = () => true;
+    watch(window, 'fetch', ([what, how]) => !asks((how && how.method) || (what && what.method)));
+    watch(XMLHttpRequest.prototype, 'open', ([way]) => !asks(way));
+    watch(Navigator.prototype, 'sendBeacon', always);
+    watch(window, 'WebSocket', always);
+    watch(HTMLFormElement.prototype, 'submit', always);
+    watch(HTMLFormElement.prototype, 'requestSubmit', always);
+    watch(HTMLElement.prototype, 'click', always);
+    watch(EventTarget.prototype, 'dispatchEvent', ([event]) => /^(click|submit|key|mouse|pointer|touch|drop|change)/.test(event && event.type));
+    Object.defineProperty(window, AT, { value: state, configurable: true });
+  }
+  const state = window[AT], before = state.held;
+  // A script can wait for what never comes.
+  state.timer = setTimeout(() => state.end(), MOST);
+  try {
+    const value = (0, eval)('(' + source.trim().replace(/;+$/, '') + '\n)\n//# sourceURL=' + MARK);
+    const result = await (typeof value === 'function' ? (element ? value(element) : value()) : value);
+    if (state.held > before) throw new Error(words);
+    return result;
+  } finally { clearTimeout(state.timer); state.timer = setTimeout(() => state.end(), STAY); }
+}"#
+/// How long after its end a script is still held, in milliseconds. It can have set a timer.
+priv const SCRIPT_STAY_MS: u64 = 5000
+/// How long a script that does not end is held.
+priv const SCRIPT_MOST_MS: u64 = 120_000
+
+/// The step as the browser gets it: a script goes in under guard, everything else as it came. `line` is
+/// the whole message.
+pub fn guarded_step(tool: str, line: str) -> str {
+    if tool != "browser_evaluate" { return line.clone() }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+    let .Some(request) = parsed else { return line.clone() }
+    let .Some(params) = request.get_view("params") else { return line.clone() }
+    let .Some(arguments) = params.get_view("arguments") else { return line.clone() }
+    // The script goes in last, so that no word of it is taken for a place to fill.
+    let script = SCRIPT_GUARD.replace("WORDS_LINE", "words = ${quote(SCRIPT_REFUSED)}").replace("STAY", "$SCRIPT_STAY_MS").replace("MOST)", "$SCRIPT_MOST_MS)").replace("SOURCE_LINE", "source = ${quote(text_at(arguments, "function"))}")
+    let kept: Vec<str> = ["\"function\":${quote(script)}"]
+    for name in ["element", "target", "ref"] { if arguments.get_view(name) is .Some(value) { kept.push("${quote(name)}:${value.encode()}") } }
+    "{\"jsonrpc\":\"2.0\",\"id\":${key_of(request)},\"method\":\"tools/call\",\"params\":{\"name\":\"browser_evaluate\",\"arguments\":{${std.text.join(kept, ",")}}}}"
+}

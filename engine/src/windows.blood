@@ -56,6 +56,11 @@ pub fn may_ask(asks: std.sync.Mutex<Vec<Ask>>, site: str, now: u64) -> bool {
     }
 }
 
+/// Lets a person be asked about this again.
+pub fn forget_ask(asks: std.sync.Mutex<Vec<Ask>>, site: str) {
+    std.sync.Mutex.with(asks) { mut all => all = [ask.clone() for ask in all if ask.site != site] }
+}
+
 priv fn Window.is_held(window: Window, now: u64) -> bool { window.holder != "" && now < window.renewed + LEASE_NS }
 
 pub fn open_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
