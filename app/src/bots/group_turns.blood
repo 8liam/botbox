@@ -77,7 +77,7 @@ pub struct TurnEnd {
 }
 
 /// The members that a text names with an `@`, in its order. Of two names that fit, the longer one is
-/// meant. Capital letters do not matter.
+/// meant. Capital letters do not matter. The first word of a name is enough when no other has it.
 pub fn named_in(text: str, members: Vec<Member>) -> Vec<str> {
     let low = text.lower()
     let named: Vec<str> = []
@@ -96,8 +96,26 @@ pub fn named_in(text: str, members: Vec<Member>) -> Vec<str> {
                 longest = name.len()
             }
         }
-        if longest > 0 && !named.contains(best) { named.push(best) }
+        if longest == 0 { best = first_name_at(low, from, members) }
+        if best != "" && !named.contains(best) { named.push(best) }
     }
+}
+
+/// The one member whose name begins with the word at this place, or empty. Both are in small letters.
+priv fn first_name_at(low: str, at: u64, members: Vec<Member>) -> str {
+    let word = first_word(low[at..].clone())
+    let fits = members.filter({ member => word != "" && first_word(member.name.trim().lower()) == word })
+    if fits.len() == 1 { fits[0].id.clone() } else { "" }
+}
+
+/// The letters and digits that a text begins with.
+priv fn first_word(text: str) -> str {
+    let word = ""
+    for letter in text.chars() {
+        if !std.text.is_alphanumeric(letter) { break }
+        word.push_char(letter)
+    }
+    word
 }
 
 /// The name with an `@` that a message begins with, when no member has it. Further on in a text it can be
@@ -105,11 +123,7 @@ pub fn named_in(text: str, members: Vec<Member>) -> Vec<str> {
 pub fn unknown_name(text: str, members: Vec<Member>) -> Option<str> {
     let start = text.trim()
     if !start.starts_with("@") || !named_in(text, members).is_empty() { return .None }
-    let name = ""
-    for letter in start[1..].chars() {
-        if !std.text.is_alphanumeric(letter) { break }
-        name.push_char(letter)
-    }
+    let name = first_word(start[1..].clone())
     if name == "" { .None } else { .Some(name) }
 }
 
