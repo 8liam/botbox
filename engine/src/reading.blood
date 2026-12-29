@@ -511,12 +511,12 @@ priv const AIM_SCRIPT: str = r#"() => {
 /// `SEARCH_SIGN` in the place of the text.
 priv const SEARCH_SCRIPT: str = r#"async () => {
   const sign = 'zqxjkv', began = performance.now();
-  const names = /^(q|s|w|query|keywords?|term|text|search.*)$/i;
+  const names = /^(q|s|w|k|_nkw|field-keywords|query|keywords?|term|text|search.*)$/i;
   const form = () => {
     for (const one of document.forms) {
       if ((one.getAttribute('method') || 'get').toLowerCase() !== 'get' || !one.getAttribute('action')) continue;
       const fields = [...one.elements].filter(e => e.name && e.matches('input,select,textarea'));
-      const field = fields.find(e => e.type === 'search' || e.type === 'text' && names.test(e.name));
+      const field = fields.find(e => e.type === 'search' || /^text/.test(e.type) && names.test(e.name));
       if (!field) continue;
       const to = new URL(one.getAttribute('action'), document.baseURI);
       for (const e of fields) if (e.type === 'hidden' && e.value.length < 100) to.searchParams.set(e.name, e.value);
