@@ -98,6 +98,8 @@ def room():
 
 # Without these an app shows, but does not say what is in its window.
 EXTRAS = dict(libreoffice="libreoffice-gtk3")
+# Where a .deb file waits. Not in /tmp, which lies in the memory here.
+LOADS, KEPT = "/var/tmp/botbox-app-", 3600
 APT = ["sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "Acquire::Retries=2", "--no-install-recommends"]
 
 def tell(why, **more): return dict(ok=False, why=why, **more)
@@ -142,8 +144,10 @@ def install(kind, what, spare):
     elif kind == "deb":
         free = room()["disk"]
         if free <= spare: return tell("disk", need=spare, free=free)
-        # Not in /tmp, which lies in the memory here.
-        folder = tempfile.mkdtemp(dir="/var/tmp")
+        # One that ended with its machine is still there. No download lives as long as KEPT.
+        for old in glob.glob(LOADS + "*"):
+            if time.time() - os.path.getmtime(old) > KEPT: shutil.rmtree(old, ignore_errors=True)
+        folder = tempfile.mkdtemp(prefix=os.path.basename(LOADS), dir=os.path.dirname(LOADS))
         try: said = install_deb(what, folder + "/app.deb", min(free - spare, 1000), spare)
         finally: shutil.rmtree(folder, ignore_errors=True)
     else:
