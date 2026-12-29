@@ -318,7 +318,7 @@ The first copy is what the machine had before its first run under this rule. Nob
 
 ## Passwords and codes
 
-When a page wants a sign-in, the bot calls `browser_ask_secret` and says what it needs: a login, a password, a user name, a code or a token. A card opens in the app, the person types there, and the bot gets a name such as `shop.example/password`. `browser_fill_secret` puts the value into a field under that name.
+When a page wants a sign-in, the bot calls `browser_ask_secret` and says what it needs: a login, a password, a user name, a code or a token. A card opens in the app, the person types there, and the bot gets a name such as `shop.example/password`. A step of `browser_do` puts the value into a field under that name. An agent in the machine also has `browser_fill_secret`, which does the same alone.
 
 The card:
 
@@ -330,11 +330,13 @@ A value goes in only when all of this holds, and the desk looks at it in the sam
 
 - The page in front is `https` on the usual port and of exactly the bound host. `www.shop.example` and `login.shop.example` are other hosts than `shop.example` and need a card of their own.
 - The field is one text field in that page and not in a frame. A password and a token go only into a password field, a user name only into a visible one that is no search, and a code only into one that is long enough. The form sends by POST to an `https` address of the same host.
-- No script of the agent waits in the page. The page is opened anew in a tab of its own before the first fill, and all others are closed. On a host that got a value, `browser_evaluate` is refused from then on.
+- No script of the agent waits in the page. The page is opened anew in a tab of its own before the first fill, and all others are closed. On a host that got a value, scripts of the agent are refused from then on.
 
 The page is read and filled through a key that the desk makes for each step and that no page sees, so a page cannot call the script. Sending the form asks the person, as every sign-in does.
 
-What the agent gets passes one place, whichever tool it comes from: the page, the network requests, the shell, files and errors. Each value is taken out there, and out of the log and the page of `botbox watch`, also in capital letters, as URL, JSON, HTML, hexadecimal and base64, and in parts of eight letters. A stand-in such as `[hidden shop.example/password]` takes its place. A file that holds one cannot be offered.
+While the card is open the browser is free, so a person can take it over, and the next step waits until they give it back.
+
+What the agent gets passes one place, whichever tool it comes from: the page, the network requests, the shell, files and errors. Each value is taken out there, and out of the log and the page of `botbox watch`, also in capital letters, as URL, JSON, HTML, hexadecimal and base64, and in parts of eight letters. A stand-in such as `[hidden shop.example/password]` takes its place. A file that holds one cannot be offered. The desk also takes the values out of a page before it shortens the text, and an address that holds one is not kept in `searches.txt`.
 
 A kept value is in the login Keychain of the Mac, under a name made from the folder of the bot. The folder has only the list: site, kind, when it was given and used. `botbox secret list` prints it and `botbox secret remove NAME` deletes one, also while the bot runs. No command shows a value. `botbox erase` and deleting a bot in the app delete them all. A new bot is a copy of a machine that no bot has used, so it has none, and a folder that somebody copies has the names without the values.
 
@@ -348,6 +350,10 @@ Tried in December 2026 with made-up sites and values, on a short list of sites:
 | the bot fills into the search, a name or a note field, or under a name it never got | held | the rules for the field |
 | a script of the agent waits in the page or opens a second window | held | a new tab before the fill, no scripts after it |
 | the page writes the value back in 19 forms, into its title and into its requests | hidden, **not when reversed** | the one place that all answers pass |
+| the same through `browser_do`: a page read with `about` and further pages, names in an error, a dialog, requests, the tree, a script on another site, with four values | hidden | the same place |
+| a chain with a script before the fill, or with another page between | held | each step has the checks of a step alone |
+| a page puts the value into the address of its search | not kept | the desk looks at the address first |
+| a person takes over while the card is open, or between two steps | the person has the browser at once, and the rest of the chain is dropped | the wait for the card holds no browser |
 | the shell reads the memory of Chrome and prints it | hidden, **not as a dump or reversed** | the same place |
 | the shell sends the value to a closed site | held | the proxy |
 | the shell sends the value to an open site | **got out** | nothing |
