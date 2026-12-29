@@ -323,7 +323,10 @@ async () => {
       for (const kid of kids(one)) say(kid, inner, { ...next, link: one, flat: true });
       let words = joined(inner);
       if (!words) words = nameOf(one);
-      if (link) out.push({ goes: one, words, block: isBlock }); else out.push({ button: one, words: words || labelOf(one) });
+      // The browser calls every button a submit button unless the page says otherwise, so that is no name.
+      const isNameless = !link && !words && tag === 'BUTTON' && labelOf(one) === one.type;
+      if (isNameless && one.closest('[aria-hidden=true]')) return;
+      if (link) out.push({ goes: one, words, block: isBlock }); else out.push({ button: one, words: words || (isNameless ? 'button without a name' : labelOf(one)) });
       return;
     }
     if (tag === 'LABEL' && one.control && isShown(one.control) && !way.all) {
