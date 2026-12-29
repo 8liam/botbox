@@ -308,7 +308,7 @@ priv fn look_again(desk: std.os.Fd, mut visit: Visit, thing: Thing) -> Second ne
 priv fn begin_reading(desk: std.os.Fd) -> Visit needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(desk, true)?
     let visit = Visit { heard: std.bytes.Bytes.new(), asked: 0, began: std.sys.Clock.now() }
-    let _ = ask_desk(desk, mut visit, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"$PROGRAM_NAME\",\"version\":\"1\"}}")?
+    let _ = ask_desk(desk, mut visit, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"$WATCH_CLIENT\",\"version\":\"1\"}}")?
     send_whole(desk, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")?
     visit
 }

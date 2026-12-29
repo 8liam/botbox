@@ -47,10 +47,12 @@ priv struct Sitting {
     view: View
     /// Where a site searches itself, by its front page.
     searches: Vec<(str, str)>
+    /// A price watch said hello, and its window is not marked yet.
+    watch: bool
 }
 
 priv fn new_sitting(window: str) -> Sitting {
-    Sitting { window: window.clone(), from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), client_seen: 0, child_seen: 0, waiting: [], listing: [], cancelled: [], questions: 0, view: new_view(), searches: [] }
+    Sitting { window: window.clone(), from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), client_seen: 0, child_seen: 0, waiting: [], listing: [], cancelled: [], questions: 0, view: new_view(), searches: [], watch: false }
 }
 
 /// Takes the first whole line, or none. The part up to `seen` has no end of a line.
@@ -164,6 +166,7 @@ priv fn hear_client(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
             continue
         }
         if method == "notifications/cancelled" && call_off(mut sitting, message) { continue }
+        if method == "initialize" && message.get_view("params") is .Some(hello) && hello.get_view("clientInfo") is .Some(who) && text_at(who, "name") == WATCH_CLIENT { sitting.watch = true }
         if is_request(message) && method == "tools/list" { sitting.listing.push(key_of(message)) }
         say_to_child(mut child, message.encode())?
     }
@@ -623,6 +626,10 @@ priv fn sit(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting,
             serve_request(client, mut child, mut sitting, request, bot, windows, asks)?
         }
         let _ = pass_messages(client, mut child, mut sitting, "")?
+        if sitting.watch {
+            sitting.watch = false
+            mark_watch(windows, sitting.window)
+        }
     }
 }
 

@@ -2,6 +2,8 @@
 namespace botbox
 
 pub const PROGRAM_NAME: str = "botbox"
+/// How a price watch names itself to the desk, so that the window can tell its browser from the bot's.
+pub const WATCH_CLIENT: str = "botbox watch"
 /// How the program ends when a check found nothing broken and could not try everything.
 pub const EXIT_UNTESTED: u8 = 3
 pub const HOME_VARIABLE: str = "HOME"
