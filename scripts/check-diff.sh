@@ -5,8 +5,8 @@ set -euo pipefail
 
 # Made-up users of the tests, and the user of the bots' machine.
 MADE_UP_USERS='me|me\.x|x|tester'
-# The address of the Mac as the bots' machine sees it. It is the same on every Mac.
-MACHINE_ADDRESSES='192\.168\.5\.2'
+# The address of the Mac as the bots' machine sees it, the same on every Mac, and the example of a message.
+MACHINE_ADDRESSES='192\.168\.5\.2|10\.0\.0\.2:80'
 LARGEST_BINARY=204800
 LARGEST_FILE=1048576
 
