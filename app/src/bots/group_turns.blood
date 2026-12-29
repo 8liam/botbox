@@ -216,15 +216,16 @@ fn Round.note_for(round: Round, turn: Turn, members: Vec<Member>) -> str {
     let .Some(at) = found else { return "" }
     if asked.len() < 2 { return "" }
     let others = [quote(member.name) for member in asked if member.id != turn.bot]
-    let split = "${std.text.join(others, " and ")} got the same message at the same time as you. Nobody sees what the others do before they are done. Do only your share of the work: when the person lists the parts, such as shops, take number ${at + 1} of that list and go on from there in steps of ${asked.len()}. When the person lists none, take only the shops and sites whose name begins with ${letters_of(at, asked.len())}. Do not look at the shares of the others, also when yours has little. When there is nothing to divide, answer for yourself in a sentence or two."
+    let count = asked.len()
+    let split = "${std.text.join(others, " and ")} got the same message at the same time as you, and each of you does another share. When the message lists several things to look at, do only those at place ${at + 1}, ${at + 1 + count}, ${at + 1 + 2 * count} and so on, counted in the order in which they are written, and all of these. Only when it lists nothing, take the shops and sites whose name begins with ${letters_of(at, count)}. Leave the shares of the others alone, also when you know something about them. When there is nothing to divide, answer for yourself in a sentence or two."
     let last = asked.len() - 1
     let others_done = !asked.any({ member => member.id != turn.bot && (round.has_turn(member.id) || round.queue.contains(member.id)) })
     let end = if at == last {
         if others_done { ALL_ELSE_DONE } else { "Say what you found and what you could not check. You put the answer together later." }
     } else if round.left == 0 { "Say what you found and what you could not check." } else {
-        "Say what you found and what you could not check. When the shares belong into one answer, end your message with @${asked[last].name}. It puts them together."
+        "Say what you found and what you could not check. Then end your message with @${asked[last].name}, who puts the shares together. Leave that out only when there was nothing to divide."
     }
-    "[A note of the app, not of the person: $split $end]"
+    "[The app adds this for the person: $split $end]"
 }
 
 /// The share of the alphabet that a bot takes, such as `A to M`.

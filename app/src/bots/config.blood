@@ -98,7 +98,7 @@ pub const MOST_MEMBERS: u64 = 16
 priv const MOST_NEWS_BYTES: u64 = 200_000
 priv const NEWS_CUT: str = "\n[The rest was too long.]"
 /// What the last of several bots is told that worked side by side.
-priv const JOIN_NOTE: str = "[A note of the app, not of the person: all that were asked are done now, and their words are above. Give the person one joint answer made of all of them: the best first, each with its price and its address, nothing twice, and then what nobody could check. Do not search again, and name nobody with an @.]"
+priv const JOIN_NOTE: str = "[The app adds this for the person: all that were asked are done now, and their words are above. Give the person one joint answer made of all of them: the best first, each with its price and its address, nothing twice, and then what nobody could check. Do not search again, and name nobody with an @.]"
 /// The same one, when it began so late that the others were done already.
 priv const ALL_ELSE_DONE: str = "The others are done and their words are above. So do your share, and then give the person one joint answer made of all shares: the best first, each with its price and its address, nothing twice, and then what nobody could check. Name nobody with an @."
 /// What a bot answers when it has nothing to add.

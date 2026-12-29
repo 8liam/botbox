@@ -341,7 +341,10 @@ seconds, works 10 and puts together in 4. "Before" is one turn after the other, 
 | 3 | 38 s | 32 s | 20 s |
 | 4 | 49 s | 38 s | 20 s |
 
-Measured on a Mac with 32 GB. Four real machines at once were not tried.
+With two real machines that were on already, and four categories of a practice shop to look up: before, both
+bots looked up all four and were done after 79 seconds. Now each took its two, and both shares were there after
+32 seconds. That is one run each, with other categories. The turn that puts the shares together was only
+tried with the stand-in, and so were four machines at once. Measured on a Mac with 32 GB:
 
 | What | Measured |
 |---|---|

@@ -75,8 +75,8 @@ test "several bots divide the work, and the last one gives one answer" {
     take_all(mut round, talk)
     let notes = [turn.note.clone() for turn in round.turns]
     assert notes[0].contains("begins with A to H or a digit") && notes[1].contains("begins with I to Q") && notes[2].contains("begins with R to Z")
-    assert notes[0].contains("end your message with @Fährmann.") && notes[1].contains("number 2 of that list") && !notes[2].contains("with @")
-    assert turn_order(round.turns[0], crew(), [("", "x")]).contains("A note of the app")
+    assert notes[0].contains("end your message with @Fährmann,") && notes[1].contains("at place 2, 5, 8 and") && !notes[2].contains("with @")
+    assert turn_order(round.turns[0], crew(), [("", "x")]).contains("The app adds this")
     let turns = round.turns.clone()
     end_with(mut round, mut talk, turns[2], "R: 9 dollars.")
     end_with(mut round, mut talk, turns[0], "A: 8 dollars. @Fährmann")
