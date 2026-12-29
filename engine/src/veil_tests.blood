@@ -32,7 +32,7 @@ test "a value is hidden in the forms that programs and pages write it in" {
     ]
     for form in forms {
         let said = veil.cover("before $form after")
-        if !said.starts_with("before ") || !said.ends_with(" after") || !said.contains("[hidden shop.example/password]") || said.len() > 60 { assert said == form }
+        assert said.starts_with("before ") && said.ends_with(" after") && said.contains("[hidden shop.example/password]") && said.len() <= 60
     }
 }
 
