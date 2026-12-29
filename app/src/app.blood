@@ -427,7 +427,7 @@ priv fn App.was_just_made(app: App) -> bool {
 }
 
 /// A question lies over the window and comes first.
-fn App.is_asked(app: App) -> bool { app.deleting || app.clearing || app.ending != "" }
+fn App.is_asked(app: App) -> bool { app.deleting || app.clearing || app.ending != "" || app.dropping is .Some(_) }
 
 fn App.say(mut app: App, text: str) { app.toast = .Some((text.clone(), app.now_ns)) }
 
