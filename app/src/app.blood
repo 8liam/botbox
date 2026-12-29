@@ -111,6 +111,10 @@ struct App {
     size: Room
     /// The window has the keyboard. Else the person is told what happens.
     in_front: bool = true
+    /// Some of the window can be seen. Else nothing in it has to move.
+    in_sight: bool = true
+    /// When the person did something here last.
+    touched_ns: u64 = 0
     now_ns: u64 = 0
     /// The time of day, in nanoseconds since 1970.
     wall_ns: i64 = 0
@@ -243,31 +247,43 @@ fn App.browser(app: App) -> Option<botbox.bots.Browser> {
     let .Some(bot) = app.bot() else { return .None }
     // Another browser of the bot that asks for the person must not get their hand.
     if app.control && app.driven != "" { return if bot.now.browsers.find({ one => one.name == app.driven }) is .Some(browser) { .Some(browser.clone()) } else { .None } }
-    shown_of(bot)
+    shown_of(bot.now.browsers)
 }
 
-/// The browser on the screen and its bot, which in a group is the one that has the turn.
+/// The browser on the screen and its bot. In a group that is the bot that asks the person or has their
+/// hand, else the first one at work with a page open.
 fn App.live(app: App) -> Option<(botbox.bots.Bot, botbox.bots.Browser)> {
     if app.page != .Talk || app.old != "" && app.bot() is .None { return .None }
     if app.bot() is .Some(bot) { return if app.browser() is .Some(browser) { .Some((bot.clone(), browser)) } else { .None } }
-    let worker: Option<botbox.bots.Bot> = if app.group() is .Some(group) && group.turn is .Some(turn) && app.is_on(turn) { app.bot_named(turn.bot) } else { .None }
-    if worker is .Some(bot) && shown_of(bot) is .Some(browser) { .Some((bot.clone(), browser.clone())) } else { .None }
+    let .Some(group) = app.group() else { return .None }
+    let first: Option<(botbox.bots.Bot, botbox.bots.Browser)> = .None
+    for turn in app.turns_on(group) {
+        let .Some(bot) = app.bot_named(turn.bot) else { continue }
+        let .Some(browser) = shown_of(bot.browsers_in(turn)) else { continue }
+        // Another bot that asks for the person must not get their hand.
+        if app.control && app.driven != "" { if browser.name == app.driven { return .Some((bot.clone(), browser)) } else { continue } }
+        if needs_hand(browser) { return .Some((bot.clone(), browser)) }
+        if first is .None { first = .Some((bot.clone(), browser)) }
+    }
+    first
 }
 
+priv fn needs_hand(browser: botbox.bots.Browser) -> bool { browser.step is .Some(_) || browser.asked is .Some(_) || browser.mine }
+
 /// One that needs the person or has their hand, else the one used last.
-priv fn shown_of(bot: botbox.bots.Bot) -> Option<botbox.bots.Browser> {
-    if bot.now.browsers.is_empty() { return .None }
-    for browser in bot.now.browsers { if browser.step is .Some(_) || browser.asked is .Some(_) || browser.mine { return .Some(browser.clone()) } }
+priv fn shown_of(browsers: Vec<botbox.bots.Browser>) -> Option<botbox.bots.Browser> {
+    if browsers.is_empty() { return .None }
+    for browser in browsers { if needs_hand(browser) { return .Some(browser.clone()) } }
     // A price watch has a browser of its own, and the one of the talk may still be empty then.
-    let best = bot.now.browsers[0].clone()
-    for browser in bot.now.browsers { if (browser.used ?? 0) > (best.used ?? 0) { best = browser.clone() } }
+    let best = browsers[0].clone()
+    for browser in browsers { if (browser.used ?? 0) > (best.used ?? 0) { best = browser.clone() } }
     if best.used == .Some(0) { .None } else { .Some(best) }
 }
 
 /// What the tasks beside the window have to look after.
 fn App.wish(app: App) -> botbox.bots.Wish {
-    let (viewed, browser) = if app.live() is .Some((bot, found)) { (bot.id.clone(), found.name.clone()) } else { ("", "") }
-    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front }
+    let (viewed, browser) = if app.in_sight && app.live() is .Some((bot, found)) { (bot.id.clone(), found.name.clone()) } else { ("", "") }
+    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front || app.is_left_alone() }
 }
 
 /// Two bots can have steps with the same name.
@@ -279,13 +295,34 @@ fn App.is_settled(app: App, bot: str, step: str) -> bool {
     false
 }
 
+/// Nobody touched the window for a while, and the open bot or group is not at work.
+fn App.is_left_alone(app: App) -> bool { app.now_ns >= app.touched_ns + LEFT_ALONE_NS && !app.is_working() && !app.is_counting() }
+
+/// Something turns on the screen.
+priv fn App.is_spinning(app: App) -> bool {
+    if app.page == .New { return app.seen.setup is .Working { .. } }
+    if app.page != .Talk || app.old != "" { return false }
+    let opens = app.live() is .Some((_, browser)) && !(app.screen is .Some(shown) && shown.browser == browser.name)
+    opens || app.is_working() || app.is_counting()
+}
+
 /// How long nothing changes by itself.
 fn App.quiet_ns(app: App) -> u64 {
-    let due = app.now_ns + if app.is_counting() { TICK_NS } else { 60 * TICK_NS }
+    let due = app.now_ns + if !app.in_sight { 60 * TICK_NS } else if app.is_spinning() { botbox.icons.SPIN_STEP_NS } else if app.is_counting() || app.shows_wait() { TICK_NS } else { 60 * TICK_NS }
+    // Then the helpers can look less often.
+    if app.in_front && app.touched_ns + LEFT_ALONE_NS > app.now_ns { due = std.num.min(due, app.touched_ns + LEFT_ALONE_NS) }
     for one in app.looked { if one.whole_ns is .Some(since) && since + SETTLE_NS > app.now_ns { due = std.num.min(due, since + SETTLE_NS) } }
     if app.toast is .Some((_, since)) { due = std.num.min(due, since + TOAST_NS) }
     std.num.max(due, app.now_ns) - app.now_ns
 }
+
+/// Whether the open talk says how long a bot has waited for its machine.
+priv fn App.shows_wait(app: App) -> bool {
+    if app.page != .Talk || app.old != "" { return false }
+    if app.group() is .Some(group) { group.turns.any({ turn => app.waits(turn.bot) }) } else { app.waits(app.open) }
+}
+
+priv fn App.waits(app: App, id: str) -> bool { app.bot_named(id) is .Some(bot) && bot.now.phase == .Waiting }
 
 fn App.is_counting(app: App) -> bool { app.bot() is .Some(bot) && bot.now.phase is .Working | .Starting | .Making }
 
@@ -293,8 +330,9 @@ fn App.is_counting(app: App) -> bool { app.bot() is .Some(bot) && bot.now.phase 
 fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .New && app.seen.setup != .Ready || app.page == .Talk && app.bot() is .None && app.group() is .None { .None } else { app.focus.take() } }
 
 fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
-    let tended = app.text.tend(app.now_ns, host).with(app.name.tend(app.now_ns, host)).with(app.job.tend(app.now_ns, host)).with(app.sites.tend(app.now_ns, host))
-        .with(app.share.tend(app.now_ns, host)).with(app.watch_name.tend(app.now_ns, host)).with(app.watch_page.tend(app.now_ns, host))
+    let (now, front) = (app.now_ns, app.in_front && app.in_sight)
+    let tended = app.text.tend(now, host, front).with(app.name.tend(now, host, front)).with(app.job.tend(now, host, front)).with(app.sites.tend(now, host, front))
+        .with(app.share.tend(now, host, front)).with(app.watch_name.tend(now, host, front)).with(app.watch_page.tend(now, host, front))
     if !tended.focused { let _ = ui.WindowHost.set_ime_cursor(host, [ui.ImeCursor.inactive()]) }
     tended
 }
@@ -309,6 +347,7 @@ fn App.turn(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.Glyphs
 fn App.hear_inbox(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
     app.now_ns = now_ns
     app.wall_ns = wall_ns
+    if app.inbox.any({ msg => !(msg is .Wake) }) { app.touched_ns = now_ns }
     for msg in std.mem.take(mut app.inbox) { app.hear(msg) }
 }
 
@@ -608,7 +647,7 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
     }
     // In a group they could not be told apart.
     if app.page != .NewGroup && app.seen.bots.any({ bot => bot.name.trim().lower() == name.lower() && !(app.page == .Edit && bot.id == app.open) }) {
-        app.say("There is a bot with this name already.")
+        app.say("There is a bot with this name already. Choose another name.")
         return
     }
     let job = app.job.text().to_owned()
@@ -616,13 +655,13 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
         let sites = match botbox.bots.sites_of(app.sites.text().to_owned()) {
             .Ok(all) => all.clone()
             .Err(word) => {
-                app.say("\"$word\" is not the name of a site.")
+                app.say("\"$word\" is not the name of a site. Write it like shop.example.")
                 return
             }
         }
         let dollars: Option<u64> = try std.text.parse_u64(app.share.text().trim())
         let .Some(share) = dollars else {
-            app.say("The share of a day is a whole number of dollars.")
+            app.say("The share of a day is a whole number of dollars, such as 5.")
             return
         }
         if app.bot() is .Some(bot) { app.orders.push(.Describe { id: bot.id.clone(), name, job, look: app.look, model: MODELS[app.model].clone(), sites, share }) }
@@ -671,5 +710,5 @@ fn age(at: i64, now: i64) -> str {
 
 fn took(since: i64, now: i64) -> str {
     let seconds = std.num.max(now - since, 0) / 1_000_000_000
-    if seconds < 60 { "${seconds}s" } else { "${seconds / 60}m ${seconds % 60}s" }
+    if seconds < 60 { "${seconds}s" } else if seconds >= 3_600 { "${seconds / 3_600}h ${seconds % 3_600 / 60}m" } else { "${seconds / 60}m ${seconds % 60}s" }
 }

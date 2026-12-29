@@ -104,15 +104,31 @@ priv fn has_control(line: str) -> bool {
     false
 }
 
+/// Letters, digits and the few signs that a method and the name of a header are made of. Anything else
+/// there is read in different ways by different servers.
+priv fn is_token(text: str) -> bool {
+    let bytes: [u8] = text
+    for byte in bytes { if !(std.text.is_ascii_alnum(byte) || "!#$$%&'*+-.^_`|~".contains("${std.text.from_utf8_lossy([byte])}")) { return false } }
+    !text.is_empty()
+}
+
 /// `head` is everything up to and with the empty line. `trial` are ports that a check opens.
 pub fn read_wanted(head: str, trial: Vec<u16>) -> Wanted fails { Refusal } {
     let lines = head.split(LINE_END)
     for line in lines { if has_control(line) { fail Refusal.Malformed } }
     let words = lines[0].split(" ")
-    if words.len() != 3 || !words[2].starts_with(VERSION_PREFIX) { fail Refusal.Malformed }
+    if words.len() != 3 || !words[2].starts_with(VERSION_PREFIX) || !is_token(words[0]) || lines[0].contains("\t") { fail Refusal.Malformed }
+    for at in 1..lines.len() {
+        // A line that begins with a space belongs to the one before it, and that one can be the host.
+        let line = lines[at].clone()
+        if !line.is_empty() && !is_token(if (try line.find(":")) is .Ok(colon) { line[0..colon].clone() } else { "" }) { fail Refusal.Malformed }
+    }
     let target = words[1].clone()
     if words[0] == TUNNEL_METHOD {
         let (host, port) = authority(target, .None, trial)?
+        // What goes through there is not encrypted, and each request could name another site. Programs ask
+        // for such a page without a tunnel.
+        if port == PLAIN_PORT && !trial.contains(port) { fail Refusal.Port { port } }
         return Wanted { host, port, opening: "" }
     }
     if !target.starts_with(PLAIN_SCHEME) { fail Refusal.Malformed }

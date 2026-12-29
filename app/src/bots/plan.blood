@@ -21,6 +21,8 @@ pub struct Facts {
     pub idle_ns: u64 = 0
     /// The last start failed, and the time for another one has not come.
     pub held_back: bool = false
+    /// Its place among those that wait for a machine. The lowest one starts first.
+    pub place: u64 = 0
 }
 
 @derive(Copy, Eq, Show)
@@ -34,27 +36,30 @@ pub enum Move {
     Rest
 }
 
-/// One move for each bot, in the same order. Those further up in the list start first. `taken` is
-/// room that something else has, such as a machine that is being made.
+/// One move for each bot, in the same order. `taken` is room that something else has, such as a machine
+/// that is being made. When more run than may, one that has nothing to do rests.
 pub fn moves_for(bots: Vec<Facts>, taken: u64, most: u64) -> Vec<Move> {
     let running = taken
-    for bot in bots { if bot.awake { running += 1 } }
     let moves: Vec<Move> = []
-    let crowded = false
-    let early = false
     let leaving = false
     for bot in bots {
-        let next: Move = if bot.awake {
-            if bot.told_to_rest { .Rest } else if bot.ready && bot.due { .Hand } else if may_rest(bot) && bot.idle_ns >= REST_AFTER_NS { .Rest } else { .Nothing }
-        } else if !bot.due || bot.told_to_rest || bot.held_back { .Nothing } else if running < most {
-            running += 1
-            .Start
-        } else {
-            crowded = true
-            .Wait
-        }
+        if bot.awake { running += 1 }
+        let next: Move = if !bot.awake { .Nothing } else if bot.told_to_rest { .Rest } else if bot.ready && bot.due { .Hand } else if may_rest(bot) && bot.idle_ns >= REST_AFTER_NS { .Rest } else { .Nothing }
         leaving = leaving || next == .Rest
         moves.push(next)
+    }
+    let crowded = false
+    let early = running > most
+    let line = [at for at in 0..bots.len() if !bots[at].awake && bots[at].due && !bots[at].told_to_rest && !bots[at].held_back]
+    line.sort_by_key({ at => (bots[at].place, at) })
+    for at in line {
+        if running < most {
+            running += 1
+            moves[at] = .Start
+        } else {
+            crowded = true
+            moves[at] = .Wait
+        }
     }
     for at in 0..bots.len() {
         let bot = bots[at]

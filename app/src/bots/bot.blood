@@ -52,17 +52,23 @@ pub struct Browser {
     /// When the agent did something in it last: the higher, the later. 0 is an empty page, and an older
     /// engine does not say.
     pub used: Option<u64> = .None
+    /// It belongs to a price watch and not to what the bot talks about now. An older engine does not say.
+    pub watch: bool = false
 }
 
 /// The keeper's word on a bot.
 @derive(Eq, Show)
 pub struct Now {
     pub phase: Phase = .Resting
-    /// Why it failed, or what it waits for.
+    /// Why it failed, or why there is no machine for it now, as a sentence for the person.
     pub note: str = ""
     pub browsers: Vec<Browser> = []
     /// The room of a group that it works in, or a dot for its own talk. Empty when nobody knows.
     pub room: str = ""
+    /// Since when it waits for a machine, in nanoseconds since 1970. 0 when it does not wait.
+    pub since: i64 = 0
+    /// How many others get one before it.
+    pub ahead: u64 = 0
 }
 
 /// Who said the last word in a talk.
@@ -94,8 +100,17 @@ pub struct Bot {
     pub next: Option<i64> = .None
 }
 
+/// The browsers of the bot that belong to its turn in a group: none while it is still at something else,
+/// and never the one of a price watch that looks at the same time.
+pub fn Bot.browsers_in(bot: Bot, turn: Turn) -> Vec<Browser> {
+    if !turn.handed || bot.id != turn.bot || bot.now.room != "" && bot.now.room != turn.room { return [] }
+    [browser.clone() for browser in bot.now.browsers if !browser.watch]
+}
+
+fn Browser.asks(browser: Browser) -> bool { browser.asked is .Some(_) || browser.step is .Some(_) }
+
 /// Whether the person is asked for something.
 pub fn Bot.asks(bot: Bot) -> bool {
-    for browser in bot.now.browsers { if browser.asked is .Some(_) || browser.step is .Some(_) { return true } }
+    for browser in bot.now.browsers { if browser.asks() { return true } }
     false
 }

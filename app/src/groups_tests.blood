@@ -8,7 +8,7 @@ priv fn seen_group() -> botbox.bots.Seen {
     let seen = bot_that_asks("a lamp")
     seen.bots.push(botbox.bots.Bot { id: "two", name: "Two Lee", ..seen.bots[0].clone() })
     seen.bots[1].now = botbox.bots.Now {}
-    seen.groups = [botbox.bots.Group { id: "g", name: "Trip", members: ["two", "one"], turn: .Some(botbox.bots.Turn { bot: "one", name: "One", id: "1-one", room: "g", upto: 1, handed: true }) }]
+    seen.groups = [botbox.bots.Group { id: "g", name: "Trip", members: ["two", "one"], turns: [botbox.bots.Turn { bot: "one", name: "One", id: "1-one", room: "g", upto: 1, handed: true }] }]
     seen.talk_of = "g"
     seen
 }
@@ -64,10 +64,10 @@ test "what a bot asks for in its own talk does not show in the group" {
 test "a bot that asks outside of its turn does not ask in the group" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = open_group()
-        app.seen.groups[0].turn = .Some(botbox.bots.Turn { bot: "one", name: "One", id: "2-one", room: "g" })
+        app.seen.groups[0].turns = [botbox.bots.Turn { bot: "one", name: "One", id: "2-one", room: "g" }]
         app.turn(2 * TICK, 0)
         assert kinds(app) == ["doing One"]
-        app.seen.groups[0].turn = .None
+        app.seen.groups[0].turns = []
         app.turn(3 * TICK, 0)
         assert app.rows.is_empty()
     }
@@ -76,7 +76,7 @@ test "a bot that asks outside of its turn does not ask in the group" {
 test "the speaker stands above the words when it changes" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = open_group()
-        app.seen.groups[0].turn = .None
+        app.seen.groups[0].turns = []
         app.seen.parts = [said(""), said("one"), said("one"), said("two"), said(""), said("two")]
         app.turn(2 * TICK, 0)
         assert kinds(app) == ["said", "head one", "said", "said", "head two", "said", "said", "head two", "said"]
@@ -108,7 +108,7 @@ test "what the list says about a group" {
         group.last = "A boat?"
         group.last_by = .Person
         assert app.words_about_group(group) == "One is at work on \"A boat?\""
-        group.turn = .None
+        group.turns = []
         assert app.words_about_group(group) == "You: A boat?" && !app.has_news(group)
         group.last_by = .Bot
         group.last_name = "Two\u{202e}"
@@ -218,7 +218,7 @@ test "a bot whose turn broke off is asked again by its name" {
         let app = open_group()
         let lost = botbox.bots.Part { at: 2, by: "two", name: "Two Lee", piece: .Ended { why: "lost", text: "Gone." } }
         let person = botbox.bots.Part { at: 3, piece: .Person { text: "@One hello" } }
-        app.seen.parts = [said(""), lost.clone(), said("one"), person.clone()]
+        app.seen.parts = [said(""), lost.clone(), said("one"), person]
         assert app.words_again(1) == "@Two Lee Try again."
         for text in ["@Two Lee Try again.", "Hello all"] {
             app.seen.parts[3].piece = .Person { text: text.clone() }
@@ -237,9 +237,9 @@ test "a group shows the browser of the bot that has the turn" {
         let app = open_group()
         let turn = botbox.bots.Turn { bot: "two", name: "Two Lee", id: "1-two", room: "g", handed: true }
         app.seen.bots[1].now = botbox.bots.Now { phase: .Working, room: "g", browsers: [named("b7", .Some(4), false)] }
-        app.seen.groups[0].turn = .None
+        app.seen.groups[0].turns = []
         assert app.live() is .None && app.wish().browser == ""
-        app.seen.groups[0].turn = .Some(turn)
+        app.seen.groups[0].turns = [turn]
         assert app.wish().viewed == "two" && app.wish().browser == "b7" && app.wish().bot == "g" && app.browser() is .None
         // It is still at something else.
         app.seen.bots[1].now.room = "h"
@@ -247,4 +247,33 @@ test "a group shows the browser of the bot that has the turn" {
         app.show("two")
         assert app.wish().viewed == "two" && app.wish().browser == "b7"
     }
+}
+
+test "bots of a group that work side by side all show, and one that asks stands first" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        let first = app.seen.groups[0].turns[0].clone()
+        app.seen.groups[0].turns = [botbox.bots.Turn { bot: "two", name: "Two Lee", id: "1-two", room: "g", handed: true }, first]
+        app.seen.bots[1].now = botbox.bots.Now { phase: .Working, room: "g", browsers: [named("b7", .Some(4), false)] }
+        app.turn(2 * TICK, 0)
+        assert kinds(app) == ["head One", "step one", "doing Two Lee"]
+        assert app.wish().viewed == "one"
+        // The person's hand stays in the browser that they took, whoever asks meanwhile.
+        app.control = true
+        app.driven = "b7"
+        assert app.wish().viewed == "two" && app.wish().browser == "b7"
+        app.control = false
+        app.seen.bots[0].now.browsers = []
+        app.seen.groups[0].last = "A boat?"
+        app.seen.groups[0].last_by = .Person
+        assert app.words_about_group(app.seen.groups[0]) == "Two Lee and One are at work on \"A boat?\""
+        // The browser of a price watch is not what the group works on.
+        app.seen.bots[1].now.browsers[0].watch = true
+        assert app.live() is .None
+    }
+}
+
+test "a bot in line says how many come before it" {
+    assert line_words(0, 0, 9) == ", next in line"
+    assert line_words(1_000_000_000, 2, 41_000_000_000) == " for 40s, 2 before it"
 }

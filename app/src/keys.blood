@@ -23,7 +23,7 @@ fn neighbour(ids: Vec<str>, open: str, after: bool) -> Option<str> {
 fn App.can_stop(app: App) -> bool {
     // Under an earlier chat there is no button for it either.
     if app.old != "" { return false }
-    if app.group() is .Some(group) { return group.turn is .Some(_) || !group.unsent.is_empty() }
+    if app.group() is .Some(group) { return !group.turns.is_empty() || !group.unsent.is_empty() }
     app.bot() is .Some(bot) && (bot.now.phase == .Working && app.group_at_work(bot.id) is .None || !bot.unsent.is_empty() && bot.now.phase != .Making)
 }
 

@@ -1,0 +1,60 @@
+namespace botbox
+
+priv const SHOP: str = "https://www.shop.example/search?q=kettle"
+priv const BEGIN_AT: u64 = 1_000_000
+
+priv fn refused_once() -> Vec<ShutSite> { after_page([], SHOP, .Blocked, BEGIN_AT) ?? [] }
+
+priv fn is_told(all: Vec<ShutSite>, address: str, now: u64) -> bool { before_page(all, address, now) is .Some(_) }
+
+test "a site that refused is not opened again for a while" {
+    let all = refused_once()
+    let later = BEGIN_AT + 3600
+    assert is_told(all, SHOP, later) && is_told(all, "https://shop.example/", later)
+    assert !is_told(all, "https://other.example/", later)
+    assert !is_told(all, SHOP, BEGIN_AT + FIRST_REFUSED_SEC)
+    // Another page of the same shop costs no second wait on the same visit.
+    assert is_told(all, "https://shop.example/deals", BEGIN_AT + 60)
+}
+
+test "an agent that was told and asks again gets the page" {
+    let .Some((said, all)) = before_page(refused_once(), SHOP, BEGIN_AT + 3600) else { assert false }
+    assert said.contains("shop.example/search refused this browser 60 minutes ago") && said.contains("$STATE_WORDS blocked")
+    assert !is_told(all, SHOP, BEGIN_AT + 3700)
+    assert is_told(all, SHOP, BEGIN_AT + 3600 + INSIST_SEC)
+}
+
+test "a part that opens leaves the others as they are" {
+    let all = after_page(refused_once(), "https://shop.example/", .Clear, BEGIN_AT + 60) ?? []
+    assert is_told(all, SHOP, BEGIN_AT + 3600) && !is_told(all, "https://shop.example/deals", BEGIN_AT + 3600)
+    // Nothing new, nothing to write.
+    assert after_page(all, "https://shop.example/", .Clear, BEGIN_AT + 70) is .None
+    assert (after_page(all, SHOP, .Clear, BEGIN_AT + 80) ?? all).is_empty()
+}
+
+test "each further refusal lasts longer, up to a bound" {
+    let all = refused_once()
+    let now = BEGIN_AT
+    for _ in 0..9 {
+        now += LONGEST_REFUSED_SEC
+        all = after_page(all, SHOP, .Check, now) ?? []
+    }
+    assert all.len() == 1 && all[0].times == 10 && all[0].asks && rest_of(all[0]) == LONGEST_REFUSED_SEC
+    assert rest_of(ShutSite { times: 2, ..all[0].clone() }) == 3 * FIRST_REFUSED_SEC
+    // A second step on the same visit is no second refusal.
+    assert (after_page(all, SHOP, .Check, now + 5) ?? [])[0].times == 10
+}
+
+test "whoever insists is not told again when the site refuses again" {
+    let .Some((_, all)) = before_page(refused_once(), SHOP, BEGIN_AT + 60) else { assert false }
+    assert !is_told(after_page(all, SHOP, .Check, BEGIN_AT + 70) ?? [], SHOP, BEGIN_AT + 80)
+}
+
+test "the list survives the file, and odd addresses do not get in" {
+    let all = after_page(refused_once(), "https://b.example/a%0Ab site", .Check, BEGIN_AT) ?? []
+    let text = refusal_lines(all)
+    assert text == "shop.example search blocked $BEGIN_AT 1 site 0\nb.example / check $BEGIN_AT 1 site 0\n"
+    assert refusal_lines(read_refusals(text)) == text
+    assert read_refusals("a b\nx y z w v u t\n").is_empty()
+    assert after_page([], "about:blank", .Blocked, BEGIN_AT) is .None
+}

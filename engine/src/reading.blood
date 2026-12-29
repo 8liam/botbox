@@ -1,0 +1,741 @@
+// What the agent sees of a page: its text in short lines, with a ref for each thing that can be used.
+// The page says all of it, so it is data of a limited length and nothing more.
+namespace botbox
+
+/// Something on a page that can be used, and what tells it from its neighbours.
+priv struct Mark {
+    /// The address of the page, without the part behind #.
+    place: str
+    /// A selector that led to it.
+    path: str
+    same: str
+    /// The words around it, when other things on the page are the same. Nothing for the only one.
+    near: str
+}
+
+/// What the agent has read so far, so that its refs mean something.
+priv struct View {
+    marks: Vec<Mark>
+    /// How many were forgotten before the first of these.
+    gone: u64
+    /// The page that was read last, and its lines without the refs.
+    place: str
+    lines: Vec<str>
+}
+
+/// One page as the script below read it.
+priv struct Sheet {
+    address: str
+    title: str
+    status: u64
+    lines: Vec<str>
+    marks: Vec<Mark>
+    /// The lowest prices in its lists, in cents and in words. Empty for a page with few prices.
+    lowest: Vec<(u64, str)>
+}
+
+/// How to read a page.
+priv struct Wish {
+    /// The address that the page is leaving, or nothing.
+    left: str
+    /// A step was just done, so a link can still lead away.
+    moved: bool
+    /// Reads menus and footers too, and joins nothing.
+    all: bool
+    refs: bool
+    /// Only lines with these words, or with this pattern.
+    text: str
+    regex: str
+}
+
+priv fn new_view() -> View { View { marks: [], gone: 0, place: "", lines: [] } }
+
+priv fn whole_page() -> Wish { Wish { left: "", moved: false, all: false, refs: true, text: "", regex: "" } }
+
+/// Stand around the number of a mark in a line of the script. The script takes them out of the page's
+/// own text.
+priv const MARK_OPENS: str = "\u{e000}"
+priv const MARK_ENDS: str = "\u{e001}"
+
+/// The ways to an element and back, for the scripts below.
+priv const WAYS: str = r#"
+  const doc = document, clean = text => (text || '').replace(/[\s\u00a0\u202f\u200b\u2060\ufeff\ue000\ue001]+/g, ' ').trim();
+  const pathOf = one => {
+    const parts = [];
+    for (let at = one; at; at = at.parentElement) {
+      if (at === doc.documentElement) { parts.unshift('html'); break; }
+      if (at.id && /^[A-Za-z][\w-]{0,60}$/.test(at.id) && at.getRootNode().querySelectorAll('#' + at.id).length === 1) { parts.unshift('#' + at.id); break; }
+      if (!at.parentElement) { parts.unshift(':nth-child(' + ([...at.getRootNode().children].indexOf(at) + 1) + ')'); break; }
+      parts.unshift(':nth-child(' + ([...at.parentElement.children].indexOf(at) + 1) + ')');
+    }
+    const host = one.getRootNode().host;
+    return (host ? pathOf(host) + ' >> ' : '') + parts.join(' > ');
+  };
+  // What makes an element the same one after the page has changed around it.
+  const sameOf = one => {
+    const typed = one.matches('textarea,select,[contenteditable],input:not([type=submit]):not([type=button])');
+    const words = one.getAttribute('aria-label') || (typed ? one.placeholder || one.type : one.innerText || one.value || one.title);
+    return [one.tagName, one.getAttribute('href') || one.getAttribute('name') || one.id, clean(words)].join(' ').slice(0, 200);
+  };
+  // The nearest words around it that are not its own, such as those of its row in a table.
+  const nearOf = one => {
+    const own = clean(one.textContent).length;
+    for (let at = one.parentElement; at; at = at.parentElement) { const words = clean(at.textContent); if (words.length > own) return words.slice(0, 200); }
+    return '';
+  };
+  const leads = one => one.matches('a[href]') && !/^\s*(#|javascript:)/i.test(one.getAttribute('href'));"#
+
+/// Reads the page once it stands still. `GIVEN` is a `Wish`, `WAYS` the text above, and `PAGE` the
+/// question about the state of the page. Menus and footers are left out, a thing in a list becomes
+/// one line with its name, address and prices, and what all things of a list have is said once.
+priv const READ_SCRIPT: str = r#"
+async () => {
+  const given = GIVEN;
+  WAYS
+  try {
+  const money = /[$\u00a3\u20ac]\s?\d|\d\s?\u20ac/;
+  const began = performance.now(), wait = ms => new Promise(done => setTimeout(done, ms));
+  // Shops never finish loading. So the page is read once it stands still, and at the latest when the time is up.
+  const size = () => doc.body ? doc.body.textContent.length + doc.body.getElementsByTagName('*').length : 0;
+  const busy = () => {
+    const main = doc.querySelector('main,[role=main]') || doc.body;
+    if (!main) return true;
+    const text = clean(main.innerText);
+    if (text.length < 200) return true;
+    // Many shops fetch the prices last.
+    if (!money.test(text) && /\b(add to (cart|bag|basket|trolley)|wishlist|sort by|out of stock|in stock)\b/i.test(text)) return true;
+    return [...main.querySelectorAll('[aria-busy=true],[class*=skeleton i],[class*=shimmer i]')].slice(0, 40).some(one => one.checkVisibility({ visibilityProperty: true }) && one.getBoundingClientRect().height > 8);
+  };
+  // The page is about to go: it is the one that was left, or the link that was just used leads away.
+  const leaving = () => {
+    if (given.left) return location.href === given.left;
+    const link = doc.activeElement && doc.activeElement.closest && doc.activeElement.closest('a[href]');
+    return given.moved && !!link && !link.target && /^https?:/.test(link.href) && link.href.split('#')[0] !== location.href.split('#')[0];
+  };
+  let last = -1, still = began;
+  for (;;) {
+    const now = performance.now(), here = size();
+    if (here !== last) { last = here; still = now; }
+    const quiet = now - still, done = doc.readyState === 'complete' || now > given.old;
+    const wanted = leaving() ? (given.left ? 1e9 : 1500) : busy() ? 1500 : done ? given.quiet : given.quiet * 2;
+    if (doc.readyState !== 'loading' && quiet >= wanted || now - began > given.most) break;
+    await wait(50);
+  }
+
+  const lines = [], marks = [];
+  const blocks = /^(block|flex|grid|table|table-row|list-item|flow-root|table-cell|table-caption|table-row-group|table-header-group)$/;
+  const isShown = one => one.checkVisibility({ visibilityProperty: true });
+  const kids = one => one.shadowRoot ? one.shadowRoot.childNodes : one.tagName === 'SLOT' && one.assignedNodes().length ? one.assignedNodes({ flatten: true }) : one.childNodes;
+  const placeOf = href => {
+    let url;
+    try { url = new URL(href, doc.baseURI); } catch { return ''; }
+    if (!/^https?:$/.test(url.protocol)) return url.protocol === 'mailto:' || url.protocol === 'tel:' ? url.href.slice(0, 80) : '';
+    for (const key of [...url.searchParams.keys()]) if (/^(utm_|gclid|fbclid|srsltid|msclkid|_pos|_sid|_ss|_psq|_fid)/.test(key)) url.searchParams.delete(key);
+    const text = url.origin === location.origin ? url.pathname + url.search + (url.pathname === location.pathname ? url.hash : '') : url.href;
+    return text.length > 160 ? '' : text;
+  };
+  const mark = one => {
+    if (!given.refs) return '';
+    marks.push(one);
+    return `\ue000${marks.length - 1}\ue001`;
+  };
+  const labelOf = one => clean(one.getAttribute('aria-label') || (one.labels && one.labels[0] && one.labels[0].innerText) || one.placeholder || one.title || one.name || one.id || one.type || '').slice(0, 80);
+  const nameOf = one => clean(one.innerText).slice(0, 200) || clean(one.getAttribute('aria-label') || one.title || (one.querySelector('img[alt]') || { alt: '' }).alt || (one.querySelector('svg title,[aria-label]') || { textContent: '' }).textContent).slice(0, 80) || (one.value && one.tagName === 'INPUT' ? clean(one.value) : '');
+  const isField = one => one.matches('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),select,textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=combobox]:not(button)');
+  const isButton = one => one.matches('button,input[type=submit],input[type=button],input[type=image],input[type=reset],summary,[role=button],[role=tab],[role=option],[role=menuitem],[role=switch],[role=checkbox],[role=radio]');
+  const fieldText = one => {
+    const name = labelOf(one);
+    if (one.tagName === 'SELECT') {
+      const all = [...one.options].map(option => clean(option.text)), now = one.selectedIndex >= 0 ? all[one.selectedIndex] : '';
+      return `${mark(one)} choice "${name}" = "${now}" of ${all.slice(0, 12).join(', ')}${all.length > 12 ? ` and ${all.length - 12} more` : ''}`;
+    }
+    if (one.type === 'checkbox' || one.type === 'radio') return `${mark(one)} ${one.checked ? '(x)' : '( )'} ${name}`;
+    const value = one.type === 'password' ? (one.value ? 'filled' : '') : clean('value' in one ? one.value : one.innerText).slice(0, 80);
+    return `${mark(one)} field "${name}"${value ? ` = "${value}"` : ''}`;
+  };
+
+  // A run of text without a break in it is collected here, and a break ends it.
+  const BREAK = '\n';
+  const isMenu = one => one.matches('nav,[role=navigation],[role=menu],[role=menubar]');
+  const leftOut = [];
+  const linksIn = one => [...one.querySelectorAll('a[href]')].filter(isShown);
+  const leaveOut = (one, what) => { const links = linksIn(one).length; if (links) leftOut.push(`${what} with ${links} links`); };
+
+  // A menu or a search that lies open over the page is what the page is about now.
+  const front = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+  const isOpen = one => {
+    if (!one.contains(front)) return false;
+    for (let at = front; at && at !== one; at = at.parentElement) if (/^(absolute|fixed)$/.test(getComputedStyle(at).position)) return true;
+    return false;
+  };
+
+  // What a place says, in one piece. `out` gets texts and breaks.
+  const say = (node, out, way) => {
+    if (node.nodeType === 3) {
+      const text = node.data.replace(/[\s\u00a0\u202f\u200b\ue000\ue001]+/g, ' ');
+      if (text) out.push(way.struck && text.trim() ? { struck: text.trim() } : text);
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const one = node, tag = one.tagName;
+    if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|HEAD|META|LINK|OBJECT|CANVAS)$/i.test(tag)) return;
+    if (tag === 'BR') { out.push(way.flat ? ' ' : BREAK); return; }
+    if (tag !== 'SLOT' && !isShown(one) && getComputedStyle(one).display !== 'contents') return;
+    if (tag === 'IFRAME') {
+      const box = one.getBoundingClientRect();
+      if (box.width > 200 && box.height > 100) out.push(BREAK, `(a frame of ${(() => { try { return new URL(one.src).host || 'this page'; } catch { return 'this page'; } })()}: only the tree shows what is in it)`, BREAK);
+      return;
+    }
+    if (tag === 'IMG') { const alt = clean(one.alt); if (alt && way.link && !clean(way.link.innerText)) out.push(alt.slice(0, 80)); return; }
+    if (tag === 'svg' || tag === 'SVG') return;
+    // Stars that are only drawn. Their number stands in a name for the eye of a program.
+    if (/rating|stars?\b/i.test(one.getAttribute('class') || '') && !clean(one.innerText)) {
+      const said = [one, ...one.querySelectorAll('[aria-label],[title],[style*=width]')].map(kid => kid.getAttribute('aria-label') || kid.title || (kid.style.width.endsWith('%') ? kid.style.width : '')).find(Boolean) || one.getAttribute('data-rating') || one.getAttribute('class');
+      if (/\d|\b(one|two|three|four|five)\b/i.test(said)) out.push(way.flat ? { gap: true } : BREAK, clean(said).slice(0, 60), way.flat ? { gap: true } : BREAK);
+      return;
+    }
+    // The same thing twice: once for the eye and once for a reader.
+    if (one.getAttribute('aria-hidden') === 'true' && !given.all && one.parentElement && clean(one.innerText)) {
+      const bare = text => /\d/.test(one.innerText) ? text.replace(/\D/g, '') : clean(text).toLowerCase();
+      if ([...one.parentElement.childNodes].filter(kid => kid !== one).map(kid => bare(kid.textContent)).join(' ').includes(bare(one.innerText))) return;
+    }
+    if (!given.all && !way.inMain) {
+      if (one.matches('footer,[role=contentinfo]')) { leaveOut(one, 'the foot of the page'); return; }
+      if (one.matches('header,[role=banner]') && !one.closest('main,article,[role=main]') && !isOpen(one)) {
+        for (const field of one.querySelectorAll('input,select,textarea')) if (isField(field) && isShown(field)) out.push(BREAK, fieldText(field), BREAK);
+        leaveOut(one, 'the head of the page');
+        return;
+      }
+    }
+    if (!given.all && isMenu(one)) {
+      const links = linksIn(one);
+      const pages = links.filter(link => /^(\d+|next|prev(ious)?|last|first|[<>\u2039\u203a\u00ab\u00bb\u2192\u2190]|page \d+)\W*$/i.test(nameOf(link)) || /page/i.test(link.getAttribute('aria-label') || '')).length;
+      if (links.length > 15 && pages < links.length / 2 && !isOpen(one)) { leaveOut(one, 'a menu'); return; }
+      if (!way.flat && links.length) { out.push(BREAK, ...flat(one, way), BREAK); return; }
+    }
+    if (isField(one)) {
+      const isBox = one.type === 'checkbox' || one.type === 'radio';
+      if (!given.refs || way.item && isBox && !given.all) return;
+      out.push(way.flat ? { gap: true } : BREAK, fieldText(one), way.flat ? { gap: true } : BREAK);
+      return;
+    }
+    // A text that was cut for the eye.
+    const title = one.title || '';
+    if (title.length > 20 && title.length < 300 && one.children.length < 3 && /(\u2026|\.\.\.)$/.test(clean(one.innerText)) && clean(one.innerText).slice(0, 8) === clean(title).slice(0, 8)) { out.push(clean(title)); return; }
+    const style = getComputedStyle(one), struck = way.struck || /line-through/.test(style.textDecorationLine) || tag === 'S' || tag === 'DEL' || tag === 'STRIKE';
+    const next = { ...way, struck, inMain: way.inMain || one.matches('main,article,[role=main]') };
+    const isBlock = blocks.test(style.display) || /^(LI|TR|P|DIV|H[1-6]|DT|DD)$/.test(tag) && !/^inline/.test(style.display);
+    const link = tag === 'A' && one.hasAttribute('href');
+    if (!way.link && !way.button && (link || isButton(one))) {
+      const inner = [];
+      for (const kid of kids(one)) say(kid, inner, { ...next, link: one, flat: true });
+      let words = joined(inner);
+      if (!words) words = nameOf(one);
+      if (link) out.push({ goes: one, words, block: isBlock }); else out.push({ button: one, words: words || labelOf(one) });
+      return;
+    }
+    if (tag === 'LABEL' && one.control && isShown(one.control) && !way.all) {
+      if (one.contains(one.control)) say(one.control, out, next);
+      else if (!one.control.matches('input,select,textarea')) for (const kid of kids(one)) say(kid, out, next);
+      return;
+    }
+    // Two digits in small print behind a price are its cents.
+    if ((tag === 'SUP' || /cent|decimal|fraction/i.test(one.className && one.className.baseVal === undefined ? one.className : '')) && /^\d\d$/.test(clean(one.textContent)) && /\d\s*$/.test(textOf(out[out.length - 1]))) { out.push('.' + clean(one.textContent)); return; }
+    if (!way.flat) {
+      const heading = tag.match(/^H([1-6])$/) || (one.getAttribute('role') === 'heading' ? [0, one.getAttribute('aria-level') || 2] : null);
+      if (heading) {
+        const inner = flat(one, next);
+        out.push(BREAK, '#'.repeat(Math.min(2, +heading[1])) + ' ', ...inner, BREAK);
+        return;
+      }
+      if (tag === 'TR') { out.push(BREAK, ...flat(one, next), BREAK); return; }
+      if (tag === 'UL' || tag === 'OL' || tag === 'DL' || tag === 'FIELDSET') {
+        if (choices(one, out)) return;
+      }
+      if (isItem(one)) { out.push(BREAK, '- ', ...flat(one, { ...next, item: true }), BREAK); return; }
+    }
+    if (isBlock) out.push(way.flat ? { gap: true } : BREAK);
+    for (const kid of kids(one)) say(kid, out, next);
+    if (isBlock) out.push(way.flat ? { gap: true } : BREAK);
+  };
+  const flat = (one, way) => { const out = []; for (const kid of kids(one)) say(kid, out, { ...way, flat: true }); return out; };
+  const textOf = part => part === undefined ? '' : typeof part === 'string' ? part : part.struck || part.words || '';
+  const joined = parts => {
+    let text = '';
+    for (const part of parts) text += typeof part === 'string' ? part : part.gap ? ' | ' : part.struck ? ` (was ${part.struck}) ` : ' ' + (part.words || '') + ' ';
+    return tidy(text);
+  };
+  const tidy = text => {
+    text = text.replace(/\s+/g, ' ').trim().replace(/(?:\s*\|\s*)+/g, ' | ').replace(/^\s*\|\s*|\s*\|\s*$/g, '')
+      // A shop builds a price from pieces.
+      .replace(/([$\u00a3\u20ac])\s*\|?\s*(?=\d)/g, '$1').replace(/([$\u00a3\u20ac][\d,]+)\s*\|?\s*(\.\d\d)(?!\d)/g, '$1$2').replace(/\) ?\(was /g, ' ');
+    const seen = [], parts = text.split(' | ');
+    for (const part of parts) if (part && !/^[\s\u00b7\u2022,;:.\-]+$/.test(part) && !seen.some(one => one === part || part.length > 3 && one.length < 300 && one.includes(part))) seen.push(part);
+    return seen.join(' | ');
+  };
+  // Many boxes to tick are a filter, and the names of a few say what it is about.
+  const choices = (one, out) => {
+    const boxes = [...one.querySelectorAll('input[type=checkbox],input[type=radio]')].filter(isShown);
+    if (given.all || boxes.length < 8) return false;
+    const legend = one.querySelector('legend');
+    out.push(BREAK, `(${boxes.length} boxes to tick${legend ? ` for ${clean(legend.innerText)}` : ''}: ${boxes.slice(0, 5).map(labelOf).join(', ')}...)`, BREAK);
+    return true;
+  };
+  // One of several boxes of the same make, such as the things in a shop. It becomes one line.
+  const makes = new Map();
+  const makeOf = one => one.tagName + '.' + [...one.classList].slice(0, 2).join('.');
+  const isItem = one => {
+    const near = one.parentElement;
+    if (!near || one.tagName === 'P' || one.tagName === 'SECTION' && !one.querySelector('a[href]')) return false;
+    if (one.tagName === 'LI' || one.tagName === 'ARTICLE') return clean(one.innerText).length < 700 && !one.querySelector('li li,table');
+    if (!makes.has(near)) {
+      const all = new Map();
+      for (const kid of near.children) if (isShown(kid)) all.set(makeOf(kid), (all.get(makeOf(kid)) || 0) + 1);
+      makes.set(near, all);
+    }
+    if ((makes.get(near).get(makeOf(one)) || 0) < 3) return false;
+    const text = clean(one.innerText);
+    return text.length > 0 && text.length < 700 && !!one.querySelector('a[href],button') && linksIn(one).length < 12;
+  };
+
+  const all = [];
+  if (doc.body) say(doc.body, all, {});
+  // From here on it is about lines: texts between two breaks.
+  const rows = [[]];
+  for (const part of all) if (part === BREAK) { if (rows[rows.length - 1].length) rows.push([]); } else rows[rows.length - 1].push(part);
+  // What every thing of a list has is said once: its buttons, and words that sell nothing.
+  const often = new Map(), common = new Set(), items = rows.filter(row => row[0] === '- ');
+  const keyOf = words => words.replace(/ .* (to|from) /, ' $1 ').slice(0, 60);
+  for (const row of items) {
+    const keys = new Set(row.map(part => part.button ? 'b' + keyOf(part.words) : typeof part === 'string' && part.trim().length > 25 ? 't' + part.trim() : ''));
+    for (const key of keys) if (key) often.set(key, (often.get(key) || 0) + 1);
+  }
+  const isCommon = key => !given.all && (often.get(key) || 0) > Math.max(2, key[0] === 't' ? items.length / 2 : 0);
+  const samePage = href => href.includes('#') && href.split('#')[0] === location.href.split('#')[0];
+  let inText = 0;
+  for (const row of rows) {
+    let text = '';
+    const isList = row[0] === '- ', places = new Map(), links = row.filter(part => part.goes);
+    const plain = row.filter(part => typeof part === 'string' || part.struck).map(part => part.struck || part).join('').trim();
+    const linked = links.map(part => part.words).join('');
+    const isProse = !isList && plain.length > 60 && plain.length > linked.length;
+    const isMany = links.length > 5 && linked.length > plain.length * 3 && !money.test(linked);
+    // Of several links to one place in a thing, the one with the most words speaks for all.
+    for (const part of links) { const to = part.goes.href; if (!places.has(to) || places.get(to).words.length < part.words.length) places.set(to, part); }
+    for (const part of row) {
+      if (typeof part === 'string') { if (!isList || !isCommon('t' + part.trim())) text += part; }
+      else if (part.gap) text += ' | ';
+      else if (part.struck) text += ` (was ${part.struck}) `;
+      else if (part.button) {
+        if (!part.words || !given.refs) continue;
+        if (isList && isCommon('b' + keyOf(part.words))) { common.add(keyOf(part.words)); continue; }
+        text += ` | ${mark(part.button)} ${part.words.slice(0, 80)} | `;
+      } else {
+        if (!given.all && (isProse || samePage(part.goes.href))) { inText += +isProse; text += ' ' + part.words + ' '; continue; }
+        // A price can be a link of its own to the same thing.
+        if (!part.words || places.get(part.goes.href) !== part) { text += ` | ${part.words} | `; continue; }
+        const to = isMany || isProse ? '' : placeOf(part.goes.href), [name, ...more] = part.words.split(' | ');
+        text += `${part.block || isMany ? ' | ' : ' '}${mark(part.goes)} ${name}${to ? ` <${to}>` : ''}${more.length ? ' | ' + more.join(' | ') : ''}${part.block ? ' | ' : ' '}`;
+      }
+    }
+    text = tidy(text.replace(/^- /, ''));
+    if (!text || /^[#_\s]+$/.test(text)) continue;
+    if (/^[$\u00a3\u20ac]$/.test(lines[lines.length - 1] || '') && /^\d/.test(text)) lines[lines.length - 1] += text;
+    else lines.push((isList ? '- ' : '') + text);
+  }
+  // Many short lines of the same kind become one: the names of a list, and boxes to tick.
+  const short = line => {
+    const link = line.match(/^(?:- )?(\ue000\d+\ue001 [^<|]{1,110}?)(?: <[^>]*>)?$/);
+    if (link && !money.test(line)) return /^\S+ \((x| )\)/.test(link[1]) ? 'box' : 'link';
+    return '';
+  };
+  const joinedLines = [];
+  for (let at = 0; at < lines.length;) {
+    const kind = given.all ? '' : short(lines[at]);
+    let end = at;
+    while (kind && end < lines.length && short(lines[end]) === kind) end++;
+    if (end - at < (kind === 'box' ? 2 : 6)) { joinedLines.push(lines[at++]); continue; }
+    const names = lines.slice(at, end).map(line => line.replace(/^- /, '').replace(/ <[^>]*>$/, ''));
+    joinedLines.push(names.slice(0, 60).join(' | ') + (names.length > 60 ? ` | and ${names.length - 60} more` : ''));
+    at = end;
+  }
+  if (common.size) joinedLines.push(`(Each thing in the lists also has: ${[...common].slice(0, 6).join(', ')}.)`);
+  if (inText) leftOut.unshift(`the addresses of ${inText} links in running text`);
+  if (leftOut.length) joinedLines.push(`(Left out: ${leftOut.slice(0, 6).join('; ')}. browser_find looks there too.)`);
+  // A line has a length too.
+  let shown = joinedLines.filter((line, at) => line !== joinedLines[at - 1]).flatMap(line => line.length <= 1500 ? [line] : line.match(/[^]{1,1400}(?=\s|$)|[^]{1,1400}/g).map(part => part.trim()));
+  if (given.find) {
+    const words = clean(given.find.text || '').toLowerCase().split(' ').filter(Boolean), found = (given.find.regex || '').match(/^\/(.*)\/([a-z]*)$/);
+    const pattern = given.find.regex ? new RegExp(found ? found[1] : given.find.regex, found ? found[2].replace(/[gy]/g, '') : 'i') : null;
+    const bare = shown.map(line => line.replace(/\ue000\d+\ue001 ?/g, '').toLowerCase());
+    const score = bare.map((line, at) => pattern ? +pattern.test(shown[at].replace(/\ue000\d+\ue001 ?/g, '')) : words.filter(word => line.includes(word)).length);
+    const best = Math.max(0, ...score), whole = pattern ? 1 : words.length, keep = new Set();
+    // The heading above says what a line is about, and a short line such as "Price" needs the next one.
+    score.forEach((one, at) => {
+      if (!one || one < best) return;
+      for (let up = at - 1; up >= 0; up--) if (/^#/.test(shown[up])) { keep.add(up); break; }
+      keep.add(at);
+      if (bare[at].length < 40 && at + 1 < shown.length) keep.add(at + 1);
+    });
+    shown = shown.filter((_, at) => keep.has(at));
+    if (best < whole) shown.unshift(best ? '(No line has all of these words. The nearest ones:)' : '(Nothing on the page has these words.)');
+  }
+  // Agents overlook the lowest of dozens of prices, and a program does not.
+  const priced = [];
+  for (const line of shown) {
+    const found = line.startsWith('- ') && !/sold out|out of stock/i.test(line) && line.replace(/\(was [^)]*\)/g, '').match(/([$\u00a3\u20ac])(\d[\d,]*(?:\.\d\d)?)/);
+    if (found) priced.push([+found[2].replace(/,(\d\d)$/, '.$1').replace(/,/g, ''), `${found[1]}${found[2]} ${line.replace(/\ue000\d+\ue001/g, '').slice(2).split(' | ')[0].trim().slice(0, 240)}`]);
+  }
+  const lowest = priced.length < 8 ? [] : priced.sort((one, other) => one[0] - other[0]).slice(0, 3).map(one => [Math.round(one[0] * 100), one[1]]);
+  const kept = [], twins = new Map();
+  shown = shown.slice(0, given.lines);
+  for (const one of marks) twins.set(sameOf(one), (twins.get(sameOf(one)) || 0) + 1);
+  const markOf = one => [pathOf(one), sameOf(one), twins.get(sameOf(one)) > 1 && !leads(one) ? nearOf(one) : ''];
+  shown = shown.map(line => line.replace(/\ue000(\d+)\ue001/g, (_, at) => { kept.push(markOf(marks[at])); return `\ue000${kept.length - 1}\ue001`; }));
+  // Shops tell search engines what a thing is and costs.
+  const facts = [];
+  const goods = value => {
+    if (!value || typeof value !== 'object' || facts.length > 1) return;
+    if (Array.isArray(value)) { value.slice(0, 20).forEach(goods); return; }
+    if (value['@graph']) goods(value['@graph']);
+    if (!/Product/.test(String(value['@type'])) || !value.name || !value.offers) return;
+    const offer = [value.offers].flat()[0], price = offer.price || offer.lowPrice || ([offer.priceSpecification].flat()[0] || {}).price;
+    if (price) facts.push(clean(`The page's data for search engines: ${value.name}, ${offer.priceCurrency || ''} ${price}${offer.availability ? `, ${String(offer.availability).split('/').pop()}` : ''}`).slice(0, 300));
+  };
+  for (const one of [...doc.querySelectorAll('script[type="application/ld+json"]')].slice(0, 12)) try { goods(JSON.parse(one.textContent)); } catch { }
+  return { ...(PAGE)(), name: doc.title.slice(0, 300), lines: [...facts, ...shown], marks: kept, lowest };
+  } catch (error) {
+    const page = { ...(PAGE)(), name: doc.title.slice(0, 300) };
+    if (given.find) return { ...page, lines: [`(${error.message})`], marks: [] };
+    return { ...page, lines: doc.body ? doc.body.innerText.split('\n').map(line => clean(line).slice(0, 1500)).filter(Boolean).slice(0, given.lines) : [], marks: [] };
+  }
+}"#
+
+/// Finds the things behind refs of the agent. `ASKED` holds the fields of a `Mark` for each. Where the
+/// page has moved them, the one thing that is still the same is taken. When two could be meant, none is.
+priv const AIM_SCRIPT: str = r#"() => {
+  WAYS
+  const at = path => path.split(' >> ').reduce((root, part) => { const one = root && root.querySelector(part); return one && one.shadowRoot || one; }, doc);
+  const end = path => { const parts = path.split(' >> '), last = parts.pop(), root = parts.length ? at(parts.join(' >> ')) : doc; return root && root.querySelector(last); };
+  return { paths: ASKED.map(([place, path, same, near]) => {
+    if (place !== location.href.split('#')[0]) return '';
+    const one = end(path), right = other => sameOf(other) === same && (!near || nearOf(other) === near);
+    const others = [...doc.querySelectorAll(same.split(' ')[0])].filter(right);
+    // Two links to one address are as good as one.
+    if (one && right(one) && (near || leads(one) || others.every(other => other === one))) return path;
+    return others.length === 1 ? pathOf(others[0]) : '';
+  }) };
+}"#
+
+/// Finds the address under which a site searches itself, and goes there. A form that only asks for a
+/// page says it, or the data for search engines. `TEXT` is what to look for. The answer has
+/// `SEARCH_SIGN` in the place of the text.
+priv const SEARCH_SCRIPT: str = r#"async () => {
+  const sign = 'zqxjkv', began = performance.now();
+  const names = /^(q|s|w|query|keywords?|term|text|search.*)$/i;
+  const form = () => {
+    for (const one of document.forms) {
+      if ((one.getAttribute('method') || 'get').toLowerCase() !== 'get' || !one.getAttribute('action')) continue;
+      const fields = [...one.elements].filter(e => e.name && e.matches('input,select,textarea'));
+      const field = fields.find(e => e.type === 'search' || e.type === 'text' && names.test(e.name));
+      if (!field) continue;
+      const to = new URL(one.getAttribute('action'), document.baseURI);
+      for (const e of fields) if (e.type === 'hidden' && e.value.length < 100) to.searchParams.set(e.name, e.value);
+      to.searchParams.set(field.name, sign);
+      return to.href;
+    }
+    return '';
+  };
+  const data = () => {
+    for (const one of document.querySelectorAll('script[type="application/ld+json"]')) {
+      const found = one.textContent.match(/"(https?:[^"]*?)\{[^"}]*\}([^"]*)"/);
+      if (found && /SearchAction/.test(one.textContent)) return found[1].replace(/\\\//g, '/') + sign + found[2].replace(/\\\//g, '/');
+    }
+    return '';
+  };
+  let to = '';
+  while (performance.now() - began < MOST && location.protocol !== 'chrome-error:') {
+    if (location.href !== 'about:blank') to = form() || (document.readyState !== 'loading' ? data() : '');
+    if (to || document.readyState === 'complete' && performance.now() - began > MOST / 2) break;
+    await new Promise(done => setTimeout(done, 100));
+  }
+  const left = location.href;
+  if (/^https?:/.test(to)) location.href = to.replace(sign, encodeURIComponent(TEXT)); else to = '';
+  return { address: left, to };
+}"#
+
+/// Nobody looks for this word.
+priv const SEARCH_SIGN: str = "zqxjkv"
+
+priv fn site_search_script(text: str) -> str { SEARCH_SCRIPT.replace("MOST", "$SEARCH_WAIT_MS").replace("TEXT", quote(text)) }
+
+/// Leads the tab to an address. `text` goes into the place of the sign in it.
+priv fn go_script(address: str, text: str) -> str { "() => { location.href = ${quote(address)}.replace('$SEARCH_SIGN', encodeURIComponent(${quote(text)})); }" }
+
+priv fn read_script(wanted: Wish) -> str {
+    let find = if wanted.text == "" && wanted.regex == "" { "null" } else { "{\"text\":${quote(wanted.text)},\"regex\":${quote(wanted.regex)}}" }
+    let given = "{\"quiet\":$PAGE_QUIET_MS,\"most\":$PAGE_READ_MS,\"old\":$PAGE_OLD_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"all\":${wanted.all},\"refs\":${wanted.refs},\"lines\":$MOST_PAGE_LINES,\"find\":$find}"
+    READ_SCRIPT.replace("WAYS", WAYS).replace("PAGE", PAGE_QUESTION).replace("GIVEN", given)
+}
+
+/// A line of a page can hold everything but the start of a new line, of a word of the desk, and of a ref.
+priv fn one_line(text: str) -> str {
+    let clean = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    for byte in bytes { clean.push_byte(if byte < ' ' || byte == 127 { ' ' } else { byte }) }
+    let line = std.text.from_utf8_lossy(clean)
+    while line.contains("###") { line = line.replace("###", "#") }
+    for digit in 0..10 { line = line.replace("[r$digit", "[ r$digit") }
+    line
+}
+
+priv fn place_of(address: str) -> str { address.split("#")[0].clone() }
+
+/// Reads what the script answered.
+priv fn sheet_of(answer: std.json.Value) -> Sheet {
+    let lines: Vec<str> = []
+    if answer.get_view("lines") is .Some(list) {
+        for at in 0..list.len() { if lines.len() < MOST_PAGE_LINES && list.at_view(at) is .Some(one) && one.as_str() is .Some(line) { lines.push(one_line(line)) } }
+    }
+    let address = one_line(text_at(answer, "address"))
+    let marks: Vec<Mark> = []
+    if answer.get_view("marks") is .Some(list) {
+        for at in 0..list.len() {
+            if list.at_view(at) is .Some(one) && one.at_view(0) is .Some(path) && one.at_view(1) is .Some(same) {
+                let near = if one.at_view(2) is .Some(words) { (words.as_str() ?? "").clone() } else { "" }
+                marks.push(Mark { place: place_of(address), path: (path.as_str() ?? "").clone(), same: (same.as_str() ?? "").clone(), near })
+            }
+        }
+    }
+    let lowest: Vec<(u64, str)> = []
+    if answer.get_view("lowest") is .Some(list) {
+        for at in 0..list.len() {
+            if lowest.len() < LOWEST_PRICES && list.at_view(at) is .Some(one) && one.at_view(0) is .Some(cents) && one.at_view(1) is .Some(words) { lowest.push((cents.as_u64() ?? 0, one_line(words.as_str() ?? ""))) }
+        }
+    }
+    Sheet { address, title: one_line(text_at(answer, "name")), status: number_at(answer, "status"), lines, marks, lowest }
+}
+
+/// The number of a mark. The same thing on the same page keeps its number.
+priv fn number_of(mut view: View, mark: Mark) -> u64 {
+    for at in 0..view.marks.len() { if view.marks[at].path == mark.path && view.marks[at].same == mark.same && view.marks[at].near == mark.near && view.marks[at].place == mark.place { return view.gone + at + 1 } }
+    if view.marks.len() >= MOST_MARKS {
+        view.gone += view.marks.len()
+        view.marks = []
+    }
+    view.marks.push(mark.clone())
+    view.gone + view.marks.len()
+}
+
+/// The line without its marks.
+priv fn bare_line(line: str) -> str {
+    let text = ""
+    for part in line.split(MARK_OPENS) {
+        let ended: Option<u64> = try part.find(MARK_ENDS)
+        text.push(if ended is .Some(at) { part[at + MARK_ENDS.len()..].clone() } else { part.clone() })
+    }
+    text
+}
+
+/// Whether the refs that the agent has still lead to all things in this line.
+priv fn refs_hold(view: View, sheet: Sheet, line: str) -> bool {
+    for part in line.split(MARK_OPENS) {
+        let ended: Option<u64> = try part.find(MARK_ENDS)
+        let .Some(at) = ended else { continue }
+        let number: Option<u64> = try std.text.parse_u64(part[0..at])
+        if number is .Some(known) && known < sheet.marks.len() {
+            let mark = sheet.marks[known].clone()
+            if !view.marks.any({ one => one.same == mark.same && one.near == mark.near && one.place == mark.place }) { return false }
+        }
+    }
+    true
+}
+
+/// The line with a ref for each mark.
+priv fn line_with_refs(mut view: View, sheet: Sheet, line: str) -> str {
+    let text = ""
+    for part in line.split(MARK_OPENS) {
+        let ended: Option<u64> = try part.find(MARK_ENDS)
+        let .Some(at) = ended else {
+            text.push(part)
+            continue
+        }
+        let number: Option<u64> = try std.text.parse_u64(part[0..at])
+        if number is .Some(known) && known < sheet.marks.len() {
+            text.push("[r${number_of(mut view, sheet.marks[known])}]")
+        }
+        text.push(part[at + MARK_ENDS.len()..])
+    }
+    text
+}
+
+priv const PAGE_REST: str = "browser_snapshot with from AT goes on, and browser_find looks through the whole page."
+
+priv fn sheet_head(sheet: Sheet) -> str {
+    let title = if sheet.title == "" { "Page" } else { sheet.title.clone() }
+    "$title <${sheet.address}>${if sheet.status >= 400 { " (HTTP status ${sheet.status})" } else { "" }}"
+}
+
+/// The lines of a page from one on, as many as fit. `rest` says how to get at the others.
+priv fn lines_text(mut view: View, sheet: Sheet, from: u64, room: u64, rest: str) -> str {
+    let text = ""
+    for at in from..sheet.lines.len() {
+        let line = line_with_refs(mut view, sheet, sheet.lines[at])
+        if text != "" && text.len() + line.len() > room { return "$text[${sheet.lines.len() - at} more lines. ${rest.replace("AT", "$at")}]" }
+        text.push("$line\n")
+    }
+    if text == "" { "(No more text.)" } else { text.trim().clone() }
+}
+
+/// The lowest prices of all, in one line, or nothing.
+priv fn lowest_text(prices: Vec<(u64, str)>) -> str {
+    let rest = prices.clone()
+    let words: Vec<str> = []
+    while words.len() < LOWEST_PRICES && !rest.is_empty() {
+        let best: u64 = 0
+        for at in 0..rest.len() { if rest[at].0 < rest[best].0 { best = at } }
+        words.push(rest[best].1.clone())
+        let _: Option<(u64, str)> = try rest.remove(best)
+    }
+    if words.is_empty() { "" } else { "(The lowest prices in the lists here, without what is sold out: ${std.text.join(words, "; ")}.)" }
+}
+
+/// The page from its first line on, or from a later one.
+priv fn page_text(mut view: View, sheet: Sheet, from: u64) -> str { "${sheet_head(sheet)}\n${if sheet.lowest.is_empty() { "" } else { "${lowest_text(sheet.lowest)}\n" }}${lines_text(mut view, sheet, from, PAGE_ROOM, PAGE_REST)}" }
+
+/// What a step on the same page has changed. None when it is another page, or mostly new.
+priv fn news_text(mut view: View, sheet: Sheet) -> Option<str> {
+    if view.place != place_of(sheet.address) || view.lines.is_empty() { return .None }
+    let before: Map<str, bool> = Map.new()
+    for line in view.lines { before.insert(line.clone(), true) }
+    let news: Vec<str> = []
+    let stayed: u64 = 0
+    for line in sheet.lines { if before.lookup(bare_line(line)) is .Some(_) && refs_hold(view, sheet, line) { stayed += 1 } else { news.push(line.clone()) } }
+    if news.len() > stayed { return .None }
+    // Sorted another way, a list has the same lines and says something else.
+    if news.is_empty() && stayed == view.lines.len() && !nothing_new(view, sheet) { return .None }
+    if news.is_empty() { return .Some("${sheet_head(sheet)}\n(${if stayed < view.lines.len() { "Nothing new, and ${view.lines.len() - stayed} lines are gone" } else { "Nothing changed" }}.)") }
+    let fresh = Sheet { address: sheet.address.clone(), title: "", status: 0, lines: news, marks: sheet.marks.clone(), lowest: [] }
+    .Some("${sheet_head(sheet)}\nNew on this page, all else is as before:\n${lines_text(mut view, fresh, 0, PAGE_ROOM, "browser_snapshot reads the whole page.")}")
+}
+
+/// Whether a page has only lines that were read before.
+priv fn nothing_new(view: View, sheet: Sheet) -> bool {
+    if view.place != place_of(sheet.address) || view.lines.len() != sheet.lines.len() { return false }
+    for at in 0..sheet.lines.len() { if bare_line(sheet.lines[at]) != view.lines[at] { return false } }
+    true
+}
+
+priv fn keep_seen(mut view: View, sheet: Sheet) {
+    let lines: Vec<str> = []
+    for line in sheet.lines { lines.push(bare_line(line)) }
+    view.place = place_of(sheet.address)
+    view.lines = lines
+}
+
+/// The number in a ref such as r12.
+priv fn ref_number(text: str) -> Option<u64> {
+    let bare = text.trim().replace("[", "").replace("]", "")
+    if !bare.starts_with("r") { return .None }
+    let number: Option<u64> = try std.text.parse_u64(bare[1..])
+    number
+}
+
+/// Whether a call wants the browser server's own tree of the page.
+priv fn wants_tree(arguments: std.json.Value) -> bool { flag_at(arguments, "tree") || arguments.get_view("target") is .Some(_) || arguments.get_view("depth") is .Some(_) }
+
+/// What names an element in a call.
+priv const TARGET_KEYS: [str; 3] = ["target", "startTarget", "endTarget"]
+
+/// All refs of a sheet that a call names.
+priv fn refs_in(arguments: std.json.Value) -> Vec<str> {
+    let found: Vec<str> = []
+    for key in TARGET_KEYS { if ref_number(text_at(arguments, key)) is .Some(_) { found.push(text_at(arguments, key)) } }
+    if arguments.get_view("fields") is .Some(fields) {
+        for at in 0..fields.len() { if fields.at_view(at) is .Some(field) && ref_number(text_at(field, "target")) is .Some(_) { found.push(text_at(field, "target")) } }
+    }
+    found
+}
+
+/// The question where these refs are now. None when one of them was never given.
+priv fn aim_question(view: View, refs: Vec<str>) -> Option<str> {
+    let asked: Vec<str> = []
+    for one in refs {
+        let number = ref_number(one) ?? 0
+        if number <= view.gone || number > view.gone + view.marks.len() { return .None }
+        let mark = view.marks[number - view.gone - 1].clone()
+        asked.push("[${quote(mark.place)},${quote(mark.path)},${quote(mark.same)},${quote(mark.near)}]")
+    }
+    .Some("{\"function\":${quote(AIM_SCRIPT.replace("WAYS", WAYS).replace("ASKED", "[${std.text.join(asked, ",")}]"))}}")
+}
+
+/// The value of a call with paths in the place of refs, and without what only the desk knows.
+priv fn with_paths(value: std.json.Value, refs: Vec<str>, paths: Vec<str>) -> str {
+    match value {
+        .Object { keys, values } => {
+            let parts: Vec<str> = []
+            for at in 0..keys.len() {
+                if keys[at] == "tree" || keys[at] == "from" { continue }
+                let told = if TARGET_KEYS.any({ key => key == keys[at] }) && values[at].as_str() is .Some(text) && refs.contains(text) {
+                    let path = text.clone()
+                    for known in 0..refs.len() { if refs[known] == text && known < paths.len() { path = paths[known].clone() } }
+                    quote(path)
+                } else if keys[at] == "fields" { with_paths(values[at], refs, paths) } else { values[at].encode() }
+                parts.push("${quote(keys[at])}:$told")
+            }
+            "{${std.text.join(parts, ",")}}"
+        }
+        .List { items } => {
+            let parts: Vec<str> = []
+            for at in 0..items.len() { parts.push(with_paths(items[at], refs, paths)) }
+            "[${std.text.join(parts, ",")}]"
+        }
+        _ => value.encode()
+    }
+}
+
+/// What the browser server says beside the page: what went wrong, a dialog, downloads, the tabs.
+priv fn other_words(text: str) -> str {
+    let kept: Vec<str> = []
+    for part in "\n$text".split("\n### ") {
+        if part.trim() == "" { continue }
+        let known = false
+        for one in ["Page", "Snapshot", "Ran "] { known = known || part.starts_with(one) }
+        if known { continue }
+        let lines: Vec<str> = []
+        // Notes about files that the agent cannot read.
+        for line in part.trim().split("\n") { if !line.starts_with("- New console entries") { lines.push(line.clone()) } }
+        if lines.len() > 1 || !part.starts_with("Events") { kept.push("### ${std.text.join(lines, "\n")}") }
+    }
+    std.text.join(kept, "\n")
+}
+
+/// The number of the tab that is in front, and how many there are.
+priv fn tabs_in(text: str) -> (u64, u64) {
+    let front: u64 = 0
+    let count: u64 = 0
+    for line in text.split("\n") {
+        if !line.starts_with("- $count: ") { continue }
+        if line.starts_with("- $count: (current)") { front = count }
+        count += 1
+    }
+    (front, count)
+}
+
+/// The texts in a list of a call, at most as many as go side by side.
+priv fn texts_at(arguments: std.json.Value, key: str) -> Vec<str> {
+    let texts: Vec<str> = []
+    if arguments.get_view(key) is .Some(list) {
+        for at in 0..list.len() { if texts.len() < MOST_SIDE_PAGES && list.at_view(at) is .Some(one) && one.as_str() is .Some(text) { texts.push(text.trim().clone()) } }
+    }
+    texts
+}
+
+/// The front page of a site that may be named by its host alone. One with a port is a test shop or a
+/// thing at home, and those have no certificate.
+priv fn front_page(site: str) -> str {
+    if site.contains("://") && !site.starts_with("http://") && !site.starts_with("https://") { return "" }
+    let is_plain = site.starts_with("http://") || !site.contains("://") && site.contains(":")
+    let host = host_of(if site.contains("://") { "$site/" } else { "https://$site/" })
+    if host == "" { "" } else if is_plain { "http://$host/" } else { "https://$host/" }
+}

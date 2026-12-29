@@ -151,3 +151,37 @@ test "a site that keeps a page waiting is named in the log" {
         assert std.sys.Fs.read_text("/bot/$LOG_FILE")?.contains("slow to look up slow.example:443, 9 s")
     }
 }
+
+/// Whether a tunnel to `host` goes on after these words, and how much of them the site gets.
+priv fn tunnel(host: str, pieces: [std.bytes.Bytes]) -> (bool, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let (client, program) = socket_pair()?
+    defer std.sys.Net.close_quiet(move client)
+    defer std.sys.Net.close_quiet(move program)
+    let (site, server) = socket_pair()?
+    defer std.sys.Net.close_quiet(move site)
+    defer std.sys.Net.close_quiet(move server)
+    let waiting = std.sync.Channel.new<std.os.Fd>(1)
+    defer hang_up_all(move waiting)
+    for piece in pieces { std.sys.Net.send(program, piece.view_of())? }
+    std.sys.Net.shutdown_write(program)?
+    std.sys.Net.shutdown_write(server)?
+    let joined = join_site(client, site, Wanted { host: host.clone(), port: WEB_PORT, opening: "" }, [], waiting)?
+    let _: Result<(), std.sys.IoError> = try std.sys.Net.shutdown_write(site)
+    let all = std.bytes.Bytes.new()
+    while std.sys.Net.recv(server, mut all)? > 0 {}
+    (joined, all.len())
+}
+
+test "a tunnel carries only the site that it was opened for" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+        let greeting = tls_record(hello_with([name_part("shop.example")]))
+        assert tunnel("shop.example", [greeting.clone()])? == (true, greeting.len())
+        assert tunnel("Shop.example.", [greeting.clone()])? == (true, greeting.len())
+        assert tunnel("other.example", [greeting.clone()])? == (false, 0)
+        assert tunnel("shop.example", [tls_record(hello_with([]))])? == (false, 0)
+        assert tunnel("shop.example", [letters("SSH-2.0-OpenSSH_9.9\r\n")])? == (false, 0)
+        assert tunnel("shop.example", [letters("GET / HTTP/1.1\r\nHost: other.example\r\n\r\n")])? == (false, 0)
+        // Half a greeting, and then nothing more.
+        assert tunnel("shop.example", [bytes_from(greeting.view_range(0, 20).to_vec())])?.1 == 0
+    }
+}
