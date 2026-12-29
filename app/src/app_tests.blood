@@ -112,10 +112,9 @@ test "names of price watches, money and the plan" {
         botbox.bots.PlanUse { name: "five_hour", percent: 23 }, botbox.bots.PlanUse { name: "seven_day_opus", percent: 1 }, botbox.bots.PlanUse { name: "seven_day", percent: 4 },
     ]
     assert plan_words(plan) == "5 h 23%, week 4%"
-    let watch = botbox.bots.Watch { name: "a", address: "https://shop.example/", next: 7_200, failures: 0, known: 3, lowest: 1_840 }
-    assert watch_words(watch, 0, 0) == "3 offers from 18.40, looks at 2:00"
+    let watch = botbox.bots.Watch { name: "a", address: "https://shop.example/", next: 7_200, failures: 0, read: 3 }
+    assert watch_words(watch, 0, 0) == "3 prices read, looks at 2:00"
     watch.currency = "GBP"
-    assert watch_words(watch, 0, 0) == "3 offers from 18.40 GBP, looks at 2:00"
     watch.own = 31_705
     assert watch_words(watch, 0, 0) == "317.05 GBP, looks at 2:00"
     // While it looks, the engine counts that as a failure in case of a crash.

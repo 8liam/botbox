@@ -56,6 +56,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
             if app.group() is .Some(group) { draw_question("clear", about("Clear the chat of \"${botbox.bots.plain(group.name)}\"?", CLEAR_GROUP_HELP), CLEAR, .Clear, kit, mut v) }
             else if app.bot() is .Some(bot) { draw_question("clear", about("Clear the chat with \"${bot.name}\"?", CLEAR_HELP), CLEAR, .Clear, kit, mut v) }
         }
+        if app.ending != "" { draw_question("end-watch", about("End the price watch \"${app.ending}\"?", END_WATCH_HELP), END_WATCH_GO, .Unwatch { name: app.ending.clone() }, kit, mut v) }
     }
     hear_keys(app, mut v)
 }
@@ -153,24 +154,30 @@ priv fn sites_help(app: App) -> str {
     if !app.seen.more.secrets.is_empty() { SITES_HELP_SHORT } else if app.bot() is .Some(bot) && !bot.sites.contains(botbox.bots.EVERY_SITE) { SITES_HELP_CLOSED } else { SITES_HELP }
 }
 
+/// The site of an address, for its field can show another part of it.
+fn page_help(address: str) -> str { if address.starts_with("https://") && site_of(address) != "" { "$PAGE_SITE ${site_of(address)}" } else { "" } }
+
 /// A page that the bot looks at by itself.
 priv fn draw_watch_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let kit = app.kit
     v.scroll("form", app.form_page(layout)) { mut v =>
         v.col("fields", app.form_fields()) { mut v =>
             v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
-                botbox.widgets.line(mut v, kit, "title", NEW_WATCH, botbox.widgets.Line { text: .Display, color: kit.colors().ink, max_w: FORM })
+                botbox.widgets.line(mut v, kit, "title", if app.watched == "" { NEW_WATCH } else { EDIT_WATCH }, botbox.widgets.Line { text: .Display, color: kit.colors().ink, max_w: FORM })
                 botbox.widgets.paragraph(mut v, kit, "detail", WATCH_DETAIL, botbox.widgets.Line { color: kit.colors().dim })
             }
             botbox.widgets.labelled_field(mut v, kit, "name", botbox.widgets.FieldWords { label: NAME_LABEL, placeholder: WATCH_NAME_HINT }, app.watch_name) { move heard => .WatchName { heard } }
-            botbox.widgets.labelled_field(mut v, kit, "page", botbox.widgets.FieldWords { label: PAGE_LABEL, placeholder: PAGE_HINT }, app.watch_page) { move heard => .WatchPage { heard } }
+            botbox.widgets.labelled_field(mut v, kit, "page", botbox.widgets.FieldWords { label: PAGE_LABEL, placeholder: PAGE_HINT, help: page_help(app.watch_page.text().trim()) }, app.watch_page) { move heard => .WatchPage { heard } }
+            let is_amount = limit_in(app.watch_limit.text().to_owned()) is .Some(_)
+            botbox.widgets.labelled_field(mut v, kit, "limit", botbox.widgets.FieldWords { label: LIMIT_LABEL, placeholder: LIMIT_HINT, help: if is_amount { LIMIT_HELP } else { LIMIT_WRONG }, wrong: !is_amount }, app.watch_limit) { move heard => .WatchLimit { heard } }
+            botbox.widgets.labelled_field(mut v, kit, "meant", botbox.widgets.FieldWords { label: WORDS_LABEL, placeholder: WORDS_HINT, help: WORDS_HELP }, app.watch_words) { move heard => .WatchWords { heard } }
             v.col("every", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
                 botbox.widgets.field_label(mut v, kit, "label", EVERY_LABEL)
                 botbox.widgets.segments(mut v, kit, "times", [words.clone() for (_, words) in EVERY], app.every) { at => .Every { at } }
             }
             v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>
                 botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: CANCEL }, .ClosePage)
-                botbox.widgets.button(mut v, kit, "save", botbox.widgets.Button { label: NEW_WATCH, kind: .Primary, disabled: !app.can_save() }, .SaveForm)
+                botbox.widgets.button(mut v, kit, "save", botbox.widgets.Button { label: if app.watched == "" { NEW_WATCH } else { SAVE }, kind: .Primary, disabled: !app.can_save() }, .SaveForm)
             }
         }
     }

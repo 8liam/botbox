@@ -73,15 +73,19 @@ fn draw_watches(app: App, width: f32, mut v: ui.View<Msg>) {
         }
         if watches.is_empty() { botbox.widgets.line(mut v, kit, "none", NO_WATCHES, botbox.widgets.Line { color: colors.dim, max_w: width }) }
         for watch in watches {
-            v.row(watch.name, ui.Box { h: .Fixed(WATCH_ROW), gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
+            let notes = watch_notes(watch)
+            v.row(watch.name, ui.Box { h: .Fixed(WATCH_ROW + notes.len().to_f32() * kit.theme.line_height(.Small)), gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
                 let room = width - WATCH_BUTTONS
-                v.col("words", ui.Box { w: .Fixed(room), h: .Hug }) { mut v =>
+                let ring = botbox.widgets.ring(mut v, v.scope_id().child("words"))
+                v.col("words", ui.Box { style: ring, w: .Fixed(room), h: .Hug }) { mut v =>
+                    v.on_click(.EditWatch { name: watch.name.clone() })
                     botbox.widgets.line(mut v, kit, "name", watch.name, botbox.widgets.Line { color: colors.ink, max_w: room })
                     botbox.widgets.line(mut v, kit, "state", watch_words(watch, app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead), botbox.widgets.Line { text: .Small, color: if watch.failures > 0 && !is_looking(watch, app.wall_ns / SECOND_NS.to_i64()) { colors.warning } else { colors.dim }, max_w: room })
+                    for at in 0..notes.len() { botbox.widgets.line(mut v, kit, "note-$at", notes[at], botbox.widgets.Line { text: .Small, color: colors.dim, max_w: room }) }
                 }
                 v.spacer("space", .Fill, .Fixed(0.0))
                 botbox.widgets.icon_button(mut v, kit, "now", botbox.widgets.IconButton { icon: .Eye, tip: .BelowEnd }, LOOK_NOW, .LookNow { name: watch.name.clone() })
-                botbox.widgets.icon_button(mut v, kit, "end", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, END_WATCH, .Unwatch { name: watch.name.clone() })
+                botbox.widgets.icon_button(mut v, kit, "end", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, END_WATCH, .AskUnwatch { name: watch.name.clone() })
             }
             let finds = app.finds_of(watch.name)
             if !finds.is_empty() { v.col("finds-${watch.name}", ui.Box { h: .Hug }) { mut v => draw_finds(app, finds, width, mut v) } }
@@ -130,11 +134,27 @@ fn is_looking(watch: botbox.bots.Watch, now: i64) -> bool { watch.began > 0 && n
 fn watch_words(watch: botbox.bots.Watch, now: i64, ahead: i64) -> str {
     if is_looking(watch, now) { return LOOKS_NOW }
     let next = if watch.next <= now { LOOKS_NOW.lower() } else { "looks ${back_words(.Some(watch.next), now, ahead)}" }
-    if watch.failures > 0 { return "${watch.failures} failed, $next" }
-    if watch.known == 0 { return "New, $next" }
+    if watch.failures > 0 { return "${if watch.why == "" { "${watch.failures} failed" } else { as_sentence(botbox.bots.plain(watch.why)) }}, $next" }
+    if watch.read == 0 { return "New, $next" }
     let currency = if watch.currency == "" { "" } else { " ${botbox.bots.plain(watch.currency)}" }
     if watch.own > 0 { return "${cents_words(watch.own)}$currency, $next" }
-    "${watch.known} ${if watch.known == 1 { "offer" } else { "offers" }} from ${cents_words(watch.lowest)}$currency, $next"
+    let read = "${watch.read} ${if watch.read == 1 { "price" } else { "prices" }}"
+    if watch.words == "" { return "$read read, $next" }
+    if watch.fits == 0 { return "None of $read ${if watch.read == 1 { "fits" } else { "fit" }}, $next" }
+    "${watch.fits} of $read ${if watch.fits == 1 { "fits" } else { "fit" }}, from ${cents_words(watch.least)}$currency, $next"
+}
+
+priv fn as_sentence(words: str) -> str { if words == "" { "" } else { "${words[0..1].upper()}${words[1..]}" } }
+
+/// More lines under a price watch: its limit, and how much of a long list it reads.
+fn watch_notes(watch: botbox.bots.Watch) -> Vec<str> {
+    let notes: Vec<str> = []
+    let is_list = watch.read > 0 && watch.own == 0
+    if watch.limit > 0 { notes.push(if is_list && watch.words == "" { NEEDS_WORDS.clone() } else { "Tells you at ${cents_words(watch.limit)} or less" }) }
+    if !is_list || !watch.more { return notes }
+    let pages = if watch.pages <= 1 { "the first page" } else { "${watch.pages} pages" }
+    notes.push(if watch.closed { "The shop lets it read $pages only" } else { "Reads $pages, the list goes on" })
+    notes
 }
 
 /// Dollars and cents, rounded down.

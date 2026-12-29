@@ -627,6 +627,7 @@ priv fn record_end(bot: Bot, work: Work, end: Ending) needs { std.sys.Fs, std.sy
 
 /// Whether the person wrote something in it. In a group the words of other bots can come alone.
 priv fn is_from_person(work: Work) -> bool { work.routine == "" && (work.room.id == "" || work.message.lines().any({ line => line.starts_with(PERSON_LINE) })) }
+
 /// Writes down what routines have to say, with the line that says which one it is.
 priv fn write_news(bot: Bot, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
     let all = std.sync.Mutex.with(errand) { mut now => std.mem.take(mut now.news) }

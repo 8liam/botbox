@@ -247,7 +247,19 @@ test "a step in an app says what was done there" {
     assert about_deed("app_do", several) == "Ctrl+S"
     assert deed_tool("app_do", "{\"steps\":[]}") == "app_read"
     assert deed_tool("app_do", "{\"steps\":[{\"do\"") == "app_do"
-    assert deed_tool("browser_do", opens) == "browser_do"
+    assert deed_tool("browser_do", opens) == "browser_navigate"
+}
+
+test "a script of the bot is told in words" {
+    let reads = "{\"steps\":[{\"do\":\"script\",\"text\":\"async()=>{const u=1}\"}]}"
+    assert deed_tool("browser_do", reads) == "browser_evaluate" && about_deed("browser_do", reads) == ""
+    let several = "{\"steps\":[{\"do\":\"click\",\"on\":\"[r4]\"},{\"do\":\"script\",\"text\":\"() => document.title\"}],\"about\":\"lamps\"}"
+    assert deed_tool("browser_do", several) == "browser_do" && about_deed("browser_do", several) == "lamps"
+    // The engine cuts a long one.
+    assert about_deed("browser_do", "{\"steps\":[{\"do\":\"script\",\"text\":\"async()=>{const u") == ""
+    assert about_deed("browser_do", "{\"steps\":[{\"do\":\"open\",\"on\":\"https://shop.example/a\"},{\"do\":\"script\",\"text\":\"async") == "https://shop.example/a"
+    for (step, tool) in [("click", "browser_click"), ("type", "browser_type"), ("key", "browser_press_key"), ("tab", "browser_tabs"), ("yes", "browser_do")] { assert deed_tool("browser_do", "{\"steps\":[{\"do\":\"$step\"}]}") == tool }
+    assert deed_tool("browser_do", "{\"steps\":[]}") == "browser_snapshot"
 }
 
 test "a step ends with its run, and not with the next message" {
@@ -263,7 +275,7 @@ test "a step ends with its run, and not with the next message" {
 
 test "a price watch and what it says" {
     let watch = watch_in("lamps", "{\"address\":\"https://shop.example/\",\"rest\":3600,\"next\":7,\"failures\":1,\"seen\":[[\"b\",9],[\"a\",5]]}")
-    assert watch == .Some(Watch { name: "lamps", address: "https://shop.example/", next: 7, failures: 1, known: 2, lowest: 5 })
+    assert watch == .Some(Watch { name: "lamps", address: "https://shop.example/", next: 7, failures: 1, minutes: 60 })
     let parts = parts_of("""
         {"kind":"routine","name":"lamps","count":"2"}
         {"kind":"bot","text":"NOTHING"}
@@ -272,6 +284,36 @@ test "a price watch and what it says" {
         """)
     assert parts[1].piece == .Bot { text: "Nothing stands out." }
     assert parts[3].piece == .Bot { text: "NOTHING" }
+}
+
+test "a price watch has a limit and says how much it reads" {
+    let text = "{\"address\":\"https://shop.example/\",\"rest\":10800,\"next\":7,\"failures\":0,\"read\":38,\"limit\":18000,\"words\":\"philips 27\",\"fits\":2,\"least\":17900,\"pages\":1,\"more\":true,\"closed\":true,\"why\":\"\",\"seen\":[]}"
+    assert watch_in("a", text) == .Some(Watch { name: "a", address: "https://shop.example/", next: 7, failures: 0, minutes: 180, read: 38, limit: 18_000, words: "philips 27", fits: 2, least: 17_900, pages: 1, more: true, closed: true })
+}
+
+test "a look of a price watch is no work in the chat" {
+    assert !is_answering(true, WATCH_ROOM) && !is_answering(false, "") && is_answering(true, OWN_ROOM) && is_answering(true, "g1") && is_answering(true, "")
+}
+
+test "the order for a watch is a new one or a change" {
+    let wish = WatchWish { name: "lamps", address: "https://shop.example/", minutes: 60 }
+    assert wish.order("") == ["routine", "add", "lamps", "60", "https://shop.example/", "0", ""].to_vec()
+    wish.limit = "179.95"
+    wish.words = "desk lamp"
+    assert wish.order("old") == ["routine", "change", "old", "lamps", "60", "https://shop.example/", "179.95", "desk lamp"].to_vec()
+}
+
+test "what a watch says is laid out in lines, and the list of bots names the watch" {
+    let watch = "{\"kind\":\"routine\",\"name\":\"lamps\",\"count\":\"2\"}\n"
+    let find = "{\"kind\":\"bot\",\"text\":\"2. $$65, usually $$249: Kettle\\nLooks like an error, 2.50 more elsewhere.\\nhttps://shop.example/a\"}\n"
+    let parts = parts_of("{\"kind\":\"bot\",\"text\":\"1. A list\"}\n$watch$find")
+    assert parts[0].piece == .Bot { text: "1. A list" }
+    assert parts[2].piece == .Bot { text: "**$$65, usually $$249: Kettle**  \nLooks like an error, 2.50 more elsewhere.  \nhttps://shop.example/a" }
+    assert last_word(parts).0 == "lamps: $$65, usually $$249: Kettle"
+    // A look without a find does not put the last answer out of the list.
+    let quiet = parts_of("{\"kind\":\"bot\",\"text\":\"Done.\"}\n$watch{\"kind\":\"bot\",\"text\":\"NOTHING\"}")
+    assert last_word(quiet).0 == "Done."
+    assert parts_of("{\"kind\":\"routine\",\"name\":\"lamps\",\"count\":\"1\",\"why\":\"limit\"}")[0].piece == .Watch { name: "lamps", count: "1", why: "limit" }
 }
 
 test "the plan and the share of a day" {
@@ -371,8 +413,8 @@ test "a message that no answer can come to any more is seen as one" {
     let routine = "{\"kind\":\"routine\",\"name\":\"lamps\"}\n"
     let end = "{\"kind\":\"end\",\"why\":\"done\"}\n"
     let stop = "{\"kind\":\"end\",\"why\":\"stopped\"}\n"
-    for text in ["", end.clone(), "$person$end", "$person$person$stop", "$routine", "$person$routine$end", "$end$person$end"] { assert !is_unanswered(text) }
-    for text in [person, "$person$person$end", "$routine$person$end", "$person$end$person"] { assert is_unanswered(text) }
+    for text in ["", end.clone(), "$person$end", "$person$person$stop", "$routine", "$end$person$end"] { assert !is_unanswered(text) }
+    for text in [person, "$person$person$end", "$routine$person$end", "$person$end$person", "$person$routine$end"] { assert is_unanswered(text) }
 }
 
 test "a card in the talk says what it asked for" {

@@ -117,7 +117,7 @@ fn mention_in(line: str, start: u64, names: Vec<str>) -> Option<Mention> {
 /// The menu over the message box. The person can have put it away for this `@`.
 fn App.mention(app: App) -> Option<Mention> {
     let .Some(group) = app.group() else { return .None }
-    if app.page != .Talk || app.deleting || !app.text.is_focused() { return .None }
+    if app.page != .Talk || app.is_asked() || !app.text.is_focused() { return .None }
     let .Some(line) = app.text.line_to_caret() else { return .None }
     let mention = mention_in(line.text, line.start, [bot.name.clone() for bot in app.bots_of(group)])
     if mention is .Some(one) && app.hushed != .Some(one.start) { .Some(one.clone()) } else { .None }

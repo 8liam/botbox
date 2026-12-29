@@ -354,7 +354,8 @@ fn is_unanswered(talk: str) -> bool {
         let .Some(value) = parsed else { continue }
         match text_at(value, "kind") {
             "person" => open.push(true)
-            "routine" => open.push(false)
+            // It is written when its turn comes, so its end is the next one.
+            "routine" => { let _: Option<()> = try open.insert(0, false) }
             "end" => if text_at(value, "why") == WHY_STOPPED || text_at(value, "why") == WHY_BROKEN && text_at(value, "text") == LOST_ANSWER { open = [] } else { let _: Option<bool> = try open.remove(0) }
             _ => {}
         }
@@ -374,11 +375,17 @@ priv fn was_handed(folder: str, name: str, text: str) -> bool needs { std.sys.Fs
     false
 }
 
+/// What the engine says in the place of a room while only a price watch looks at a page.
+priv const WATCH_ROOM: str = ":"
+
+/// While only a price watch looks, nobody waits for an answer, and the chat says nothing of it.
+fn is_answering(busy: bool, room: str) -> bool { busy && room != WATCH_ROOM }
+
 /// Writes the word on a bot down when it is a new one.
 priv fn tell(home: Home, mut one: Kept, facts: Facts, next: Move, browsers: Vec<Browser>, why: str) needs { std.sys.Fs } {
-    let phase: Phase = if one.leaving > 0 { .Resting } else if one.started > 0 { .Starting } else if facts.ready { if facts.busy { .Working } else { .Ready } } else if facts.awake { .Starting }
+    let phase: Phase = if one.leaving > 0 { .Resting } else if one.started > 0 { .Starting } else if facts.ready { if is_answering(facts.busy, one.room) { .Working } else { .Ready } } else if facts.awake { .Starting }
         else if next == .Wait { .Waiting } else if one.note != "" && facts.due { .Failed } else { .Resting }
-    let room = if one.room == ENGINE_IS_OLD { "" } else { one.room.clone() }
+    let room = if one.room == ENGINE_IS_OLD || one.room == WATCH_ROOM { "" } else { one.room.clone() }
     // In a group the browser of a price watch would pass for the one of the turn.
     let shown = [browser.clone() for browser in browsers if !browser.watch || browser.asks() || room == "" || room == OWN_ROOM]
     let note = if phase == .Failed { one.note.clone() } else if phase == .Waiting { why.clone() } else { "" }

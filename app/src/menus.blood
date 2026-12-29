@@ -39,7 +39,7 @@ fn commands() -> Vec<Keyed> {
 /// What the command does now. None while it can do nothing.
 fn App.message_of(app: App, command: Command) -> Option<Msg> {
     // A question comes first: nothing else may open while it is there.
-    if app.deleting || app.clearing || app.seen.reach != .Open { return .None }
+    if app.is_asked() || app.seen.reach != .Open { return .None }
     let talks = app.page == .Talk
     match command {
         .Settings => if app.page != .Settings { .Some(.Settings) } else { .None }

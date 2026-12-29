@@ -78,7 +78,7 @@ priv fn App.lay_again(app: App, before: Vec<Laid>, wanted: Vec<Row>, width: f32)
 /// under all of it, and they stay off until all of it was on the screen.
 priv fn App.look_at_steps(mut app: App) {
     let before = std.mem.take(mut app.looked)
-    if app.page != .Talk || app.deleting || app.clearing || app.old != "" {
+    if app.page != .Talk || app.is_asked() || app.old != "" {
         app.looked = before
         return
     }
@@ -222,6 +222,17 @@ priv fn lay_person(text: str, theme: botbox.theme.Theme, bubble: f32) -> (Vec<bo
     ([page], height)
 }
 
+/// The line over what a price watch says.
+fn watch_heading(name: str, count: str, why: str) -> str {
+    let one = count == "1"
+    let saw = match why {
+        "limit" => if one { "found a price at your limit" } else { "found $count prices at your limit" }
+        "fall" => "saw the price fall"
+        _ => if one { "saw a new offer" } else { "saw $count new offers" }
+    }
+    "The price watch \"${botbox.bots.plain(name)}\" $saw."
+}
+
 /// Its button is in one row with the other one.
 priv fn has_sign_in(part: botbox.bots.Part) -> bool { part.piece is .Ended { why, .. } && signed_out(why) is .Some(_) }
 
@@ -273,8 +284,8 @@ priv fn lay_part(part: botbox.bots.Part, index: u64, unfolded: Vec<str>, theme: 
             let height = page.height + PART_GAP
             ([page], height)
         }
-        .Watch { name, count } => {
-            let page = botbox.prose.plain_page("The price watch \"${botbox.bots.plain(name)}\" saw ${if count == "1" { "a new offer" } else { "$count new offers" }}.", theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
+        .Watch { name, count, why } => {
+            let page = botbox.prose.plain_page(watch_heading(name, count, why), theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
             let height = page.height + PART_GAP
             ([page], height)
         }

@@ -28,8 +28,9 @@ pub enum Piece {
     Waits { text: str }
     /// The run is over, and not because the bot was done.
     Ended { why: str, text: str }
-    /// A price watch saw something new, and the bot looks into it.
-    Watch { name: str, count: str }
+    /// A price watch saw something new, and what comes next is about it. `why` is `limit` or `fall`, or
+    /// nothing when prices stood out and the bot looks into them.
+    Watch { name: str, count: str, why: str }
     /// From here on the bot does not remember what was before.
     Fresh
 }
@@ -63,8 +64,8 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
     if parts.len() > 0 && parts[parts.len() - 1].piece is .Waits(_) { parts.truncate(parts.len() - 1) }
     match text_at(value, "kind") {
         "person" => parts.push(Part { at, piece: .Person { text } })
-        "bot" => if text.trim() != "" { parts.push(Part { at, by, name, piece: .Bot { text: if is_no_find(parts, text) { NOTHING_FOUND } else { text } } }) }
-        "routine" => parts.push(Part { at, piece: .Watch { name: text_at(value, "name"), count: text_at(value, "count") } })
+        "bot" => if text.trim() != "" { parts.push(Part { at, by, name, piece: .Bot { text: if watch_over(parts, parts.len()) is .None { text } else if is_no_find(text) { NOTHING_FOUND } else { laid_out(text) } } }) }
+        "routine" => parts.push(Part { at, piece: .Watch { name: text_at(value, "name"), count: text_at(value, "count"), why: text_at(value, "why") } })
         "step" => if is_offer(text_at(value, "tool")) {
             if offer_in(text_at(value, "tool"), text_at(value, "about"), text_at(value, "id")) is .Some(offer) { parts.push(Part { at, piece: .Offers { id: text_at(value, "id"), offer: offer.clone() } }) }
         } else {
@@ -96,15 +97,44 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
 priv const NO_FIND: str = "NOTHING"
 priv const NOTHING_FOUND: str = "Nothing stands out."
 
-priv fn is_no_find(parts: Vec<Part>, text: str) -> bool {
-    if text.trim() != NO_FIND && text.trim() != "$NO_FIND." { return false }
-    let at = parts.len()
+priv fn is_no_find(text: str) -> bool { text.trim() == NO_FIND || text.trim() == "$NO_FIND." }
+
+/// The name of the price watch that the part at this place is about, if it is about one.
+priv fn watch_over(parts: Vec<Part>, place: u64) -> Option<str> {
+    let at = place
     while at > 0 {
         at -= 1
-        if parts[at].piece is .Watch { .. } { return true }
-        if parts[at].piece is .Person { .. } { return false }
+        match parts[at].piece {
+            .Watch { name, .. } => return .Some(name.clone())
+            .Person { .. } | .Fresh => return .None
+            _ => {}
+        }
     }
-    false
+    .None
+}
+
+/// What a watch says, each line as a line. The number in front is for the engine: it says which one of
+/// its list is meant.
+priv fn laid_out(text: str) -> str {
+    let lines: Vec<str> = []
+    for line in text.trim().split("\n") {
+        let plain = without_number(line.trim())
+        // Two spaces at the end of a line keep Markdown from joining it with the next one.
+        lines.push(if plain != line.trim() { "**${plain.replace("**", "")}**  " } else if plain == "" { "" } else { "$plain  " })
+    }
+    std.text.join(lines, "\n").trim_end()
+}
+
+/// `2. $$65: Lamp` becomes `$$65: Lamp`. 2.50 is a price.
+priv fn without_number(line: str) -> str {
+    let said = line.replace("**", "")
+    for sign in [". ", ") "] {
+        let found: Option<u64> = try said.find(sign)
+        let .Some(at) = found else { continue }
+        let number: Option<u64> = try std.text.parse_u64(said[0..at])
+        if number is .Some(_) { return said[at + sign.len()..].trim().clone() }
+    }
+    line.clone()
 }
 
 /// What had no answer when its run ended gets none any more.
@@ -150,17 +180,27 @@ priv fn is_answer_of(parts: Vec<Part>, id: str, tool: str) -> bool {
 
 /// One tool does everything in an app. The deed is what it did there: that it opened one, or its only step.
 priv const APP_TOOL: str = "app_do"
+priv const BROWSER_TOOL: str = "browser_do"
+/// The same for the browser, whose steps have tools of their own in older talks and in the window.
+priv const BROWSER_DEEDS: [(str, str); 9] = [
+    ("open", "browser_navigate"), ("click", "browser_click"), ("type", "browser_type"), ("choose", "browser_select_option"), ("secret", "browser_fill_secret"), ("key", "browser_press_key"), ("script", "browser_evaluate"),
+    ("tab", "browser_tabs"), ("tree", "browser_snapshot"),
+]
 
 priv fn deed_tool(tool: str, about: str) -> str {
-    let parsed: Option<std.json.Value> = if tool == APP_TOOL { try std.json.Value.parse(about) } else { .None }
+    let parsed: Option<std.json.Value> = if tool == APP_TOOL || tool == BROWSER_TOOL { try std.json.Value.parse(about) } else { .None }
     let .Some(value) = parsed else { return tool.clone() }
     let .Some(steps) = value.get_view("steps") else { return tool.clone() }
-    let .Some(first) = steps.at_view(0) else { return "app_read" }
-    if steps.len() == 1 || text_at(first, "do") == "open" { "app_${text_at(first, "do")}" } else { tool.clone() }
+    let .Some(first) = steps.at_view(0) else { return if tool == APP_TOOL { "app_read" } else { "browser_snapshot" } }
+    let step = text_at(first, "do")
+    if steps.len() > 1 && step != "open" { return tool.clone() }
+    if tool == APP_TOOL { return "app_$step" }
+    for (name, deed) in BROWSER_DEEDS { if name == step { return deed.clone() } }
+    tool.clone()
 }
 
 /// The one thing a person wants to know about a deed: the address, the words, the command.
-priv const TELLING: [str; 9] = ["url", "command", "text", "query", "path", "element", "values", "key", "time"]
+priv const TELLING: [str; 10] = ["url", "command", "on", "text", "query", "path", "element", "values", "key", "time"]
 
 priv fn about_deed(tool: str, about: str) -> str {
     let parsed: Option<std.json.Value> = try std.json.Value.parse(about)
@@ -189,13 +229,21 @@ fn asked_for(what: str, site: str) -> str {
     }
 }
 
+/// Steps whose words are for the browser and say nothing to a person.
+priv const SILENT_STEPS: [str; 5] = ["script", "tab", "request", "requests", "tree"]
+/// What only a script has in it.
+priv const CODE_SIGNS: [str; 5] = ["=>", "function", "document.", "const ", "return "]
+
+priv fn is_code(words: str) -> bool { CODE_SIGNS.any({ sign => words.contains(sign) }) }
+
 /// What several steps are about: the first address or words in them. A ref says nothing to a person.
 priv fn about_steps(steps: std.json.Value, about: str) -> str {
     for at in 0..steps.len() {
         let .Some(step) = steps.at_view(at) else { continue }
+        if SILENT_STEPS.any({ silent => silent == text_at(step, "do") }) { continue }
         for key in ["on", "text"] {
             let words = first_line(text_at(step, key))
-            if words != "" && !is_ref(words) { return words }
+            if words != "" && !is_ref(words) && !is_code(words) { return words }
         }
     }
     first_line(about)
@@ -235,7 +283,8 @@ priv fn about_cut_deed(about: str) -> str {
         let .Some(at) = found else { continue }
         let rest = about[at + start.len()..].clone()
         let end: Option<u64> = try rest.find("\"")
-        return first_line((if end is .Some(stop) { rest[0..stop].clone() } else { rest }).replace("\\n", "\n"))
+        let words = first_line((if end is .Some(stop) { rest[0..stop].clone() } else { rest }).replace("\\n", "\n"))
+        if key == "command" || !is_code(words) { return words }
     }
     ""
 }
@@ -308,7 +357,13 @@ priv fn last_said(parts: Vec<Part>) -> Option<(u64, str, Speaker)> {
             .Ended { why, text } => if why == WHY_TURNS { continue } else { (text.clone(), .Bot) }
             _ => continue
         }
-        if text.trim() != "" { return .Some((at, bare(first_line(text)), by)) }
+        if text.trim() == "" { continue }
+        // In the list nobody sees the line over it that says which watch it is.
+        if by == .Bot && watch_over(parts, at) is .Some(watch) {
+            if text == NOTHING_FOUND { continue }
+            return .Some((at, "$watch: ${bare(first_line(text))}", by))
+        }
+        return .Some((at, bare(first_line(text)), by))
     }
     .None
 }

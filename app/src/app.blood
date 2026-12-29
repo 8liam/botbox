@@ -47,8 +47,13 @@ enum Msg {
     AskFile
     WatchName { heard: botbox.input.Heard }
     WatchPage { heard: botbox.input.Heard }
+    WatchLimit { heard: botbox.input.Heard }
+    WatchWords { heard: botbox.input.Heard }
     Every { at: u64 }
     LookNow { name: str }
+    /// Opens the form of a price watch that is there.
+    EditWatch { name: str }
+    AskUnwatch { name: str }
     Unwatch { name: str }
     /// Opens the form of a message at a set time.
     NewTimed
@@ -139,7 +144,11 @@ struct App {
     look: u64 = 0
     watch_name: botbox.input.Field
     watch_page: botbox.input.Field
+    watch_limit: botbox.input.Field
+    watch_words: botbox.input.Field
     every: u64 = 0
+    /// The name of the watch that the form changes, or empty for a new one.
+    watched: str = ""
     /// The message at a set time in the form, empty for a new one. Its text and its time are in `job` and `name`.
     timed: str = ""
     /// The offer of the bot that the form began with, or empty.
@@ -175,6 +184,8 @@ struct App {
     clearing: bool = false
     /// The name of the password that the person is asked about before it is deleted.
     dropping: Option<str> = .None
+    /// The price watch that the person is asked about before it ends, or empty.
+    ending: str = ""
     /// The person wants the mouse of the browser on the screen.
     control: bool = false
     /// The name of the browser that was on the screen when the person took its mouse. It stays that one.
@@ -238,7 +249,7 @@ struct Shown {
 fn App.new(kit: botbox.widgets.Kit, size: Room) -> App needs { botbox.input.Glyphs } {
     App {
         kit, size, text: botbox.input.Field.new("", box_shape(kit, 400.0)), name: botbox.widgets.one_line(""), job: botbox.widgets.many_lines("", FORM), sites: botbox.widgets.many_lines("", FORM)
-        share: botbox.widgets.one_line(""), watch_name: botbox.widgets.one_line(""), watch_page: botbox.widgets.one_line("")
+        share: botbox.widgets.one_line(""), watch_name: botbox.widgets.one_line(""), watch_page: botbox.widgets.one_line(""), watch_limit: botbox.widgets.one_line(""), watch_words: botbox.widgets.one_line("")
         written: botbox.bots.Memory.new()
     }
 }
@@ -345,7 +356,7 @@ fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked 
 fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
     let (now, front) = (app.now_ns, app.in_front && app.in_sight)
     let tended = app.text.tend(now, host, front).with(app.name.tend(now, host, front)).with(app.job.tend(now, host, front)).with(app.sites.tend(now, host, front))
-        .with(app.share.tend(now, host, front)).with(app.watch_name.tend(now, host, front)).with(app.watch_page.tend(now, host, front))
+        .with(app.share.tend(now, host, front)).with(app.watch_name.tend(now, host, front)).with(app.watch_page.tend(now, host, front)).with(app.watch_limit.tend(now, host, front)).with(app.watch_words.tend(now, host, front))
     for card in 0..app.fillings.len() { for at in 0..app.fillings[card].fields.len() { tended = tended.with(app.fillings[card].fields[at].tend(now, host, front)) } }
     if !tended.focused { let _ = ui.WindowHost.set_ime_cursor(host, [ui.ImeCursor.inactive()]) }
     tended
@@ -397,6 +408,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.deleting = false
         app.clearing = false
         app.dropping = .None
+        app.ending = ""
     }
     app.give_back()
     app.open_first()
@@ -413,6 +425,9 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
 priv fn App.was_just_made(app: App) -> bool {
     app.wall_ns - botbox.bots.time_of(app.open) < MAKING_GRACE_NS
 }
+
+/// A question lies over the window and comes first.
+fn App.is_asked(app: App) -> bool { app.deleting || app.clearing || app.ending != "" }
 
 fn App.say(mut app: App, text: str) { app.toast = .Some((text.clone(), app.now_ns)) }
 
@@ -525,16 +540,23 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Share(heard) => if app.share.receive(heard) == .Submitted { app.save_form() }
         .Model(at) => app.model = at
         .Look(at) => app.look = at
-        .NewWatch => app.open_watch("", "")
+        .NewWatch => app.open_watch("", botbox.bots.WatchWish { name: "", address: "", minutes: EVERY[0].0 })
         .TakeOffer(offer) => app.take_offer(offer)
         .Restart => app.wants_restart = true
         .AskFile => app.wants_file = true
         .SaveFile { bot, file } => app.saves = .Some((bot.clone(), file.clone()))
         .WatchName(heard) => if app.watch_name.receive(heard) == .Submitted { app.save_form() }
         .WatchPage(heard) => if app.watch_page.receive(heard) == .Submitted { app.save_form() }
+        .WatchLimit(heard) => if app.watch_limit.receive(heard) == .Submitted { app.save_form() }
+        .WatchWords(heard) => if app.watch_words.receive(heard) == .Submitted { app.save_form() }
+        .EditWatch(name) => app.edit_watch(name)
+        .AskUnwatch(name) => app.ending = name.clone()
         .Every(at) => app.every = at
         .LookNow(name) => app.orders.push(.LookNow { id: app.open.clone(), name: name.clone() })
-        .Unwatch(name) => app.orders.push(.Unwatch { id: app.open.clone(), name: name.clone() })
+        .Unwatch(name) => {
+            app.ending = ""
+            app.orders.push(.Unwatch { id: app.open.clone(), name: name.clone() })
+        }
         .NewTimed => app.open_timed(.None)
         .EditTimed(name) => if app.seen.more.times.find({ timed => timed.name == name }) is .Some(timed) { app.open_timed(.Some(timed.clone())) }
         .DropTimed(name) => app.orders.push(.Unschedule { id: app.open.clone(), name: name.clone() })
@@ -616,6 +638,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.clearing = false
             app.dropping = .None
             if app.old == "" && app.page == .Talk { app.focus = .Some(box_id()) }
+            app.ending = ""
         }
         .CloseToast => app.toast = .None
         .OpenSettings => app.wants_settings = true
@@ -641,7 +664,7 @@ fn App.send(mut app: App) needs { botbox.input.Glyphs } {
 
 fn App.can_save(app: App) -> bool {
     match app.page {
-        .Watch => plain_name(app.watch_name.text().to_owned()) != "" && app.watch_page.text().trim() != ""
+        .Watch => app.watch_in_form() is .Some(_)
         .Timed => app.timed_in_form() is .Some(_)
         .NewGroup | .EditGroup => app.name.text().trim() != "" && app.picked.len() >= LEAST_MEMBERS
         _ => app.name.text().trim() != ""
@@ -656,7 +679,12 @@ priv fn App.leave_form(mut app: App) {
 priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
     if !app.can_save() || app.page == .New && app.seen.setup != .Ready { return }
     if app.page == .Watch {
-        app.orders.push(.Watch { id: app.open.clone(), name: plain_name(app.watch_name.text().to_owned()), address: app.watch_page.text().trim(), minutes: EVERY[app.every].0 })
+        let .Some(wish) = app.watch_in_form() else { return }
+        if wish.name != app.watched && app.seen.more.watches.any({ watch => watch.name == wish.name }) {
+            app.say("There is a price watch with this name already. Choose another name.")
+            return
+        }
+        app.orders.push(.Watch { id: app.open.clone(), was: app.watched.clone(), wish: wish.clone() })
         app.leave_form()
         return
     }

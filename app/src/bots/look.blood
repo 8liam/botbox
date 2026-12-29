@@ -53,8 +53,8 @@ pub enum Order {
     /// A message at a set time, a new one or another text or time for one.
     Schedule { id: str, timed: Timed }
     Unschedule { id: str, name: str }
-    /// A new price watch.
-    Watch { id: str, name: str, address: str, minutes: u64 }
+    /// A new price watch, or another form of the one that is called `was` now.
+    Watch { id: str, was: str, wish: WatchWish }
     LookNow { id: str, name: str }
     Unwatch { id: str, name: str }
     ForgetNotes { id: str }
@@ -511,7 +511,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .UseModel { id, model } => std.sys.Fs.write_atomic("${home.bot(id)}/$MODEL_FILE", "$model\n")?
             .Schedule { id, timed } => keep_timed(folder_of_talk(home, id), timed)?
             .Unschedule { id, name } => drop_timed(folder_of_talk(home, id), name)?
-            .Watch { id, name, address, minutes } => ask_engine(home, id, ["routine", "add", name.clone(), "$minutes", address.clone()])?
+            .Watch { id, was, wish } => ask_engine(home, id, wish.order(was))?
             .LookNow { id, name } => ask_engine(home, id, ["routine", "run", name.clone()])?
             .Unwatch { id, name } => ask_engine(home, id, ["routine", "remove", name.clone()])?
             .ForgetNotes(id) => {

@@ -38,13 +38,21 @@ fn App.finds_of(app: App, watch: str) -> Vec<Find> {
 
 fn finds_in(text: str, at: i64) -> Vec<Find> {
     let finds: Vec<Find> = []
+    // The first line of a paragraph names the thing. More can stand between it and the link.
     let before = ""
+    let begins = true
     for line in text.lines() {
         if finds.len() == MOST_FINDS { break }
-        let .Some(address) = address_in(line) else {
-            before = without_signs(line)
+        if line.trim() == "" {
+            begins = true
             continue
         }
+        let .Some(address) = address_in(line) else {
+            if begins { before = without_signs(line) }
+            begins = false
+            continue
+        }
+        begins = true
         let own = trimmed(without_signs(without_link(line, address)).replace(", ,", ","))
         // The link can stand on a line of its own under the words.
         let said = if own == "" { trimmed(before) } else { own }
@@ -92,7 +100,7 @@ priv fn address_in(line: str) -> Option<str> {
     if site_of(address) == "" { .None } else { .Some(address) }
 }
 
-priv fn site_of(address: str) -> str {
+fn site_of(address: str) -> str {
     let rest = address["https://".len()..].clone()
     let host = rest.split("/")[0].split("?")[0].split("#")[0].clone()
     // What stands before an @ is no site.
