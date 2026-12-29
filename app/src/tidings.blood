@@ -73,7 +73,7 @@ priv fn stands_in(app: App) -> Vec<Stand> {
     for group in app.seen.groups {
         stands.push(Stand {
             id: group.id.clone(), title: in_brief(group.name), body: in_brief(app.words_about_group(group)), asks: [], awake: true
-            rests: group.turn is .None && group.unsent.is_empty(), news: app.has_news(group), last_at: group.last_at
+            rests: group.turns.is_empty() && group.unsent.is_empty(), news: app.has_news(group), last_at: group.last_at
         })
     }
     stands

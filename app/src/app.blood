@@ -247,24 +247,36 @@ fn App.browser(app: App) -> Option<botbox.bots.Browser> {
     let .Some(bot) = app.bot() else { return .None }
     // Another browser of the bot that asks for the person must not get their hand.
     if app.control && app.driven != "" { return if bot.now.browsers.find({ one => one.name == app.driven }) is .Some(browser) { .Some(browser.clone()) } else { .None } }
-    shown_of(bot)
+    shown_of(bot.now.browsers)
 }
 
-/// The browser on the screen and its bot, which in a group is the one that has the turn.
+/// The browser on the screen and its bot. In a group that is the bot that asks the person or has their
+/// hand, else the first one at work with a page open.
 fn App.live(app: App) -> Option<(botbox.bots.Bot, botbox.bots.Browser)> {
     if app.page != .Talk || app.old != "" && app.bot() is .None { return .None }
     if app.bot() is .Some(bot) { return if app.browser() is .Some(browser) { .Some((bot.clone(), browser)) } else { .None } }
-    let worker: Option<botbox.bots.Bot> = if app.group() is .Some(group) && group.turn is .Some(turn) && app.is_on(turn) { app.bot_named(turn.bot) } else { .None }
-    if worker is .Some(bot) && shown_of(bot) is .Some(browser) { .Some((bot.clone(), browser.clone())) } else { .None }
+    let .Some(group) = app.group() else { return .None }
+    let first: Option<(botbox.bots.Bot, botbox.bots.Browser)> = .None
+    for turn in app.turns_on(group) {
+        let .Some(bot) = app.bot_named(turn.bot) else { continue }
+        let .Some(browser) = shown_of(bot.browsers_in(turn)) else { continue }
+        // Another bot that asks for the person must not get their hand.
+        if app.control && app.driven != "" { if browser.name == app.driven { return .Some((bot.clone(), browser)) } else { continue } }
+        if needs_hand(browser) { return .Some((bot.clone(), browser)) }
+        if first is .None { first = .Some((bot.clone(), browser)) }
+    }
+    first
 }
 
+priv fn needs_hand(browser: botbox.bots.Browser) -> bool { browser.step is .Some(_) || browser.asked is .Some(_) || browser.mine }
+
 /// One that needs the person or has their hand, else the one used last.
-priv fn shown_of(bot: botbox.bots.Bot) -> Option<botbox.bots.Browser> {
-    if bot.now.browsers.is_empty() { return .None }
-    for browser in bot.now.browsers { if browser.step is .Some(_) || browser.asked is .Some(_) || browser.mine { return .Some(browser.clone()) } }
+priv fn shown_of(browsers: Vec<botbox.bots.Browser>) -> Option<botbox.bots.Browser> {
+    if browsers.is_empty() { return .None }
+    for browser in browsers { if needs_hand(browser) { return .Some(browser.clone()) } }
     // A price watch has a browser of its own, and the one of the talk may still be empty then.
-    let best = bot.now.browsers[0].clone()
-    for browser in bot.now.browsers { if (browser.used ?? 0) > (best.used ?? 0) { best = browser.clone() } }
+    let best = browsers[0].clone()
+    for browser in browsers { if (browser.used ?? 0) > (best.used ?? 0) { best = browser.clone() } }
     if best.used == .Some(0) { .None } else { .Some(best) }
 }
 

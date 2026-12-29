@@ -14,13 +14,13 @@ fn App.bot_named(app: App, id: str) -> Option<botbox.bots.Bot> {
 
 /// Whether the bot of the open talk, or one in the open group, is at work.
 fn App.is_working(app: App) -> bool {
-    if app.group() is .Some(group) { return group.turn is .Some(turn) && app.is_on(turn) }
+    if app.group() is .Some(group) { return !app.turns_on(group).is_empty() }
     app.bot() is .Some(bot) && bot.now.phase == .Working && app.group_at_work(bot.id) is .None
 }
 
 /// The group that a bot works for now, instead of its own talk.
 fn App.group_at_work(app: App, bot: str) -> Option<botbox.bots.Group> {
-    for group in app.seen.groups { if group.turn is .Some(turn) && turn.bot == bot && app.is_on(turn) { return .Some(group.clone()) } }
+    for group in app.seen.groups { if app.turns_on(group).any({ turn => turn.bot == bot }) { return .Some(group.clone()) } }
     .None
 }
 
@@ -28,6 +28,12 @@ fn App.group_at_work(app: App, bot: str) -> Option<botbox.bots.Group> {
 fn App.is_on(app: App, turn: botbox.bots.Turn) -> bool {
     turn.handed && app.bot_named(turn.bot) is .Some(bot) && (bot.now.room == "" || bot.now.room == turn.room)
 }
+
+/// The turns of a group that its bots work on now.
+fn App.turns_on(app: App, group: botbox.bots.Group) -> Vec<botbox.bots.Turn> { [turn.clone() for turn in group.turns if app.is_on(turn)] }
+
+/// What the bot asks the person for in this turn.
+priv fn asking(bot: botbox.bots.Bot, turn: botbox.bots.Turn) -> Vec<botbox.bots.Browser> { [browser.clone() for browser in bot.browsers_in(turn) if browser.step is .Some(_) || browser.asked is .Some(_)] }
 
 /// What the list says about a bot. Its last message has nothing to do with its work for a group.
 fn App.words_about_bot(app: App, bot: botbox.bots.Bot) -> str {
@@ -37,9 +43,8 @@ fn App.words_about_bot(app: App, bot: botbox.bots.Bot) -> str {
 
 /// The bot that asks the person for something in its turn.
 fn App.asking_in(app: App, group: botbox.bots.Group) -> Option<botbox.bots.Bot> {
-    let .Some(turn) = group.turn else { return .None }
-    let .Some(bot) = app.bot_named(turn.bot) else { return .None }
-    if app.is_on(turn) && bot.asks() { .Some(bot.clone()) } else { .None }
+    for turn in app.turns_on(group) { if app.bot_named(turn.bot) is .Some(bot) && !asking(bot, turn).is_empty() { return .Some(bot.clone()) } }
+    .None
 }
 
 /// The names of the members, in the order in which they answer.
@@ -60,9 +65,18 @@ fn App.words_about_group(app: App, group: botbox.bots.Group) -> str {
     let said = brief(botbox.bots.plain(group.last))
     match group.last_by {
         .Bot => "${botbox.bots.plain(group.last_name)}: $said"
-        .Person => if group.turn is .Some(turn) && app.is_on(turn) { "${botbox.bots.plain(turn.name)} is at work on \"$said\"" } else { "You: $said" }
+        .Person => {
+            let names = [botbox.bots.plain(turn.name) for turn in app.turns_on(group)]
+            if names.is_empty() { "You: $said" } else { "${who_are(names)} at work on \"$said\"" }
+        }
         .Nobody => if group.unsent.is_empty() { "waits for its first message." } else { "has your message." }
     }
+}
+
+/// The names in a sentence, with the right verb.
+priv fn who_are(names: Vec<str>) -> str {
+    let last = names.len() - 1
+    if last == 0 { "${names[0]} is" } else { "${std.text.join(names[0..last].to_vec(), ", ")} and ${names[last]} are" }
 }
 
 fn App.has_news(app: App, group: botbox.bots.Group) -> bool { group.last_by == .Bot && group.last_at > app.seen_until(group.id, group.read_at) }
@@ -176,18 +190,24 @@ fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
     }
     if app.old != "" { return rows }
     for text in group.unsent { rows.push(.Unsent { text: text.clone() }) }
-    let .Some(turn) = group.turn else { return rows }
-    let .Some(bot) = app.bot_named(turn.bot) else { return rows }
-    if app.asking_in(group) is .Some(_) {
+    // Those that ask stand first, for the others go on without the person.
+    for turn in app.turns_on(group) {
+        let .Some(bot) = app.bot_named(turn.bot) else { continue }
+        let browsers = asking(bot, turn)
+        if browsers.is_empty() { continue }
         if speaker != bot.id || !group.unsent.is_empty() { rows.push(.Head { bot: bot.id.clone(), name: bot.name.clone() }) }
-        for browser in bot.now.browsers {
+        speaker = bot.id.clone()
+        for browser in browsers {
             if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) }
             if browser.asked is .Some(site) { rows.push(.Check { bot: bot.id.clone(), browser: browser.name.clone(), site: site.clone() }) }
         }
-        return rows
     }
-    // Still at something else: its own talk, or another group.
-    let phase: botbox.bots.Phase = if turn.handed && !app.is_on(turn) { .Ready } else if turn.handed || bot.now.phase is .Ready | .Working { .Working } else if bot.now.phase == .Waiting { .Waiting } else { .Starting }
-    rows.push(.Doing { phase, note: "", since: 0, name: botbox.bots.plain(bot.name) })
+    for turn in group.turns {
+        let .Some(bot) = app.bot_named(turn.bot) else { continue }
+        if app.is_on(turn) && !asking(bot, turn).is_empty() { continue }
+        // Still at something else: its own talk, or another group.
+        let phase: botbox.bots.Phase = if turn.handed && !app.is_on(turn) { .Ready } else if turn.handed || bot.now.phase is .Ready | .Working { .Working } else if bot.now.phase == .Waiting { .Waiting } else { .Starting }
+        rows.push(.Doing { phase, note: "", since: if phase == .Waiting { bot.now.since } else { 0 }, ahead: bot.now.ahead, name: botbox.bots.plain(bot.name) })
+    }
     rows
 }

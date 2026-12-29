@@ -366,7 +366,9 @@ const MAKING: str = "Making a sealed computer for this bot. That takes about ten
 const STARTING: str = "Starting its computer"
 const WORKING: str = "Working"
 const QUEUED: str = "Waits for the bot"
-const NO_ROOM: str = "Two bots run already. This one starts as soon as one of them is done."
+const WAITING: str = "Waiting for room"
+/// A member of a group whose turn comes after the ones that run.
+const NEXT: str = "Next"
 const EMPTY_TITLE: str = "Ready when you are"
 const EMPTY_DETAIL: str = "Say what the bot should do. Its computer starts with your first message and turns off when it is done."
 const TAKE_OVER: str = "Take over"

@@ -17,9 +17,6 @@ pub struct Group {
     pub last_name: str = ""
     pub last_at: i64 = 0
     pub read_at: i64 = 0
-    /// The turn to show where there is room for one only: of a bot that asks the person for something in it,
-    /// else the first one that a bot has taken.
-    pub turn: Option<Turn> = .None
     /// All turns that go on now, in the order of the group.
     pub turns: Vec<Turn> = []
     /// Bots that get a turn after these.

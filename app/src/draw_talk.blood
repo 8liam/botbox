@@ -186,7 +186,7 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
         }
         .Unsent(_) => draw_person(laid.pages[0], if app.group() is .Some(_) { GROUP_QUEUED } else { QUEUED }, kit, mut v)
         .Step { bot, browser, step } => draw_step(app, bot, browser, step, laid, width, mut v)
-        .Doing { phase, since, name, .. } => draw_doing(app, phase, since, name, laid.pages[0], width, mut v)
+        .Doing { phase, since, ahead, name, .. } => draw_doing(app, phase, since, ahead, name, laid.pages[0], width, mut v)
         .Head { bot, name } => draw_head(app, bot, name, mut v)
         .Earlier => v.row("earlier", ui.Box { h: .Hug, justify: .Center }) { mut v =>
             botbox.widgets.button(mut v, kit, "show", botbox.widgets.Button { label: SHOW_EARLIER, kind: .Ghost }, .Earlier)
@@ -329,13 +329,13 @@ priv fn draw_ended(kit: botbox.widgets.Kit, why: str, page: botbox.prose.Page, w
     }
 }
 
-priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, name: str, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
+priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, ahead: u64, name: str, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let group: Option<botbox.bots.Group> = if app.bot() is .Some(bot) { app.group_at_work(bot.id) } else { .None }
-    let words = if name != "" { doing_words(phase, name) } else if phase == .Working && group is .Some(one) { "At work in \"${botbox.bots.plain(one.name)}\"" } else { match phase {
+    let words = if name != "" { "${doing_words(phase, name)}${if phase == .Waiting { line_words(since, ahead, app.wall_ns) } else { "" }}" } else if phase == .Working && group is .Some(one) { "At work in \"${botbox.bots.plain(one.name)}\"" } else { match phase {
         .Making => MAKING
-        .Waiting => NO_ROOM
+        .Waiting => "$WAITING${line_words(since, ahead, app.wall_ns)}"
         .Starting => STARTING
         .Failed => "Its computer did not start. The next try comes by itself."
         _ => if since > 0 { "$WORKING for ${took(since, app.wall_ns)}" } else { WORKING }
@@ -357,10 +357,15 @@ priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, name: str, pa
     }
 }
 
+/// How long a bot has waited for its computer, and who gets one before it.
+fn line_words(since: i64, ahead: u64, now: i64) -> str {
+    "${if since > 0 { " for ${took(since, now)}" } else { "" }}, ${if ahead == 0 { "next in line" } else { "$ahead before it" }}"
+}
+
 /// The same in a group, where it needs a name.
 fn doing_words(phase: botbox.bots.Phase, name: str) -> str {
     match phase {
-        .Waiting => "$name starts as soon as another bot is done"
+        .Waiting => "$name waits for room"
         .Starting => "$name is starting its computer"
         .Ready => "$name finishes something else first"
         _ => "$name is working"

@@ -77,7 +77,7 @@ priv fn draw_nap(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>
     let words = match bot.now.phase {
         .Making | .Starting => "Its computer is starting"
         .Ready | .Working => "No page is open"
-        .Waiting => "Starts as soon as another bot is done"
+        .Waiting => if bot.now.ahead == 0 { "Next in line for a computer" } else { "${bot.now.ahead} before it in line" }
         .Failed => "Its computer did not start"
         .Resting => if back == "" { "Its computer is off" } else { "Back $back" }
     }

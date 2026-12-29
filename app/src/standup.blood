@@ -37,7 +37,7 @@ fn words_about(bot: botbox.bots.Bot) -> str {
     let said = brief(botbox.bots.plain(bot.last))
     match bot.now.phase {
         .Making => return "is getting its computer ready."
-        .Waiting => return "starts as soon as another bot is done."
+        .Waiting => return if bot.now.ahead == 0 { "is next in line for a computer." } else { "waits for a computer, ${bot.now.ahead} before it." }
         .Starting => return "is starting its computer."
         .Failed => return "could not start its computer."
         .Working => return if bot.last_by == .Bot { said } else { "is at work on \"$said\"" }

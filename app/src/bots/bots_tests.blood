@@ -121,9 +121,6 @@ test "in a group the browser of a price watch is nobody's turn" {
     let turn = Turn { bot: "w", name: "Wick", id: "1-w", room: "g", handed: true }
     assert [one.name.clone() for one in bot.browsers_in(turn)] == ["a"] && bot.asks()
     assert bot.browsers_in(Turn { room: "h", ..turn.clone() }).is_empty() && bot.browsers_in(Turn { handed: false, ..turn.clone() }).is_empty()
-    let other = Turn { bot: "x", id: "1-x", ..turn.clone() }
-    let bots: Vec<Bot> = [bot]
-    assert turn_to_show([other.clone(), turn.clone()], bots) == .Some(turn) && turn_to_show([other.clone()], bots) == .Some(other) && turn_to_show([], bots) is .None
 }
 
 test "an idle bot makes room, and one that works or asks does not" {
