@@ -333,6 +333,18 @@ priv fn turn_tabs(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     if said is .Some(message) { tabs_in(text_of(message)) } else { (0, 0) }
 }
 
+/// The same while a page that nobody sees may have a dialog open, which keeps the browser from
+/// answering. The dialog is dismissed first.
+priv fn turn_side_tabs(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, action: str) -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let tabs = turn_tabs(client, mut child, mut sitting, action)?
+    for _ in 0..SIDE_DIALOGS {
+        if tabs.1 > 0 { break }
+        let _ = ask_browser(client, mut child, mut sitting, "browser_handle_dialog", "{\"accept\":false}")?
+        tabs = turn_tabs(client, mut child, mut sitting, action)?
+    }
+    tabs
+}
+
 /// Waits until the tab in front has left `left`, and reads what came.
 priv fn read_arrival(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, left: str, text: str) -> Found needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let script = read_script(Wish { left: left.clone(), moved: false, all: text != "", refs: false, text: text.clone(), regex: "" })
@@ -361,10 +373,15 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     let parts: Vec<str> = []
     for address in asked { if known_refusal(folder, address)? is .Some(why) { parts.push("== $address\n$why") } else { addresses.push(address.clone()) } }
     if addresses.is_empty() { return std.text.join(parts, "\n\n") }
-    let (own, first) = turn_tabs(client, mut child, mut sitting, "\"list\"")?
+    let listed = if ask_browser(client, mut child, mut sitting, "browser_tabs", "{\"action\":\"list\"}")? is .Some(message) { text_of(message) } else { "" }
+    if listed.contains("handled by browser_handle_dialog") { return "Nothing was opened: the page has a dialog open. browser_handle_dialog answers it." }
+    let (own, first) = tabs_in(listed)
     let left: Vec<str> = []
-    for address in addresses {
-        let _ = turn_tabs(client, mut child, mut sitting, "\"new\"")?
+    // All tabs are there before the first page can open one of its own between them.
+    for _ in addresses { let _ = turn_tabs(client, mut child, mut sitting, "\"new\"")? }
+    for at in 0..addresses.len() {
+        let address = addresses[at].clone()
+        let _ = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
         let known = if search == "" { "" } else { search_of(sitting, address) }
         let _ = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(go_script(if known == "" { address } else { known }, search))}}")?
         left.push("about:blank")
@@ -372,7 +389,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     let lost: Vec<u64> = []
     for at in 0..addresses.len() {
         if search == "" || search_of(sitting, addresses[at]) != "" { continue }
-        let _ = turn_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
+        let _ = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
         let started = std.sys.Clock.now()
         let place = ""
         while place == "" && std.sys.Clock.now() - started < SIDE_LIMIT_NS {
@@ -391,7 +408,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     }
     let prices: Vec<(u64, str)> = []
     for at in 0..addresses.len() {
-        let _ = turn_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
+        let _ = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
         let found = read_arrival(client, mut child, mut sitting, left[at], text)?
         note_state(folder, found)?
         let sheet = sheet_of(found.answer)
@@ -406,11 +423,11 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
         parts.push("== ${at + 1}. ${if found.standing == .Unread { addresses[at].clone() } else { sheet_head(sheet) }}\n$page")
     }
     // Pages can have opened tabs of their own behind these.
-    let (_, count) = turn_tabs(client, mut child, mut sitting, "\"list\"")?
-    for back in 0..count - first { let _ = turn_tabs(client, mut child, mut sitting, "\"close\",\"index\":${count - 1 - back}")? }
-    let _ = turn_tabs(client, mut child, mut sitting, "\"select\",\"index\":$own")?
+    let (_, count) = turn_side_tabs(client, mut child, mut sitting, "\"list\"")?
+    if count > first { for back in 0..count - first { let _ = turn_side_tabs(client, mut child, mut sitting, "\"close\",\"index\":${count - 1 - back}")? } }
+    let (_, rest) = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":$own")?
     if !prices.is_empty() { parts.push(lowest_text(prices)) }
-    "${std.text.join(parts, "\n\n")}\n\n[These pages are closed again. browser_navigate opens one to use it.]"
+    "${std.text.join(parts, "\n\n")}\n\n[${if rest == first { "These pages are closed again. browser_navigate opens one to use it." } else { "Some of these pages are still open. browser_tabs lists them." }}]"
 }
 
 /// What the desk reads for the agent. None when the step is the browser server's own.

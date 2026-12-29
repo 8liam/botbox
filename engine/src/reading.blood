@@ -9,6 +9,8 @@ priv struct Mark {
     /// A selector that led to it.
     path: str
     same: str
+    /// The words around it, when other things on the page are the same. Nothing for the only one.
+    near: str
 }
 
 /// What the agent has read so far, so that its refs mean something.
@@ -27,7 +29,7 @@ priv struct Sheet {
     title: str
     status: u64
     lines: Vec<str>
-    marks: Vec<(str, str)>
+    marks: Vec<Mark>
     /// The lowest prices in its lists, in cents and in words. Empty for a page with few prices.
     lowest: Vec<(u64, str)>
 }
@@ -74,7 +76,14 @@ priv const WAYS: str = r#"
     const typed = one.matches('textarea,select,[contenteditable],input:not([type=submit]):not([type=button])');
     const words = one.getAttribute('aria-label') || (typed ? one.placeholder || one.type : one.innerText || one.value || one.title);
     return [one.tagName, one.getAttribute('href') || one.getAttribute('name') || one.id, clean(words)].join(' ').slice(0, 200);
-  };"#
+  };
+  // The nearest words around it that are not its own, such as those of its row in a table.
+  const nearOf = one => {
+    const own = clean(one.textContent).length;
+    for (let at = one.parentElement; at; at = at.parentElement) { const words = clean(at.textContent); if (words.length > own) return words.slice(0, 200); }
+    return '';
+  };
+  const leads = one => one.matches('a[href]') && !/^\s*(#|javascript:)/i.test(one.getAttribute('href'));"#
 
 /// Reads the page once it stands still. `GIVEN` is a `Wish`, `WAYS` the text above, and `PAGE` the
 /// question about the state of the page. Menus and footers are left out, a thing in a list becomes
@@ -378,8 +387,11 @@ async () => {
     if (found) priced.push([+found[2].replace(/,(\d\d)$/, '.$1').replace(/,/g, ''), `${found[1]}${found[2]} ${line.replace(/\ue000\d+\ue001/g, '').slice(2).split(' | ')[0].trim().slice(0, 240)}`]);
   }
   const lowest = priced.length < 8 ? [] : priced.sort((one, other) => one[0] - other[0]).slice(0, 3).map(one => [Math.round(one[0] * 100), one[1]]);
-  const kept = [];
-  shown = shown.map(line => line.replace(/\ue000(\d+)\ue001/g, (_, at) => { kept.push([pathOf(marks[at]), sameOf(marks[at])]); return `\ue000${kept.length - 1}\ue001`; }));
+  const kept = [], twins = new Map();
+  shown = shown.slice(0, given.lines);
+  for (const one of marks) twins.set(sameOf(one), (twins.get(sameOf(one)) || 0) + 1);
+  const markOf = one => [pathOf(one), sameOf(one), twins.get(sameOf(one)) > 1 && !leads(one) ? nearOf(one) : ''];
+  shown = shown.map(line => line.replace(/\ue000(\d+)\ue001/g, (_, at) => { kept.push(markOf(marks[at])); return `\ue000${kept.length - 1}\ue001`; }));
   // Shops tell search engines what a thing is and costs.
   const facts = [];
   const goods = value => {
@@ -391,25 +403,26 @@ async () => {
     if (price) facts.push(clean(`The page's data for search engines: ${value.name}, ${offer.priceCurrency || ''} ${price}${offer.availability ? `, ${String(offer.availability).split('/').pop()}` : ''}`).slice(0, 300));
   };
   for (const one of [...doc.querySelectorAll('script[type="application/ld+json"]')].slice(0, 12)) try { goods(JSON.parse(one.textContent)); } catch { }
-  return { ...(PAGE)(), name: doc.title, lines: [...facts, ...shown], marks: kept, lowest };
+  return { ...(PAGE)(), name: doc.title.slice(0, 300), lines: [...facts, ...shown], marks: kept, lowest };
   } catch (error) {
-    const page = { ...(PAGE)(), name: doc.title };
+    const page = { ...(PAGE)(), name: doc.title.slice(0, 300) };
     if (given.find) return { ...page, lines: [`(${error.message})`], marks: [] };
-    return { ...page, lines: doc.body ? doc.body.innerText.split('\n').map(clean).filter(Boolean) : [], marks: [] };
+    return { ...page, lines: doc.body ? doc.body.innerText.split('\n').map(line => clean(line).slice(0, 1500)).filter(Boolean).slice(0, given.lines) : [], marks: [] };
   }
 }"#
 
-/// Finds the things behind refs of the agent. `ASKED` holds the place, the path and the rest of each.
-/// Where the page has moved them, the one thing that is still the same is taken.
+/// Finds the things behind refs of the agent. `ASKED` holds the fields of a `Mark` for each. Where the
+/// page has moved them, the one thing that is still the same is taken. When two could be meant, none is.
 priv const AIM_SCRIPT: str = r#"() => {
   WAYS
   const at = path => path.split(' >> ').reduce((root, part) => { const one = root && root.querySelector(part); return one && one.shadowRoot || one; }, doc);
   const end = path => { const parts = path.split(' >> '), last = parts.pop(), root = parts.length ? at(parts.join(' >> ')) : doc; return root && root.querySelector(last); };
-  return { paths: ASKED.map(([place, path, same]) => {
+  return { paths: ASKED.map(([place, path, same, near]) => {
     if (place !== location.href.split('#')[0]) return '';
-    const one = end(path);
-    if (one && sameOf(one) === same) return path;
-    const others = [...doc.querySelectorAll(same.split(' ')[0])].filter(other => sameOf(other) === same);
+    const one = end(path), right = other => sameOf(other) === same && (!near || nearOf(other) === near);
+    const others = [...doc.querySelectorAll(same.split(' ')[0])].filter(right);
+    // Two links to one address are as good as one.
+    if (one && right(one) && (near || leads(one) || others.every(other => other === one))) return path;
     return others.length === 1 ? pathOf(others[0]) : '';
   }) };
 }"#
@@ -461,16 +474,19 @@ priv fn go_script(address: str, text: str) -> str { "() => { location.href = ${q
 
 priv fn read_script(wanted: Wish) -> str {
     let find = if wanted.text == "" && wanted.regex == "" { "null" } else { "{\"text\":${quote(wanted.text)},\"regex\":${quote(wanted.regex)}}" }
-    let given = "{\"quiet\":$PAGE_QUIET_MS,\"most\":$PAGE_READ_MS,\"old\":$PAGE_OLD_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"all\":${wanted.all},\"refs\":${wanted.refs},\"find\":$find}"
+    let given = "{\"quiet\":$PAGE_QUIET_MS,\"most\":$PAGE_READ_MS,\"old\":$PAGE_OLD_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"all\":${wanted.all},\"refs\":${wanted.refs},\"lines\":$MOST_PAGE_LINES,\"find\":$find}"
     READ_SCRIPT.replace("WAYS", WAYS).replace("PAGE", PAGE_QUESTION).replace("GIVEN", given)
 }
 
-/// A line of a page can hold everything but the start of a new line, and of a word of the desk.
+/// A line of a page can hold everything but the start of a new line, of a word of the desk, and of a ref.
 priv fn one_line(text: str) -> str {
     let clean = std.bytes.Bytes.new()
     let bytes: [u8] = text
     for byte in bytes { clean.push_byte(if byte < ' ' || byte == 127 { ' ' } else { byte }) }
-    std.text.from_utf8_lossy(clean).replace("###", "#")
+    let line = std.text.from_utf8_lossy(clean)
+    while line.contains("###") { line = line.replace("###", "#") }
+    for digit in 0..10 { line = line.replace("[r$digit", "[ r$digit") }
+    line
 }
 
 priv fn place_of(address: str) -> str { address.split("#")[0].clone() }
@@ -481,10 +497,14 @@ priv fn sheet_of(answer: std.json.Value) -> Sheet {
     if answer.get_view("lines") is .Some(list) {
         for at in 0..list.len() { if lines.len() < MOST_PAGE_LINES && list.at_view(at) is .Some(one) && one.as_str() is .Some(line) { lines.push(one_line(line)) } }
     }
-    let marks: Vec<(str, str)> = []
+    let address = one_line(text_at(answer, "address"))
+    let marks: Vec<Mark> = []
     if answer.get_view("marks") is .Some(list) {
         for at in 0..list.len() {
-            if list.at_view(at) is .Some(one) && one.at_view(0) is .Some(path) && one.at_view(1) is .Some(same) { marks.push(((path.as_str() ?? "").clone(), (same.as_str() ?? "").clone())) }
+            if list.at_view(at) is .Some(one) && one.at_view(0) is .Some(path) && one.at_view(1) is .Some(same) {
+                let near = if one.at_view(2) is .Some(words) { (words.as_str() ?? "").clone() } else { "" }
+                marks.push(Mark { place: place_of(address), path: (path.as_str() ?? "").clone(), same: (same.as_str() ?? "").clone(), near })
+            }
         }
     }
     let lowest: Vec<(u64, str)> = []
@@ -493,17 +513,17 @@ priv fn sheet_of(answer: std.json.Value) -> Sheet {
             if lowest.len() < LOWEST_PRICES && list.at_view(at) is .Some(one) && one.at_view(0) is .Some(cents) && one.at_view(1) is .Some(words) { lowest.push((cents.as_u64() ?? 0, one_line(words.as_str() ?? ""))) }
         }
     }
-    Sheet { address: one_line(text_at(answer, "address")), title: one_line(text_at(answer, "name")), status: number_at(answer, "status"), lines, marks, lowest }
+    Sheet { address, title: one_line(text_at(answer, "name")), status: number_at(answer, "status"), lines, marks, lowest }
 }
 
 /// The number of a mark. The same thing on the same page keeps its number.
-priv fn number_of(mut view: View, place: str, path: str, same: str) -> u64 {
-    for at in 0..view.marks.len() { if view.marks[at].path == path && view.marks[at].same == same && view.marks[at].place == place { return view.gone + at + 1 } }
+priv fn number_of(mut view: View, mark: Mark) -> u64 {
+    for at in 0..view.marks.len() { if view.marks[at].path == mark.path && view.marks[at].same == mark.same && view.marks[at].near == mark.near && view.marks[at].place == mark.place { return view.gone + at + 1 } }
     if view.marks.len() >= MOST_MARKS {
         view.gone += view.marks.len()
         view.marks = []
     }
-    view.marks.push(Mark { place: place.clone(), path: path.clone(), same: same.clone() })
+    view.marks.push(mark.clone())
     view.gone + view.marks.len()
 }
 
@@ -517,6 +537,20 @@ priv fn bare_line(line: str) -> str {
     text
 }
 
+/// Whether the refs that the agent has still lead to all things in this line.
+priv fn refs_hold(view: View, sheet: Sheet, line: str) -> bool {
+    for part in line.split(MARK_OPENS) {
+        let ended: Option<u64> = try part.find(MARK_ENDS)
+        let .Some(at) = ended else { continue }
+        let number: Option<u64> = try std.text.parse_u64(part[0..at])
+        if number is .Some(known) && known < sheet.marks.len() {
+            let mark = sheet.marks[known].clone()
+            if !view.marks.any({ one => one.same == mark.same && one.near == mark.near && one.place == mark.place }) { return false }
+        }
+    }
+    true
+}
+
 /// The line with a ref for each mark.
 priv fn line_with_refs(mut view: View, sheet: Sheet, line: str) -> str {
     let text = ""
@@ -528,8 +562,7 @@ priv fn line_with_refs(mut view: View, sheet: Sheet, line: str) -> str {
         }
         let number: Option<u64> = try std.text.parse_u64(part[0..at])
         if number is .Some(known) && known < sheet.marks.len() {
-            let (path, same) = sheet.marks[known].clone()
-            text.push("[r${number_of(mut view, place_of(sheet.address), path, same)}]")
+            text.push("[r${number_of(mut view, sheet.marks[known])}]")
         }
         text.push(part[at + MARK_ENDS.len()..])
     }
@@ -577,8 +610,10 @@ priv fn news_text(mut view: View, sheet: Sheet) -> Option<str> {
     for line in view.lines { before.insert(line.clone(), true) }
     let news: Vec<str> = []
     let stayed: u64 = 0
-    for line in sheet.lines { if before.lookup(bare_line(line)) is .Some(_) { stayed += 1 } else { news.push(line.clone()) } }
+    for line in sheet.lines { if before.lookup(bare_line(line)) is .Some(_) && refs_hold(view, sheet, line) { stayed += 1 } else { news.push(line.clone()) } }
     if news.len() > stayed { return .None }
+    // Sorted another way, a list has the same lines and says something else.
+    if news.is_empty() && stayed == view.lines.len() && !nothing_new(view, sheet) { return .None }
     if news.is_empty() { return .Some("${sheet_head(sheet)}\n(${if stayed < view.lines.len() { "Nothing new, and ${view.lines.len() - stayed} lines are gone" } else { "Nothing changed" }}.)") }
     let fresh = Sheet { address: sheet.address.clone(), title: "", status: 0, lines: news, marks: sheet.marks.clone(), lowest: [] }
     .Some("${sheet_head(sheet)}\nNew on this page, all else is as before:\n${lines_text(mut view, fresh, 0, PAGE_ROOM, "browser_snapshot reads the whole page.")}")
@@ -627,7 +662,7 @@ priv fn aim_question(view: View, refs: Vec<str>) -> Option<str> {
         let number = ref_number(one) ?? 0
         if number <= view.gone || number > view.gone + view.marks.len() { return .None }
         let mark = view.marks[number - view.gone - 1].clone()
-        asked.push("[${quote(mark.place)},${quote(mark.path)},${quote(mark.same)}]")
+        asked.push("[${quote(mark.place)},${quote(mark.path)},${quote(mark.same)},${quote(mark.near)}]")
     }
     .Some("{\"function\":${quote(AIM_SCRIPT.replace("WAYS", WAYS).replace("ASKED", "[${std.text.join(asked, ",")}]"))}}")
 }

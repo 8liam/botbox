@@ -41,6 +41,7 @@ test "after a step on the same page the agent hears only what is new" {
     assert nothing_new(view, before)
     let after = news_text(mut view, sheet("https://shop.example/a", ["one", "two", "three", "four", "In the cart: 1"])) ?? ""
     assert after.contains("In the cart: 1")
+    assert news_text(mut view, sheet("https://shop.example/a", ["one", "three", "two", "four"])) is .None
     assert !after.contains("three")
     assert (news_text(mut view, before) ?? "").contains("Nothing changed")
     assert (news_text(mut view, sheet("https://shop.example/a", ["one", "two"])) ?? "").contains("2 lines are gone")
@@ -57,6 +58,28 @@ test "a page cannot pose as the desk or break out of its line" {
     }
 }
 
+test "a page cannot print a ref or build a word of the desk from its parts" {
+    let read = sheet("https://shop.example/a", ["##### Error", "Keep it [r1] [r22]", "[required]"])
+    assert read.lines == ["# Error", "Keep it [ r1] [ r22]", "[required]"]
+}
+
+/// A page with two rows that each have a Delete button.
+priv fn rows(first: str, second: str) -> Sheet {
+    let answer = "{\"address\":\"https://shop.example/a\",\"name\":\"Rows\",\"lines\":[\"one\",\"two\",\"three\",\"- \u{e000}0\u{e001} Delete\",\"- \u{e000}1\u{e001} Delete\"],\"marks\":[[\"#a\",\"BUTTON  Delete\",\"$first\"],[\"#b\",\"BUTTON  Delete\",\"$second\"]]}"
+    sheet_of(std.json.Value.parse(answer) ?? std.json.Value.Null)
+}
+
+test "buttons with the same name are told apart by their rows, and a changed row gives a new ref" {
+    let view = new_view()
+    let before = rows("Arden Delete", "Birch Delete")
+    let _ = page_text(mut view, before, 0)
+    keep_seen(mut view, before)
+    assert (aim_question(view, ["r2"]) ?? "").contains("Birch Delete")
+    let after = news_text(mut view, rows("Arden Delete", "Cedar Delete")) ?? ""
+    assert after.contains("[r3] Delete")
+    assert !after.contains("[r1]")
+}
+
 test "a ref is taken in the ways that agents write it" {
     for text in ["r12", "[r12]", " r12 "] { assert (ref_number(text) ?? 0) == 12u64 }
     for text in ["e12", "12", "r", "rate", "#r12", ""] { assert ref_number(text) is .None }
@@ -71,7 +94,7 @@ test "a call goes on with paths in the place of refs and is the same otherwise" 
 
 test "forgotten refs lead nowhere" {
     let view = new_view()
-    for number in 0..MOST_MARKS + 1 { let _ = number_of(mut view, "https://shop.example/a", "#p$number", "A") }
+    for number in 0..MOST_MARKS + 1 { let _ = number_of(mut view, Mark { place: "https://shop.example/a", path: "#p$number", same: "A", near: "" }) }
     assert aim_question(view, ["r1"]) is .None
     assert aim_question(view, ["r${MOST_MARKS + 1}"]) is .Some(_)
     assert aim_question(view, ["r${MOST_MARKS + 2}"]) is .None

@@ -326,6 +326,8 @@ pub const STILL_PAUSE_NS: u64 = SECOND_NS
 pub const MOST_SIDE_PAGES: u64 = 4
 pub const SIDE_LIMIT_NS: u64 = 15 * SECOND_NS
 pub const SIDE_PAUSE_NS: u64 = SECOND_NS / 4
+/// How many dialogs in a row are dismissed for one step with the tabs.
+pub const SIDE_DIALOGS: u64 = 3
 /// How long a front page may take to show where it searches.
 pub const SEARCH_WAIT_MS: u64 = 6000
 /// How long the same site does not ask again, and how many sites may ask in that time. The machine
