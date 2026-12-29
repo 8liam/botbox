@@ -572,10 +572,30 @@ def is_within(node, top):
         node = ask(node.get_parent)
     return False
 
+# In the text of a word processor a paragraph has the keys. The window shows the text as one field, so that counts.
+PAGES, SEARCHED, ABOVE = ("document text", "document email"), 400, 12
+def page_around(node):
+    up = node
+    for _ in range(ABOVE):
+        if not up or role_of(up) in PRESSED or role_of(up) in WRITTEN and role_of(up) not in PAGES: break
+        if role_of(up) in PAGES: return up if "e" in states_of(up)[1] else node
+        up = ask(up.get_parent)
+    return node
+
+def has_keys(node):
+    if "f" in states_of(node)[1]: return True
+    if role_of(node) not in PAGES: return False
+    seen, rest = 0, children(node)
+    while rest and seen < SEARCHED:
+        one, seen = rest.pop(0), seen + 1
+        if "f" in states_of(one)[1]: return page_around(one) == node
+        rest += children(one, 40)
+    return False
+
 def focused(top=None):
     # A window behind this one can still say that a part of it has the keys.
-    if focus and is_there(focus) and "f" in states_of(focus)[1] and (not top or is_within(focus, top)): return focus
-    return next((nodes[line["i"]] for line in lines if line["i"] in nodes and "f" in states_of(nodes[line["i"]])[1]), None)
+    if focus and is_there(focus) and "f" in states_of(focus)[1] and (not top or is_within(focus, top)): return page_around(focus)
+    return next((nodes[line["i"]] for line in lines if line["i"] in nodes and has_keys(nodes[line["i"]])), None)
 
 def about(node):
     role, name = role_of(node), called(node)
@@ -823,6 +843,8 @@ def put_text(node, text):
             return finish(node) if ends else True
     keys_are_at(node)
     press_key("ctrl+a")
+    # The office chooses all only when it finds the time, and what is typed before that is lost.
+    settle()
     if text: return type_keys(text)
     press_key("delete")
     return True
@@ -847,7 +869,7 @@ def finish(node):
 
 def is_focused(node):
     pump(0.03)
-    return "f" in states_of(node)[1]
+    return has_keys(node)
 
 bound = {}
 def sign_for(letter): return ord(letter) if ord(letter) < 256 else 0x1000000 + ord(letter)

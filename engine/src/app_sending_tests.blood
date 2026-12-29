@@ -48,6 +48,18 @@ test "Enter counts as the button that it presses" {
     assert waits(window_with(part_on("button", "Post"), "")?, "key", "Space")
 }
 
+test "a letter in a word processor asks nobody, and a message, a terminal and an unknown field do" {
+    let letter = "Dear Librarian,\n\nPlease renew my book.\n"
+    // The office has a tool for comments. Only a part that is known to be the text of a document may pass it.
+    let office = ",\"buttons\":[[\"Comment\",\"t\",\"\"],[\"Save\",\"t\",\"\"]]"
+    let page = "{\"i\":1,\"r\":\"document text\",\"n\":\"Untitled 1\",\"s\":\"e\",\"names\":[\"Untitled 1\"]}"
+    assert !waits(window_with(page, office)?, "type", letter)
+    assert !waits(window_with(page, office)?, "key", "Enter")
+    assert waits(window_with("null", office)?, "type", letter)
+    let mail = ",\"buttons\":[[\"Send\",\"\",\"\"]]"
+    for part in [page, "null", part_on("text", "Message"), part_on("terminal", ""), part_on("panel", ""), part_on("document email", ""), part_on("paragraph", "")] { assert waits(window_with(part, mail)?, "type", letter) }
+}
+
 test "every way to write a key counts as that key" {
     let buttons = ",\"buttons\":[[\"Send\",\"\",\"<Primary><Shift>s\"]]"
     for key in ["ctrl+shift+s", "shift+ctrl+s", "Shift+Control+S"] { assert waits(window_with(part_on("text", ""), buttons)?, "key", key) }

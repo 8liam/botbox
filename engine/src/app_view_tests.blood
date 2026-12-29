@@ -121,6 +121,16 @@ test "a target is a ref, a name, a cell or a way through the menus" {
     ] { assert aimed(aim_at(view, target, fills)) == wanted }
 }
 
+test "the text of a word processor is a field that says what it is for" {
+    let view = window_of([node(22, "document text", "Untitled 1 - LibreOffice Document", "", "e", "", ""), node(30, "combo box", "ODF Text Document (.odt)", "ODF Text Document (.odt)", "", "", "")])?
+    assert app_lines(view.parts, false) == ["[a22] field \"$PAGE_NAME\"", "[a30] choice = \"ODF Text Document (.odt)\""]
+    for name in ["page", "[a22]", PAGE_NAME] { assert aimed(aim_at(view, name, true)) == "one 22" }
+    assert aimed(aim_at(view, "choice", false)) == "one 30"
+    // One that only shows a text keeps its own name.
+    let shown = window_of([node(22, "document text", "Dear Librarian", "", "", "", "")])?
+    assert !std.text.join(app_lines(shown.parts, false), "").contains(PAGE_NAME)
+}
+
 test "a menu item is found by its way or by its name alone when only one has it" {
     let answer = read("{\"menus\":[[5,\"File\",false,true],[6,\"File > Save As...\",true,true],[7,\"File > Export > PDF\u{2026}\",true,true],[8,\"Edit > Copy\",true,true],[9,\"Table > Copy\",true,true],[16,\"File > Save As...\",true,true],[17,\"File > Export > PDF\u{2026}\",true,true]]}")?
     assert menu_item(answer, "File > Save As") == .Some(6)

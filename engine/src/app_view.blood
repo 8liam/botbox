@@ -58,6 +58,9 @@ priv const SWITCH_ROLES: [str; 6] = ["check box", "radio button", "toggle button
 priv const GAUGE_ROLES: [str; 4] = ["slider", "progress bar", "level bar", "dial"]
 /// Only words. A click on them mostly does nothing.
 priv const WORD_ROLES: [str; 9] = ["label", "group", "column", "popup", "table", "panel", "filler", "image", "canvas"]
+/// The text of a word processor, and what the agent reads instead of the name of the file.
+priv const PAGE_ROLE: str = "document text"
+priv const PAGE_NAME: str = "page of the document, type the text here"
 priv const TOOLS_BAR: str = "tools"
 priv const TOOLS_LINE: str = "Tools"
 priv const BAR_HEADS: [(str, str); 4] = [("menus", "Menus"), ("tabs", "Tabs"), (TOOLS_BAR, TOOLS_LINE), ("status", "Status")]
@@ -101,7 +104,7 @@ priv fn parts_in(answer: std.json.Value) -> Vec<Part> {
     if answer.get_view("nodes") is .Some(nodes) {
         for at in 0..nodes.len() {
             let .Some(node) = nodes.at_view(at) else { continue }
-            parts.push(Part { id: number_at(node, "i"), role: text_at(node, "r"), name: text_at(node, "n"), text: text_at(node, "t"), states: text_at(node, "s"), group: text_at(node, "g"), bar: text_at(node, "b"), cells: cells_in(node) })
+            parts.push(Part { id: number_at(node, "i"), role: text_at(node, "r"), name: if text_at(node, "r") == PAGE_ROLE && text_at(node, "s").contains("e") { PAGE_NAME.clone() } else { text_at(node, "n") }, text: text_at(node, "t"), states: text_at(node, "s"), group: text_at(node, "g"), bar: text_at(node, "b"), cells: cells_in(node) })
         }
     }
     parts
@@ -396,7 +399,7 @@ priv fn aim_at(view: AppView, target: str, fills: bool) -> Aim {
                 for cell in part.cells { if whole && bare_name_of(cell.text) == wanted { found.push((2, cell.id, "in a row")) } }
                 continue
             }
-            let fits = if whole { name == wanted || field && name == "" && wanted == "field" } else { wanted.len() > 2 && name.starts_with(wanted) }
+            let fits = if whole { name == wanted || field && name == "" && wanted == "field" || part.role == "combo box" && wanted == "choice" && (name == "" || part.name == part.text) } else { wanted.len() > 2 && name.starts_with(wanted) }
             if fits { found.push((if is_named(part.role, WORD_ROLES) { 3 } else if part.bar == TOOLS_BAR { 1 } else { 0 }, part.id, if part.bar == "" { part.role.clone() } else { "in the ${part.bar}" })) }
         }
         for kind in 0..4 {
