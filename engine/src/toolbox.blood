@@ -3,7 +3,7 @@
 namespace botbox
 
 @derive(Copy)
-priv enum Kind { Text, Flag, Number, Texts, Fields, Steps }
+priv enum Kind { Text, Flag, Number, Texts, Fields, Steps, AppSteps }
 
 /// One thing a tool can be told.
 priv struct Field {
@@ -37,6 +37,10 @@ priv fn toolbox() -> Vec<Tool> {
             needs_field("steps", .Steps, "open: address or ref in on. click, hover: on. type, choose: on and text. key: text, such as Enter. script: text as a function, to read what the page text lacks. yes, no: answer a dialog. tab: number in on, none lists them. requests: what the page fetched. request: its number in on. tree: all elements, long")
             may_field("about", .Text, "Words that the lines you need have, such as lamp 5 stars. You get the best lines, things by price. Without it, the whole page")
             may_field("more", .Number, "Also read so many further pages of the list, $MOST_FURTHER at most")
+        ])
+        tool(APP_TOOL, "Does steps in a desktop app of your machine and answers once, with what is new in its window. Without steps it reads the window again.", [
+            needs_field("steps", .AppSteps, "open: app in on, installed if needed. text: a file for it, or its source: ubuntu, flathub or the address of an arm64 .deb. click, double, right: on. type, choose: on and text, where a tab goes to the next cell and a new line to the next row. key: text. window: title in on. read: first line in on. close. person: does what you cannot")
+            may_field("about", .Text, "Only the lines with these words")
         ])
         tool("browser_navigate", "Opens an address and answers with the text of the page. What can be clicked or filled in has a ref such as [r12].", [needs_field("url", .Text, "The address")])
         tool("browser_navigate_back", "Goes back to the page before.", [])
@@ -82,13 +86,19 @@ pub fn tool_names() -> Vec<str> {
     names
 }
 
+/// Steps of a chain: what to do, on what, and with which text.
+priv fn steps_schema(names: Vec<str>, on: str) -> str {
+    "\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"do\":{\"type\":\"string\",\"enum\":[${std.text.join([quote(name) for name in names], ",")}]},\"on\":{\"type\":\"string\",\"description\":\"$on\"},\"text\":{\"type\":\"string\"}},\"required\":[\"do\"],\"additionalProperties\":false}"
+}
+
 priv fn kind_schema(kind: Kind) -> str {
     match kind {
         .Text => "\"type\":\"string\""
         .Flag => "\"type\":\"boolean\""
         .Number => "\"type\":\"number\""
         .Texts => "\"type\":\"array\",\"items\":{\"type\":\"string\"}"
-        .Steps => "\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"do\":{\"type\":\"string\",\"enum\":[${std.text.join([quote(deed) for deed in DEEDS if deed != UNTOLD_DEED], ",")}]},\"on\":{\"type\":\"string\",\"description\":\"A ref, or the exact words on the element\"},\"text\":{\"type\":\"string\"}},\"required\":[\"do\"],\"additionalProperties\":false}"
+        .Steps => steps_schema([deed.clone() for deed in DEEDS if deed != UNTOLD_DEED], "A ref, or the exact words on the element")
+        .AppSteps => steps_schema(APP_DEEDS.to_vec(), "A ref, a name, a cell or a way such as File > Save As")
         .Fields => "\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"type\":{\"type\":\"string\",\"enum\":[\"textbox\",\"checkbox\",\"radio\",\"combobox\",\"slider\"]},\"value\":{\"type\":\"string\"}},\"required\":[\"target\",\"name\",\"type\",\"value\"],\"additionalProperties\":false}"
     }
 }
@@ -116,7 +126,7 @@ priv fn fits(value: std.json.Value, kind: Kind) -> bool {
         .Text => value.is_str()
         .Flag => value.is_bool()
         .Number => value.is_number()
-        .Texts | .Fields | .Steps => value.is_array()
+        .Texts | .Fields | .Steps | .AppSteps => value.is_array()
     }
 }
 

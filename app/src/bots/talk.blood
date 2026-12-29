@@ -68,7 +68,7 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
         "step" => if is_offer(text_at(value, "tool")) {
             if offer_in(text_at(value, "tool"), text_at(value, "about"), text_at(value, "id")) is .Some(offer) { parts.push(Part { at, piece: .Offers { id: text_at(value, "id"), offer: offer.clone() } }) }
         } else {
-            let deed = Deed { id: text_at(value, "id"), tool: text_at(value, "tool"), about: about_deed(text_at(value, "tool"), text_at(value, "about")), answer: .None, wrong: false }
+            let deed = Deed { id: text_at(value, "id"), tool: deed_tool(text_at(value, "tool"), text_at(value, "about")), about: about_deed(text_at(value, "tool"), text_at(value, "about")), answer: .None, wrong: false }
             if parts.len() > 0 && parts[parts.len() - 1].piece is .Deeds(before) {
                 let deeds = before.clone()
                 deeds.push(deed)
@@ -135,6 +135,17 @@ priv fn is_answer_of(parts: Vec<Part>, id: str, tool: str) -> bool {
     parts.any({ part => part.piece is .Deeds(deeds) && deeds.any({ deed => deed.id == id && deed.tool == tool && !deed.wrong }) })
 }
 
+/// One tool does everything in an app. The deed is what it did there: that it opened one, or its only step.
+priv const APP_TOOL: str = "app_do"
+
+priv fn deed_tool(tool: str, about: str) -> str {
+    let parsed: Option<std.json.Value> = if tool == APP_TOOL { try std.json.Value.parse(about) } else { .None }
+    let .Some(value) = parsed else { return tool.clone() }
+    let .Some(steps) = value.get_view("steps") else { return tool.clone() }
+    let .Some(first) = steps.at_view(0) else { return "app_read" }
+    if steps.len() == 1 || text_at(first, "do") == "open" { "app_${text_at(first, "do")}" } else { tool.clone() }
+}
+
 /// The one thing a person wants to know about a deed: the address, the words, the command.
 priv const TELLING: [str; 9] = ["url", "command", "text", "query", "path", "element", "values", "key", "time"]
 
@@ -165,10 +176,10 @@ priv fn about_steps(steps: std.json.Value, about: str) -> str {
     first_line(about)
 }
 
-/// `r12` or `[r12]`.
+/// `r12` or `[r12]`, and `a12` in an app.
 priv fn is_ref(words: str) -> bool {
     let bare = words.replace("[", "").replace("]", "")
-    let number: Option<u64> = if bare.starts_with("r") { try std.text.parse_u64(bare[1..]) } else { .None }
+    let number: Option<u64> = if bare.starts_with("r") || bare.starts_with("a") { try std.text.parse_u64(bare[1..]) } else { .None }
     number is .Some(_)
 }
 

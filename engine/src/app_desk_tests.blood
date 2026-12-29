@@ -1,0 +1,66 @@
+namespace botbox
+
+priv fn planned(answer: str, name: str, from: str) -> str fails { Problem } {
+    match plan_of(read(answer)?, name, from) {
+        .Start { id, .. } => "start $id"
+        .Install { kind, what, .. } => "install $kind $what"
+        .Say { text } => text
+    }
+}
+
+priv const NO_APPS: str = "\"installed\":[],\"packages\":[],\"flathub\":[]"
+
+test "an app that is there is opened, and a near one is only named" {
+    assert planned("{\"installed\":[{\"id\":\"calc\",\"name\":\"LibreOffice Calc\",\"rank\":1},{\"id\":\"kcalc\",\"name\":\"KCalc\",\"rank\":3}]}", "calc", "")? == "start calc"
+    let near = planned("{\"installed\":[{\"id\":\"koko\",\"name\":\"Photos\",\"about\":\"Image Gallery\",\"rank\":3},{\"id\":\"b\",\"name\":\"Other\",\"rank\":4}],\"asked\":true}", "Photoshop", "")?
+    assert near.starts_with("There is no app \"Photoshop\"")
+    assert near.contains("Photos (installed), Image Gallery")
+}
+
+test "a package of Ubuntu goes before Flathub, and the very name before a near one" {
+    assert planned("{\"installed\":[],\"packages\":[{\"package\":\"gimp\",\"name\":\"GIMP\",\"rank\":0}],\"flathub\":[{\"id\":\"org.gimp.GIMP\",\"name\":\"GIMP\",\"rank\":0,\"arm\":true}]}", "gimp", "")? == "install package gimp"
+    assert planned("{\"installed\":[],\"packages\":[{\"package\":\"slack\",\"name\":\"slack\",\"about\":\"for lazy admins\",\"rank\":2}],\"flathub\":[{\"id\":\"md.obsidian.Obsidian\",\"name\":\"Obsidian\",\"rank\":0,\"arm\":true}]}", "Obsidian", "")? == "install flathub md.obsidian.Obsidian"
+}
+
+test "an app for other processors only is said to be that" {
+    assert planned("{\"installed\":[],\"packages\":[{\"package\":\"slack\",\"name\":\"slack\",\"rank\":2}],\"flathub\":[{\"id\":\"com.slack.Slack\",\"name\":\"Slack\",\"rank\":0,\"arm\":false}]}", "Slack", "")?.starts_with("Slack does not exist for this machine")
+}
+
+test "the agent hears when Flathub was not asked" {
+    assert planned("{$NO_APPS,\"asked\":false}", "Tool", "")?.contains("Flathub was not asked")
+    assert !planned("{$NO_APPS,\"asked\":true}", "Tool", "")?.contains("Flathub was not asked")
+    assert !planned("{$NO_APPS,\"asked\":false}", "Tool", "ubuntu")?.contains("Flathub was not asked")
+}
+
+test "closed sites are named, and nothing is said about open ones" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        std.sys.Fs.write_atomic("/bot/$SITES_FILE", "archive.ubuntu.com\n")?
+        assert closed_sites("/bot", ["archive.ubuntu.com"]) == ""
+        assert closed_sites("/bot", PACKAGE_SITES).contains("security.ubuntu.com")
+        assert closed_sites("/bot", FLATHUB_SITES).contains("flathub.org and dl.flathub.org")
+    }
+}
+
+priv fn deeds_told(steps: str) -> str fails { Problem } {
+    match app_deeds(read("{\"steps\":$steps}")?) {
+        .Ok(deeds) => std.text.join(["${deed.action} ${deed.on} ${deed.text}".trim().clone() for deed in deeds], "; ")
+        .Err(why) => why
+    }
+}
+
+test "steps that cannot be are noticed before the first one is done" {
+    assert deeds_told("[{\"do\":\"open\",\"on\":\"Calc\"},{\"do\":\"type\",\"text\":\"a\\tb\"},{\"do\":\"key\",\"on\":\"Enter\"}]")? == "open Calc; type  a\tb; key  enter"
+    assert deeds_told("[{\"do\":\"open\",\"on\":\"Calc\"},{\"do\":\"click\"}]")? == "Step 2: click needs something in \"on\""
+    assert deeds_told("[{\"do\":\"choose\",\"on\":\"Font\"}]")? == "Step 1: choose needs something in \"text\""
+    assert deeds_told("[{\"do\":\"key\",\"on\":\"Send\",\"text\":\"Enter\"}]")?.starts_with("Step 1: a key goes to the part that was clicked")
+    assert deeds_told("[{\"do\":\"shoot\"}]")?.starts_with("Step 1: there is no step \"shoot\"")
+    assert deeds_told("[]")? == ""
+}
+
+test "a key is checked and pressed in the same form, and an unknown one is refused" {
+    let good = app_deeds(read("{\"steps\":[{\"do\":\"key\",\"text\":\"shift+Control+S\"},{\"do\":\"type\",\"text\":\"Hello\\r\"}]}")?)
+    assert good is .Ok(deeds) && deeds[0].text == "ctrl+shift+s" && deeds[1].text == "Hello\n"
+    let bad = app_deeds(read("{\"steps\":[{\"do\":\"key\",\"text\":\"Enter\"},{\"do\":\"key\",\"text\":\"foo\"}]}")?)
+    assert bad is .Err(why) && why.starts_with("Step 2: there is no key \"foo\"")
+}

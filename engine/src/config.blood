@@ -603,3 +603,32 @@ pub const LEAVE_LIMIT_NS: u64 = 5 * SECOND_NS
 pub const SILENCE_LIMIT_NS: u64 = STEP_LIMIT_NS + 300 * SECOND_NS
 /// How much of a step and its answer the file of the talk keeps.
 pub const SHOWN_STEP_BYTES: u64 = 4_000
+
+/// The program that shows apps to the desk, and where its sockets are.
+pub const GUEST_APPS: str = "/usr/local/bin/botbox-apps"
+/// The longest name of a part of an app's window, and the longest text in one line.
+pub const MOST_APP_NAME: u64 = 80
+pub const MOST_APP_TEXT: u64 = 400
+/// The same for a tool. Some have a whole sentence, and its start says enough.
+pub const MOST_TOOL_NAME: u64 = 30
+pub const SHOWN_TOOLS: u64 = 24
+/// More tools than these turn on and off only when another thing is chosen.
+pub const MOST_TURNED: u64 = 6
+/// Things side by side start a new line behind this many letters.
+pub const LONGEST_APP_LINE: u64 = 160
+/// A window with no more lines than these is never read anew because most of it changed.
+pub const FEW_APP_LINES: u64 = 4
+/// One step in an app, and the start of one.
+pub const APP_STEP_NS: u64 = 60 * SECOND_NS
+/// How long the program for the apps may take to say that it is there, after it did not answer a step.
+pub const APP_SIGN_NS: u64 = 25 * SECOND_NS
+/// The longest answer about a window.
+pub const MOST_APP_ANSWER: u64 = 8_000_000
+/// How often the desk looks whether an app is installed, and how long it waits for that in one step.
+pub const INSTALL_LOOK_NS: u64 = 2 * SECOND_NS
+pub const INSTALL_LIMIT_NS: u64 = 540 * SECOND_NS
+/// What an app has to leave free on the disk, and what has to be free in the memory before one opens.
+pub const APP_DISK_MB: u64 = 1000
+pub const APP_MEMORY_MB: u64 = 250
+/// The parts of one field that a person sees before a step in an app, in letters.
+pub const MOST_APP_FIELD: u64 = 4_000

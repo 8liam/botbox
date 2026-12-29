@@ -162,7 +162,7 @@ priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32)
         }
         .Head { .. } => (Vec.new<botbox.prose.Page>(), CHARACTER + botbox.theme.GAP_1)
         .Check { site, .. } => {
-            let page = botbox.prose.plain_page("${botbox.bots.plain(site)} wants a person. Take over in its browser, answer it, then hand back.", theme, .Body, width - 2.0 * STEP_PAD)
+            let page = botbox.prose.plain_page("${botbox.bots.plain(site)} wants a person. Take over, answer it, then hand back.", theme, .Body, width - 2.0 * STEP_PAD)
             let height = check_height(page) + PART_GAP
             let pages: Vec<botbox.prose.Page> = [page]
             (pages, height)

@@ -53,7 +53,7 @@ test "that a service does not answer shows until something else is said" {
 
 test "the word on a bot survives its file" {
     let step = Step { id: "7", site: "shop.example", to: "pay.example", act: "Buy \"now\"", fields: [("card", "none\n")], hidden: 2 }
-    let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3), watch: true }] }
+    let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3), watch: true, shows: "LibreOffice Calc", installs: "GIMP" }] }
     assert now_in(now_text(now)) == now
     let waits = Now { phase: .Waiting, note: "No room.", since: 1_798_441_200_000_000_000, ahead: 2 }
     assert now_in(now_text(waits)) == waits
@@ -180,6 +180,21 @@ test "a long input that was cut still says what it was about" {
     assert about_deed("browser_type", "{\"target\":\"e3\",\"te") == ""
     assert about_deed("browser_do", "{\"steps\":[{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"click\",\"on\":\"Lamps\"}]}") == "shop.example"
     assert about_deed("browser_do", "{\"steps\":[{\"do\":\"click\",\"on\":\"[r4]\"}],\"about\":\"5 stars\"}") == "5 stars"
+}
+
+test "a step in an app says what was done there" {
+    let opens = "{\"steps\":[{\"do\":\"open\",\"on\":\"LibreOffice Calc\"},{\"do\":\"type\",\"text\":\"1\"}]}"
+    assert deed_tool("app_do", opens) == "app_open"
+    assert about_deed("app_do", opens) == "LibreOffice Calc"
+    let saves = "{\"steps\":[{\"do\":\"click\",\"on\":\"File > Save As\"}]}"
+    assert deed_tool("app_do", saves) == "app_click"
+    assert about_deed("app_do", saves) == "File > Save As"
+    let several = "{\"steps\":[{\"do\":\"click\",\"on\":\"[a12]\"},{\"do\":\"key\",\"text\":\"Ctrl+S\"}]}"
+    assert deed_tool("app_do", several) == "app_do"
+    assert about_deed("app_do", several) == "Ctrl+S"
+    assert deed_tool("app_do", "{\"steps\":[]}") == "app_read"
+    assert deed_tool("app_do", "{\"steps\":[{\"do\"") == "app_do"
+    assert deed_tool("browser_do", opens) == "browser_do"
 }
 
 test "a price watch and what it says" {

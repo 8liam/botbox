@@ -83,6 +83,7 @@ pub fn system_text(job: str, room: Room) -> str {
     - To look for a thing in shops, begin with one browser_search_sites for all of them. For all else
       use $CHAIN_TOOL with every step that you know and with about, so that one call is enough. For the
       cheapest or best of a list give more too, for lists go on on further pages.
+    - $APP_TOOL is for work that needs a desktop app, such as an office.
     - Do not guess the address of a page. Google turns this browser away: search with
       https://www.bing.com/search?q= and, for the prices of many shops, https://www.bing.com/shop?q=
     - When an answer ends with a state of the site, do what it says. Never solve or trick a check. A shop

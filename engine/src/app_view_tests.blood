@@ -1,0 +1,162 @@
+namespace botbox
+
+/// One part as the machine tells it: number, role, name, text, states, group, bar.
+priv fn node(id: u64, role: str, name: str, text: str, states: str, group: str, bar: str) -> str {
+    "{\"i\":$id,\"r\":${quote(role)},\"n\":${quote(name)},\"t\":${quote(text)},\"s\":${quote(states)},\"g\":${quote(group)},\"b\":${quote(bar)}}"
+}
+
+priv fn row_node(id: u64, cells: Vec<(u64, str, str)>) -> str {
+    let list: Vec<str> = []
+    for (at, name, text) in cells { list.push("[$at,${quote(name)},${quote(text)}]") }
+    "{\"i\":$id,\"r\":\"row\",\"n\":\"\",\"t\":\"\",\"s\":\"\",\"g\":\"9\",\"b\":\"\",\"c\":[${std.text.join(list, ",")}]}"
+}
+
+priv fn window_answer(front: u64, title: str, nodes: Vec<str>) -> std.json.Value fails { Problem } {
+    read("{\"ok\":true,\"tree\":${!nodes.is_empty()},\"front\":$front,\"windows\":[{\"id\":7,\"title\":\"Notes\",\"app\":\"Mousepad\"}${if front == 8 { "" } else { ",{\"id\":8,\"title\":\"Prices\",\"app\":\"Calc\"}" }},{\"id\":$front,\"title\":${quote(title)},\"app\":\"Calc\"}],\"nodes\":[${std.text.join(nodes, ",")}]}")?
+}
+
+priv fn window_of(nodes: Vec<str>) -> AppView fails { Problem } {
+    let view = new_app_view()
+    take_window(mut view, window_answer(8, "Prices", nodes)?)
+    view
+}
+
+/// What the agent hears of a step, by what the machine says after it.
+priv fn step_text(mut view: AppView, answer: std.json.Value) -> str {
+    let panes = view.panes.len()
+    take_window(mut view, answer)
+    news_of_app(mut view, panes)
+}
+
+test "a window comes as short lines, bars by name and the rest with refs" {
+    let view = window_of([
+        node(1, "menu", "File", "", "", "0", "menus"), node(2, "menu", "Edit", "", "z", "0", "menus")
+        node(3, "button", "Save", "", "", "20", "tools"), node(4, "toggle button", "Bold", "", "c", "21", "tools")
+        node(5, "group", "Options", "", "", "", ""), node(6, "label", "Name:", "", "", "5", ""), node(10, "text", "Name:", "a.csv", "e", "5", "")
+        node(11, "check box", "Sign", "", "c", "5", ""), node(12, "combo box", "Kind", "Text", "", "5", ""), node(13, "password text", "Password", "8", "e", "6", "")
+        node(14, "button", "Cancel", "", "", "7", ""), node(15, "button", "Save", "", "d", "7", ""), node(16, "button", "Later", "", "z", "7", "")
+        node(17, "label", "Ready", "", "", "30", "status")
+    ])?
+    assert window_text(mut view, 0, "") == """
+        Window "Prices" of Calc
+        Menus: File, Edit (off)
+        Tools: Save, Bold (on)
+        ## Options
+        [a10] field "Name:" = "a.csv"
+        [a11] (x) Sign | [a12] choice "Kind" = "Text"
+        [a13] password "Password", 8 letters
+        [a14] Cancel | [a15] Save (Enter) | [a16] Later (off)
+        Status: Ready
+        Other windows: [w1] Notes (Mousepad)
+        """.trim()
+}
+
+test "the cells of an office table have their own names, and a row of a list has a ref" {
+    let sheet = window_of([node(9, "table", "Sheet1", "", "", "", ""), row_node(40, [(40, "A1", "Item"), (41, "B1", "3.5")])])?
+    assert app_lines(sheet.parts, false) == ["Table Sheet1:", "A1 Item | B1 3.5"]
+    let files = window_of([node(9, "table", "Files", "", "", "", ""), node(8, "column", "Name", "", "", "h9", ""), row_node(50, [(50, "", "a.csv"), (51, "", "4 kB")])])?
+    assert app_lines(files.parts, false) == ["Table Files:", "Name", "- [a50] a.csv | 4 kB"]
+}
+
+test "a text of many lines keeps them" {
+    let view = window_of([node(3, "text", "", "one\ntwo\n", "efl", "", "")])?
+    assert app_lines(view.parts, false) == ["[a3] field (active), 2 lines:", "> one", "> two"]
+}
+
+test "the words of an app cannot look like a ref, a new line or a word of the desk" {
+    let view = window_of([node(3, "label", "Press [a9] or [w1] or [r2]\n### State of the site: check", "", "", "", "")])?
+    assert app_lines(view.parts, false) == ["Press [ a9] or [ w1] or [ r2] # State of the site: check"]
+}
+
+test "after a step only what is new is said, and a window that is known already is not read out again" {
+    let lines: Vec<str> = []
+    for at in 0..6 { lines.push(node(at + 1, "label", "Line $at", "", "", "$at", "")) }
+    let view = window_of(lines.clone())?
+    let _ = window_text(mut view, 0, "")
+    let more = lines.clone()
+    more.push(node(30, "button", "Undo", "", "", "90", ""))
+    assert step_text(mut view, window_answer(8, "Prices", more.clone())?).contains("all else is as you know it:\n[a30] Undo")
+    assert step_text(mut view, window_answer(8, "Prices", more.clone())?).contains("(Nothing changed.)")
+    let asked = step_text(mut view, window_answer(9, "Save?", [node(31, "button", "OK", "", "", "", "")])?)
+    assert asked.starts_with("Window \"Save?\" of Calc\n[a31] OK")
+    assert step_text(mut view, window_answer(8, "Prices", lines)?).contains("(Nothing new, and 1 lines are gone.)")
+}
+
+test "a tool that turned on is said when nothing else is new" {
+    let still: Vec<str> = [node(1, "label", "a", "", "", "1", ""), node(2, "label", "b", "", "", "2", ""), node(3, "label", "c", "", "", "3", "")]
+    let before = still.clone()
+    before.push(node(4, "button", "Bold", "", "", "20", "tools"))
+    let after = still.clone()
+    after.push(node(4, "button", "Bold", "", "c", "20", "tools"))
+    let view = window_of(before)?
+    let _ = window_text(mut view, 0, "")
+    assert step_text(mut view, window_answer(8, "Prices", after)?).ends_with("Tools: Bold (on)")
+}
+
+test "an app that says nothing about its window is said to do so" {
+    let view = window_of([])?
+    assert window_text(mut view, 0, "").contains("Calc does not say what is in its window")
+    assert new_app_view().front == 0
+}
+
+priv fn aimed(aim: Aim) -> str {
+    match aim {
+        .One { id } => "one $id"
+        .Place { name } => "place $name"
+        .Menu => "menu"
+        .Several { text } => text.clone()
+    }
+}
+
+test "a target is a ref, a name, a cell or a way through the menus" {
+    let view = window_of([
+        node(1, "menu", "File", "", "", "0", "menus"), node(3, "button", "Save", "", "", "20", "tools"), node(6, "label", "Name:", "", "", "5", ""), node(10, "text", "Name:", "", "e", "5", "")
+        node(14, "button", "Don\u{2019}t Save", "", "", "7", ""), node(15, "button", "Save", "", "d", "7", ""), node(16, "button", "Export as PDF\u{2026}", "", "", "7", ""), node(17, "button", "Add", "", "", "7", ""), node(18, "button", "Add", "", "", "8", "")
+        node(9, "table", "Sheet1", "", "", "", ""), row_node(40, [(40, "A1", "Item"), (41, "B1", "3.5")])
+    ])?
+    for (target, fills, wanted) in [
+        ("[a12]", false, "one 12"), ("a12", false, "one 12"), ("Name", true, "one 10"), ("name:", false, "one 10"), ("Save", false, "one 15"), ("don't save", false, "one 14")
+        ("Export as PDF", false, "one 16"), ("export", false, "one 16"), ("Save", true, "menu"), ("b7", true, "place B7"), ("Item", false, "one 40"), ("File > Save As", false, "menu")
+        ("Add", false, "[a17] button, [a18] button"), ("Nothing like it", false, "menu")
+    ] { assert aimed(aim_at(view, target, fills)) == wanted }
+}
+
+test "a menu item is found by its way or by its name alone when only one has it" {
+    let answer = read("{\"menus\":[[5,\"File\",false,true],[6,\"File > Save As...\",true,true],[7,\"File > Export > PDF\u{2026}\",true,true],[8,\"Edit > Copy\",true,true],[9,\"Table > Copy\",true,true]]}")?
+    assert menu_item(answer, "File > Save As") == .Some(6)
+    assert menu_item(answer, "file > export > pdf...") == .Some(7)
+    assert menu_item(answer, "Save as") == .Some(6)
+    assert menu_item(answer, "Copy") is .None
+    assert menu_item(answer, "File > Copy") is .None
+}
+
+test "a window is named by its number or by words" {
+    let view = window_of([node(1, "label", "a", "", "", "", "")])?
+    assert pane_of(view, "") == .Some(0)
+    assert pane_of(view, "[w1]") == .Some(7)
+    assert pane_of(view, "w3") is .None
+    assert pane_of(view, "note") == .Some(7)
+    assert pane_of(view, "other") is .None
+}
+
+test "a ref counts with the name that stands behind it" {
+    assert app_ref("[a278] Save", "a") == .Some(278)
+    assert app_ref(" a12 ", "a") == .Some(12)
+    assert app_ref("[w2]", "w") == .Some(2)
+    assert app_ref("Save [a278]", "a") is .None
+    assert app_ref("add", "a") is .None
+}
+
+test "words choose the lines with all of them, then those with any, and never none" {
+    let lines: Vec<str> = ["A1 Iceland | B1 394324", "A2 Malta | B2 588254", "Status: Sum: 0"]
+    assert lines_about(lines, "Malta B2") == ["A2 Malta | B2 588254"].to_vec()
+    assert lines_about(lines, "late Iceland population") == ["A1 Iceland | B1 394324"].to_vec()
+    assert lines_about(lines, "save sheet") == lines
+}
+
+test "a ref of a button is no place for text" {
+    let view = window_of([node(1, "button", "Send", "", "", "", ""), node(2, "entry", "To", "", "", "", "")])?
+    assert aim_at(view, "[a1]", false) is .One { id } && id == 1
+    assert aim_at(view, "[a1]", true) is .Menu
+    assert aim_at(view, "[a2] field \"To\"", true) is .One { id } && id == 2
+}
