@@ -2,11 +2,12 @@
 // buttons and menus. The person sees such a step first, as with a step on a page.
 namespace botbox
 
-/// What a step does in a window.
-priv struct Deed {
-    /// click, double, right, type, key, choose or close.
+/// One step in an app.
+priv struct AppDeed {
+    /// One of `APP_DEEDS`.
     action: str
-    text: str
+    on: str = ""
+    text: str = ""
 }
 
 /// The part that a step is about, or the one that has the keys.
@@ -48,7 +49,7 @@ priv fn is_bound(binding: str, key: str) -> bool {
 }
 
 /// The key that a step presses, in small letters, or nothing. A text with a new line presses Enter.
-priv fn key_of_deed(deed: Deed) -> str {
+priv fn key_of_deed(deed: AppDeed) -> str {
     if deed.action == "key" { return std.text.lower(deed.text.trim()).replace("control+", "ctrl+").replace("return", "enter") }
     if deed.action == "type" && deed.text.contains("\n") { "enter" } else { "" }
 }
@@ -91,7 +92,7 @@ priv fn shown_field(text: str) -> str {
 
 /// What this step would send, from what the machine says about the window. None when it cannot be read,
 /// or is too long for a person.
-priv fn app_sending(answer: std.json.Value, deed: Deed, path: Vec<str>) -> Option<Sending> {
+priv fn app_sending(answer: std.json.Value, deed: AppDeed, path: Vec<str>) -> Option<Sending> {
     if answer.get_view("front") is .None { return .None }
     let spot = spot_in(answer)
     let key = key_of_deed(deed)

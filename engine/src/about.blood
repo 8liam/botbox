@@ -1,0 +1,288 @@
+// Which lines of a page answer a question. An agent says in a few words what it wants to know, and gets
+// the lines that fit best and not all of the page.
+namespace botbox
+
+/// Words that say nothing about a line.
+priv const EMPTY_WORDS: str = "|the|a|an|of|in|on|at|for|and|or|is|are|was|were|which|what|how|much|many|does|do|it|its|to|with|from|by|be|this|that|now|right|current|currently|cheapest|lowest|highest|best|price|prices|cost|costs|find|list|all|every|who|where|when|any|me|get|page|name|"
+/// How the reader begins the line about a column of a table.
+priv const COLUMN_WORDS: str = "(Column "
+priv const NUMBER_WORDS: [str; 11] = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"]
+/// Endings that make the same word another one, the longest first.
+priv const ENDINGS: [str; 6] = ["ing", "est", "ers", "ed", "er", "s"]
+priv const LEAST_STEM: u64 = 3
+
+/// A line that was chosen, and why it stands where it does.
+@derive(Copy)
+priv struct Pick {
+    at: u64
+    score: u64
+    cents: u64
+    gone: bool
+}
+
+/// The words of a text in small letters. A number that is written out counts as its digit.
+priv fn plain_words(text: str) -> Vec<str> {
+    let plain = ""
+    for letter in std.text.lower(text).chars() {
+        let keeps = letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9' || letter >= 0xc0 && letter < 0x2000 || letter >= 0x3040 && letter < 0xe000
+        if keeps { std.text.push_char(mut plain, letter) } else if !plain.ends_with(" ") { plain.push(" ") }
+    }
+    let words: Vec<str> = []
+    for word in plain.split(" ") {
+        if word == "" { continue }
+        let known = word.clone()
+        for number in 0..NUMBER_WORDS.len() { if NUMBER_WORDS[number] == word { known = "$number" } }
+        words.push(known)
+    }
+    words
+}
+
+/// The words of a question that a line can have, without their endings.
+priv fn wanted_words(about: str) -> Vec<str> {
+    let wanted: Vec<str> = []
+    for word in plain_words(about) {
+        if EMPTY_WORDS.contains("|$word|") { continue }
+        let stem = word.clone()
+        for ending in ENDINGS {
+            if word.ends_with(ending) && word.len() >= LEAST_STEM + ending.len() {
+                stem = word[0..word.len() - ending.len()].clone()
+                break
+            }
+        }
+        if !wanted.contains(stem) { wanted.push(stem) }
+    }
+    wanted
+}
+
+/// A word of the question, and how much it says: one that stands in few lines says more.
+priv struct Want {
+    word: str
+    /// The very word and not only its stem: "longest" says more than "long".
+    exact: bool
+    weight: u64
+}
+
+/// A short word, such as a number, has to stand by itself.
+priv fn has_word(there: Vec<str>, want: str, exact: bool) -> bool { there.any({ word => word == want || !exact && want.len() >= LEAST_STEM && word.starts_with(want) }) }
+
+priv fn weighed(lines: Vec<str>, about: str) -> Vec<Want> {
+    let split: Vec<Vec<str>> = [plain_words(line) for line in lines]
+    let words: Vec<(str, bool)> = [(word.clone(), false) for word in wanted_words(about)]
+    for word in plain_words(about) {
+        if EMPTY_WORDS.contains("|$word|") { continue }
+        if !words.any({ known => known.0 == word }) { words.push((word.clone(), true)) }
+        // Who did it the longest is told as who did it longer than anybody else.
+        if word.ends_with("est") && word.len() > LEAST_STEM + 2 { words.push(("${word[0..word.len() - 2]}r", true)) }
+    }
+    let wants: Vec<Want> = []
+    for (word, exact) in words {
+        let count: u64 = 0
+        for there in split { if has_word(there, word, exact) { count += 1 } }
+        let weight: u64 = 1
+        // One more for each time that the lines would have to be halved to get to those with the word.
+        while count > 0 && count < lines.len() {
+            count *= 2
+            weight += 1
+        }
+        wants.push(Want { word: word.clone(), exact, weight })
+    }
+    wants
+}
+
+/// How much of the question the line has.
+priv fn score_of(line: str, wants: Vec<Want>) -> u64 {
+    let there = plain_words(line)
+    let score: u64 = 0
+    for want in wants { if has_word(there, want.word, want.exact) { score += want.weight } }
+    score
+}
+
+/// The same for a paragraph: that of its best sentence, so that a long one is not better for being long.
+priv fn paragraph_score(line: str, wants: Vec<Want>) -> u64 {
+    let best: u64 = 0
+    for one in line.split(". ") { best = std.num.max(best, score_of(one, wants)) }
+    best
+}
+
+/// A long paragraph without the sentences that have little to do with the question, and a long row of
+/// links without those that have nothing to do with it.
+priv fn told_part(line: str, wants: Vec<Want>) -> str {
+    if line.len() <= LONG_LINE_BYTES { return line.clone() }
+    let links = line.split(" | ")
+    if links.len() > LONG_ROW {
+        let fitting: Vec<str> = [link.clone() for link in links if score_of(link, wants) > 0]
+        if !fitting.is_empty() { return "${std.text.join(fitting, " | ")} | ... ${links.len() - fitting.len()} more" }
+    }
+    let sentences = line.split(". ")
+    let best = paragraph_score(line, wants)
+    if best == 0 { return line.clone() }
+    let text = ""
+    let skipped = false
+    for one in sentences {
+        if score_of(one, wants) * 2 < best {
+            skipped = true
+            continue
+        }
+        if text != "" { text.push(if skipped { ". ... " } else { ". " }) } else if skipped { text.push("... ") }
+        text.push(one)
+        skipped = false
+    }
+    if skipped { text.push(" ...") }
+    text
+}
+
+priv fn is_sold_out(line: str) -> bool {
+    let lower = std.text.lower(line)
+    lower.contains("sold out") || lower.contains("out of stock") || lower.contains("not available") || lower.contains("unavailable")
+}
+
+priv fn comes_before(one: Pick, other: Pick) -> bool {
+    if one.score != other.score { return one.score > other.score }
+    if one.gone != other.gone { return other.gone }
+    if one.cents != other.cents { return one.cents > 0 && (other.cents == 0 || one.cents < other.cents) }
+    one.at < other.at
+}
+
+/// The line without marks, and its link's address in the usual brackets or not at all.
+priv fn with_places(line: str, shown: bool) -> str {
+    let text = ""
+    for part in line.split(PLACE_OPENS) {
+        let ended: Option<u64> = try part.find(PLACE_ENDS)
+        let .Some(at) = ended else {
+            text.push(part)
+            continue
+        }
+        if shown { text.push("<${part[0..at]}>") } else { text = text.trim_end().clone() }
+        text.push(part[at + PLACE_ENDS.len()..])
+    }
+    text
+}
+
+/// Whether so few lines have a link that their addresses may take the room. Else a ref says the same.
+priv fn shows_places(lines: Vec<str>) -> bool {
+    let count: u64 = 0
+    for line in lines { if line.contains(PLACE_OPENS) { count += 1 } }
+    count <= SHOWN_PLACES
+}
+
+/// The lines that fit the question best, and how many were left out. The order is that of the page,
+/// but things with a price stand last, the best and cheapest first. None when no line fits.
+priv fn best_lines(sheet: Sheet, about: str, room: u64) -> Option<(Vec<u64>, u64)> {
+    let wants = weighed(sheet.lines, about)
+    let picks: Vec<Pick> = []
+    for at in 0..sheet.lines.len() {
+        let line = with_places(bare_line(sheet.lines[at]), false)
+        let is_thing = line.starts_with("- ")
+        let score = if is_thing { score_of(line, wants) } else { paragraph_score(line, wants) }
+        // What can be filled in or chosen, and the ends of a column that was asked for, are part of every answer.
+        let is_field = sheet.lines[at].contains(" field \"") || sheet.lines[at].contains(" choice \"") || line.starts_with(COLUMN_WORDS)
+        if score == 0 && !is_field { continue }
+        picks.push(Pick { at, score: if score == 0 { 1 } else { score }, cents: if is_thing { sheet.prices[at] } else { 0 }, gone: is_thing && is_sold_out(line) })
+    }
+    if !picks.any({ pick => pick.score > 0 && score_of(with_places(bare_line(sheet.lines[pick.at]), false), wants) > 0 }) { return .None }
+    picks.sort_by({ one, other => if comes_before(one, other) { .Less } else if comes_before(other, one) { .Greater } else { .Equal } })
+    let size: u64 = 0
+    let kept: Vec<Pick> = []
+    for pick in picks {
+        size += with_places(bare_line(sheet.lines[pick.at]), false).len() + 1
+        if !kept.is_empty() && size > room { break }
+        kept.push(pick)
+    }
+    let texts: Vec<u64> = []
+    let things: Vec<u64> = []
+    for pick in kept { if pick.cents > 0 { things.push(pick.at) } else { texts.push(pick.at) } }
+    // The heading above says what a line is about, and a short line such as "Price" needs the next one.
+    for at in texts.clone() {
+        for up in 1..at + 1 { if sheet.lines[at - up].starts_with("#") {
+            texts.push(at - up)
+            break
+        } }
+        if at + 1 < sheet.lines.len() && bare_line(sheet.lines[at]).len() < SHORT_LINE_BYTES { texts.push(at + 1) }
+    }
+    texts.sort()
+    let all: Vec<u64> = []
+    for at in texts { if !all.contains(at) && !things.contains(at) { all.push(at) } }
+    for at in things { all.push(at) }
+    let left = sheet.lines.len() - std.num.min(all.len(), sheet.lines.len())
+    .Some((all, left))
+}
+
+/// What the agent hears of a page when it said what it wants to know. A page that is short anyway comes
+/// whole.
+priv fn answer_about(mut view: View, sheet: Sheet, about: str, room: u64) -> str {
+    let size: u64 = 0
+    for line in sheet.lines { size += line.len() }
+    if about.trim() == "" || size <= SMALL_PAGE_BYTES { return lines_text(mut view, sheet, 0, PAGE_ROOM, PAGE_REST) }
+    let wants = weighed(sheet.lines, about)
+    let told = Sheet { lines: [told_part(line, wants) for line in sheet.lines], ..sheet.clone() }
+    let .Some((chosen, left)) = best_lines(told, about, room) else { return "(No line has these words. The page begins like this:)\n${lines_text(mut view, sheet, 0, room, PAGE_REST)}" }
+    let lines: Vec<str> = [told.lines[at].clone() for at in chosen]
+    let shown = shows_places(lines)
+    let text = ""
+    for line in lines { text.push("${with_places(line_with_refs(mut view, sheet, line), shown)}\n") }
+    if left == 0 { text.trim().clone() } else { "$text($left lines that fit less are left out. Things with a price stand by how well they fit, then by price.)" }
+}
+
+/// Puts the things of a further page behind those that are known, each once. Answers how many were new.
+priv fn add_rows(mut all: Sheet, more: Sheet) -> u64 {
+    let known: Map<str, bool> = Map.new()
+    for line in all.lines { known.insert(bare_line(line), true) }
+    let before = all.marks.len()
+    let added: u64 = 0
+    for at in 0..more.lines.len() {
+        let line = more.lines[at]
+        if known.lookup(bare_line(line)) is .Some(_) || is_leftover(line) { continue }
+        all.lines.push(shifted(line, before))
+        all.prices.push(more.prices[at])
+        added += 1
+    }
+    for mark in more.marks { all.marks.push(mark.clone()) }
+    added
+}
+
+/// Lines of the reader itself, and the row of page numbers, are no things.
+priv fn is_leftover(line: str) -> bool { line.starts_with("(") || line.starts_with("#") || line.contains(" field \"") || line.contains(" choice \"") || bare_line(line).split(" | ").all({ part => part.trim().len() < 4 }) }
+
+/// The line with numbers of marks that begin later.
+priv fn shifted(line: str, by: u64) -> str {
+    let text = ""
+    for part in line.split(MARK_OPENS) {
+        let ended: Option<u64> = try part.find(MARK_ENDS)
+        let number: Option<u64> = if ended is .Some(at) { try std.text.parse_u64(part[0..at]) } else { .None }
+        if ended is .Some(at) && number is .Some(known) { text.push("$MARK_OPENS${known + by}$MARK_ENDS${part[at + MARK_ENDS.len()..]}") } else { text.push(part) }
+    }
+    text
+}
+
+/// The lowest prices of a sheet that was put together from several pages.
+priv fn lowest_of(sheet: Sheet) -> Vec<(u64, str)> {
+    let found: Vec<(u64, str)> = []
+    for at in 0..sheet.lines.len() {
+        let line = with_places(bare_line(sheet.lines[at]), false)
+        if sheet.prices[at] == 0 || !line.starts_with("- ") || is_sold_out(line) { continue }
+        found.push((sheet.prices[at], line[2..].clone()))
+    }
+    if found.len() < LEAST_PRICED { return [] }
+    found.sort_by({ one, other => if one.0 < other.0 { .Less } else if one.0 > other.0 { .Greater } else { .Equal } })
+    while found.len() > LOWEST_PRICES { let _: Option<(u64, str)> = try found.remove(LOWEST_PRICES) }
+    found
+}
+
+/// Words that ask about all of a list and not about its first page.
+priv const WHOLE_WORDS: str = "|all|every|full|whole|entire|complete|compare|cheapest|lowest|highest|dearest|lightest|heaviest|smallest|largest|biggest|longest|shortest|fastest|newest|oldest|best|most|least|"
+
+priv fn asks_for_all(about: str) -> bool { plain_words(about).any({ word => WHOLE_WORDS.contains("|$word|") }) }
+
+/// What a script gave back, or of a long text only what fits the question.
+priv fn result_about(result: str, about: str) -> str {
+    if about.trim() == "" || result.len() <= SMALL_PAGE_BYTES { return result.clone() }
+    let lines: Vec<str> = [line.trim().clone() for line in result.replace("\\n", "\n").split("\n") if line.trim() != ""]
+    let none: Vec<u64> = [0 for _ in lines]
+    let sheet = Sheet { lines, prices: none, ..sheet_of(std.json.Value.Null) }
+    let wants = weighed(sheet.lines, about)
+    let told = Sheet { lines: [told_part(line, wants) for line in sheet.lines], ..sheet.clone() }
+    let .Some((chosen, left)) = best_lines(told, about, ABOUT_ROOM) else { return result.clone() }
+    let text = ""
+    for at in chosen { text.push("${told.lines[at]}\n") }
+    if left == 0 { text } else { "$text($left lines that fit less are left out.)" }
+}

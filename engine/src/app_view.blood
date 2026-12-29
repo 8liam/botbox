@@ -171,7 +171,7 @@ priv fn bar_lines(parts: Vec<Part>, bar: str, head: str, all: bool) -> Vec<str> 
         if words.is_empty() { continue }
         let more = if whole && !all && words.len() > SHOWN_TOOLS { words.len() - SHOWN_TOOLS } else { 0 }
         if more > 0 { words = words[0..SHOWN_TOOLS].to_vec() }
-        lines.push("$title: ${std.text.join(words, ", ")}${if more == 0 { "" } else { " and $more more. app_read with text $head names all" }}")
+        lines.push("$title: ${std.text.join(words, ", ")}${if more == 0 { "" } else { " and $more more, with $head in about" }}")
     }
     lines
 }
@@ -238,7 +238,7 @@ priv fn app_head(view: AppView) -> str {
     "No app has a window open."
 }
 
-priv fn silent_text(view: AppView) -> str { "${app_head(view)}\n${front_app(view)} does not say what is in its window, so it cannot be read here. Keys and text still reach it. app_act with ask_person lets the person do a step in it.${window_words(view)}" }
+priv fn silent_text(view: AppView) -> str { "${app_head(view)}\n${front_app(view)} does not say what is in its window, so it cannot be read here. Keys and text still reach it. The step person lets the person do something in it.${window_words(view)}" }
 
 /// The lines from one on, as many as fit.
 priv fn some_lines(lines: Vec<str>, from: u64, rest: str) -> str {
@@ -270,9 +270,11 @@ priv fn keep_lines(mut view: AppView, lines: Vec<str>) {
     view.known = kept
 }
 
+priv const NO_WINDOW_TEXT: str = "No app has a window open. The step open opens one."
+
 /// The whole window for the agent, or only the lines with some words.
 priv fn window_text(mut view: AppView, from: u64, text: str) -> str {
-    if view.front == 0 { return "No app has a window open. app_open opens one." }
+    if view.front == 0 { return NO_WINDOW_TEXT.clone() }
     if !view.speaks { return silent_text(view) }
     view.tools = tool_words(view.parts)
     let lines = app_lines(view.parts, text != "")
@@ -281,7 +283,7 @@ priv fn window_text(mut view: AppView, from: u64, text: str) -> str {
         lines = [line.clone() for line in lines if std.text.lower(line).contains(wanted)]
         if lines.is_empty() { return "${app_head(view)}\nNo line has these words." }
     }
-    "${app_head(view)}\n${some_lines(lines, from, "app_read with from AT goes on.")}${window_words(view)}"
+    "${app_head(view)}\n${some_lines(lines, from, "The step read with AT in on goes on.")}${window_words(view)}"
 }
 
 priv fn tool_words(parts: Vec<Part>) -> Vec<str> {
@@ -292,10 +294,9 @@ priv fn tool_words(parts: Vec<Part>) -> Vec<str> {
 }
 
 /// What a step has changed in the window. All of it when the agent does not know this window, or when
-/// most of it is new. The tools stay out when more has changed: with each step some of them turn on or off.
-priv fn step_text(mut view: AppView, answer: std.json.Value) -> str {
-    let panes = view.panes.len()
-    take_window(mut view, answer)
+/// most of it is new. `panes` is how many windows were open before. The tools stay out when more has
+/// changed: with each step some of them turn on or off.
+priv fn news_of_app(mut view: AppView, panes: u64) -> str {
     let seen = known_lines(view)
     let .Some(before) = seen else { return window_text(mut view, 0, "") }
     if !view.speaks { return silent_text(view) }
@@ -310,7 +311,7 @@ priv fn step_text(mut view: AppView, answer: std.json.Value) -> str {
     if news.is_empty() && !turned.is_empty() && turned.len() <= MOST_TURNED { news = ["Tools: ${std.text.join(turned, ", ")}"] }
     let others = if view.panes.len() != panes { window_words(view) } else { "" }
     if news.is_empty() { return "${app_head(view)}\n(${if lines.len() < before.len() { "Nothing new, and ${before.len() - lines.len()} lines are gone" } else { "Nothing changed" }}.)$others" }
-    "${app_head(view)}\nNew in this window, all else is as you know it:\n${some_lines(news, 0, "app_read reads the whole window.")}$others"
+    "${app_head(view)}\nNew in this window, all else is as you know it:\n${some_lines(news, 0, "$APP_TOOL without steps reads the whole window.")}$others"
 }
 
 /// What a target of the agent means.

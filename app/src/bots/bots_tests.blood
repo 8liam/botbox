@@ -178,16 +178,23 @@ test "sites are names, or the sign for all of them" {
 test "a long input that was cut still says what it was about" {
     assert about_deed("browser_type", "{\"target\":\"e3\",\"text\":\"Line one\\nand mo") == "Line one"
     assert about_deed("browser_type", "{\"target\":\"e3\",\"te") == ""
+    assert about_deed("browser_do", "{\"steps\":[{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"click\",\"on\":\"Lamps\"}]}") == "shop.example"
+    assert about_deed("browser_do", "{\"steps\":[{\"do\":\"click\",\"on\":\"[r4]\"}],\"about\":\"5 stars\"}") == "5 stars"
 }
 
 test "a step in an app says what was done there" {
-    assert deed_tool("app_act", "{\"action\":\"type\",\"text\":\"a\"}") == "app_type"
-    assert deed_tool("app_act", "{\"action\":\"cl") == "app_act"
-    assert deed_tool("app_open", "{\"name\":\"Calc\"}") == "app_open"
-    assert about_deed("app_open", "{\"file\":\"/a\",\"name\":\"LibreOffice Calc\"}") == "LibreOffice Calc"
-    assert about_deed("app_act", "{\"action\":\"click\",\"target\":\"File > Save As\"}") == "File > Save As"
-    assert about_deed("app_act", "{\"action\":\"click\",\"target\":\"[a12]\"}") == ""
-    assert about_deed("app_act", "{\"action\":\"key\",\"text\":\"Ctrl+S\"}") == "Ctrl+S"
+    let opens = "{\"steps\":[{\"do\":\"open\",\"on\":\"LibreOffice Calc\"},{\"do\":\"type\",\"text\":\"1\"}]}"
+    assert deed_tool("app_do", opens) == "app_open"
+    assert about_deed("app_do", opens) == "LibreOffice Calc"
+    let saves = "{\"steps\":[{\"do\":\"click\",\"on\":\"File > Save As\"}]}"
+    assert deed_tool("app_do", saves) == "app_click"
+    assert about_deed("app_do", saves) == "File > Save As"
+    let several = "{\"steps\":[{\"do\":\"click\",\"on\":\"[a12]\"},{\"do\":\"key\",\"text\":\"Ctrl+S\"}]}"
+    assert deed_tool("app_do", several) == "app_do"
+    assert about_deed("app_do", several) == "Ctrl+S"
+    assert deed_tool("app_do", "{\"steps\":[]}") == "app_read"
+    assert deed_tool("app_do", "{\"steps\":[{\"do\"") == "app_do"
+    assert deed_tool("browser_do", opens) == "browser_do"
 }
 
 test "a price watch and what it says" {

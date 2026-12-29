@@ -25,8 +25,29 @@ test "an offer of a bot fills in the form, and only saving it sets it up" {
         app.turn(3, 3)
         assert app.orders.len() == 1 && app.orders[0] is .Schedule { timed, .. } && timed.minute == 510 && timed.days == [true, false, false, false, true, false, false].to_vec()
         assert !app.has_taken(offers[1])
-        app.seen.more.times.push(botbox.bots.Timed { name: "1", text: "Any price errors?", minute: 510, days: [true; 7].to_vec() })
+        // The one that was saved from this offer counts, also when the person chose another time.
+        app.seen.more.times = [botbox.bots.Timed { name: "1", text: "Any price errors?", minute: 600, days: [true; 7].to_vec(), offer: "b" }]
         assert app.has_taken(offers[1])
+    }
+}
+
+test "of four offers with the same words only the one that was set up is done" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.turn(0, 0)
+        let steps = ["00:00", "06:00", "12:00", "18:00"]
+        app.seen.parts = botbox.bots.parts_of(std.text.join([MESSAGE_STEP.replace("08:30", steps[at]).replace("\"b\"", "\"b$at\"") for at in 0..4], "\n"))
+        let offers = [offer.clone() for part in app.seen.parts if part.piece is .Offers { offer, .. }]
+        app.inbox.push(.TakeOffer { offer: offers[1].clone() })
+        app.inbox.push(.SaveForm)
+        app.turn(1, 1)
+        assert app.orders.len() == 1
+        if app.orders[0] is .Schedule { timed, .. } { app.seen.more.times = [timed.clone()] }
+        assert [app.has_taken(offer) for offer in offers] == [false, true, false, false].to_vec()
+        // One from before this was kept with its offer.
+        app.seen.more.times[0].offer = ""
+        assert [app.has_taken(offer) for offer in offers] == [false, true, false, false].to_vec()
     }
 }
 

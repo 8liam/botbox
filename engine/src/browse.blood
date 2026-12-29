@@ -16,7 +16,7 @@ pub const READ_TOOL: str = "browser_snapshot"
 pub const FIND_TOOL: str = "browser_find"
 pub const PAGES_TOOL: str = "browser_read_pages"
 pub const SITES_TOOL: str = "browser_search_sites"
-priv const DESK_TOOLS: [str; 5] = [READ_TOOL, FIND_TOOL, PAGES_TOOL, SITES_TOOL, PERSON_TOOL]
+priv const DESK_TOOLS: [str; 6] = [READ_TOOL, FIND_TOOL, PAGES_TOOL, SITES_TOOL, PERSON_TOOL, CHAIN_TOOL]
 /// Pictures, free code past the desk, and files that would go to a site unseen.
 priv const CLOSED_TOOLS: [str; 4] = ["browser_take_screenshot", "browser_run_code_unsafe", "browser_file_upload", "browser_drop"]
 priv const PERSON_TOOL: str = "browser_ask_person"
@@ -49,6 +49,10 @@ priv struct Sitting {
     view: View
     /// Where a site searches itself, by its front page.
     searches: Vec<(str, str)>
+    /// Requests of the page that never got an answer.
+    given_up: Vec<str> = []
+    /// Hosts of others that never answered, such as trackers that are kept out.
+    deaf: Vec<str> = []
     /// A price watch said hello, and its window is not marked yet.
     watch: bool
     apps: AppView
@@ -287,7 +291,7 @@ priv fn state_note(standing: Standing) -> str {
 
 /// The page as it stands, for the agent.
 priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, from: u64, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
-    let found = settle_page(client, mut child, mut sitting, read_script(whole_page()))?
+    let found = read_ready(client, mut child, mut sitting, whole_page())?
     if found.standing == .Unread { return UNREAD_NOTE.clone() }
     note_state(folder, found)?
     let sheet = sheet_of(found.answer)
@@ -299,8 +303,8 @@ priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
 priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, tool: str, answer: std.json.Value, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     // A dialog stands in front of the page, and only its answer goes on.
     if text_of(answer).starts_with(DIALOG_WORDS) { return answer.encode() }
-    let script = read_script(Wish { left: "", moved: true, all: false, refs: true, text: "", regex: "" })
-    let found = settle_page(client, mut child, mut sitting, script)?
+    let wish = Wish { moved: true, ..whole_page() }
+    let found = read_ready(client, mut child, mut sitting, wish)?
     if found.standing == .Unread { return answer.encode() }
     let opens = is_named(tool, OPENING_TOOLS)
     // A step that went wrong stays wrong, also when the page behind it opened.
@@ -308,7 +312,7 @@ priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
     if !opens && !wrong && tool != "browser_wait_for" && nothing_new(sitting.view, sheet_of(found.answer)) {
         // The site may still be at it.
         pause(client, mut child, mut sitting, STILL_PAUSE_NS)?
-        let later = look(client, mut child, mut sitting, script)?
+        let later = read_ready(client, mut child, mut sitting, wish)?
         if later.standing != .Unread { found = later }
     }
     note_state(folder, found)?
@@ -353,7 +357,7 @@ priv fn turn_side_tabs(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
 
 /// Waits until the tab in front has left `left`, and reads what came.
 priv fn read_arrival(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, left: str, text: str) -> Found needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let script = read_script(Wish { left: left.clone(), moved: false, all: text != "", refs: false, text: text.clone(), regex: "" })
+    let script = read_script(Wish { left: left.clone(), refs: false, links: true, about: text.clone(), calm: true, ..whole_page() })
     let started = std.sys.Clock.now()
     let found = look(client, mut child, mut sitting, script)?
     while (found.standing == .Unread || found.address == left) && std.sys.Clock.now() - started < SIDE_LIMIT_NS {
@@ -362,7 +366,7 @@ priv fn read_arrival(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
         pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
         found = look(client, mut child, mut sitting, script)?
     }
-    if found.standing == .Checking || found.standing == .Blocked { settle_page(client, mut child, mut sitting, script)? } else { found }
+    if found.standing == .Checking || found.standing == .Blocked { settle_page(client, mut child, mut sitting, script)? } else { read_once_calm(client, mut child, mut sitting, script, found)? }
 }
 
 /// Where a site searches itself, if the desk has seen that.
@@ -372,8 +376,8 @@ priv fn search_of(sitting: Sitting, front: str) -> str {
 }
 
 /// Opens pages side by side, each in a tab of its own, reads them and closes them again. With
-/// `search` the addresses are front pages, and each site is searched for these words. `text` leaves
-/// only the lines with these words.
+/// `search` the addresses are front pages, and each site is searched for these words. With `text` the
+/// answer has the lines that fit these words best.
 priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, asked: Vec<str>, search: str, text: str, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let addresses: Vec<str> = []
     let parts: Vec<str> = []
@@ -388,11 +392,13 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     for at in 0..addresses.len() {
         let address = addresses[at].clone()
         let _ = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
+        if search != "" && sitting.searches.is_empty() { sitting.searches = read_ways(folder) }
         let known = if search == "" { "" } else { search_of(sitting, address) }
         let _ = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(go_script(if known == "" { address } else { known }, search))}}")?
         left.push("about:blank")
     }
     let lost: Vec<u64> = []
+    let about = if search == "" { text } else { search }
     for at in 0..addresses.len() {
         if search == "" || search_of(sitting, addresses[at]) != "" { continue }
         let _ = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
@@ -410,18 +416,26 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
         if place == "" {
             lost.push(at)
             left[at] = ""
-        } else { sitting.searches.push((addresses[at].clone(), place)) }
+        } else {
+            sitting.searches.push((addresses[at].clone(), place.clone()))
+            keep_way(folder, addresses[at], place)?
+        }
     }
     let prices: Vec<(u64, str)> = []
     for at in 0..addresses.len() {
         let _ = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
-        let found = read_arrival(client, mut child, mut sitting, left[at], text)?
+        let found = read_arrival(client, mut child, mut sitting, left[at], about)?
         note_state(folder, found)?
         let sheet = sheet_of(found.answer)
+        // A site can change its search. Then it is looked for anew the next time.
+        if search != "" && (found.standing != .Clear || sheet.status >= 400 || best_lines(sheet, about, SHARED_ABOUT_ROOM) is .None) {
+            sitting.searches.retain({ way => way.0 != addresses[at] })
+            keep_way(folder, addresses[at], "")?
+        }
         // The cheapest thing that several shops find is mostly an accessory.
         if search == "" { for (cents, words) in sheet.lowest { prices.push((cents, "$words on page ${at + 1}")) } }
         let page = match found.standing {
-            .Clear | .Checking => if lost.contains(at) { "The search of this site was not found. Open it with browser_navigate and type into its search field." } else { lines_text(mut sitting.view, sheet, 0, SHARED_PAGE_ROOM, "Open the page alone to read on.") }
+            .Clear | .Checking => if lost.contains(at) { "The search of this site was not found. Open it with browser_navigate and type into its search field." } else if about == "" { lines_text(mut sitting.view, sheet, 0, SHARED_PAGE_ROOM, "Open the page alone to read on.") } else { answer_about(mut sitting.view, sheet, about, SHARED_ABOUT_ROOM) }
             .Check => "This page asks something that only a person can answer. Take another route."
             .Blocked => "The site refused this browser. Take another route."
             .Unread => "The page did not open."
@@ -433,7 +447,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     if count > first { for back in 0..count - first { let _ = turn_side_tabs(client, mut child, mut sitting, "\"close\",\"index\":${count - 1 - back}")? } }
     let (_, rest) = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":$own")?
     if !prices.is_empty() { parts.push(lowest_text(prices)) }
-    "${std.text.join(parts, "\n\n")}\n\n[${if rest == first { "These pages are closed again. browser_navigate opens one to use it." } else { "Some of these pages are still open. browser_tabs lists them." }}]"
+    "${std.text.join(parts, "\n\n")}\n\n[${if rest == first { "These pages are closed again. Open one to use it, also by a ref." } else { "Some of these pages are still open. browser_tabs lists them." }}]"
 }
 
 /// What the desk reads for the agent. None when the step is the browser server's own.
@@ -447,8 +461,9 @@ priv fn read_for_agent(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
         return .Some(if found.standing == .Unread { UNREAD_NOTE.clone() } else { lines_text(mut sitting.view, sheet_of(found.answer), 0, PAGE_ROOM, "Look for more words at once.") })
     }
     if tool == PAGES_TOOL {
-        let addresses = texts_at(arguments, "urls")
-        if addresses.is_empty() || addresses.any({ one => host_of("$one/") == "" }) { return .Some("urls has to be a list of whole addresses that begin with https:// or http://.") }
+        let addresses: Vec<str> = []
+        for one in texts_at(arguments, "urls") { addresses.push(if ref_number(one) is .Some(_) { place_behind(sitting.view, one) } else { one.clone() }) }
+        if addresses.is_empty() || addresses.any({ one => host_of("$one/") == "" }) { return .Some("urls has to be a list of refs of links, or of whole addresses that begin with https:// or http://.") }
         return .Some(read_side_by_side(client, mut child, mut sitting, addresses, "", text, folder)?)
     }
     if tool == SITES_TOOL {
@@ -571,20 +586,17 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     "${if declined { "The person does not want to answer this check" } else { "Nobody answered" }}. Do not ask again. Take another route, or leave this site out and say so."
 }
 
-/// Does one step, and answers what the agent hears. None when it called the step off.
-priv fn do_step(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
+/// Lets the browser do one step, after all that has to come before it.
+priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Done
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
-    if is_app_tool(tool) { return .Some(do_app_step(client, mut child, mut sitting, request, tool, arguments, bot, windows, asks)?) }
-    show_browser(mut sitting, bot, windows)
-    if read_for_agent(client, mut child, mut sitting, tool, arguments, bot.folder)? is .Some(text) { return .Some(answer_text(key, text, false)) }
     let line = request.encode()
     let aimed = arguments.clone()
     let refs = refs_in(arguments)
     if !refs.is_empty() || tool == READ_TOOL {
         let none: Vec<str> = []
         let paths: Option<Vec<str>> = if refs.is_empty() { .Some(none) } else { find_paths(client, mut child, mut sitting, refs)? }
-        let .Some(known) = paths else { return .Some(answer_text(key, "Nothing was done: ${std.text.join(refs, ", ")} is not on the page any more. Read it again with browser_snapshot.", true)) }
+        let .Some(known) = paths else { return .Refused { why: "Nothing was done: ${std.text.join(refs, ", ")} is not on the page any more. Read the page again." } }
         let told = with_paths(arguments, refs, known)
         let parsed: Option<std.json.Value> = try std.json.Value.parse(told)
         aimed = parsed ?? std.json.Value.Null
@@ -592,19 +604,36 @@ priv fn do_step(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
     }
     // Each question is about the very element that the step takes.
     for question in sending_questions(tool, aimed) {
-        if hold_sending(client, mut child, mut sitting, request, question, bot, windows, asks)? is .Some(why) { return .Some(answer_text(key, why, true)) }
+        if hold_sending(client, mut child, mut sitting, request, question, bot, windows, asks)? is .Some(why) { return .Refused { why } }
     }
     say_to_child(mut child, guarded_step(tool, line))?
     while !std.tasks.scope_cancelled() {
         let .Some(answer) = pass_messages(client, mut child, mut sitting, key)? else {
             // The browser says nothing more about a step that was called off.
-            if sitting.cancelled.contains(key) { return .None }
+            if sitting.cancelled.contains(key) { return .Off }
             continue
         }
-        let lists = tool == "browser_tabs" && text_at(arguments, "action") == "list"
-        return .Some(if is_named(tool, MOVING_TOOLS) && !lists { settled_answer(client, mut child, mut sitting, tool, answer, bot.folder)? } else { answer.encode() })
+        return .Answer { message: answer }
     }
     fail std.sys.io(.Denied, "the desk")
+}
+
+/// Does one step, and answers what the agent hears. None when it called the step off.
+priv fn do_step(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let key = key_of(request)
+    if tool == APP_TOOL { return .Some(do_apps(client, mut child, mut sitting, request, arguments, bot, windows, asks)?) }
+    show_browser(mut sitting, bot, windows)
+    if tool == CHAIN_TOOL { return do_chain(client, mut child, mut sitting, request, arguments, bot, windows, asks)? }
+    if read_for_agent(client, mut child, mut sitting, tool, arguments, bot.folder)? is .Some(text) { return .Some(answer_text(key, text, false)) }
+    match carry_out(client, mut child, mut sitting, request, tool, arguments, bot, windows, asks)? {
+        .Off => .None
+        .Refused { why } => .Some(answer_text(key, why, true))
+        .Answer { message } => {
+            let lists = tool == "browser_tabs" && text_at(arguments, "action") == "list"
+            .Some(if is_named(tool, MOVING_TOOLS) && !lists { settled_answer(client, mut child, mut sitting, tool, message, bot.folder)? } else { message.encode() })
+        }
+    }
 }
 
 /// Serves one request of the agent.

@@ -6,7 +6,7 @@ priv fn window_with(on: str, more: str) -> std.json.Value fails { Problem } { re
 priv fn part_on(role: str, name: str) -> str { "{\"i\":1,\"r\":${quote(role)},\"n\":${quote(name)},\"s\":\"\",\"names\":[${quote(name)}]}" }
 
 priv fn waits(answer: std.json.Value, action: str, text: str) -> bool {
-    let sending = app_sending(answer, Deed { action: action.clone(), text: text.clone() }, [])
+    let sending = app_sending(answer, AppDeed { action: action.clone(), text: text.clone() }, [])
     if sending is .Some(found) { needs_person(found) } else { true }
 }
 
@@ -61,20 +61,20 @@ test "a password in the window goes out with a button, and never stands in the q
     let fields = ",\"fields\":[[\"Password\",\"8\",\"password text\"],[\"Name\",\"arden\",\"entry\"]]"
     assert waits(window_with(part_on("button", "Next"), fields)?, "click", "")
     assert !waits(window_with(part_on("button", "Cancel"), fields)?, "click", "")
-    let .Some(sending) = app_sending(window_with(part_on("button", "Next"), fields)?, Deed { action: "click", text: "" }, []) else { fail Problem { text: "no sending" } }
+    let .Some(sending) = app_sending(window_with(part_on("button", "Next"), fields)?, AppDeed { action: "click", text: "" }, []) else { fail Problem { text: "no sending" } }
     assert sending.fields == [("Password", "a password of 8 characters"), ("Name", "arden")]
 }
 
 test "the person sees the way through the menus and what is typed" {
-    let .Some(sending) = app_sending(window_with(part_on("menu item", "Send"), "")?, Deed { action: "click", text: "" }, ["Message"]) else { fail Problem { text: "no sending" } }
+    let .Some(sending) = app_sending(window_with(part_on("menu item", "Send"), "")?, AppDeed { action: "click", text: "" }, ["Message"]) else { fail Problem { text: "no sending" } }
     assert sending.act == "Message > Send"
     assert sending.site == "Mail"
-    let .Some(typed) = app_sending(window_with(part_on("entry", "Message"), ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, Deed { action: "type", text: "Hello\n" }, []) else { fail Problem { text: "no sending" } }
+    let .Some(typed) = app_sending(window_with(part_on("entry", "Message"), ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, AppDeed { action: "type", text: "Hello\n" }, []) else { fail Problem { text: "no sending" } }
     assert typed.fields == [("typed now", "Hello\n")]
 }
 
 test "what is too long for a person, or cannot be read, does not go" {
     let long = "x".repeat(MAX_SENDING_BYTES)
-    assert app_sending(window_with(part_on("entry", "a"), "")?, Deed { action: "type", text: long }, []) is .None
-    assert app_sending(read("{\"ok\":false}")?, Deed { action: "click", text: "" }, []) is .None
+    assert app_sending(window_with(part_on("entry", "a"), "")?, AppDeed { action: "type", text: long }, []) is .None
+    assert app_sending(read("{\"ok\":false}")?, AppDeed { action: "click", text: "" }, []) is .None
 }

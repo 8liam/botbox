@@ -21,6 +21,13 @@ priv fn window_of(nodes: Vec<str>) -> AppView fails { Problem } {
     view
 }
 
+/// What the agent hears of a step, by what the machine says after it.
+priv fn step_text(mut view: AppView, answer: std.json.Value) -> str {
+    let panes = view.panes.len()
+    take_window(mut view, answer)
+    news_of_app(mut view, panes)
+}
+
 test "a window comes as short lines, bars by name and the rest with refs" {
     let view = window_of([
         node(1, "menu", "File", "", "", "0", "menus"), node(2, "menu", "Edit", "", "z", "0", "menus")

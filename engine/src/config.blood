@@ -88,7 +88,7 @@ pub const MAX_DRIVER_BYTES: u64 = 64000000
 /// Shops never finish, and the desk looks for itself when a page stands still. After each call the server
 /// rests for others that use the same Chrome, and here is nobody else.
 pub const NAVIGATION_LIMIT_MS: u64 = 60000
-pub const LOAD_PATIENCE_MS: u64 = 1000
+pub const LOAD_PATIENCE_MS: u64 = 50
 pub const SETTLE_MS: u64 = 10
 /// Width and height of the screen that a browser has for itself, and its pictures in a second.
 pub const SCREEN_WIDTH: u64 = 1440
@@ -332,10 +332,56 @@ pub const QUESTION_LIMIT_NS: u64 = 60 * SECOND_NS
 /// loads gets twice as long, until it is as old as the third.
 pub const PAGE_QUIET_MS: u64 = 300
 pub const PAGE_READ_MS: u64 = 6000
+/// The same for a page that fetches nothing any more. A script of another site is waited for until the
+/// page is this old.
+pub const PAGE_CALM_MS: u64 = 150
+pub const PAGE_OTHERS_MS: u64 = 800
+/// A page is not read before its document is there for this long, for its scripts begin to fetch then.
+pub const PAGE_YOUNG_MS: u64 = 300
+/// A page that still moves this long after its document was there is read as it stands.
+pub const PAGE_ENOUGH_MS: u64 = 2000
+/// How long the desk waits for what the page fetches from its own site, and from other ones, how often
+/// it looks, and how often a page can begin to fetch anew.
+pub const OWN_FETCH_NS: u64 = 1_500_000_000
+pub const OTHER_FETCH_NS: u64 = 500_000_000
+pub const FETCH_PAUSE_NS: u64 = 40_000_000
+pub const FETCH_ROUNDS: u64 = 3
+/// Hosts that never answer, kept in mind for one browser.
+pub const MOST_DEAF: u64 = 100
+/// Steps in one call, pages of a list that one call reads after the first, and the time for all of them.
+pub const MOST_DEEDS: u64 = 20
+pub const MOST_FURTHER: u64 = 10
+/// A list with no more pages than this is read to its end without being asked, when the question is about
+/// all of it, such as the cheapest thing.
+pub const FURTHER_UNASKED: u64 = 6
+pub const FURTHER_LIMIT_NS: u64 = 30 * SECOND_NS
+/// How much of such a list one answer holds.
+pub const FURTHER_ROOM: u64 = 3000
+pub const MOST_WAIT_SEC: u64 = 30
+/// Words that a chain waits for. Each step has waited for the page already, so they come soon or not.
+pub const WORDS_LIMIT_NS: u64 = 4 * SECOND_NS
+/// How long the desk looks for the thing that a step names, and how much it says of each when several
+/// have that name.
+pub const NAMED_LIMIT_NS: u64 = SECOND_NS
+pub const MAX_CHOICE_BYTES: u64 = 120
 pub const PAGE_OLD_MS: u64 = 3000
 /// How much of a page one answer holds, in bytes: of a page alone, and of each of several.
 pub const PAGE_ROOM: u64 = 8000
 pub const SHARED_PAGE_ROOM: u64 = 4500
+/// The same for an answer to a question, and the size of a page that comes whole all the same.
+pub const ABOUT_ROOM: u64 = 2400
+pub const SHARED_ABOUT_ROOM: u64 = 1400
+pub const SMALL_PAGE_BYTES: u64 = 2000
+/// With more links than this, a list has refs and no addresses.
+pub const SHOWN_PLACES: u64 = 4
+/// A row with more links than this is one of categories or pages.
+pub const LONG_ROW: u64 = 12
+/// Of a longer paragraph only the sentences that fit the question are told.
+pub const LONG_LINE_BYTES: u64 = 400
+/// A line this short needs the next one to say something.
+pub const SHORT_LINE_BYTES: u64 = 40
+/// The lowest prices of a list are named when it has this many.
+pub const LEAST_PRICED: u64 = 8
 pub const MOST_PAGE_LINES: u64 = 4000
 /// How many of the lowest prices of a list are named by themselves.
 pub const LOWEST_PRICES: u64 = 3
@@ -352,6 +398,9 @@ pub const SIDE_PAUSE_NS: u64 = SECOND_NS / 4
 pub const SIDE_DIALOGS: u64 = 3
 /// How long a front page may take to show where it searches.
 pub const SEARCH_WAIT_MS: u64 = 6000
+/// Sites whose search is remembered, and the longest address of one.
+pub const MOST_WAYS: u64 = 200
+pub const LONGEST_WAY: u64 = 500
 /// How long the same site does not ask again, and how many sites may ask in that time. The machine
 /// cannot flood the person.
 pub const ASK_REST_NS: u64 = 3600 * SECOND_NS
