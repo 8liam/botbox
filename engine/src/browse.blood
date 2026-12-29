@@ -7,6 +7,8 @@ priv const MOVING_TOOLS: [str; 12] = [
     "browser_navigate", "browser_navigate_back", "browser_click", "browser_type", "browser_press_key", "browser_select_option", "browser_fill_form", "browser_tabs",
     "browser_drag", "browser_handle_dialog", "browser_wait_for", "browser_hover",
 ]
+/// These do several things at once, so the question about one part does not know what the others change.
+priv const MIXED_TOOLS: [str; 2] = ["browser_fill_form", "browser_drag"]
 /// After these the page is another one for the agent, so it hears all of it.
 priv const OPENING_TOOLS: [str; 3] = ["browser_navigate", "browser_navigate_back", "browser_tabs"]
 /// What the desk does by itself.
@@ -472,9 +474,12 @@ priv fn await_turn(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
 }
 
 /// What the page says that a step would send.
-priv fn read_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, question: str) -> Option<Sending> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+priv fn read_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, question: str) -> Option<Sending> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let .Some(answer) = ask_browser(client, mut child, mut sitting, "browser_evaluate", question)? else { return .None }
-    let .Some(value) = result_in(text_of(answer)) else { return .None }
+    let .Some(value) = result_in(text_of(answer)) else {
+        let .Some(sending) = dialog_sending(text_of(answer), request) else { return .None }
+        return .Some(Sending { site: host_of(sitting.view.place), ..sending })
+    }
     sending_of(value)
 }
 
@@ -483,7 +488,9 @@ priv fn read_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
 /// begun before, and is still on afterwards.
 priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, question: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
-    let .Some(sending) = read_sending(client, mut child, mut sitting, question)? else { return .Some("Nothing was done: the desk could not read what this step sends, or it is too long to show to a person. Take a new snapshot, and click the button itself instead of pressing a key.") }
+    let .Some(sending) = read_sending(client, mut child, mut sitting, request, question)? else { return .Some("Nothing was done: the desk could not read what this step sends, or it is too long to show to a person. Take a new snapshot, and click the button itself instead of pressing a key.") }
+    let whole = if request.get_view("params") is .Some(params) { !is_named(text_at(params, "name"), MIXED_TOOLS) } else { true }
+    if !whole && (sending.goes_out() || needs_person(sending)) { return .Some("Nothing was done: a part of this step sends something, and that goes by itself. Do the rest first, then this one with browser_click or browser_select_option.") }
     if !needs_person(sending) { return .None }
     let text = sending_text(sending)
     let id = hex(digest_of(text))
@@ -508,10 +515,12 @@ priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     note(bot.folder, "person ${if answer == .Some(true) { "allowed" } else if answer == .Some(false) { "refused" } else { "did not answer for" }} a step at ${sending.site}")?
     if !turn { return .Some("") }
     if answer != .Some(true) { return .Some("Nothing was done: ${if answer is .Some(_) { "the person said no" } else { "nobody answered" }}. Do not ask again. Say in your answer what you wanted to send and why.") }
-    // Exactly what the person saw goes out, or nothing.
-    let again = read_sending(client, mut child, mut sitting, question)?
+    // Exactly what the person saw goes out, and what the page hides is as it was then. Or nothing.
+    let again = read_sending(client, mut child, mut sitting, request, question)?
     if sitting.cancelled.contains(key_of(request)) { return .Some("") }
-    if again is .Some(now) && sending_text(now) == text { return .None }
+    if again is .Some(now) && sending_text(now) == text && now.mark == sending.mark { return .None }
+    // The person said yes to another content, so the new one is a new question.
+    forget_ask(asks, id)
     .Some("Nothing was done: the page changed after the person had said yes. Take a new snapshot.")
 }
 
@@ -567,11 +576,11 @@ priv fn do_step(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
         aimed = parsed ?? std.json.Value.Null
         line = "{\"jsonrpc\":\"2.0\",\"id\":$key,\"method\":\"tools/call\",\"params\":${call_params(tool, told)}}"
     }
-    // The question is about the very element that the step takes.
-    if sending_question(tool, aimed) is .Some(question) {
+    // Each question is about the very element that the step takes.
+    for question in sending_questions(tool, aimed) {
         if hold_sending(client, mut child, mut sitting, request, question, bot, windows, asks)? is .Some(why) { return .Some(answer_text(key, why, true)) }
     }
-    say_to_child(mut child, line)?
+    say_to_child(mut child, guarded_step(tool, line))?
     while !std.tasks.scope_cancelled() {
         let .Some(answer) = pass_messages(client, mut child, mut sitting, key)? else {
             // The browser says nothing more about a step that was called off.

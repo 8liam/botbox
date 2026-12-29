@@ -46,9 +46,26 @@ priv fn after_escape(mut screen: Screen, mut out: std.bytes.Bytes, byte: u8) {
     if "78DEHM=>c".contains("${std.text.from_utf8_lossy([byte])}") { out.push_bytes(screen.held.view_of()) }
 }
 
-/// Windows and printers are not the machine's. A sequence without an end is none.
+/// Sequences with a sign before their last letter, by both: the shape of the cursor, a soft new start,
+/// and the question for a mode. Others of this kind copy parts of the screen, or make the terminal answer
+/// with a sum over what stands there, and so tell the machine what this Mac showed before.
+priv const SIGNED_ENDS: str = " q!p$$p"
+/// Windows, printers and tests of the terminal are not the machine's.
+priv const CLOSED_ENDS: str = "tiyp"
+
+/// A sign stands right before the last letter and nowhere else, or terminals differ in what they read.
+priv fn may_end(screen: Screen, last: u8) -> bool {
+    let end = screen.held.len() - 1
+    for at in 2..end { if screen.held.byte(at) < '0' { return false } }
+    let before = screen.held.byte(end)
+    let letter = std.text.from_utf8_lossy([last])
+    if before >= ' ' && before < '0' { return SIGNED_ENDS.contains("${std.text.from_utf8_lossy([before])}$letter") }
+    !CLOSED_ENDS.contains(letter)
+}
+
+/// A sequence without an end is none.
 priv fn end_sequence(mut screen: Screen, mut out: std.bytes.Bytes, last: u8) {
-    if last != 't' && last != 'i' && screen.held.len() < MAX_SEQUENCE_BYTES {
+    if screen.held.len() < MAX_SEQUENCE_BYTES && may_end(screen, last) {
         screen.held.push_byte(last)
         out.push_bytes(screen.held.view_of())
     }

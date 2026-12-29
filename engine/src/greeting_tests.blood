@@ -1,0 +1,68 @@
+namespace botbox
+
+/// A part with its length before it, in as many bytes as `size` says.
+priv fn sized(size: u64, bytes: std.bytes.Bytes) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for at in 0..size { out.push_byte((bytes.len() >> 8 * (size - 1 - at) & 255).to_u8()) }
+    out.push_bytes(bytes.view_of())
+    out
+}
+
+priv fn joined(parts: Vec<std.bytes.Bytes>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    for part in parts { out.push_bytes(part.view_of()) }
+    out
+}
+
+priv fn bytes_from(bytes: Vec<u8>) -> std.bytes.Bytes { std.bytes.Bytes.from_vec(bytes.clone()) }
+
+priv fn letters(words: str) -> std.bytes.Bytes { bytes_from(std.bytes.of_str(words)) }
+
+/// The extension that names a site.
+priv fn name_part(name: str) -> std.bytes.Bytes { joined([bytes_from([0, 0]), sized(2, sized(2, joined([bytes_from([0]), sized(2, letters(name))])))]) }
+
+/// The first message of a browser with these extensions.
+priv fn hello_with(extensions: Vec<std.bytes.Bytes>) -> std.bytes.Bytes {
+    let body = joined([bytes_from([3, 3]), letters("0123456789abcdef0123456789abcdef"), sized(1, bytes_from([])), sized(2, bytes_from([19, 1])), sized(1, bytes_from([0])), sized(2, joined(extensions))])
+    joined([bytes_from([1]), sized(3, body)])
+}
+
+priv fn tls_record(bytes: std.bytes.Bytes) -> std.bytes.Bytes { joined([bytes_from([22, 3, 1]), sized(2, bytes)]) }
+
+priv fn site_in(bytes: std.bytes.Bytes) -> str {
+    match greeting_in(bytes.view_of()) {
+        .Short => "short"
+        .To { name } => name.clone()
+        .Unknown => "unknown"
+    }
+}
+
+test "the site stands in the first words of a tunnel" {
+    let other = joined([bytes_from([0, 16]), sized(2, bytes_from([1, 2, 3]))])
+    assert site_in(tls_record(hello_with([other.clone(), name_part("shop.example"), other]))) == "shop.example"
+    // What comes behind the greeting does not count.
+    assert site_in(joined([tls_record(hello_with([name_part("shop.example")])), bytes_from([23, 3, 3, 0, 1, 7])])) == "shop.example"
+    assert greets(greeting_in(tls_record(hello_with([name_part("Shop.example")])).view_of()), "shop.example.")
+    for host in ["closed.example", "example", "shop.example.evil.example", ""] { assert !greets(greeting_in(tls_record(hello_with([name_part("shop.example")])).view_of()), host) }
+}
+
+test "a greeting is read however it is cut" {
+    let whole = hello_with([name_part("shop.example")])
+    let one = tls_record(whole)
+    for at in 0..one.len() { assert site_in(bytes_from(one.view_range(0, at).to_vec())) == "short" }
+    for at in 1..whole.len() {
+        let two = joined([tls_record(bytes_from(whole.view_range(0, at).to_vec())), tls_record(bytes_from(whole.view_range(at, whole.len()).to_vec()))])
+        assert site_in(two) == "shop.example"
+    }
+}
+
+test "a greeting without one plain name leads nowhere" {
+    let twice = joined([bytes_from([0]), sized(2, letters("a.example")), bytes_from([0]), sized(2, letters("b.example"))])
+    let odd: Vec<Vec<std.bytes.Bytes>> = [[], [name_part("")], [name_part("a.example"), name_part("b.example")], [joined([bytes_from([0, 0]), sized(2, sized(2, twice))])], [name_part("a b.example")], [name_part("a.example\0")], [joined([bytes_from([0, 0]), sized(2, bytes_from([0, 9, 0, 0]))])]]
+    for extensions in odd {
+        assert site_in(tls_record(hello_with(extensions))) == "unknown"
+    }
+    for words in ["GET / HTTP/1.1\r\n", "SSH-2.0-x", "\u{16}\u{3}\u{1}\0\0"] { assert site_in(letters(words)) == "unknown" }
+    // One that promises more than any browser says.
+    assert site_in(tls_record(joined([bytes_from([1, 255, 255, 255]), letters("x")]))) == "unknown"
+}

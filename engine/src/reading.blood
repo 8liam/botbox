@@ -644,11 +644,13 @@ priv fn ref_number(text: str) -> Option<u64> {
 /// Whether a call wants the browser server's own tree of the page.
 priv fn wants_tree(arguments: std.json.Value) -> bool { flag_at(arguments, "tree") || arguments.get_view("target") is .Some(_) || arguments.get_view("depth") is .Some(_) }
 
+/// What names an element in a call.
+priv const TARGET_KEYS: [str; 3] = ["target", "startTarget", "endTarget"]
+
 /// All refs of a sheet that a call names.
 priv fn refs_in(arguments: std.json.Value) -> Vec<str> {
     let found: Vec<str> = []
-    let target = text_at(arguments, "target")
-    if ref_number(target) is .Some(_) { found.push(target) }
+    for key in TARGET_KEYS { if ref_number(text_at(arguments, key)) is .Some(_) { found.push(text_at(arguments, key)) } }
     if arguments.get_view("fields") is .Some(fields) {
         for at in 0..fields.len() { if fields.at_view(at) is .Some(field) && ref_number(text_at(field, "target")) is .Some(_) { found.push(text_at(field, "target")) } }
     }
@@ -674,7 +676,7 @@ priv fn with_paths(value: std.json.Value, refs: Vec<str>, paths: Vec<str>) -> st
             let parts: Vec<str> = []
             for at in 0..keys.len() {
                 if keys[at] == "tree" || keys[at] == "from" { continue }
-                let told = if keys[at] == "target" && values[at].as_str() is .Some(text) && refs.contains(text) {
+                let told = if TARGET_KEYS.any({ key => key == keys[at] }) && values[at].as_str() is .Some(text) && refs.contains(text) {
                     let path = text.clone()
                     for known in 0..refs.len() { if refs[known] == text && known < paths.len() { path = paths[known].clone() } }
                     quote(path)

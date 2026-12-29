@@ -1,0 +1,215 @@
+// Thousands of made-up inputs for whatever reads bytes of the machine. Each test has a rule that holds
+// for every input, and a program that stops on one of them fails too. The numbers come from a fixed
+// start, so a failure comes again.
+namespace botbox
+
+priv const FUZZ_ROUNDS: u64 = 3_000
+
+/// Some of the pieces one after the other, now and then with a byte that belongs nowhere.
+priv fn mixed(mut dice: std.rand.Rng, pieces: [str], most: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    for _ in 0..dice.below(most) + 1 {
+        if dice.below(12) == 0 { out.push_byte(dice.below(256).to_u8()) } else { out.push_str(pieces[dice.below(pieces.len())]) }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Some of the members, as in a JSON object that is written well.
+priv fn members(mut dice: std.rand.Rng, of: [str], most: u64) -> str {
+    let out = ""
+    for _ in 0..dice.below(most + 1) { out.push(",${of[dice.below(of.len())]}") }
+    out
+}
+
+priv fn lines_like(text: str, name: str) -> u64 {
+    let count: u64 = 0
+    for line in text.split("\r\n") { if std.text.ascii_lower_str(line).starts_with("$name:") { count += 1 } }
+    count
+}
+
+test "whatever the proxy lets through names one site, an open port and nothing for the proxy" {
+    let dice = std.rand.seeded(1)
+    let pieces: [str] = ["GET ", "CONNECT ", "POST ", "http://", "https://", "open.example", "closed.example", ":443", ":80", ":22", ":0443", ":+443", "/", "/a?b", "@", "#", " ", "\t", " HTTP/1.1", " HTTP/1.0", "\r\n", "\r\n\r\n", "\n", "\r", "Host: closed.example", "host : closed.example", " x", "Connection: keep-alive", "A: b", "\0", "[::1]", "127.0.0.1", "..", "%2f", "\u{e9}"]
+    let passed: u64 = 0
+    for round in 0..FUZZ_ROUNDS * 3 {
+        // Most of them begin well, or few would get far.
+        let start = ["GET http://open.example HTTP/1.1\r\n", "GET http://open.example/a HTTP/1.1\r\nA: ", "GET http://open.example/", "CONNECT open.example", ""][round % 5]
+        let head = "$start${mixed(mut dice, pieces, 5)}${if round % 5 == 2 { " HTTP/1.1\r\n" } else { "" }}\r\n\r\n"
+        let read: Option<Wanted> = try read_wanted(head, [])
+        let .Some(wanted) = read else { continue }
+        passed += 1
+        assert is_host(wanted.host) && (wanted.port == 443 || wanted.port == 80)
+        if wanted.opening == "" { continue }
+        assert lines_like(wanted.opening, "host") == 1 && lines_like(wanted.opening, "connection") == 1
+        assert wanted.opening.split("\r\n")[0].split(" ").len() == 3 && wanted.opening.split("\r\n")[0].split(" ")[1].starts_with("/")
+        assert wanted.opening.contains("\r\nHost: ${wanted.host}") && head_length(std.bytes.of_str(wanted.opening)) == .Some(wanted.opening.len())
+        for line in wanted.opening.split("\r\n") { assert !has_control(line) && !line.starts_with(" ") }
+    }
+    assert passed > 100
+}
+
+test "no spelling of a closed address is taken for an open one" {
+    let dice = std.rand.seeded(2)
+    let blocks = closed_blocks()
+    for _ in 0..FUZZ_ROUNDS {
+        let block = blocks[dice.below(blocks.len())]
+        let bits = block.first | (dice.below(1 << (32 - block.bits.to_u64()))).to_u32()
+        let parts = [bits >> 24, bits >> 16 & 255, bits >> 8 & 255, bits & 255]
+        let plain = "${parts[0]}.${parts[1]}.${parts[2]}.${parts[3]}"
+        assert choose_address([plain.clone()]) is .None && choose_address(["1.1.1.1", plain.clone()]) is .None && choose_address([plain.clone(), "1.1.1.1"]) is .None
+        // Whatever the reader makes of the others, it is never this address.
+        for odd in ["0$plain", "$plain.", " $plain", "$bits", "${parts[0]}.${bits & 0xffffff}", "00${parts[0]}.0${parts[1]}.${parts[2]}.${parts[3]}", "::ffff:$plain"] {
+            if choose_address([odd.clone()]) is .Some(address) { assert is_public(address) && address.bits() != bits }
+            assert !is_open(["*"], odd)
+        }
+    }
+}
+
+test "a name is open only by a rule for it" {
+    let dice = std.rand.seeded(3)
+    let pieces: [str] = ["open.example", "example", "evil", ".", "-", "*", "open", "OPEN.EXAMPLE", "anthropic.com", "claude.ai", "local", "\u{e9}", "_", "1"]
+    let opened: u64 = 0
+    for _ in 0..FUZZ_ROUNDS {
+        let name = mixed(mut dice, pieces, 5)
+        // The proxy asks for nothing else.
+        if !is_host(name) { continue }
+        let lower = std.text.ascii_lower_str(name)
+        let bare = if lower.ends_with(".") { lower[0..lower.len() - 1].clone() } else { lower.clone() }
+        if is_open(["open.example"], name) { assert bare == "open.example" }
+        if is_open(["*.open.example"], name) { assert bare.ends_with(".open.example") }
+        if !is_open(["*"], name) { continue }
+        opened += 1
+        assert !".$bare".ends_with(".anthropic.com") && !".$bare".ends_with(".claude.ai") && !bare.ends_with(".local") && bare.contains(".")
+    }
+    assert opened > 100
+}
+
+test "no greeting breaks the proxy" {
+    let dice = std.rand.seeded(4)
+    let good = tls_record(hello_with([name_part("shop.example")]))
+    let read: u64 = 0
+    for round in 0..FUZZ_ROUNDS {
+        let bytes = good.clone().into_vec()
+        for _ in 0..dice.below(4) + 1 { bytes[dice.below(bytes.len())] = dice.below(256).to_u8() }
+        let cut = if round % 2 == 0 { bytes.len() } else { dice.below(bytes.len()) + 1 }
+        if greeting_in(bytes[0..cut]) is .To { name } {
+            assert is_host(name)
+            read += 1
+        }
+        let _ = greeting_in(std.rand.stream_bytes(dice.next(), dice.below(200)))
+    }
+    assert read > 100
+}
+
+/// What a terminal is still told to do, one entry for each escape.
+priv fn escapes(text: str) -> Vec<str> {
+    let parts = text.split("\u{1b}")
+    let found: Vec<str> = []
+    for at in 1..parts.len() { found.push(parts[at].clone()) }
+    found
+}
+
+test "nothing but text, colours and moves reaches the terminal, however it is cut" {
+    let dice = std.rand.seeded(5)
+    let pieces: [str] = ["\u{1b}", "[", "]", "52;c;eA==", "0;x", "\u{7}", "\\", "P", "_G", "^", "X", "1", ";", "?", ">", "*", "$$", "#", "!", " ", "y", "t", "i", "p", "q", "m", "H", "J", "a", "\u{9b}", "\u{9d}", "\u{90}", "\u{9c}", "(", ")", "0", "\r\n", "\u{18}", "\u{7f}", "\u{e9}", "c"]
+    for _ in 0..FUZZ_ROUNDS {
+        let evil = mixed(mut dice, pieces, 30)
+        let whole = new_screen()
+        let shown = std.text.from_utf8_lossy(screened(mut whole, evil))
+        for part in escapes(shown) {
+            assert !part.is_empty() && "[()78DEHM=>c".contains(part[0..1].clone())
+            if !part.starts_with("[") { continue }
+            // The first letter ends the sequence.
+            let bytes: [u8] = part
+            let end: u64 = 1
+            while end < bytes.len() && bytes[end] < '@' { end += 1 }
+            assert end < bytes.len() && !"tiy".contains(std.text.from_utf8_lossy([bytes[end]]))
+            for sign in ["*", "#", "'", "\"", "+", ","] { assert !part[0..end].contains(sign) }
+        }
+        for sign in ["\u{9b}", "\u{9d}", "\u{90}", "\u{9f}", "\u{98}", "\u{9e}"] { assert !shown.contains(sign) }
+        let pieces_seen = new_screen()
+        let bytes: [u8] = evil
+        let got = std.bytes.Bytes.new()
+        for byte in bytes { got.push_bytes(screened(mut pieces_seen, [byte]).view_of()) }
+        assert std.text.from_utf8_lossy(got) == shown
+    }
+}
+
+test "no table that is offered has a cell that a program would run" {
+    let dice = std.rand.seeded(6)
+    let pieces: [str] = ["=", "+", "-", "@", ",", ";", "\t", "|", "\"", "\"\"", "\n", "\r", "\r\n", " ", "\u{a0}", "\u{200b}", "\u{feff}", "a", "Lamp", "1", "19.90", "%", "(", "sep=", "ID;", "\u{ff1d}", "'", "cmd", "!A0"]
+    for _ in 0..FUZZ_ROUNDS {
+        let table = mixed(mut dice, pieces, 12)
+        if wrong_with_text("a.csv", table) is .Some(_) { continue }
+        assert !table.starts_with("ID;")
+        for sign in [",", ";", "\t", "|", "\r", "\n"] {
+            for cell in table.split(sign) {
+                let bare = cell.replace("\"", "").replace("\u{feff}", "").replace("\u{200b}", "").replace("\u{a0}", "").trim().clone()
+                assert !bare.starts_with("=") && !bare.starts_with("@") && !bare.starts_with("\u{ff1d}")
+                if bare.starts_with("+") || bare.starts_with("-") { assert !bare.contains("cmd") || bare.contains(",") || bare.contains(";") || bare.contains("\t") || bare.contains("|") || bare.contains("\r") || bare.contains("\n") }
+            }
+        }
+    }
+}
+
+test "a letter to the model has one length and one token" {
+    let dice = std.rand.seeded(9)
+    let pieces: [str] = ["Content-Length: 12\r\n", "content-length: 7\r\n", "Content-Length : 7\r\n", "Content-Length: +7\r\n", "Transfer-Encoding: chunked\r\n", "Transfer-Encoding:\tchunked\r\n", " chunked\r\n", "x-api-key: abc\r\n", "Authorization: Bearer abc\r\n", "Authorization: Basic abc\r\n", "anthropic-version: 2023-06-01\r\n", "anthropic-beta: a,b\r\n", "Expect: 100-continue\r\n", "Host: evil.example\r\n", ":\r\n", "\r\n", "\n", "\0"]
+    let passed: u64 = 0
+    for round in 0..FUZZ_ROUNDS {
+        let start = if round % 3 == 0 { "" } else { "POST /v1/messages HTTP/1.1\r\nanthropic-version: 2023-06-01\r\n${["x-api-key: abc", "Authorization: Bearer abc"][round % 2]}\r\nContent-Length: 12\r\n" }
+        let head = "$start${mixed(mut dice, pieces, 4)}\r\n"
+        let read: Option<Letter> = try read_letter(head)
+        let .Some(letter) = read else { continue }
+        assert (letter.length == 12 || letter.length == 7) && letter.token == "abc" && letter.path == ASK_PATH
+        assert lines_like(head, "content-length") == 1 && lines_like(head, "transfer-encoding") == 0 && lines_like(head, "authorization") + lines_like(head, "x-api-key") == 1
+        passed += 1
+    }
+    assert passed > 100
+}
+
+test "whatever goes to the model is what was read" {
+    let dice = std.rand.seeded(7)
+    let pieces: [str] = ["\"tools\":[", "]", "{", "}", ",", "\"a\":1", "null", "1e999", "-1", "\"\\u0061\":3", "\"\\ud800\"", ":", "\"", "\\"]
+    let inner: [str] = ["\"a\":1", "\"a\":[{\"a\":2}]", "\"\\u0061\":3", "\"b\":\"\\ud83d\\ude00 \\u0000\"", "\"source\":{\"type\":\"url\",\"url\":\"https://a.example\"}", "\"source\":{\"type\":\"text\"}", "\"c\":1e999", "\"d\":-0.0", "\"content\":[{\"type\":\"image\"}]"]
+    let outer: [str] = ["\"tools\":[{\"type\":\"web_fetch_1\"}]", "\"tools\":[{\"type\":\"custom\"}]", "\"\\u006dcp_servers\":[]", "\"container\":1", "\"stream\":true", "\"system\":\"a\"", "\"model\":\"claude-opus-5-6\"", "\"top_p\":1"]
+    let passed: u64 = 0
+    for round in 0..FUZZ_ROUNDS {
+        let start = "{\"model\":\"claude-opus-5-6\",\"max_tokens\":10,\"messages\":["
+        let body = if round % 2 == 0 { "$start${mixed(mut dice, pieces, 7)}]}" } else { "$start{\"role\":\"user\"${members(mut dice, inner, 3)}}]${members(mut dice, outer, 2)}}" }
+        let letter = Letter { path: ASK_PATH, query: "", token: "abc", length: body.len(), version: "2023-06-01", betas: "" }
+        let read: Option<Order> = try read_order(letter, std.bytes.of_str(body))
+        let .Some(order) = read else { continue }
+        // Another reader sees the same, without a field, a tool or a source that is closed.
+        let again = Letter { path: ASK_PATH, query: "", token: "abc", length: order.body.len(), version: "2023-06-01", betas: "" }
+        assert read_order(again, std.bytes.of_str(order.body))?.body == order.body
+        for closed in ["mcp_servers", "container", "web_fetch", "\"type\":\"url\"", "\n"] { assert !order.body.contains(closed) }
+        passed += 1
+    }
+    assert passed > 100
+}
+
+test "no answer of a page breaks the desk" {
+    let dice = std.rand.seeded(8)
+    let pieces: [str] = ["{", "}", "[", "]", ",", ":", "\"fields\"", "\"act\"", "1", "null", "### Result\n", "\n### ", "- [\"confirm\" dialog with message \"", "\"]: can be handled by browser_handle_dialog"]
+    let parts: [str] = ["\"fields\":[[\"a\",\"b\"]]", "\"fields\":[[1]]", "\"fields\":{}", "\"names\":[\"Pay\"]", "\"names\":[1,null]", "\"act\":\"Pay \\u202e\"", "\"act\":[]", "\"writes\":1", "\"to\":\"a.example/x\"", "\"to\":\"@#?\"", "\"to\":\"\\\\a:b@c\"", "\"hidden\":-1", "\"hidden\":1e99", "\"about\":\"\\n\"", "\"lines\":[\"a\\n### b\",1,null,\"##### [r1]\"]", "\"marks\":[[\"#a\",\"A\"],[1],{}]", "\"lowest\":[[-1,\"x\"],[1]]", "\"address\":\"https://a.example/\"", "\"mark\":7"]
+    let request = std.json.Value.parse("{\"params\":{\"name\":\"browser_handle_dialog\",\"arguments\":{\"accept\":true}}}")?
+    let read: u64 = 0
+    for round in 0..FUZZ_ROUNDS {
+        let text = if round % 2 == 0 { mixed(mut dice, pieces, 14) } else { "### Result\n{\"fields\":[]${members(mut dice, parts, 5)}}" }
+        if result_in(text) is .Some(value) && sending_of(value) is .Some(sending) {
+            let shown: Option<std.json.Value> = try std.json.Value.parse(sending_text(sending))
+            assert shown is .Some(_) && host_of("https://${sending.to}/") == sending.to
+            read += 1
+        }
+        let _ = dialog_sending(text, request)
+        // The text of a page and the list of tabs come from the machine too.
+        if result_in(text) is .Some(value) {
+            let _ = page_of(value)
+            for line in sheet_of(value).lines { assert !line.contains("###") && !line.contains("\n") }
+        }
+        let _ = tabs_in(text)
+        let _ = other_words(text)
+    }
+    assert read > 100
+}

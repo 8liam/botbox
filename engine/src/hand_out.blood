@@ -69,11 +69,16 @@ priv fn has_formula(line: str) -> bool {
     false
 }
 
+/// A program for tables takes a file that begins like this for one of an old kind, whatever its name
+/// says, and in that kind a line can hold a program.
+priv const OLD_KIND: str = "ID;"
+
 /// What is wrong with what is in the file.
 priv fn wrong_with_text(name: str, text: str) -> Option<str> {
     if text.trim() == "" { return .Some("The file is empty.") }
     if text.contains("\u{fffd}") || text.contains("\0") { return .Some("The file is not plain text in UTF-8.") }
     if !std.text.ascii_lower_str(name).ends_with(TABLE_KIND) { return .None }
+    if text.starts_with(OLD_KIND) { return .Some("A table must not begin with ID;. Put commas between the cells, or write Id.") }
     for line in text.lines() {
         if std.text.ascii_lower_str(line).replace("\u{feff}", "").replace("\"", "").trim().starts_with(NAMED_SIGN) { return .Some("Leave out the line with sep= and put commas between the cells.") }
         if has_formula(line) { return .Some("A cell must not begin with = or @, or with + or - and words. Put a ' before it.") }
