@@ -24,14 +24,15 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `setup/wanted` | window | the person wants that machine to be made |
 | `setup/machine/`, `log.txt`, `done.txt` | engine and keeper | the machine while it is made, how far it is, and how it ended |
 | `shared/` | engine | what all bots share: the home folders of the agent programs, and the money of the day |
-| `making/ID/` | window | a bot that the keeper still has to make |
+| `making/ID/` | window | a bot that the keeper still has to make. `started`, `lock`, `log.txt` and `done.txt` in there tell how far it is |
 | `bots/ID/name.txt`, `job.txt`, `model.txt`, `look.txt`, `sites.txt` | window | who the bot is and what it may open. The engine does not read `look.txt` |
 | `bots/ID/outbox/` | window | messages that the bot has not been given yet |
 | `bots/ID/read.txt` | window | the time of the last word of the bot that the person has seen |
 | `bots/ID/times/TIME.json` | window | a message that goes out by itself: its text, the minute of the day, the days, and since when |
 | `bots/ID/times/TIME.sent` | keeper | when it went out last |
 | `bots/ID/rest`, `gone` | window | the person wants the machine to rest, or the bot deleted |
-| `bots/ID/now.json` | keeper | what the bot does now, and what it asks |
+| `bots/ID/now.json` | keeper | what the bot does now, and what it asks. While it waits for a machine: why, since when, and how many are before it |
+| `bots/ID/handing.txt` | keeper | the message that goes to the bot now, and how long `talk.jsonl` was before |
 | `bots/ID/talk.jsonl` | engine | the conversation |
 | `bots/ID/talks/` | engine | earlier conversations, one file for each time the chat was cleared, named after that time |
 | `bots/ID/notes.txt` | engine | what the bot wrote down for itself, copied out of its machine after each run |
@@ -44,7 +45,7 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `groups/ID/stop`, `clear` | window | the person ends the round, or clears the chat |
 | `groups/ID/talks/` | keeper | earlier conversations, as for a bot |
 | `groups/ID/talk.jsonl` | keeper | what the person and the bots said, and why a turn broke off |
-| `groups/ID/state.json` | keeper | what the talk is called at the bots, who has the turn, who is in line, how many turns are left, and what each bot has read |
+| `groups/ID/state.json` | keeper | what the talk is called at the bots, who has a turn, who is in line, how many turns are left, and what each bot has read |
 
 An ID is the second in which the bot or the group was made, in six letters. It has to be short: macOS allows 103
 letters for the name of a socket, and the engine keeps sockets in there.
@@ -148,14 +149,21 @@ A group is a talk of the person with 2 to 16 bots. The keeper runs it, so it goe
 
 - A message goes to the bots that it names with `@Name`, or to all of them. Capital letters do not
   matter, and of two names that fit the longer one is meant.
-- One bot has the turn at a time. It gets every line since its last turn except its own, each with who
-  said it, at most the newest 200 KB. A bot that has nothing new to read is passed over.
-- A bot that names another one puts it in line. After a message of the person there are at most 8 turns,
-  or one for each bot when there are more, then a line says so and the group waits. A new message starts the count again.
+- All bots that the person asks work at the same time, as far as there is room for their machines. Each gets
+  every line since its last turn except its own, each with who said it, at most the newest 200 KB. What the
+  others say meanwhile it gets in its next turn. A bot that has nothing new to read is passed over.
+- When several are asked, each is told to take a share of the work: every second, third or fourth item of the
+  person's list, or a part of the alphabet when there is no list. The others end their message with the name
+  of the last one, and that one puts the answers together. When it began so late that all others were done,
+  it does both in one turn. The notes for this are in `note_for` in `app/src/bots/group_turns.blood`. They are
+  a request to a model, and it can happen that two look at the same shop.
+- A bot that another bot names comes in line, and starts when nobody is at work any more. After a message of
+  the person there are at most 8 turns, or one for each bot when there are more, then a line says so and the
+  group waits. A new message starts the count again.
 - The answer `PASS` means that a bot has nothing to add. It is not shown and nobody gets it.
 - A turn that is lost with a restart, or whose machine does not start, leaves a line, and the next bot
   goes on. The bot gets the same lines again in its next turn.
-- Stop ends the running turn and empties the line. What the bot was given in that turn it gets again in
+- Stop ends the running turns and empties the line. What the bot was given in that turn it gets again in
   its next one, with a note that the person stopped it, because nobody knows how much of it the bot read.
   Stop in a bot's own chat leaves its turns in groups alone. While it is at work for a group, its own chat
   says so and has nothing to stop.
@@ -170,6 +178,11 @@ The keeper writes the state down before it hands a turn over, and each turn and 
 that gets into the talk only once. So nothing is said twice when the keeper ends in between. A folder that
 is deleted gets the name `.gone-ID` first, and the next keeper goes on with it when this one ends in the
 middle.
+
+`app/src/bots/faults_tests.blood` tries that: it ends the keeper between any two writes and in the middle of
+one, turns off engines and all power, and lets a person write, stop, clear and delete meanwhile. In 1,000 such
+lives with 20,290 messages and 15,253 ends nothing was lost, doubled or stuck. Files and engines are stand-ins
+there. What a disk loses that had not written everything yet when the power went is not tried.
 
 What a bot did in its turn shows while it is at work, and its browser at the right, live. Afterwards only its answer stays in the group. A
 step that waits is answered in the group by the same rules as in the bot's own talk. When a site wants a
@@ -304,13 +317,36 @@ of the person says "You" first.
 
 ## Machines at once
 
-Two. The others wait in line, and the window says so. An idle machine rests after 20 minutes, or
-after 5 seconds when another bot waits. The machine of the bot that is next in a group starts while the one
-before it still answers, if there is room. Measured on a Mac with 32 GB:
+As many as the free memory is good for, and at most 4 (`app/src/bots/room.blood`). The keeper asks macOS once
+a second while a bot waits, else every 15 seconds:
+
+- One may always run. A second one needs 4 GB of free memory, and each further one needs 4 GB with 2 GB left
+  over. Copies of files on the disk count as free.
+- A machine that started less than a minute ago counts as one that will still take its 4 GB.
+- When macOS says that memory is short, no other machine starts, and one that has nothing to do rests.
+- When the Mac has begun to swap, no other machine starts for a minute.
+- When macOS does not say how much is free, the limit is 2.
+
+The others wait in line. Who waits longest comes first, and in a group the order of its bots counts. An idle
+machine rests after 20 minutes, or after 5 seconds when another bot waits. One whose turn in a group is over
+does not wait these 5 seconds. The machine of a bot that is next in a group starts while the others still answer, if
+there is room.
+
+How long a round takes, from the message to the last answer. The engine is a stand-in that starts in 5
+seconds, works 10 and puts together in 4. "Before" is one turn after the other, without a joint answer.
+
+| Bots | Before | Held to two machines | Room for all |
+|---|---|---|---|
+| 2 | 26 s | 20 s | 20 s |
+| 3 | 38 s | 32 s | 20 s |
+| 4 | 49 s | 38 s | 20 s |
+
+Measured on a Mac with 32 GB. Four real machines at once were not tried.
 
 | What | Measured |
 |---|---|
 | Memory of an idle machine | 0.7 to 1.5 GB |
+| Memory of a machine that browses, over 14 minutes | 2.3 to 4.1 GB |
 | Memory after a search through its whole disk | 4.8 GB |
 | Free memory with two machines on | 80 percent |
 | Making a bot | about 10 seconds |

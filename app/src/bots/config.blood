@@ -185,8 +185,8 @@ priv const MAKING_LOCK: str = "lock"
 pub const MOST_AWAKE: u64 = 4
 /// The same when macOS does not say how much memory is free.
 priv const FEW_AWAKE: u64 = 2
-/// Room for one more machine, and what has to stay free beside it. A bot that browses took 2.3 to 3.3 GB.
-priv const MACHINE_BYTES: u64 = 3_500_000_000
+/// Room for one more machine, and what has to stay free beside it. A bot that browses took 2.3 to 4.1 GB.
+priv const MACHINE_BYTES: u64 = 4_000_000_000
 priv const SPARE_BYTES: u64 = 2_000_000_000
 priv const MEGABYTE: u64 = 1_048_576
 priv const MEMORY_PROGRAM: str = "/usr/sbin/sysctl"
