@@ -272,6 +272,16 @@ priv fn keep_lines(mut view: AppView, lines: Vec<str>) {
 
 priv const NO_WINDOW_TEXT: str = "No app has a window open. The step open opens one."
 
+/// The lines with all of the words, else those with any of them, else all lines.
+priv fn lines_about(lines: Vec<str>, about: str) -> Vec<str> {
+    let words: Vec<str> = [word.clone() for word in letters_of(about).split(" ") if word.len() > 2]
+    if words.is_empty() { words.push(std.text.lower(about.trim())) }
+    let whole: Vec<str> = [line.clone() for line in lines if words.all({ word => std.text.lower(line).contains(word) })]
+    if !whole.is_empty() { return whole }
+    let some: Vec<str> = [line.clone() for line in lines if words.any({ word => std.text.lower(line).contains(word) })]
+    if some.is_empty() { lines } else { some }
+}
+
 /// The whole window for the agent, or only the lines with some words.
 priv fn window_text(mut view: AppView, from: u64, text: str) -> str {
     if view.front == 0 { return NO_WINDOW_TEXT.clone() }
@@ -279,9 +289,7 @@ priv fn window_text(mut view: AppView, from: u64, text: str) -> str {
     view.tools = tool_words(view.parts)
     let lines = app_lines(view.parts, text != "")
     if text == "" { keep_lines(mut view, lines) } else {
-        let wanted = std.text.lower(text)
-        lines = [line.clone() for line in lines if std.text.lower(line).contains(wanted)]
-        if lines.is_empty() { return "${app_head(view)}\nNo line has these words." }
+        lines = lines_about(lines, text)
     }
     "${app_head(view)}\n${some_lines(lines, from, "The step read with AT in on goes on.")}${window_words(view)}"
 }
@@ -334,9 +342,10 @@ priv fn bare_name_of(text: str) -> str {
     name
 }
 
-/// The number in a ref such as [a12].
+/// The number in a ref such as [a12]. What stands behind it is its name, as the agent has read it.
 priv fn app_ref(text: str, letter: str) -> Option<u64> {
-    let bare = text.trim().replace("[", "").replace("]", "")
+    let told = text.trim()
+    let bare = (if told.starts_with("[") && told.contains("]") { told[1..told.find("]") ?? 1].clone() } else { told.clone() }).trim().clone()
     if !bare.starts_with(letter) { return .None }
     let number: Option<u64> = try std.text.parse_u64(bare[letter.len()..])
     number
@@ -358,7 +367,7 @@ priv fn aim_at(view: AppView, target: str, fills: bool) -> Aim {
     let sheet = view.parts.any({ part => part.cells.any({ cell => cell.name != "" }) }) || view.parts.any({ part => part.role == "table" && part.name.starts_with("Sheet") })
     if sheet && is_place(target.trim()) { return .Place { name: std.text.upper(target.trim()) } }
     if target.contains(" > ") { return .Menu }
-    let wanted = bare_name_of(target)
+    let wanted = bare_name_of(target.replace(" (Enter)", "").replace(" (chosen)", "").replace(" (active)", ""))
     // The best kind of match counts, and two of the same kind are a question back.
     for whole in [true, false] {
         let found: Vec<(u64, u64, str)> = []

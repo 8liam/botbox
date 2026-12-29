@@ -472,7 +472,8 @@ def toplevels(window):
             far = abs(size.width - window["w"]) + abs(size.height - window["h"]) if size else 999
             if role_of(one) in ("popup menu", "window", "menu", "list", "combo box", "tool tip") and title != window["title"].strip(): beside.append(one) if held.contains(SHOWING) else None
             else: own.append((title != window["title"].strip(), not held.contains(Atspi.StateType.ACTIVE), far, one))
-    own.sort(key=lambda one: one[:3])
+    # A question about a file can have the title of the dialog below it, so what is active goes first.
+    own.sort(key=lambda one: (one[0] or one[1], one[1], one[0], one[2]))
     return (own[0][3] if own and (not own[0][0] or not own[0][1] or own[0][2] < 80 or len(own) == 1) else None), beside
 
 def front_window():
@@ -815,6 +816,22 @@ def last_words(child, kept):
     # An app says a lot while it runs. Only the end is kept.
     for part in iter(lambda: child.stderr.read1(4096), b""): kept[:] = (kept + part)[-2000:]
 
+def office_settings():
+    # The office runs once for each folder of settings, and another browser of the bot can have it open too. So
+    # each screen has its own, which starts without a welcome, a tip and a request for money.
+    place = os.path.expanduser("~/.config/libreoffice/screen") + os.environ["DISPLAY"].strip(":")
+    file = place + "/user/registrymodifications.xcu"
+    if not os.path.exists(file):
+        version = ".".join(re.findall(r"\d+", run(["dpkg-query", "-W", "-f", "${Version}", "libreoffice-core"]).split(":")[-1])[:2])
+        said = [("Office.Common/Misc", "FirstRun", "false"), ("Office.Common/Misc", "ShowTipOfTheDay", "false"), ("Setup/Office", "ooSetupInstCompleted", "true"), ("Setup/Product", "ooSetupLastVersion", version),
+            ("Setup/Product", "LastTimeDonateShown", int(time.time())), ("Setup/Product", "LastTimeGetInvolvedShown", int(time.time()))]
+        os.makedirs(os.path.dirname(file), exist_ok=True)
+        with open(file, "w") as out:
+            out.write('<?xml version="1.0" encoding="UTF-8"?>\n<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n')
+            for path, name, value in said: out.write(f'<item oor:path="/org.openoffice.{path}"><prop oor:name="{name}" oor:op="fuse"><value>{value}</value></prop></item>\n')
+            out.write("</oor:items>\n")
+    return place
+
 def start(id, file):
     app = next((one for one in installed() if one["id"] == id), None)
     if not app: return dict(ok=False, why="gone")
@@ -827,7 +844,8 @@ def start(id, file):
     path = shutil.which(words[0]) or words[0]
     # An app that stands on a browser builds its tree only when it is told to.
     if glob.glob(os.path.dirname(os.path.realpath(path)) + "/*.pak") or "electron" in " ".join(words).lower() or has_browser(id): words.append("--force-renderer-accessibility")
-    if words[0].endswith("soffice") or words[0].startswith("libreoffice"): words[1:1] = ["--norestore", "--nofirststartwizard"]
+    if words[0].endswith("soffice") or words[0].startswith("libreoffice"):
+        words[1:1] = ["--norestore", "--nofirststartwizard", "-env:UserInstallation=file://" + office_settings()]
     os.makedirs(WORK, exist_ok=True)
     child, kept = subprocess.Popen(words, cwd=WORK, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True), bytearray()
     hearing = threading.Thread(target=last_words, args=(child, kept), daemon=True)

@@ -138,3 +138,18 @@ test "a window is named by its number or by words" {
     assert pane_of(view, "note") == .Some(7)
     assert pane_of(view, "other") is .None
 }
+
+test "a ref counts with the name that stands behind it" {
+    assert app_ref("[a278] Save", "a") == .Some(278)
+    assert app_ref(" a12 ", "a") == .Some(12)
+    assert app_ref("[w2]", "w") == .Some(2)
+    assert app_ref("Save [a278]", "a") is .None
+    assert app_ref("add", "a") is .None
+}
+
+test "words choose the lines with all of them, then those with any, and never none" {
+    let lines: Vec<str> = ["A1 Iceland | B1 394324", "A2 Malta | B2 588254", "Status: Sum: 0"]
+    assert lines_about(lines, "Malta B2") == ["A2 Malta | B2 588254"].to_vec()
+    assert lines_about(lines, "late Iceland population") == ["A1 Iceland | B1 394324"].to_vec()
+    assert lines_about(lines, "save sheet") == lines
+}
