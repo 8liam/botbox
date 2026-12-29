@@ -27,34 +27,75 @@ pub struct Page {
     inner: str
     /// Addresses of scripts and frames.
     sources: Vec<str>
+    links: u64
+    /// Seconds since the page began to load.
+    age: u64
+    /// A box with a question for a person can be seen.
+    asks: bool
+    /// Buttons and fields that can be seen.
+    buttons: u64
 }
 
-/// Runs in the page and answers a `Page`.
+/// Runs in the page and answers a `Page`. Text comes in small letters and with plain marks, so the
+/// words below need one spelling. The badge of a guard that only listens is no question.
 pub const PAGE_QUESTION: str = r#"() => {
   const seen = d => { try { return d.body ? d.body.innerText : '' } catch { return '' } };
+  const tidy = t => t.toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\u2026/g, '...').replace(/\s+/g, ' ');
+  const from = e => String(e.getAttribute('src') ? e.src || e.getAttribute('src') : '').slice(0, 300);
+  const large = e => { const box = e.getBoundingClientRect(); return box.width > 30 && box.height > 15 && getComputedStyle(e).visibility !== 'hidden' };
   const all = seen(document);
+  const boxes = [...document.querySelectorAll('iframe,[id*=captcha],[class*=captcha],[id*=turnstile],[class*=turnstile]')].filter(e => (e.tagName !== 'IFRAME' || /captcha|turnstile|challenge/.test(from(e))) && !e.closest('.grecaptcha-badge'));
+  const answer = document.querySelector('[name=cf-turnstile-response]');
+  if (answer && answer.parentElement) boxes.push(answer.parentElement);
   return {
-    address: location.href, title: document.title, text: all.slice(0, 3000), length: all.length,
+    address: location.href, title: tidy(document.title), text: tidy(all.slice(0, 3000)), length: all.length,
     status: (performance.getEntriesByType('navigation')[0] || {}).responseStatus || 0,
-    inner: [...document.querySelectorAll('iframe')].map(f => { try { return seen(f.contentDocument) } catch { return '' } }).join(' ').slice(0, 1000),
-    sources: [...document.querySelectorAll('script[src],iframe[src]')].slice(0, 80).map(e => e.src.slice(0, 300)),
+    inner: tidy([...document.querySelectorAll('iframe')].map(f => { try { return seen(f.contentDocument) } catch { return '' } }).join(' ').slice(0, 1000)),
+    sources: [...document.querySelectorAll('script[src],iframe[src]')].slice(0, 80).map(from),
+    links: document.links.length, age: Math.floor(performance.now() / 1000), asks: boxes.some(large),
+    buttons: [...document.querySelectorAll('button,input,select')].slice(0, 100).filter(large).length,
   };
 }"#
 
-/// Frames that hold a question for a person. Ordinary pages have such frames in their forms too, so
-/// these count only on a page that shows nothing else.
-priv const PERSON_SOURCES: [str; 5] = ["captcha-delivery.com/captcha", "hcaptcha.com/", "arkoselabs.com/", "/recaptcha/", "px-captcha"]
+/// Frames and scripts that hold a question for a person. Ordinary pages have such frames in their
+/// forms too, so these count only on a page that shows nothing else.
+priv const PERSON_SOURCES: [str; 6] = ["captcha-delivery.com/captcha", "captcha.awswaf.com/", "hcaptcha.com/", "arkoselabs.com/", "/recaptcha/", "px-captcha"]
+/// Any other script with this word, on a page that was refused.
+priv const PERSON_SOURCE_WORD: str = "captcha"
+/// This guard has the word in the name of its site, also when it asks nothing.
+priv const WORD_IN_NAME: str = "captcha-delivery.com/"
+priv const CHECKING_SOURCES: [str; 6] = ["/orchestrate/chl_page", "captcha-delivery.com/interstitial", "_Incapsula_Resource?SWJIYLWA", "awswaf.com/", "/_sec/cp_challenge", "ips.js?KP_UIDz="]
+/// 405 is no answer to somebody who only wants to read, and one guard gives it with its question.
+priv const BLOCKED_STATUSES: [u64; 6] = [401, 403, 405, 429, 451, 503]
+/// This guard says in the address of its frame that it asks no question any more.
+priv const FINAL_SOURCE: str = "captcha-delivery.com/captcha"
+priv const FINAL_MARK: str = "&t=bv"
+
+/// Words that no page but a guard's has, on a page with little text.
 priv const PERSON_WORDS: [str; 9] = [
     "select all squares", "made by a human", "press & hold", "press and hold", "verify you are human", "verify that you are human", "are you a robot", "unusual traffic",
     "additional security check",
 ]
-priv const CHECKING_SOURCES: [str; 5] = ["/orchestrate/chl_page", "captcha-delivery.com/interstitial", "_Incapsula_Resource?SWJIYLWA", "awswaf.com/", "/_sec/cp_challenge"]
-priv const CHECKING_WORDS: [str; 3] = ["just a moment...", "performing security verification", "checking your browser"]
 priv const BLOCKED_WORDS: [str; 6] = ["access denied", "request blocked", "you have been blocked", "you've been blocked", "request could not be satisfied", "blocked by our security service"]
-priv const BLOCKED_STATUSES: [u64; 5] = [401, 403, 429, 451, 503]
-/// This guard says in the address of its frame that it asks no question any more.
-priv const FINAL_SOURCE: str = "captcha-delivery.com/captcha"
-priv const FINAL_MARK: str = "&t=bv"
+/// Words that an ordinary page could have too, in the languages of large shops. They count on a page
+/// with little text, few links and no form.
+priv const PERSON_HINTS: [str; 31] = [
+    "confirm you are human", "confirm that you're not a bot", "prove you are human", "robot or human", "i'm not a robot", "you're not a robot",
+    "kein roboter", "sie ein mensch sind", "pas un robot", "êtes humain", "êtes un humain", "no eres un robot", "no soy un robot", "eres humano", "non sei un robot", "non sono un robot",
+    "não é um robô", "não sou um robô", "geen robot", "een mens bent", "nie jesteś robotem", "jesteś człowiekiem", "не робот", "вы человек", "robot olmadığınızı", "insan olduğunuzu",
+    "ロボットではありません", "人間であること", "不是机器人", "不是機器人", "로봇이 아닙니다",
+]
+priv const CHECKING_HINTS: [str; 32] = [
+    "just a moment...", "one moment, please", "performing security verification", "checking your browser", "verifying your browser", "checking if the site connection is secure",
+    "browser wird überprüft", "browser wird geprüft", "sicherheitsüberprüfung", "vérification de l'appareil", "vérification de votre navigateur", "vérification de sécurité",
+    "verificando tu navegador", "comprobando su navegador", "verificación de seguridad", "verifica del browser", "verifica di sicurezza", "verificando seu navegador", "verificação de segurança",
+    "browser wordt gecontroleerd", "beveiligingsverificatie", "sprawdzanie przeglądarki", "weryfikacja bezpieczeństwa", "проверка браузера", "проверяем ваш браузер", "проверка безопасности",
+    "tarayıcınız kontrol ediliyor", "güvenlik doğrulaması", "ブラウザを確認しています", "セキュリティ検証", "正在检查您的浏览器", "브라우저를 확인",
+]
+priv const BLOCKED_HINTS: [str; 16] = [
+    "zugriff verweigert", "accès refusé", "accès bloqué", "acceso denegado", "accesso negato", "acesso negado", "toegang geweigerd", "dostęp zabroniony", "доступ ограничен", "доступ запрещен",
+    "erişim engellendi", "アクセスが拒否", "访问被拒绝", "拒絕存取", "접근이 거부", "접근이 차단",
+]
 
 priv fn holds_any(text: str, words: [str]) -> bool {
     for word in words { if text.contains(word) { return true } }
@@ -71,19 +112,29 @@ priv fn is_final(page: Page) -> bool {
     false
 }
 
+priv fn has_captcha(page: Page) -> bool {
+    for source in page.sources { if source.contains(PERSON_SOURCE_WORD) && !source.contains(WORD_IN_NAME) { return true } }
+    page.title.contains(PERSON_SOURCE_WORD)
+}
+
 pub fn standing_of(page: Page) -> Standing {
     let refused = false
     for status in BLOCKED_STATUSES { refused = refused || page.status == status }
     // A page with this much text is one, whatever words stand in it.
     if page.length > GUARD_PAGE_LENGTH && !refused { return .Clear }
-    let words = std.text.ascii_lower_str("${page.title}\n${page.text}")
-    let inner = std.text.ascii_lower_str(page.inner)
+    let words = "${page.title}\n${page.text}"
     if is_final(page) { return .Blocked }
     let bare = page.length == 0 || refused
-    if holds_any(words, PERSON_WORDS) || holds_any(inner, PERSON_WORDS) && bare || bare && any_source(page, PERSON_SOURCES) { return .Check }
-    if holds_any(words, BLOCKED_WORDS) || holds_any(inner, BLOCKED_WORDS) && bare { return .Blocked }
-    if holds_any(words, CHECKING_WORDS) && (refused || any_source(page, CHECKING_SOURCES)) || bare && any_source(page, CHECKING_SOURCES) { return .Checking }
-    if refused { return .Blocked }
+    let lonely = refused || page.links <= GUARD_PAGE_LINKS && page.buttons <= GUARD_PAGE_BUTTONS
+    let checking = lonely && holds_any(words, CHECKING_HINTS) || bare && any_source(page, CHECKING_SOURCES)
+    if holds_any(words, PERSON_WORDS) || holds_any(page.inner, PERSON_WORDS) && bare || lonely && holds_any(words, PERSON_HINTS) || bare && any_source(page, PERSON_SOURCES) { return .Check }
+    if holds_any(words, BLOCKED_WORDS) || holds_any(page.inner, BLOCKED_WORDS) && bare || lonely && holds_any(words, BLOCKED_HINTS) { return .Blocked }
+    if checking {
+        // One that wants to let the browser in does so within a few seconds.
+        if page.age < CHECKING_PATIENCE_SEC { return .Checking }
+        return if page.asks || page.buttons > 0 { .Check } else { .Blocked }
+    }
+    if refused { return if page.asks || has_captcha(page) { .Check } else { .Blocked } }
     // Nothing to see yet.
     if page.length == 0 && page.title == "" && page.address.starts_with("http") { return .Checking }
     .Clear
@@ -102,7 +153,7 @@ pub fn page_of(answer: std.json.Value) -> Option<Page> {
     }
     .Some(Page {
         address: text_at(answer, "address"), title: text_at(answer, "title"), status: number_at(answer, "status"), text: text_at(answer, "text"), length: number_at(answer, "length"),
-        inner: text_at(answer, "inner"), sources,
+        inner: text_at(answer, "inner"), sources, links: number_at(answer, "links"), age: number_at(answer, "age"), asks: flag_at(answer, "asks"), buttons: number_at(answer, "buttons"),
     })
 }
 

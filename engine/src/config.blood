@@ -286,6 +286,17 @@ pub const BROWSER_WORKERS: u64 = 4
 pub const MAX_MESSAGE_BYTES: u64 = 32_000_000
 /// A page of a guard is short. More text than this makes it a page with content.
 pub const GUARD_PAGE_LENGTH: u64 = 1500
+pub const GUARD_PAGE_LINKS: u64 = 10
+pub const GUARD_PAGE_BUTTONS: u64 = 3
+/// A page that still checks the browser after so long does not open by itself.
+pub const CHECKING_PATIENCE_SEC: u64 = 10
+/// Sites that refused. The first time a site is left alone for so long, and each further time for longer.
+pub const REFUSED_FILE: str = "refused.txt"
+pub const FIRST_REFUSED_SEC: u64 = 2 * 3600
+pub const LONGEST_REFUSED_SEC: u64 = 72 * 3600
+/// An agent that asks for the site again within this time after it was told gets it opened.
+pub const INSIST_SEC: u64 = 15 * 60
+pub const MOST_REFUSED: u64 = 200
 /// How often a page that is busy is looked at, when it is loaded once more, and when it is given up.
 pub const PAGE_PAUSE_NS: u64 = 2 * SECOND_NS
 pub const PAGE_RELOAD_NS: u64 = 15 * SECOND_NS
