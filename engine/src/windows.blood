@@ -26,6 +26,8 @@ pub struct Window {
     pub busy: bool
     /// The minute of its last step, on the clock of this process, or 0 while its page is still empty.
     pub used: u64 = 0
+    /// A price watch uses it, and not the talk.
+    pub watch: bool = false
     /// Names the viewer that has control, or is empty.
     holder: str
     renewed: u64
@@ -65,6 +67,13 @@ priv fn Window.is_held(window: Window, now: u64) -> bool { window.holder != "" &
 
 pub fn open_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
     std.sync.Mutex.with(windows) { mut all => all.push(Window { name: name.clone(), asked: .None, proposal: .None, busy: false, holder: "", renewed: 0, hands: [] }) }
+}
+
+/// Marks the browser of a price watch.
+pub fn mark_watch(windows: std.sync.Mutex<Vec<Window>>, name: str) {
+    std.sync.Mutex.with(windows) { mut all =>
+        for at in 0..all.len() { if all[at].name == name { all[at].watch = true } }
+    }
 }
 
 pub fn close_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
