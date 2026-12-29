@@ -8,8 +8,8 @@ test "the bots stop where the person's reserve begins" {
     let windows = plan_windows(read(HALF_USED)?) ?? []
     assert windows.len() == 2
     assert full_window(windows, 30) is .None
-    assert (full_window(windows, 31) ?? "").contains("seven_day")
-    assert (full_window(windows, 50) ?? "").contains("five_hour")
+    assert (full_window(windows, 31) ?? "").contains("limit of the week")
+    assert (full_window(windows, 50) ?? "").contains("limit of 5 hours")
 }
 
 test "limits that are not known are no limits to rely on" {

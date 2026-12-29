@@ -290,7 +290,7 @@ priv fn follow_codex(mut child: std.sys.IoChild, mut reader: Reader, thread: str
                 }
                 let worth = codex_worth(price, before ?? CodexUse {}, now)
                 Meter.count(mut meter, till, worth)?
-                if wanted is .None && worth >= most { wanted = .Some(ending("limit", "The bot has used up its own share of the day.", 0)) }
+                if wanted is .None && worth >= most { wanted = .Some(ending("limit", share_words(), 0)) }
             }
             "account/rateLimits/updated" => {
                 if wanted is .Some(_) { continue }

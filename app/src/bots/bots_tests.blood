@@ -418,6 +418,10 @@ test "a message that no answer can come to any more is seen as one" {
     let end = "{\"kind\":\"end\",\"why\":\"done\"}\n"
     let done = "{\"kind\":\"end\",\"why\":\"done\",\"of\":\"routine\"}\n"
     let stop = "{\"kind\":\"end\",\"why\":\"stopped\"}\n"
+    // A stop leaves the messages behind the one that it ends.
+    let held = "{\"kind\":\"end\",\"why\":\"stopped\",\"waiting\":\"1\"}\n"
+    assert is_unanswered("$person$person$held") && !is_unanswered("$person$person$held$end")
+    assert [part.over for part in parts_of("$person$person$held") if part.piece is .Person { .. }] == [true, false].to_vec()
     for text in ["", end.clone(), "$person$end", "$person$person$stop", routine.clone(), "$end$person$end", "$person$routine$done$end", "$person$routine$end", "$routine$person$end"] { assert !is_unanswered(text) }
     for text in [person, "$person$person$end", "$routine$person$done", "$person$end$person", "$person$routine$done"] { assert is_unanswered(text) }
 }

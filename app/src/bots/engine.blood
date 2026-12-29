@@ -34,9 +34,12 @@ priv fn give_order(folder: str, order: str) -> Option<str> needs { std.sys.Unix,
     if said.trim() == "" { .None } else { .Some(said.trim().clone()) }
 }
 
-/// Ends the direct talk of a bot and leaves its turns in groups. An older engine can only end all.
-priv fn stop_own(folder: str) needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
-    if give_order(folder, "{\"do\":\"stop-own\"}") == .Some(ENGINE_IS_OLD) { let _ = give_order(folder, "{\"do\":\"stop\"}") }
+/// Ends the answer in the direct talk of a bot and leaves its turns in groups. An older engine can only
+/// end all. False when the bot does not run.
+priv fn stop_own(folder: str) -> bool needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let said = give_order(folder, "{\"do\":\"stop-own\"}")
+    if said == .Some(ENGINE_IS_OLD) { let _ = give_order(folder, "{\"do\":\"stop\"}") }
+    said is .Some(_)
 }
 
 /// The way to the page of a bot.
