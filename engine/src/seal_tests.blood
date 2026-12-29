@@ -25,9 +25,15 @@ test "ssh reaches the proxy as the tunnel only" {
 
 test "settings are pinned once and only when they are the reviewed ones" {
     let reviewed = "plain: true\nmounts: []\nnetworkOpts:\n  hostLoopback: false\nssh:\n  forwardAgent: false\n"
-    assert (pinned_settings(reviewed, 60640) ?? "").contains("\nssh:\n  localPort: 60640\n  forwardAgent: false\n")
-    assert pinned_settings(reviewed.replace("mounts: []", "mounts: [a]"), 60640) is .None
-    assert pinned_settings(reviewed.replace("ssh:", "other:"), 60640) is .None
+    assert (pinned_settings(reviewed, 60640, PINNED_MEMORY) ?? "").contains("\nssh:\n  localPort: 60640\n  forwardAgent: false\n")
+    assert pinned_settings(reviewed.replace("mounts: []", "mounts: [a]"), 60640, PINNED_MEMORY) is .None
+    assert pinned_settings(reviewed.replace("ssh:", "other:"), 60640, PINNED_MEMORY) is .None
+}
+
+test "the machine gets less memory than the reviewed settings say" {
+    let reviewed = "plain: true\nmemory: 6GiB\nmounts: []\nnetworkOpts:\n  hostLoopback: false\nssh:\n  forwardAgent: false\n"
+    assert (pinned_settings(reviewed, 60640, PINNED_MEMORY) ?? "").contains(PINNED_MEMORY)
+    assert (pinned_settings(reviewed, 60640, REVIEWED_MEMORY) ?? "").contains(REVIEWED_MEMORY)
 }
 
 test "text from the machine cannot steer a terminal" {

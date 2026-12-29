@@ -2,11 +2,28 @@
 namespace botbox
 
 /// A connection of its own each time. The config is Lima's, on this Mac, and the machine cannot
-/// change it. It names the key and the machine's own host key.
-priv const SSH_OPTIONS: [str; 7] = [
+/// change it. It names the key and the machine's own host key. A machine that started again says nothing
+/// about the connections it had, so each asks every 2 seconds and learns it then. A busy one has 30 to answer.
+priv const SSH_OPTIONS: [str; 9] = [
     "ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no", "StrictHostKeyChecking=yes",
-    "ServerAliveInterval=15",
+    "ServerAliveInterval=2", "ServerAliveCountMax=15", "ConnectTimeout=5",
 ]
+/// What the machine says when the program that steers Chrome is not there or is another one.
+priv const LACKS_DRIVER: str = "driver"
+/// What the machine says when its disk is still full after it cleared what it could.
+priv const LACKS_ROOM: str = "room"
+
+/// Makes room on a full disk: the packages that were installed long ago, and old lines of the journal.
+/// Nothing that an agent wrote is touched.
+priv const ROOM_SCRIPT: str = """
+    lacks_room() { [ "$$(df --output=avail -k / | tail -n 1)" -lt $LEAST_ROOM_KB ]; }
+    if lacks_room; then
+      sudo -n apt-get clean </dev/null >/dev/null 2>&1
+      sudo -n journalctl --quiet --rotate --vacuum-size=8M </dev/null >/dev/null 2>&1
+      if lacks_room; then echo $LACKS_ROOM; fi
+    fi
+
+    """
 priv const TUNNEL_WORDS: [str; 6] = ["-o", "ExitOnForwardFailure=yes", "-N", "-T", "-n", "-R"]
 
 /// The program and arguments that lead into the machine, up to the name of the host.
@@ -76,17 +93,24 @@ priv fn proxy_script() -> str {
     let policy = "{\"ProxySettings\":{\"ProxyMode\":\"fixed_servers\",\"ProxyServer\":\"127.0.0.1:$GUEST_PROXY_PORT\",\"ProxyBypassList\":\"localhost,127.0.0.1,[::1]\"},\"MaxConnectionsPerProxy\":$BROWSER_CONNECTIONS,\"DefaultGeolocationSetting\":$BROWSER_PLACE,\"CommandLineFlagSecurityWarningsEnabled\":false}\n"
     """
     set -eu
+    new=$$(mktemp /dev/shm/$PROGRAM_NAME.XXXXXX)
+    changed=
+    # A file that is right already is left alone. So a start costs less, and a full disk does not stop it.
     put() {
+      cat >"$$new"
+      if cmp -s "$$new" "$$1"; then return; fi
       sudo -n mkdir -p "$$(dirname "$$1")"
-      sudo -n tee "$$1" >/dev/null
-      sudo -n chmod 644 "$$1"
+      sudo -n install -m 644 -T "$$new" "$$1.new"
+      sudo -n mv -T "$$1.new" "$$1"
+      changed=1
     }
     kept=$$(grep -viE '^(https?_proxy|no_proxy|node_use_env_proxy)=' /etc/environment || true)
-    { printf '%s\\n' "$$kept"; printf %s ${std.os.shell_quote(variables)}; } | put /etc/environment
-    printf %s ${std.os.shell_quote(variables)} | put /etc/environment.d/90-botbox.conf
-    printf %s ${std.os.shell_quote(apt)} | put /etc/apt/apt.conf.d/90botbox
-    printf %s ${std.os.shell_quote(policy)} | put /etc/opt/chrome/policies/managed/botbox.json
-    systemctl --user daemon-reload
+    put /etc/environment < <(printf '%s\\n' "$$kept"; printf %s ${std.os.shell_quote(variables)})
+    put /etc/environment.d/90-botbox.conf < <(printf %s ${std.os.shell_quote(variables)})
+    put /etc/apt/apt.conf.d/90botbox < <(printf %s ${std.os.shell_quote(apt)})
+    put /etc/opt/chrome/policies/managed/botbox.json < <(printf %s ${std.os.shell_quote(policy)})
+    unlink "$$new"
+    [ -z "$$changed" ] || systemctl --user daemon-reload
 
     """
 }
@@ -99,30 +123,42 @@ priv fn driver_place() -> str needs { std.sys.Process, std.sys.Fs } fails { Prob
     fail Problem { text: "$DRIVER_NAME is missing. Get it with: scripts/get-bloodwright.sh $folder" }
 }
 
-/// Puts the program that steers Chrome in the machine, unless exactly this one is there.
-priv fn give_driver(bot: Bot) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
-    let place = driver_place()?
-    let bytes = try { std.sys.Fs.read_regular_bounded(place, MAX_DRIVER_BYTES)? } catch { error => fail problem_of(place, error) }
-    let sum = hex(std.crypto.sha256(bytes).to_vec())
-    let there = run_in_guest(bot, "echo '$sum  $GUEST_DRIVER' | sha256sum --check --status\n", QUICK_LIMIT_NS)?
-    if there.status == .Code(0) { return }
+/// Puts the program that steers Chrome in the machine.
+priv fn give_driver(bot: Bot, bytes: [u8], sum: str) needs { std.sys.Process } fails { Problem } {
     let script = "set -eu; new=$GUEST_DRIVER.new; sudo -n tee $$new >/dev/null; echo \"$sum  $$new\" | sudo -n sha256sum --check --status; sudo -n chmod 755 $$new; sudo -n mv -T $$new $GUEST_DRIVER"
     let output = tell_guest(bot, script, bytes, QUICK_LIMIT_NS)?
     if output.status != .Code(0) { fail Problem { text: "the machine did not take $DRIVER_NAME: ${tame(output.stderr)}" } }
 }
 
-/// Gives every Claude Code in the machine the browser that reads trees.
-pub fn give_browser(bot: Bot) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
-    give_driver(bot)?
-    let output = run_in_guest(bot, browser_script(), QUICK_LIMIT_NS)?
-    if output.status != .Code(0) { fail Problem { text: "the machine did not take its browser settings: ${tame(output.stderr)}" } }
+/// One part of a visit. It runs in a shell of its own, so that each of its lines can end it.
+priv fn visit_part(what: str, script: str) -> str { "bash -c ${std.os.shell_quote(script)} </dev/null || { echo ${std.os.shell_quote("the machine did not take $what")} >&2; exit 1; }\n" }
+
+/// What a machine that came up is told and asked in one visit, because each connection costs time.
+priv fn visit_script(sum: str) -> str {
+    let settings = "${visit_part("its proxy settings", proxy_script())}${visit_part("its browser settings", browser_script())}"
+    let tunnel = "for i in $$(seq 400); do (exec 3<>/dev/tcp/127.0.0.1/$GUEST_PROXY_PORT) 2>/dev/null && exit 0; sleep 0.05; done; echo 'the tunnel to the proxy does not stand' >&2; exit 1\n"
+    // About a file that is not there it talks in spite of `--status`.
+    let driver = "echo '$sum  $GUEST_DRIVER' | sha256sum --check --status >/dev/null 2>&1 || echo $LACKS_DRIVER\n"
+    "$ROOM_SCRIPT${settings}${lean_script()}$driver$tunnel"
 }
 
-/// The machine stands still while the Mac sleeps, its clock too, and the seal keeps time servers away from it.
-pub fn set_guest_clock(bot: Bot) needs { std.sys.Process, std.sys.Clock } fails { Problem } {
-    let script = "sudo -n date -s @${std.sys.Clock.wall().ns / SECOND_NS.to_i64()} >/dev/null\n"
+/// Gives the machine its settings and the browser that reads trees, and waits until it finds the proxy.
+pub fn settle_guest(bot: Bot) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let place = driver_place()?
+    let bytes = try { std.sys.Fs.read_regular_bounded(place, MAX_DRIVER_BYTES)? } catch { error => fail problem_of(place, error) }
+    let sum = hex(std.crypto.sha256(bytes).to_vec())
+    let output = run_in_guest(bot, visit_script(sum), QUICK_LIMIT_NS)?
+    if output.status != .Code(0) { fail Problem { text: "the machine was not made ready: ${tame(output.stderr)}" } }
+    if output.stdout.lines().contains(LACKS_DRIVER) { give_driver(bot, bytes, sum)? }
+}
+
+/// Sets the clock of the machine and looks after its disk. False when that stays full. The machine stands
+/// still while the Mac sleeps, its clock too, and the seal keeps time servers away from it.
+pub fn tend_guest(bot: Bot) -> bool needs { std.sys.Process, std.sys.Clock } fails { Problem } {
+    let script = "sudo -n date -s @${std.sys.Clock.wall().ns / SECOND_NS.to_i64()} >/dev/null || exit 1\n${ROOM_SCRIPT}exit 0\n"
     let output = run_in_guest(bot, script, ASK_LIMIT_NS)?
     if output.status != .Code(0) { fail Problem { text: "the clock of the machine was not set: ${tame(output.stderr)}" } }
+    !output.stdout.lines().contains(LACKS_ROOM)
 }
 
 /// The words that run one line in the machine with the caller's own input and output.
@@ -132,9 +168,4 @@ pub fn attached_command(bot: Bot, line: str, terminal: bool) -> std.sys.Command 
     let command = ssh_command(bot, words)
     // Only the name of the terminal's kind. ssh passes it on.
     command
-}
-
-pub fn point_at_proxy(bot: Bot) needs { std.sys.Process } fails { Problem } {
-    let output = run_in_guest(bot, proxy_script(), QUICK_LIMIT_NS)?
-    if output.status != .Code(0) { fail Problem { text: "the machine did not take its proxy settings: ${tame(output.stderr)}" } }
 }

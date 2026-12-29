@@ -4,14 +4,28 @@ namespace botbox
 @derive(Copy, Eq)
 pub enum MachineState { Running, Stopped, Other }
 
+/// When a start is over.
+@derive(Copy, Eq)
+pub enum Goal {
+    /// The machine lets botbox in. Lima takes a second longer to be sure of that.
+    Answers
+    /// Lima says that everything is done. The first start of a machine needs it.
+    Done
+}
+
 /// Lima under the seal, with nothing of this Mac's environment.
-priv fn lima(bot: Bot, gap: Gap, arguments: Vec<str>, limit_ns: u64) -> str needs { std.sys.Process } fails { Problem } {
+priv fn lima_command(bot: Bot, gap: Gap, arguments: Vec<str>) -> std.sys.Command {
     let command = std.sys.command(SANDBOX_PROGRAM)
     for word in ["-p", machine_profile(bot, gap), bot.limactl.clone(), "--tty=false", "--log-level=error"] { std.sys.arg(mut command, word) }
     for argument in arguments { std.sys.arg(mut command, argument) }
     std.sys.in_dir(mut command, "/")
-    std.sys.timeout(mut command, limit_ns)
     command.env = .Some(["HOME=${bot.local}", "PATH=$PLAIN_PATH", "LIMA_HOME=${bot.local}/lima", "TMPDIR=${bot.local}/tmp", "USER=$PROGRAM_NAME"])
+    command
+}
+
+priv fn lima(bot: Bot, gap: Gap, arguments: Vec<str>, limit_ns: u64) -> str needs { std.sys.Process } fails { Problem } {
+    let command = lima_command(bot, gap, arguments)
+    std.sys.timeout(mut command, limit_ns)
     try {
         std.sys.Process.run(command)?.stdout
     } catch {
@@ -27,14 +41,14 @@ pub fn machine_state(bot: Bot) -> MachineState needs { std.sys.Process } fails {
     .Other
 }
 
-/// The reviewed settings with one line more: the port that the seal lets through. The port's own
-/// start command refuses changed settings, so this also closes the way to start without the seal.
-priv fn pinned_settings(reviewed: str, port: u16) -> Option<str> {
+/// The reviewed settings with less memory and one line more: the port that the seal lets through. The port's
+/// own start command refuses changed settings, so this also closes the way to start without the seal.
+priv fn pinned_settings(reviewed: str, port: u16, memory: str) -> Option<str> {
     let lines = reviewed.lines()
     for needed in NEEDED_SETTINGS { if !lines.contains(needed) { return .None } }
     let pinned = reviewed.replace("\nssh:\n", "\nssh:\n  localPort: $port\n")
     if pinned == reviewed { return .None }
-    .Some(pinned)
+    .Some(pinned.replace(REVIEWED_MEMORY, memory))
 }
 
 /// Refuses a machine whose settings are not the reviewed ones.
@@ -46,9 +60,10 @@ priv fn pin_settings(bot: Bot) needs { std.sys.Fs } fails { Problem } {
         std.sys.IoError { kind, path } => fail Problem { text: "the machine's settings: ${kind.message()} ($path)" }
         std.Malformed { .. } => fail Problem { text: "the machine's settings are not text" }
     }
-    let .Some(pinned) = pinned_settings(reviewed, bot.ssh_port) else { fail Problem { text: "the reviewed settings lack a line that the seal needs" } }
+    let .Some(pinned) = pinned_settings(reviewed, bot.ssh_port, PINNED_MEMORY) else { fail Problem { text: "the reviewed settings lack a line that the seal needs" } }
     if current == pinned { return }
-    if current != reviewed { fail Problem { text: "$place differs from the reviewed settings" } }
+    // An earlier botbox kept the reviewed memory.
+    if current != reviewed && Option.Some(current.clone()) != pinned_settings(reviewed, bot.ssh_port, REVIEWED_MEMORY) { fail Problem { text: "$place differs from the reviewed settings" } }
     try { std.sys.Fs.write_atomic(place, pinned)? } catch { error => fail problem_of("the machine's settings", error) }
 }
 
@@ -63,7 +78,7 @@ priv fn end_if_silent(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clo
     let started = std.sys.Clock.now()
     while std.sys.Clock.now() - started < SILENCE_LIMIT_SEC * SECOND_NS {
         if std.tasks.scope_cancelled() { return }
-        std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
+        std.sys.Clock.sleep(std.time.nanos(BOOT_LOOK_NS))
     }
     if is_silent(bot) { kill_machine(bot)? }
 }
@@ -75,17 +90,48 @@ priv fn end_failed(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock 
     stop_machine(bot)?
 }
 
-priv fn boot(bot: Bot, gap: Gap, wait_sec: u64) needs { std.sys.Process } fails { Problem } {
-    let _ = lima(bot, gap, ["start", "--timeout=${wait_sec}s", MACHINE], wait_sec * SECOND_NS + START_MARGIN_NS)?
+/// Whether the machine lets botbox in. One that still starts turns it away.
+priv fn answers(bot: Bot) -> bool needs { std.sys.Process } {
+    let said: Option<std.sys.Output> = try run_in_guest(bot, "exit 0\n", ANSWER_LIMIT_NS)
+    said is .Some(output) && output.status == .Code(0)
 }
 
-pub fn start_machine(bot: Bot, gap: Gap, wait_sec: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
+/// Reads what Lima says until it ends or the machine answers.
+priv fn follow_boot(bot: Bot, goal: Goal, limit_ns: u64, mut child: std.sys.IoChild, mut said: std.bytes.Bytes) needs { std.sys.Process, std.sys.Clock } fails { Problem } {
+    let started = std.sys.Clock.now()
+    loop {
+        if std.sys.Clock.now() - started > limit_ns { fail Problem { text: "limactl start did not end" } }
+        let got: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stdout_within(mut child, mut said, BOOT_LOOK_NS)
+        if got is .Ok(0) { break }
+        if got is .Err(error) && error.kind != .TimedOut { fail problem_of("limactl start", error) }
+        if goal == .Answers && answers(bot) { return }
+    }
+    // It closed its output, so it ends now.
+    loop {
+        let ended = try { std.sys.IoChild.try_wait(mut child)? } catch { error => fail problem_of("limactl start", error) }
+        if ended == .Some(.Code(0)) { return }
+        if ended is .Some(_) || std.sys.Clock.now() - started > limit_ns { fail Problem { text: "limactl start failed: ${tame(std.text.from_utf8_lossy(said))}" } }
+        std.sys.Clock.sleep(std.time.nanos(BOOT_LOOK_NS))
+    }
+}
+
+/// The machine is a process of its own, so it stays when the program that starts it is ended early.
+priv fn boot(bot: Bot, gap: Gap, wait_sec: u64, goal: Goal) needs { std.sys.Process, std.sys.Clock } fails { Problem } {
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .MergeStdout, own_group: true, reset_sigpipe: true }
+    let child = try { std.sys.spawn_io(lima_command(bot, gap, ["start", "--timeout=${wait_sec}s", MACHINE]), options)? } catch { error => fail problem_of("limactl", error) }
+    let said = std.bytes.Bytes.new()
+    let booted: Result<(), Problem> = try follow_boot(bot, goal, wait_sec * SECOND_NS + START_MARGIN_NS, mut child, mut said)
+    std.sys.IoChild.abort(move child)
+    if booted is .Err(problem) { fail Problem { text: problem.text.clone() } }
+}
+
+pub fn start_machine(bot: Bot, gap: Gap, wait_sec: u64, goal: Goal) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
     pin_settings(bot)?
     // Lima gets no look at the temporary files of other programs.
     try { std.sys.Fs.make_dir_all("${bot.local}/tmp")? } catch { error => fail problem_of("Lima's temporary folder", error) }
     let first: Result<(), Problem> = scope {
         let watch = fork { end_if_silent(bot)? }
-        let booted: Result<(), Problem> = try boot(bot, gap, wait_sec)
+        let booted: Result<(), Problem> = try boot(bot, gap, wait_sec, goal)
         std.tasks.Task.cancel(move watch)
         booted
     }
@@ -93,7 +139,7 @@ pub fn start_machine(bot: Bot, gap: Gap, wait_sec: u64) needs { std.sys.Fs, std.
     let started: Result<(), Problem> = if first is .Err(_) && is_silent(bot) {
         try {
             end_failed(bot)?
-            boot(bot, gap, wait_sec - SILENCE_LIMIT_SEC)?
+            boot(bot, gap, wait_sec - SILENCE_LIMIT_SEC, goal)?
         }
     } else { first }
     if started is .Ok(_) && is_sealed(bot) { return }

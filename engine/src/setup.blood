@@ -202,7 +202,7 @@ priv fn finish(mut run: Run) needs { std.sys.Fs, std.sys.Process, std.sys.Clock,
     try {
         // An earlier try can have written another port into them.
         do_here([COPY_PROGRAM, "${run.checkout}/$REVIEWED_SETTINGS", "${run.bot.machine}/lima.yaml"])?
-        run_once(run.bot, PREPARE_SCRIPT)?
+        run_once(run.bot, prepare_script())?
         do_here([REMOVE_PROGRAM, "-rf", "${run.bot.local}/$LIMA_CACHE"])?
     } catch { problem => fail broke_of(problem) }
 }
