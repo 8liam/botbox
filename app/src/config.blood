@@ -107,6 +107,10 @@ const STEP_FOOTER: f32 = 32.0
 const SECRET_ROW: f32 = 32.0
 const KEEP_ROW: f32 = 28.0
 const HOST_ROW: f32 = 24.0
+/// Above and below a name of more than one line, and beside it for the tick.
+const HOST_AIR: f32 = 4.0
+const HOST_MARK: f32 = 32.0
+const SECRET_AIR: f32 = 3.0
 /// Beside the words of a secret in the list: its sign and the button.
 const SECRET_BUTTON: f32 = 80.0
 const FIELD_NAME: f32 = 150.0
