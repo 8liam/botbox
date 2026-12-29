@@ -101,7 +101,8 @@ fn draw_flow(mut v: ui.View<Msg>, kit: botbox.widgets.Kit, key: str, text: botbo
             let .Some(id) = run.open else { continue }
             v.row_ix(at, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: piece.x, top: height * (piece.line - 1).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
                 let hovered = v.is_hovered(v.scope_id().child("name"))
-                v.stack("name", ui.Box { w: .Fixed(piece.w), h: .Fixed(height) }) { mut v =>
+                let ring = botbox.widgets.ring(mut v, v.scope_id().child("name"))
+                v.stack("name", ui.Box { style: ring, w: .Fixed(piece.w), h: .Fixed(height) }) { mut v =>
                     if hovered { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, height - FLOW_LINE, piece.w, FLOW_LINE), fill: run.color }) }
                     v.on_click(.Open { id: id.clone() })
                 }

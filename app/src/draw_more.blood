@@ -83,6 +83,8 @@ fn draw_watches(app: App, width: f32, mut v: ui.View<Msg>) {
                 botbox.widgets.icon_button(mut v, kit, "now", botbox.widgets.IconButton { icon: .Eye, tip: .BelowEnd }, LOOK_NOW, .LookNow { name: watch.name.clone() })
                 botbox.widgets.icon_button(mut v, kit, "end", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, END_WATCH, .Unwatch { name: watch.name.clone() })
             }
+            let finds = app.finds_of(watch.name)
+            if !finds.is_empty() { v.col("finds-${watch.name}", ui.Box { h: .Hug }) { mut v => draw_finds(app, finds, width, mut v) } }
         }
     }
 }
@@ -108,7 +110,8 @@ fn draw_old_talks(app: App, width: f32, mut v: ui.View<Msg>) {
         v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v => heading(kit, OLD_TALKS, mut v) }
         for talk in app.seen.more.old {
             let bright = talk.name == app.old || v.hover_within(v.scope_id().child(talk.name))
-            v.row(talk.name, ui.Box { h: .Fixed(OLD_ROW), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+            let ring = botbox.widgets.ring(mut v, v.scope_id().child(talk.name))
+            v.row(talk.name, ui.Box { style: ring, h: .Fixed(OLD_ROW), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
                 v.on_click(.OpenOld { name: talk.name.clone() })
                 botbox.widgets.line(mut v, kit, "title", botbox.bots.plain(talk.title), botbox.widgets.Line { color: if bright { colors.ink } else { colors.soft }, max_w: width - OLD_DAY })
                 v.spacer("space", .Fill, .Fixed(0.0))

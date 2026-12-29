@@ -102,25 +102,53 @@ pub fn Field.receive(mut field: Field, heard: Heard) -> Outcome needs { Glyphs, 
     field.apply(heard.event)
 }
 
-/// Lets the caret blink. `true` when it has to be drawn again.
-pub fn Field.tick(mut field: Field, now_ns: u64) -> bool { field.focused && field.blink.tick(now_ns) }
+/// The caret stands still when nothing was typed for this long, so an idle window sleeps.
+priv const BLINKING_NS: u64 = 20_000_000_000
 
-/// For every turn of the loop: guides the input method and lets the caret blink. Returns whether
-/// the field has the keyboard, and whether it has to be drawn again.
-pub fn Field.tend(mut field: Field, now_ns: u64, host: u64) -> Tended needs { ui.WindowHost } {
+/// Lets the caret blink. Without the keyboard of the person, `in_front` false, there is none.
+/// Returns whether it has to be drawn again, and when it changes next.
+pub fn Field.tick(mut field: Field, now_ns: u64, in_front: bool) -> Tended {
+    if !field.focused { return Tended {} }
+    let before = field.blink.visible
+    if !in_front {
+        field.blink.wake()
+        field.blink.visible = false
+        return Tended { focused: true, changed: before }
+    }
+    // Back in front it starts anew.
+    if field.blink.since == 0 { field.blink.visible = true }
+    let _ = field.blink.tick(now_ns)
+    let age = now_ns - field.blink.since
+    if age >= BLINKING_NS {
+        field.blink.visible = true
+        return Tended { focused: true, changed: !before }
+    }
+    let left = field.blink.period_ns - age % field.blink.period_ns
+    Tended { focused: true, changed: before != field.blink.visible, quiet_ns: left }
+}
+
+/// For every turn of the loop: guides the input method and lets the caret blink.
+pub fn Field.tend(mut field: Field, now_ns: u64, host: u64, in_front: bool) -> Tended needs { ui.WindowHost } {
     if !field.focused { return Tended {} }
     let _ = field.guide_input_method(host)
-    Tended { focused: true, changed: field.tick(now_ns) }
+    field.tick(now_ns, in_front)
 }
 
 @derive(Copy, Eq)
 pub struct Tended {
+    /// The field has the keyboard.
     pub focused: bool = false
+    /// It has to be drawn again.
     pub changed: bool = false
+    /// How long its caret stays as it is.
+    pub quiet_ns: u64 = NEVER_NS
 }
 
+/// Longer than any window sleeps.
+priv const NEVER_NS: u64 = 3_600_000_000_000
+
 pub fn Tended.with(one: Tended, other: Tended) -> Tended {
-    Tended { focused: one.focused || other.focused, changed: one.changed || other.changed }
+    Tended { focused: one.focused || other.focused, changed: one.changed || other.changed, quiet_ns: std.num.min(one.quiet_ns, other.quiet_ns) }
 }
 
 /// Where the system shows the candidates of an input method. Without this the keyboard bypasses

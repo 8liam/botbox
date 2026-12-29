@@ -34,7 +34,8 @@ pub fn draw<Msg>(mut v: ui.View<Msg>, kit: botbox.widgets.Kit, key: str, page: P
             if !seen.has(link.at) { continue }
             v.row_ix(index, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: link.at.x, top: link.at.y, right: 0.0, bottom: 0.0 } }) { mut v =>
                 let hovered = v.is_hovered(v.scope_id().child("link"))
-                v.stack("link", ui.Box { w: .Fixed(link.at.w), h: .Fixed(link.at.h) }) { mut v =>
+                let ring = botbox.widgets.ring(mut v, v.scope_id().child("link"))
+                v.stack("link", ui.Box { style: ring, w: .Fixed(link.at.w), h: .Fixed(link.at.h) }) { mut v =>
                     if hovered { let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(0.0, link.at.h - 4.0, link.at.w, 1.0), fill: colors.link }) }
                     v.on_click(send(.Link(link.target.clone())))
                 }
@@ -77,7 +78,6 @@ priv fn ink_color(ink: Ink, kit: botbox.widgets.Kit) -> ui.Color {
         .Plain => colors.prose
         .Strong | .Code => colors.ink
         .Dim => colors.dim
-        .Faint => colors.faint
         .Link => colors.link
         .Added => colors.added
         .Removed => colors.removed
