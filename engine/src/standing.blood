@@ -117,6 +117,10 @@ priv fn has_captcha(page: Page) -> bool {
     page.title.contains(PERSON_SOURCE_WORD)
 }
 
+/// Some shops send the browser to a page of their own for the question. What stands behind the question
+/// mark can be any text.
+priv fn is_captcha_place(address: str) -> bool { address.split("?")[0].contains(PERSON_SOURCE_WORD) }
+
 pub fn standing_of(page: Page) -> Standing {
     let refused = false
     for status in BLOCKED_STATUSES { refused = refused || page.status == status }
@@ -127,7 +131,7 @@ pub fn standing_of(page: Page) -> Standing {
     let bare = page.length == 0 || refused
     let lonely = refused || page.links <= GUARD_PAGE_LINKS && page.buttons <= GUARD_PAGE_BUTTONS
     let checking = lonely && holds_any(words, CHECKING_HINTS) || bare && any_source(page, CHECKING_SOURCES)
-    if holds_any(words, PERSON_WORDS) || holds_any(page.inner, PERSON_WORDS) && bare || lonely && holds_any(words, PERSON_HINTS) || bare && any_source(page, PERSON_SOURCES) { return .Check }
+    if holds_any(words, PERSON_WORDS) || holds_any(page.inner, PERSON_WORDS) && bare || lonely && holds_any(words, PERSON_HINTS) || bare && any_source(page, PERSON_SOURCES) || lonely && is_captcha_place(page.address) { return .Check }
     if holds_any(words, BLOCKED_WORDS) || holds_any(page.inner, BLOCKED_WORDS) && bare || lonely && holds_any(words, BLOCKED_HINTS) { return .Blocked }
     if checking {
         // One that wants to let the browser in does so within a few seconds.

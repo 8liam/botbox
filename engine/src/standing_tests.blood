@@ -69,6 +69,10 @@ test "words of a guard on a page with links or a form are only words" {
 test "a refusal with a puzzle is for a person" {
     assert standing("Antibot Captcha", 403, "Slide the slider to fit the puzzle piece", "", ["https://cdn.shop.example/abt/captcha_v15.js"]) == .Check
     assert standing("Let's confirm you are human", 405, "Complete the security check before continuing.", "", ["https://1.token.awswaf.com/1/challenge.js", "https://1.captcha.awswaf.com/1/captcha.js"]) == .Check
+    let moved = plain_page("Shop", 200, "Need help? Please try again later.", "", [])
+    assert standing_of(moved) == .Clear
+    moved.address = "https://shop.example/verify/captcha?next=1"
+    assert standing_of(moved) == .Check
     // This guard loads a script from a site with the word in its name before it knows.
     assert standing("shop.example", 403, "", "", ["https://ct.captcha-delivery.com/c.js"]) == .Blocked
 }
