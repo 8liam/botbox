@@ -5,13 +5,19 @@ namespace botbox
 /// The functions that all questions share. A thing goes to the engine as a list: what it is known by,
 /// its name, cents, cents before, currency, stock, shop, link, and the words around it.
 priv const READER: str = r#"
+  // A page can be so large or so crooked that reading it has no end.
+  let until = 0;
+  const begin = () => { until = Date.now() + WORK_MS; }, isLate = () => Date.now() > until;
   const site = host => host.replace(/^www\./, '');
   // Some write 1 299 with a space that does not break.
   const clean = text => (text || '').replace(/(\d)[\u00a0\u202f](?=\d{3}(?!\d))/g, '$1').replace(/\s+/g, ' ').trim();
   const list = value => Array.isArray(value) ? value : value === undefined || value === null ? [] : [value];
-  // The amount in data, in hundredths. 1.299 and 1,299 are thousands, 1299.0000 is not.
-  const centsIn = value => {
+  // The amount in data, in hundredths. 1.299 and 1,299 are thousands, 1299.0000 is not, and with money
+  // that has a point before its cents 19.990 is not either.
+  const pointed = /^(AUD|USD|NZD|GBP|CAD|SGD|HKD|KWD|BHD|OMR|JOD|TND)$/i;
+  const centsIn = (value, money = '') => {
     if (typeof value === 'number') return Math.round(value * 100);
+    if (pointed.test(money) && /^\D*\d+\.\d{3}\D*$/.test(value)) return Math.round(parseFloat(value.replace(/[^\d.]/g, '').replace(/^\.+/, '')) * 100);
     const parts = String(value ?? '').replace(/[^\d.,]/g, '').replace(/^[.,]+|[.,]+$/g, '').split(/[.,]/);
     if (!parts[0]) return 0;
     const grouped = parts.length > 1 && parts[0] !== '0' && parts[0].length < 4 && parts.slice(1).every(one => one.length === 3);
@@ -25,22 +31,27 @@ priv const READER: str = r#"
   // 0 is unknown, 1 there, 2 sold out.
   const stockIn = text => /out ?of ?stock|sold ?out|discontinued|currently unavailable|notify me when/i.test(text) ? 2 : /in ?stock|instore|limitedavail|onlineonly|add to (cart|bag|trolley|basket)/i.test(text) ? 1 : 0;
 
+  // An amount for a span of time: a rent, a subscription, an instalment.
+  const isRate = one => Boolean(one.billingDuration || one.billingIncrement || one.eligibleDuration) || /LeaseOut/i.test(one.businessFunction || '') || /^(HUR|DAY|WEE|MON|ANN)$/i.test(one.unitCode || (one.referenceQuantity || {}).unitCode || '') || /instal?lment|subscription/i.test(one.priceType || one.name || '');
   // What a page says about its things for search engines.
   const ldThings = doc => {
     const things = [];
     const visit = (node, depth) => {
-      if (!node || typeof node !== 'object' || depth > 9) return;
+      if (!node || typeof node !== 'object' || depth > 9 || things.length >= MOST || isLate()) return;
       if (Array.isArray(node)) return node.forEach(one => visit(one, depth + 1));
       const sold = node.itemOffered && node.itemOffered.name ? node.itemOffered : node;
       const offers = sold !== node ? [node] : list(node.offers).flatMap(one => one && one.offers && one.price === undefined && one.lowPrice === undefined ? list(one.offers) : [one]).filter(Boolean);
       let best = null, prices = [];
       if (typeof sold.name === 'string') for (const offer of offers) {
-        const specs = list(offer.priceSpecification);
+        const specs = list(offer.priceSpecification).filter(Boolean);
         const isOld = one => /ListPrice|Strikethrough|SRP|RegularPrice/i.test(one.priceType || '');
-        const now = specs.find(one => !isOld(one)) || {}, old = specs.find(isOld) || {};
-        const cents = centsIn(offer.price ?? offer.lowPrice ?? now.price);
-        const one = { cents, was: centsIn(old.price), currency: offer.priceCurrency || now.priceCurrency || '', stock: stockIn(String(offer.availability || '')), link: linkOf(sold.url || offer.url || (/^http/.test(sold['@id'] || '') ? sold['@id'] : '') || ''), shop: (offer.seller && offer.seller.name) || '' };
-        if (cents > 0) prices.push(cents);
+        const now = specs.find(one => !isOld(one) && !isRate(one)) || {}, old = specs.find(isOld) || {};
+        const currency = offer.priceCurrency || now.priceCurrency || '', money = currency || moneyHere(doc);
+        const cents = centsIn(offer.price ?? offer.lowPrice ?? now.price, money);
+        // What is paid each month is no price.
+        if (isRate(offer) || specs.some(one => isRate(one) && centsIn(one.price, money) === cents)) continue;
+        const one = { cents, from: offer.price === undefined && centsIn(offer.highPrice, money) > cents, was: centsIn(old.price, money), currency, stock: stockIn(String(offer.availability || '')), link: linkOf(sold.url || offer.url || (/^http/.test(sold['@id'] || '') ? sold['@id'] : '') || ''), shop: (offer.seller && offer.seller.name) || '' };
+        if (cents > 0) prices.push({ ...one, link: linkOf(offer.url || sold.url || '') });
         if (cents > 0 && (!best || (one.stock === 2) < (best.stock === 2) || (one.stock === 2) === (best.stock === 2) && cents < best.cents)) best = one;
       }
       if (best) things.push({ prices, name: clean(sold.name), text: clean([sold.brand && sold.brand.name || '', sold.category || ''].join(' ')), ...best });
@@ -53,34 +64,42 @@ priv const READER: str = r#"
   const microThings = doc => {
     const things = [], kind = '[itemscope][itemtype*="schema.org/Product"]';
     for (const box of doc.querySelectorAll(kind)) {
+      if (things.length >= MOST || isLate()) break;
       const own = name => [...box.querySelectorAll(`[itemprop~="${name}"]`)].find(one => one.parentElement.closest(kind) === box);
       const said = one => one ? clean(one.getAttribute('content') || one.getAttribute('href') || one.textContent) : '';
       const link = [own('url'), ...box.querySelectorAll('a[href]')].find(one => one && (one.href || one.content));
       const name = own('name') ? said(own('name')) : link ? clean(link.title || link.textContent) : '';
-      const cents = centsIn(said(own('price')) || said(own('lowPrice')));
-      if (name && cents > 0) things.push({ name, cents, was: 0, currency: said(own('priceCurrency')), stock: stockIn(said(own('availability')) + ' ' + clean(box.textContent)), link: link ? linkOf(link.getAttribute('href') || link.content) : '', text: '', shop: '' });
+      const currency = said(own('priceCurrency')), cents = centsIn(said(own('price')) || said(own('lowPrice')), currency || moneyHere(doc));
+      if (name && cents > 0) things.push({ name, cents, prices: [{ cents, currency, stock: stockIn(said(own('availability'))), link: '' }], was: 0, currency, stock: stockIn(said(own('availability')) + ' ' + clean(box.textContent)), link: link ? linkOf(link.getAttribute('href') || link.content) : '', text: '', shop: '' });
     }
     return things;
   };
 
   // Euros stand before or after the amount, with a point or a comma before the cents, or in place of it: 799\u20ac95.
   const euros = '\\d{1,3}(?:([.,])\\d{3}(?:\\N\\d{3})*)?(?:[.,]\\d{2})?|\\d+(?:[.,]\\d{2})?';
-  const price = new RegExp('(?:^|[^\\w.])(?:AU?|US|NZ)?[$\u00a3]\\s?((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{2})?)(?!\\d|[.,]\\d)'
+  // In dollars a space can stand between the thousands too, but only cents behind them tell it from the
+  // next word: AU$1 299.00.
+  const price = new RegExp('(?:^|[^\\w.])(?:AU?|US|NZ)?[$\u00a3]\\s?(\\d{1,3}(?: \\d{3})+\\.\\d{2}|(?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{2})?)(?!\\d|[.,]\\d)'
     + `|\u20ac\\s?(${euros.replace('N', '3')})(?!\\d|[.,]\\d)|(?<![\\w.,\u20ac])(\\d{1,3}(?:[.]?\\d{3})*\u20ac\\d{2}(?!\\d)|(?:${euros.replace('N', '5')})\\s?\u20ac(?!\\d))`, 'g');
   const centsOf = one => {
     const [, whole, cents] = (one[1] || one[2] || one[4]).match(/^(.*?)(?:[.,\u20ac](\d{2}))?(?:\s?\u20ac)?$/);
-    return parseInt(whole.replace(/[.,]/g, '')) * 100 + parseInt(cents || '0');
+    return parseInt(whole.replace(/[., ]/g, '')) * 100 + parseInt(cents || '0');
   };
   const moneyOf = text => { const sign = text.match(/(AU?|US|NZ)?\$|\u00a3|\u20ac/) || ['']; return { '\u00a3': 'GBP', '\u20ac': 'EUR', 'US$': 'USD', 'NZ$': 'NZD', 'AU$': 'AUD', 'A$': 'AUD' }[sign[0]] || ''; };
   // What stands around an amount that is no price: a discount, the delivery, a rate, a limit.
-  const before = /\b(delivery|shipping|postage|versand|lieferung|livraison|save|over|under|up to|spend|(payments?|instal?lments?) of|\d x|deposit|min(imum)?\W{0,2}(order|spend))\W{0,3}(from|to)?\W*$/i;
-  const after = /^\s*(off\b|\/|per\b|an?\s(day|week|month)|p\/?[wm]\b|x\s?\d|weekly|fortnightly|monthly|cash\s?back|voucher|gift card|credit\b|(min(imum)?\.? )?(order|spend)\b)/i;
+  const before = /\b(delivery|shipping|postage|versand|lieferung|livraison|save|over|under|up to|spend|(?<!for |with )members?( price| only| pay)?|club price|(payments?|instal?lments?) of|\d x|deposit|min(imum)?\W{0,2}(order|spend))\W{0,3}(from|to)?\W*$/i;
+  const after = /^\s*(off\b|\/|per\b|an?\s(day|week|month)|p\/?[wm]\b|x\s?\d|weekly|fortnightly|monthly|cash\s?back|voucher|gift card|credit\b|(for|with) members|members?( price| only)\b(?!\W{0,3}(AU?|US|NZ)?[$\u00a3\u20ac])|(min(imum)?\.? )?(order|spend)\b)/i;
   // What a person pays on top: "$898 + $7 delivery", "$25 ($5 postage)".
   const isExtra = ({ lead, rest }) => /\+\s*$/.test(lead) || /\(\W{0,2}$/.test(lead) && /^\s*(delivery|shipping|postage)\b/i.test(rest);
   // What the shop says it was before.
   const former = /\b(was|rrp|msrp|srp|reg(ular)?( price)?|list( price)?|before|originally|ticket|don't pay)\W{0,4}(AU?|US|NZ)?\W*$/i;
+  // The least of several prices: "From $49", "$49 - $499".
+  const isLeast = ({ lead, rest }) => /(^|[^\p{L}])(from|starting at|as low as|ab|d\u00e8s|[a\u00e0] partir de|desde)\W*(AU?|US|NZ)?\W*$/iu.test(lead) || /^\s?(-|\u2013|to|bis|\u00e0)\s?(AU?|US|NZ)?\s?([$\u00a3\u20ac]\s?\d|\d[\d.,]*\s?\u20ac)/.test(rest);
   const isPrice = one => !before.test(one.lead) && !after.test(one.rest) && !isExtra(one);
   const amountsIn = text => [...text.matchAll(price)].map(one => ({ one, lead: text.slice(Math.max(0, one.index - 40), one.index + (one[4] ? 0 : 1)), rest: text.slice(one.index + one[0].length, one.index + one[0].length + 40) }));
+  // A page that was only fetched has no layout, so its boxes are kept apart by their kind.
+  const wide = /^(DIV|P|LI|UL|OL|TD|TR|H\d|SECTION|ARTICLE|BUTTON|BR|DT|DD|FIGCAPTION|HEADER|FOOTER|LABEL)$/;
+  const gather = one => one.nodeType === 3 ? one.data : one.nodeType !== 1 || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/i.test(one.tagName) ? '' : (wide.test(one.tagName) ? ' ' : '') + [...one.childNodes].map(gather).join('') + (wide.test(one.tagName) ? ' ' : '');
   const textThings = (doc, live) => {
     const rating = /\s\d(\.\d)?\s?\(\d[\d,]*\).*$/;
     // What shops write around a name. It comes and goes, and with it the same thing would look new.
@@ -93,14 +112,11 @@ priv const READER: str = r#"
     const isFilter = text => (text.match(range) || []).length > (/\b(under|up to|bis)\b.{0,5}[$\u00a3\u20ac]/i.test(text) ? 0 : 2);
     // Some shops build their things from parts with a tree of their own, which a search passes by.
     const hosts = [], roots = [doc.body];
-    if (live) for (const root of roots) for (const one of root.querySelectorAll('*')) if (one.shadowRoot) { hosts.push(one); roots.push(one.shadowRoot); }
+    if (live) for (const root of roots) for (const one of root.querySelectorAll('*')) if (one.shadowRoot && hosts.length < MOST) { hosts.push(one); roots.push(one.shadowRoot); }
     const above = one => one.parentElement || one.getRootNode().host || null;
     const holds = (box, one) => { for (; one; one = one.getRootNode().host) if (box.contains(one)) return true; return false; };
     const partsOf = box => hosts.filter(one => holds(box, one)).map(one => one.shadowRoot);
     const find = (box, what) => [box, ...partsOf(box)].flatMap(part => [...part.querySelectorAll(what)]);
-    // A page that was only fetched has no layout, so its boxes are kept apart by their kind.
-    const wide = /^(DIV|P|LI|UL|OL|TD|TR|H\d|SECTION|ARTICLE|BUTTON|BR|DT|DD|FIGCAPTION|HEADER|FOOTER|LABEL)$/;
-    const gather = one => one.nodeType === 3 ? one.data : one.nodeType !== 1 || /^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE|SVG)$/i.test(one.tagName) ? '' : (wide.test(one.tagName) ? ' ' : '') + [...one.childNodes].map(gather).join('') + (wide.test(one.tagName) ? ' ' : '');
     const said = one => live ? one.innerText || '' : gather(one);
     const textOf = box => clean([box, ...partsOf(box).flatMap(part => [...part.children])].map(said).join(' '));
     const naming = 'h1,h2,h3,h4,[role=heading],a[href],[title]';
@@ -128,7 +144,7 @@ priv const READER: str = r#"
     }
     const old = 's,del,strike,[class*=strike i],[class*=was-price i],[class*=price-was i],[class*=wasprice i],[class*=rrp i],[class*=compare-at i],[class*=old-price i]';
     for (const amount of amounts) {
-      if (things.size >= MOST) break;
+      if (things.size >= MOST || isLate()) break;
       let box = amount.parentElement;
       if (!box || box.closest(`script,style,noscript,template,${old}`) || live && !box.checkVisibility({ visibilityProperty: true })) continue;
       // The smallest box around the price that also names a thing.
@@ -153,9 +169,10 @@ priv const READER: str = r#"
       const struck = new Set(find(box, old).flatMap(one => amountsIn(clean(said(one))).map(({ one }) => centsOf(one))));
       const right = all.filter(one => isPrice(one));
       const isOld = ({ one, lead }) => struck.has(centsOf(one)) || former.test(lead);
-      const now = right.filter(one => !isOld(one)).map(({ one }) => centsOf(one)).filter(cents => cents > 0);
+      const now = right.filter(one => !isOld(one) && centsOf(one.one) > 0);
       const past = right.filter(isOld).map(({ one }) => centsOf(one));
-      const cents = Math.min(...(now.length ? now : right.map(({ one }) => centsOf(one)).filter(cents => cents > 0)));
+      const least = (now.length ? now : right).reduce((least, one) => centsOf(one.one) > 0 && (!least || centsOf(one.one) < centsOf(least.one)) ? one : least, null);
+      const cents = least ? centsOf(least.one) : NaN;
       const key = name.slice(0, 160), known = things.get(key);
       // The address of a link within a drawing is no text.
       const links = [box.closest('a[href]'), ...find(box, 'a[href]')].filter(one => one && typeof one.href === 'string'), to = links.find(isInside) || links[0];
@@ -165,7 +182,7 @@ priv const READER: str = r#"
       const seller = /^[\p{L}\d][\p{L}\d .&'_-]{1,39}$/u.test(below) && !/shipping|delivery|stock|sale|\boff\b|return/i.test(below) ? below : '';
       if (Number.isFinite(cents) && (!known || cents < known.cents)) {
         const was = Math.max(0, ...past);
-        things.set(key, { name: key, cents, was: was > cents ? was : 0, currency: moneyOf(text), stock: stockIn(text), link: to ? linkOf(to.getAttribute('href')) : '', text: text.slice(0, 200), shop: seller });
+        things.set(key, { name: key, cents, from: isLeast(least), was: was > cents ? was : 0, currency: moneyOf(text), stock: stockIn(text), link: to ? linkOf(to.getAttribute('href')) : '', text: text.slice(0, 200), shop: seller });
       }
     }
     return [...things.values()];
@@ -177,11 +194,11 @@ priv const READER: str = r#"
     const ends = { au: 'AUD', nz: 'NZD', uk: 'GBP', ca: 'CAD', sg: 'SGD', de: 'EUR', fr: 'EUR', it: 'EUR', es: 'EUR', nl: 'EUR', ie: 'EUR', at: 'EUR' };
     return said || ends[location.hostname.split('.').pop()] || '';
   };
+  const numbers = /^(id|pid|p|sku|v|variant|style|colou?r|product_?(id|code)?|item_?(id|code)?|prod|code|model)$/i;
   // A thing is known by its address in the shop. Behind an address that leads elsewhere, or that many
   // things share, it is known by its shop and name.
   const finished = (things, doc) => {
     const money = moneyHere(doc), own = metaOf(doc, 'og:site_name') || site(location.host);
-    const numbers = /^(id|pid|p|sku|v|variant|style|colou?r|product_?(id|code)?|item_?(id|code)?|prod|code|model)$/i;
     const names = new Map();
     for (const one of things) {
       try { one.to = new URL(one.link); } catch { one.to = null; }
@@ -193,7 +210,10 @@ priv const READER: str = r#"
       const keys = one.to ? [...one.to.searchParams].filter(([key, value]) => numbers.test(key) && value && value.length <= 40).map(pair => pair.join('=')).sort() : [];
       const shared = one.to && names.get(one.to.pathname).size > 3;
       const plain = one.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 120);
-      const id = one.id || (inside && (!shared || keys.length) ? one.to.pathname.replace(/\/$/, '') + (keys.length ? '?' + keys.join('&') : '') : `~${one.shop.toLowerCase()}~${plain}`);
+      const plainId = (one.id || (inside && (!shared || keys.length) ? one.to.pathname.replace(/\/$/, '') + (keys.length ? '?' + keys.join('&') : '') : `~${one.shop.toLowerCase()}~${plain}`)).slice(0, 190);
+      // The least of several prices is a thing of its own, for it says nothing about the one price that
+      // stood here before. Unless the data of the page gives one price.
+      const id = one.from && !done.has(plainId) ? plainId + FROM_MARK : plainId;
       const before = done.get(id);
       if (before) {
         if (!before.was) before.was = one.was;
@@ -204,9 +224,9 @@ priv const READER: str = r#"
       } else if (done.size >= MOST) break;
       done.set(id, { ...one, id, currency: one.currency || money, shop: one.shop || own });
     }
-    return [...done.values()].filter(one => one.name && one.cents > 0 && Number.isSafeInteger(one.cents)).map(one => [one.id.slice(0, 200), one.name.slice(0, 160), one.cents, one.was > one.cents ? one.was : 0, one.currency.slice(0, 3), one.stock, one.shop.slice(0, 60), one.link, (one.text || '').slice(0, 200)]);
+    return [...done.values()].filter(one => one.name && one.cents > 0 && Number.isSafeInteger(one.cents)).map(one => [one.id, one.name.slice(0, 160), one.cents, one.was > one.cents ? one.was : 0, one.currency.slice(0, 3), one.stock, one.shop.slice(0, 60), one.link, (one.text || '').slice(0, 200)]);
   };
-  const thingsOf = (doc, live) => finished([...ldThings(doc).map(one => ({ ...one, kind: 1 })), ...microThings(doc).map(one => ({ ...one, kind: 2 })), ...textThings(doc, live).map(one => ({ ...one, kind: 3 }))], doc);
+  const thingsOf = (doc, live) => { begin(); return finished([...ldThings(doc).map(one => ({ ...one, kind: 1 })), ...microThings(doc).map(one => ({ ...one, kind: 2 })), ...textThings(doc, live).map(one => ({ ...one, kind: 3 }))], doc); };
 
   // The address of the next page, when the page has a link to it.
   const pageKey = /^(page|p|pg|paged|page_?no|page_?number|pagenum|currentpage)$/i;
@@ -257,8 +277,34 @@ priv const READER: str = r#"
     }
     return '';
   };
-  const fetched = async to => await fetch(to, { signal: AbortSignal.timeout(20000) });
-  const plainText = html => { const box = new DOMParser().parseFromString(html || '', 'text/html'); return clean(box.body.textContent); };
+  // One answer of this shop, up to a size. A way that leads to another site counts as no answer, and the
+  // browser does not go it.
+  const fetched = async to => {
+    try {
+      const got = await fetch(to, { mode: 'same-origin', signal: AbortSignal.timeout(20000) });
+      const reader = got.body && got.body.getReader(), parts = [];
+      for (let size = 0; reader;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > MOST_BYTES) { reader.cancel(); break; }
+        parts.push(value);
+      }
+      return { status: got.status, at: got.url, text: await new Blob(parts).text() };
+    } catch { return { status: NO_ANSWER, at: '', text: '' }; }
+  };
+  const isGood = got => got.status >= 200 && got.status < 300;
+  const parsed = html => new DOMParser().parseFromString(html, 'text/html');
+  // What tells a page of the shop from the page of a guard, as the desk asks it of an open page. Scripts
+  // are left out: a page that is built once it is open has nothing but them, and then the desk opens it.
+  const factsOf = (doc, got) => {
+    const tidy = text => clean(text).toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/\u2026/g, '...'), text = tidy(gather(doc.body));
+    return {
+      address: got.at, title: tidy(doc.title), text: text.slice(0, 3000), length: text.length, status: got.status, inner: '', asks: false, age: 3600, sources: [],
+      links: doc.links.length, buttons: doc.querySelectorAll('button,input:not([type=hidden]),select').length,
+    };
+  };
+  const plainText = html => { const box = parsed(html || ''); return clean(box.body.textContent); };
 
   const askPage = () => ({ at: location.href, list: listOf(), next: nextOf(document, location.href), more: moreButton(), things: thingsOf(document, true) });
   // Goes down the page, for many bring their things only when they come into sight.
@@ -268,44 +314,58 @@ priv const READER: str = r#"
     return askPage();
   };
   const askFetched = async to => {
-    const got = await fetched(to);
-    if (!got.ok) return { status: got.status, next: '', things: [] };
-    const doc = new DOMParser().parseFromString(await got.text(), 'text/html');
-    return { at: got.url, next: nextOf(doc, got.url), things: thingsOf(doc, false) };
+    const got = await fetched(to), doc = parsed(got.text), page = factsOf(doc, got);
+    if (!isGood(got)) return { status: got.status, at: got.at, page, things: [] };
+    return { status: got.status, at: got.at, page, next: nextOf(doc, got.at), things: thingsOf(doc, false) };
   };
   const askList = async (path, page) => {
-    const got = await fetched(path + page);
-    if (!got.ok) return { status: got.status, things: [] };
-    const said = await got.json(), things = [];
-    if (Array.isArray(said)) for (const one of said) {
+    const got = await fetched(path + page), things = [];
+    let said = null;
+    try { if (isGood(got)) said = JSON.parse(got.text); } catch { /* a page instead of a list */ }
+    if (!said) return { status: got.status, at: got.at, page: factsOf(parsed(got.text), got), count: 0, things };
+    if (Array.isArray(said)) for (const one of said.slice(0, MOST)) {
       const money = one.prices || {}, unit = 10 ** (2 - (money.currency_minor_unit ?? 2));
-      things.push({ name: plainText(one.name), cents: Math.round(money.price * unit), was: Math.round(money.regular_price * unit), currency: money.currency_code || '', stock: one.is_in_stock === false ? 2 : 1, link: one.permalink || '', text: plainText(list(one.categories).map(kind => kind.name).join(' ')), shop: '' });
-    } else for (const one of said.products || []) {
-      const base = `${path.replace(/(\/collections\/[^\/]+)?\/products\.json.*$/, '')}/products/${one.handle}`, kinds = one.variants || [];
+      things.push({ name: plainText(one.name), cents: Math.round(money.price * unit), from: Boolean(money.price_range), was: Math.round(money.regular_price * unit), currency: money.currency_code || '', stock: one.is_in_stock === false ? 2 : 1, link: one.permalink || '', text: plainText(list(one.categories).map(kind => kind.name).join(' ')), shop: '' });
+    } else for (const one of list(said.products).slice(0, MOST)) {
+      const base = `${path.replace(/(\/collections\/[^\/]+)?\/products\.json.*$/, '')}/products/${one.handle}`, kinds = list(one.variants).slice(0, 2000);
       const text = clean([one.vendor, one.product_type].join(' '));
-      const make = (kind, own) => ({ id: base + (own ? '#' + kind.id : ''), name: clean(one.title + (own && kind.title !== 'Default Title' ? ' - ' + kind.title : '')), cents: centsIn(kind.price), was: centsIn(kind.compare_at_price), currency: '', stock: kinds.some(other => other.price === kind.price && other.available) ? 1 : kind.available === undefined ? 0 : 2, link: location.origin + base + (own ? '?variant=' + kind.id : ''), text, shop: '' });
-      const sorted = kinds.filter(kind => centsIn(kind.price) > 0).sort((a, b) => centsIn(a.price) - centsIn(b.price));
+      const amount = text => Math.round(parseFloat(text || 0) * 100) || 0;
+      const make = (kind, own) => ({ id: base + (own ? '#' + kind.id : ''), name: clean(one.title + (own && kind.title !== 'Default Title' ? ' - ' + kind.title : '')), cents: amount(kind.price), was: amount(kind.compare_at_price), currency: '', stock: kinds.some(other => other.price === kind.price && other.available) ? 1 : kind.available === undefined ? 0 : 2, link: location.origin + base + (own ? '?variant=' + kind.id : ''), text, shop: '' });
+      const sorted = kinds.filter(kind => amount(kind.price) > 0).sort((a, b) => amount(a.price) - amount(b.price));
       if (!sorted.length) continue;
-      const differ = centsIn(sorted[0].price) !== centsIn(sorted[sorted.length - 1].price);
+      const differ = amount(sorted[0].price) !== amount(sorted[sorted.length - 1].price);
       if (!differ) things.push(make(sorted.find(kind => kind.available) || sorted[0], false));
       else for (const kind of sorted.slice(0, 12)) things.push(make(kind, true));
     }
-    return { count: Array.isArray(said) ? said.length : (said.products || []).length, things: finished(things, document) };
+    return { status: got.status, at: got.at, count: Array.isArray(said) ? said.length : list(said.products).length, things: finished(things, document) };
   };
-  // What everyone may follow here, as the shop says it.
-  const askRules = async () => { const got = await fetched('/robots.txt'); return { rules: got.ok ? (await got.text()).slice(0, 200000) : '' }; };
-  // The page of one thing: the prices in its data, and those that a person sees below its name.
+  // What everyone may follow here, as the shop says it. A guard can answer in its place.
+  const askRules = async () => {
+    const got = await fetched('/robots.txt');
+    return { status: got.status, at: got.at, rules: got.text.slice(0, MOST_RULES), page: /^\s*</.test(got.text) ? factsOf(parsed(got.text), got) : null };
+  };
+  const numbersOf = to => { try { return [...new URL(to, location.href).searchParams].filter(([key, value]) => numbers.test(key) && value).map(pair => pair.join('=')); } catch { return []; } };
+  // The page of one thing: the offers in its data, and the prices that a person sees below its name.
+  // Each has cents, stock and money.
   const askOwn = () => {
-    const path = location.pathname.replace(/\/$/, ''), data = [...ldThings(document), ...microThings(document)];
-    const own = data.filter(one => { try { return new URL(one.link).pathname.replace(/\/$/, '') === path; } catch { return true; } });
-    const said = (own.length ? own : data).flatMap(one => one.prices || [one.cents]);
-    const meta = centsIn(metaOf(document, 'product:price:amount') || metaOf(document, 'og:price:amount'));
-    if (meta) said.push(meta);
-    const text = clean(document.body.innerText), title = document.querySelector('h1'), from = title ? Math.max(0, text.indexOf(clean(title.innerText))) : 0;
-    const shown = amountsIn(text.slice(from, from + 3000)).filter(one => isPrice(one) && !former.test(one.lead)).map(({ one }) => centsOf(one));
-    return { data: [...new Set(said)].slice(0, 100), shown: [...new Set(shown)].slice(0, 100) };
+    const path = location.pathname.replace(/\/$/, ''), title = document.querySelector('h1'), name = title ? clean(title.innerText) : '';
+    // A thing that is gone often leads to the front page.
+    if (!path) return { at: location.href, data: [], shown: [] };
+    begin();
+    const isOwn = one => one.name === name || !one.link || new URL(one.link).pathname.replace(/\/$/, '') === path;
+    let offers = [...ldThings(document), ...microThings(document)].filter(isOwn).flatMap(one => one.prices);
+    // Of a thing in several kinds only the kind counts that the address names.
+    const kind = numbersOf(location.href), same = offers.filter(one => numbersOf(one.link).some(number => kind.includes(number)));
+    if (same.length) offers = same;
+    else if (kind.length && new Set(offers.map(one => one.cents)).size > 1) offers = [];
+    const money = moneyHere(document), meta = ['product:price', 'og:price'].map(one => ({ currency: metaOf(document, one + ':currency'), text: metaOf(document, one + ':amount') })).find(one => one.text);
+    if (!offers.length && meta && !kind.length) offers = [{ cents: centsIn(meta.text, meta.currency || money), stock: 0, currency: meta.currency }];
+    const text = clean(document.body.innerText.slice(0, 1000000)), from = Math.max(0, name ? text.indexOf(name) : 0);
+    const shown = amountsIn(text.slice(from, from + 3000)).filter(one => isPrice(one) && !former.test(one.lead)).map(({ one }) => ({ cents: centsOf(one), stock: 0, currency: moneyOf(one[0]) }));
+    const said = all => [...new Set(all.map(one => JSON.stringify([one.cents, one.stock, (one.currency || money).slice(0, 3)])))].slice(0, 100).map(one => JSON.parse(one));
+    return { at: location.href, data: said(offers), shown: said(shown) };
   };
 "#
 
 /// A question for the browser, from one call of a function above.
-priv fn page_question(call: str) -> str { "async () => {\nconst MOST = $MOST_PAGE_THINGS;$READER\nreturn await $call;\n}" }
+priv fn page_question(call: str) -> str { "async () => {\nconst MOST = $MOST_PAGE_THINGS, MOST_BYTES = $MOST_PAGE_BYTES, MOST_RULES = $MOST_RULES_BYTES, WORK_MS = $PAGE_WORK_MS, NO_ANSWER = $NO_ANSWER, FROM_MARK = '$FROM_MARK';$READER\nreturn await $call;\n}" }

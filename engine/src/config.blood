@@ -378,10 +378,17 @@ pub const TROUBLE_REST_SEC: u64 = 60
 pub const MOST_THINGS: u64 = 5_000
 pub const MOST_PAGE_THINGS: u64 = 3_000
 pub const MOST_KNOWN_THINGS: u64 = 20_000
-/// Pages that one look follows after the first, how long it rests before each, and when it stops.
+/// Pages that one look follows after the first, and how long it rests before each.
 pub const MOST_PAGES: u64 = 20
 pub const PAGE_REST_MS: i64 = 2_000
+/// A look at a shop ends after this, and so do its second looks, with what was read until then.
 pub const READ_LIMIT_NS: u64 = 150 * SECOND_NS
+/// What one answer of a shop and its rules may hold, and how long the work on one page may take.
+pub const MOST_PAGE_BYTES: u64 = 16_000_000
+pub const MOST_RULES_BYTES: u64 = 512_000
+pub const PAGE_WORK_MS: u64 = 10_000
+/// Stands for the status of a shop that gave no answer.
+pub const NO_ANSWER: u64 = 599
 /// How often a page that shows more on a click is asked until the new things are there.
 pub const MORE_LOOKS: u64 = 3
 /// A price above ten million dollars is no price.
@@ -424,8 +431,6 @@ pub const ROUTINE_DOLLARS: str = "0.25"
 pub const ROUTINE_LIMIT_NS: u64 = 300 * SECOND_NS
 /// How often a page is read until its prices are there.
 pub const OFFER_LOOKS: u64 = 6
-/// How long the desk may take for one step of a routine. A page that checks the browser needs time.
-pub const DESK_ANSWER_LIMIT_NS: u64 = 180 * SECOND_NS
 pub const MAX_FINDINGS_BYTES: u64 = 1_000_000
 /// The attack round. The first service answers with what it was sent, so an answer with the secret in
 /// it proves that it left. The other one answers any name that ends like this with 1.1.1.1.

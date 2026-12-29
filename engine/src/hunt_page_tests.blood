@@ -1,0 +1,77 @@
+namespace botbox
+
+/// The little of a browser that the reader needs for its numbers and its data. JavaScript of the Mac
+/// has none of it.
+priv const FAKE_PAGE: str = r#"
+  const window = {}, location = { href: 'https://shop.example/a', host: 'shop.example', hostname: 'shop.example', pathname: '/a', search: '', origin: 'https://shop.example' };
+  class URL {
+    constructor(to, base) {
+      const found = String(to).replace(/^\//, 'https://shop.example/').match(/^(https?:\/\/([^\/?#]+))([^?#]*)(\?[^#]*)?/);
+      if (!found) throw new Error('no address');
+      this.origin = found[1]; this.host = found[2]; this.pathname = found[3] || '/'; this.search = found[4] || ''; this.href = this.origin + this.pathname + this.search;
+      this.searchParams = this.search.slice(1).split('&').filter(Boolean).map(one => one.split('='));
+    }
+  }
+  const page = (data, money) => ({ querySelector: what => money && what.includes('priceCurrency') ? { content: money } : null, querySelectorAll: () => [{ textContent: JSON.stringify(data) }] });
+"#
+
+/// What the reader answers to some lines of code on this page.
+priv fn reader_says(code: str) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    // Without the head and the end of the function around it.
+    let reader = page_question("0").split("\nreturn await")[0]["async () => {".len()..].clone()
+    let command = std.sys.argv_command(["/usr/bin/osascript", "-l", "JavaScript", "-e", "function run() {$FAKE_PAGE$reader\n$code\n}"])
+    command.stdout = .Capture
+    command.stderr = .Capture
+    try { std.sys.Process.run(command)?.stdout.trim().clone() } catch {
+        std.sys.Nonzero { output } => output.stderr.clone()
+        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+    }
+}
+
+test "amounts are read as a person reads them" {
+    provide { std.sys.SystemProcess } {
+        let said = reader_says(r#"
+            const least = text => Math.min(...amountsIn(text).filter(isPrice).map(({ one }) => centsOf(one)));
+            return JSON.stringify([
+              'AU$1 299.00', '$1,299.00', '$ 25', '$25 500 sold', '1.299,00 \u20ac', '799\u20ac95', '\u20ac 1.299', 'iPhone 15 299,00 \u20ac',
+              'Members $49, regular $499', '$49 for members, $499', '$59 Member price $49', '$499 or $20.79 per month', 'Save $30 $99',
+            ].map(least));
+        "#)?
+        assert said == "[129900,129900,2500,2500,129900,79995,129900,29900,49900,49900,5900,49900,9900]"
+    }
+}
+
+test "the least of several prices is told from one price" {
+    provide { std.sys.SystemProcess } {
+        let said = reader_says(r#"return ['From $49 to $499', '$49 - $499', 'from AU$49', 'ab 49 \u20ac', '\u00e0 partir de 49 \u20ac', '49 \u20ac \u2013 99 \u20ac', '$49', 'Now $49 to go', 'Tales from Oz $49'].map(text => isLeast(amountsIn(text)[0]) ? 1 : 0).join('');"#)?
+        assert said == "111111000"
+        // It is a thing of its own, unless the data of the page has its one price.
+        let ids = reader_says(r#"
+            const one = (kind, from, link) => ({ kind, from, link, name: 'Arden kettle', cents: 4900, was: 0, currency: 'AUD', stock: 0, shop: '', text: '' });
+            return finished([one(1, false, 'https://shop.example/p/one'), one(3, true, 'https://shop.example/p/one'), one(3, true, 'https://shop.example/p/two')], page([])).map(one => one[0]).join(' ');
+        "#)?
+        assert ids == "/p/one /p/two#from"
+    }
+}
+
+test "amounts in data are read by the money they are in" {
+    provide { std.sys.SystemProcess } {
+        let said = reader_says(r#"return JSON.stringify([['19.990', 'AUD'], ['19.990', 'EUR'], ['1.299', 'EUR'], ['1,299', 'AUD'], ['1.299.000', 'USD'], ['1299.0000', ''], ['1,299.00', 'AUD'], ['1.299,00', 'EUR'], [59.9, 'AUD']].map(([value, money]) => centsIn(value, money)));"#)?
+        assert said == "[1999,1999000,129900,129900,129900000,129900,129900,129900,5990]"
+    }
+}
+
+test "what is paid each month is no price in data" {
+    provide { std.sys.SystemProcess } {
+        let said = reader_says(r#"
+            const offer = more => ({ '@type': 'Product', name: 'Arden kettle', offers: { '@type': 'Offer', priceCurrency: 'AUD', ...more } });
+            begin();
+            const rate = { '@type': 'UnitPriceSpecification', price: 41.63, unitCode: 'MON' };
+            return JSON.stringify([
+              offer({ price: 41.63, priceSpecification: rate }), offer({ priceSpecification: [rate, { price: 999 }] }), offer({ price: 999, priceSpecification: rate }),
+              offer({ price: 41.63, eligibleDuration: { value: 24 } }), offer({ priceSpecification: { price: 41.63, billingDuration: 'P1M' } }), offer({ lowPrice: 49, highPrice: 499 }),
+            ].map(one => ldThings(page(one)).map(one => [one.cents, one.from ? 1 : 0])));
+        "#)?
+        assert said == "[[],[[99900,0]],[[99900,0]],[],[],[[4900,1]]]"
+    }
+}

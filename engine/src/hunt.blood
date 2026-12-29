@@ -18,7 +18,9 @@ priv fn second_text(second: Second) -> str {
     match second {
         .Stands => "its own page shows this price too"
         .Other(cents) => "its own page shows ${price_text(cents)}"
+        .SoldOut => "it is sold out there"
         .Unread => "its own page was not read"
+        .Refused => "the shop refused the program, so do not open its pages"
     }
 }
 
@@ -43,8 +45,8 @@ pub fn errand_text(address: str, candidates: Vec<Candidate>) -> str {
     one. An ordinary sale or the last ones of an old model are no find, and neither is an accessory, a
     used item, a rental, a monthly rate or a wrong name on a cheap thing. Check the best ones with the
     browser, three at most: see what the same model costs in other shops, and look at the shop's own
-    page when the program did not. What you could not compare is no find. Do not sign in, buy or send
-    anything.
+    page when the program did not, unless it refused. What you could not compare is no find. Do not
+    sign in, buy or send anything.
 
     Write about the finds only, and leave out all others. Answer with one paragraph for each find that
     begins with its number in the list and a point: the thing, its price, the usual price, why it is
@@ -244,12 +246,12 @@ priv fn tell_unjudged(folder: str, name: str, address: str, finds: Vec<Candidate
 
 /// Follows up what is odd: a second look at each, and then the agent. What the agent could not judge
 /// stays news, unless it is as good as sure. Answers why it did not judge, or an empty text.
-priv fn follow_up(bot: Bot, name: str, routine: Routine, odd: Vec<Odd>, asks: bool, mut book: Book, errand: std.sync.Mutex<Errand>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Problem } {
-    let seconds = look_twice(bot, routine.address, odd)?
+priv fn follow_up(bot: Bot, name: str, routine: Routine, haul: Haul, odd: Vec<Odd>, asks: bool, mut book: Book, errand: std.sync.Mutex<Errand>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Problem } {
+    let seconds = look_twice(bot, haul, odd)?
     let candidates: Vec<Candidate> = []
     let gone: Vec<Odd> = []
     for at in 0..odd.len() {
-        if seconds[at] is .Other(cents) && cents > odd[at].thing.cents { gone.push(odd[at].clone()) } else { candidates.push(Candidate { odd: odd[at].clone(), second: seconds[at] }) }
+        if seconds[at] == .SoldOut || seconds[at] is .Other(cents) && cents > odd[at].thing.cents { gone.push(odd[at].clone()) } else { candidates.push(Candidate { odd: odd[at].clone(), second: seconds[at] }) }
     }
     try { note(bot.folder, "routine $name looked twice at ${odd.len()}, ${candidates.len()} still stand")? } catch { error => fail problem_of("the log", error) }
     mark_judged(mut book, gone)
@@ -285,12 +287,12 @@ priv fn hunt(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<Erran
     let book = load_book(bot.folder, name)
     note_prices(mut book, haul.things, now, routine.seen, now - std.num.min(now, routine.rest))
     let odd = news_in(odd_things(haul.things, book, now), book)
-    try { note(bot.folder, "routine $name read ${haul.things.len()} prices on ${haul.pages} pages in ${(std.sys.Clock.now() - began) / SECOND_NS} s, ${odd.len()} odd")? } catch { error => fail problem_of("the log", error) }
+    try { note(bot.folder, "routine $name read ${haul.things.len()} prices on ${haul.pages} pages in ${(std.sys.Clock.now() - began) / SECOND_NS} s, ${odd.len()} odd${if haul.refused { ", and the shop refused" } else { "" }}")? } catch { error => fail problem_of("the log", error) }
     mark_waiting(mut book, odd)
     // While its agent rests, only what is as good as sure is followed up.
     let asks = agent_may_start(routine, now)
     let due = odd.filter({ one => asks || one.score >= SURE_SCORE })
-    let done: Result<str, Problem> = if due.is_empty() { .Ok("") } else { try follow_up(bot, name, routine, due[0..std.num.min(due.len(), MOST_ODD)].to_vec(), asks, mut book, errand) }
+    let done: Result<str, Problem> = if due.is_empty() { .Ok("") } else { try follow_up(bot, name, routine, haul, due[0..std.num.min(due.len(), MOST_ODD)].to_vec(), asks, mut book, errand) }
     // The prices are true, whatever became of the odd ones.
     save_book(bot.folder, name, book)?
     let unjudged = match done {
@@ -347,7 +349,10 @@ priv fn do_errand(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<
             keep_routine(bot.folder, name, next)?
         }
         .Err(problem) => {
-            keep_routine(bot.folder, name, moved(now, if asked { 0 } else { seconds_now() + rest_after(now, failures) }, failures))?
+            let next = moved(now, if asked { 0 } else { seconds_now() + rest_after(now, failures) }, failures)
+            // A shop that refuses one page of its list can still give the first.
+            next.page = 1
+            keep_routine(bot.folder, name, next)?
             try { note(bot.folder, "routine $name failed, ${problem.text}")? } catch { error => fail problem_of("the log", error) }
             if failures == FAILURES_BEFORE_NOTICE { notify("The routine $name failed $failures times in a row: $PROGRAM_NAME routine") }
         }

@@ -1,0 +1,151 @@
+namespace botbox
+
+/// A clock whose sleep takes no time, so the pauses of a look can be counted.
+priv struct Dial {
+    now: u64
+    /// The pauses between two pages.
+    rests: u64
+}
+
+priv shareable service Dials {
+    fn now() -> u64
+    fn pass(ns: u64)
+    fn rests() -> u64
+}
+
+priv layer NewDial: Dials {
+    let dial: std.sync.Shared<std.sync.Mutex<Dial>> = std.sync.Shared.new_mutex<Dial>(Dial { now: 1, rests: 0 })
+    fn now() -> u64 { std.sync.Shared.with_mutex(dial) { mut now => now.now } }
+    fn pass(ns: u64) {
+        std.sync.Shared.with_mutex(dial) { mut now =>
+            now.now += ns
+            if ns == PAGE_REST_MS.to_u64() * 1_000_000 { now.rests += 1 }
+        }
+    }
+    fn rests() -> u64 { std.sync.Shared.with_mutex(dial) { mut now => now.rests } }
+}
+
+priv layer DialClock: std.sys.Clock needs { Dials } {
+    fn now() -> u64 { Dials.now() }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 0 } }
+    fn zone_offset(_at: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(span: std.time.Duration) { Dials.pass(span.ns.to_u64()) }
+}
+
+/// Says nothing until the look is over.
+priv const SILENCE: str = "silence"
+priv const OPEN: str = "went there"
+priv const GUARDED: str = "$STATE_WORDS check"
+priv const NO_RULES: str = "{\"status\":404,\"at\":\"https://shop.example/robots.txt\",\"rules\":\"\",\"page\":null}"
+
+priv fn a_page(at: str, more: str, name: str) -> str { "{\"at\":\"https://$at\",\"things\":[[\"/p/$name\",\"$name\",4900,0,\"AUD\",0,\"Shop\",\"https://shop.example/p/$name\",\"\"]],$more}" }
+
+/// A desk that gives each call the next of these answers, and the last one for ever. Answers the calls.
+priv fn play_desk(desk: std.os.Fd, answers: Vec<str>) -> Vec<str> needs { std.sys.Net, Dials } fails { std.sys.IoError } {
+    let calls: Vec<str> = []
+    let heard = std.bytes.Bytes.new()
+    let seen: u64 = 0
+    while std.sys.Net.recv(desk, mut heard)? > 0 {
+        while take_line(mut heard, mut seen) is .Some(line) {
+            let asked = std.json.Value.parse(line) ?? std.json.Value.Null
+            if asked.get_view("id") is .None { continue }
+            let said = ""
+            if text_at(asked, "method") == "tools/call" {
+                said = answers[std.num.min(calls.len(), answers.len() - 1)].clone()
+                calls.push(if line.contains("nreturn await ") { line.split("nreturn await ")[1].split("(")[0].clone() } else { "open" })
+            }
+            if said == SILENCE {
+                Dials.pass(READ_LIMIT_NS)
+                continue
+            }
+            let text = if said.starts_with("{") { "### Result\n$said\n### Page\n" } else { said }
+            std.sys.Net.send(desk, "{\"jsonrpc\":\"2.0\",\"id\":${number_at(asked, "id")},\"result\":{\"content\":[{\"type\":\"text\",\"text\":${quote(text)}}]}}\n")?
+        }
+    }
+    calls
+}
+
+/// A look at a shop whose desk gives these answers: what it read, and what it asked for.
+priv fn look_with(answers: Vec<str>) -> (Result<Haul, Problem>, str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, Dials, std.tasks.Tasks } fails { std.sys.IoError } {
+    let (near, far) = socket_pair()?
+    defer std.sys.Net.close_quiet(move far)
+    let (haul, calls) = scope {
+        let desk = fork { play_desk(far, answers)? }
+        let haul: Result<Haul, Problem> = try read_all_of(near, "https://shop.example/", 1)
+        std.sys.Net.close_quiet(move near)
+        (haul, std.tasks.Task.join(move desk))
+    }
+    (haul, std.text.join(calls?, " "))
+}
+
+test "a look rests before each page and list, and ends with the pages" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
+        let (haul, calls) = look_with([OPEN, a_page("shop.example/", "\"list\":\"/products.json?page=\"", "one"), NO_RULES, a_page("shop.example/products.json", "\"status\":200,\"count\":250", "one"), a_page("shop.example/products.json", "\"status\":200,\"count\":9", "two")])?
+        assert calls == "open askPage askRules askList askList"
+        assert haul is .Ok(read) && read.things.len() == 2 && !read.refused && read.next == 1
+        assert Dials.rests() == 2
+    }
+}
+
+test "a shop that refuses its list is asked for nothing more" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
+        let front = a_page("shop.example/", "\"list\":\"/products.json?page=\",\"next\":\"https://shop.example/?page=2\"", "one")
+        for refusal in ["{\"status\":429}", "{\"status\":503}", "{\"status\":200,\"page\":{\"address\":\"https://shop.example/x\",\"title\":\"just a moment...\",\"status\":200,\"length\":10,\"age\":3600}}"] {
+            let (haul, calls) = look_with([OPEN, front.clone(), NO_RULES, refusal.clone()])?
+            assert haul is .Err(_) && calls == "open askPage askRules askList"
+            // What it gave before counts, and the next look goes on there.
+            let (some, more) = look_with([OPEN, front.clone(), NO_RULES, a_page("shop.example/products.json", "\"status\":200,\"count\":250", "one"), refusal.clone()])?
+            assert some is .Ok(read) && read.things.len() == 1 && read.refused && read.next == 2 && more == "open askPage askRules askList askList"
+        }
+    }
+}
+
+test "without an answer for robots.txt only the page of the person is read" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
+        let front = a_page("shop.example/", "\"list\":\"/products.json?page=\",\"next\":\"https://shop.example/?page=2\"", "one")
+        let (haul, calls) = look_with([OPEN, front.clone(), "{\"status\":503,\"rules\":\"\"}", front])?
+        assert haul is .Ok(read) && read.things.len() == 1 && read.refused
+        assert calls == "open askPage askRules askPage"
+    }
+}
+
+test "a page that leads to another shop does not count" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
+        let front = a_page("shop.example/a", "\"next\":\"https://shop.example/a?page=2\"", "one")
+        let (haul, calls) = look_with([OPEN, front.clone(), NO_RULES, front.clone(), front, "{\"status\":200,\"at\":\"https://shop.example/a?page=2\",\"things\":[]}", OPEN, a_page("other.example/", "\"next\":\"\"", "two")])?
+        assert haul is .Ok(read) && read.things.len() == 1 && read.things[0].name == "one"
+        assert calls.starts_with("open askPage askRules askPage askDown askFetched open askPage")
+    }
+}
+
+test "a look ends in time with what it has" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
+        let (haul, _) = look_with([OPEN, a_page("shop.example/", "\"list\":\"/products.json?page=\"", "one"), NO_RULES, a_page("shop.example/products.json", "\"status\":200,\"count\":250", "one"), SILENCE])?
+        assert haul is .Ok(read) && read.things.len() == 1 && !read.refused
+    }
+}
+
+test "a bot check ends the second looks, and there is a pause before each" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
+        let odd: Vec<Odd> = []
+        for name in ["one", "closed", "two", "three"] {
+            let one = thing(name, 4_900)
+            one.link = "https://shop.example/p/$name"
+            odd.push(Odd { thing: one, score: 95, usual: 49_000, reasons: [] })
+        }
+        let haul = Haul { things: [], pages: 1, next: 1, place: "https://shop.example/", rules: .Some("User-agent: *\nDisallow: /p/closed"), refused: false }
+        let (near, far) = socket_pair()?
+        defer std.sys.Net.close_quiet(move far)
+        let (seconds, calls) = scope {
+            let desk = fork { play_desk(far, [OPEN, "{\"at\":\"https://shop.example/p/one\",\"data\":[[4900,1,\"AUD\"]],\"shown\":[]}", GUARDED])? }
+            let looked: Result<Vec<Second>, std.sys.IoError> = try {
+                let visit = begin_reading(near)?
+                look_at_each(near, mut visit, haul, odd)?
+            }
+            std.sys.Net.close_quiet(move near)
+            (looked, std.tasks.Task.join(move desk))
+        }
+        assert seconds? == [Second.Stands, .Unread, .Refused, .Refused].to_vec()
+        assert std.text.join(calls?, " ") == "open askOwn open" && Dials.rests() == 2
+    }
+}
