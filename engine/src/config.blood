@@ -620,6 +620,10 @@ pub const LONGEST_APP_LINE: u64 = 160
 pub const FEW_APP_LINES: u64 = 4
 /// One step in an app, and the start of one.
 pub const APP_STEP_NS: u64 = 60 * SECOND_NS
+/// How long the program for the apps may take to say that it is there, after it did not answer a step.
+pub const APP_SIGN_NS: u64 = 25 * SECOND_NS
+/// The longest answer about a window.
+pub const MOST_APP_ANSWER: u64 = 8_000_000
 /// How often the desk looks whether an app is installed, and how long it waits for that in one step.
 pub const INSTALL_LOOK_NS: u64 = 2 * SECOND_NS
 pub const INSTALL_LIMIT_NS: u64 = 540 * SECOND_NS

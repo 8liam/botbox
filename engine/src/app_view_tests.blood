@@ -153,3 +153,10 @@ test "words choose the lines with all of them, then those with any, and never no
     assert lines_about(lines, "late Iceland population") == ["A1 Iceland | B1 394324"].to_vec()
     assert lines_about(lines, "save sheet") == lines
 }
+
+test "a ref of a button is no place for text" {
+    let view = window_of([node(1, "button", "Send", "", "", "", ""), node(2, "entry", "To", "", "", "", "")])?
+    assert aim_at(view, "[a1]", false) is .One { id } && id == 1
+    assert aim_at(view, "[a1]", true) is .Menu
+    assert aim_at(view, "[a2] field \"To\"", true) is .One { id } && id == 2
+}

@@ -6,18 +6,21 @@ priv fn window_with(on: str, more: str) -> std.json.Value fails { Problem } { re
 priv fn part_on(role: str, name: str) -> str { "{\"i\":1,\"r\":${quote(role)},\"n\":${quote(name)},\"s\":\"\",\"names\":[${quote(name)}]}" }
 
 priv fn waits(answer: std.json.Value, action: str, text: str) -> bool {
-    let sending = app_sending(answer, AppDeed { action: action.clone(), text: text.clone() }, [])
+    let deed = AppDeed { action: action.clone(), text: if action == "key" { app_key(text) ?? "" } else { typed_text(text) } }
+    let sending = app_sending(answer, deed, [])
     if sending is .Some(found) { needs_person(found) } else { true }
 }
 
 test "a button or a menu item that sends, pays, signs in or deletes for good waits for the person" {
-    for name in ["Send", "Send now", "Place order", "Sign in", "Delete account", "Publish\u{2026}", "Jetzt kaufen", "Delete", "Permanently delete"] { assert waits(window_with(part_on("button", name), "")?, "click", "") }
+    for name in ["Send", "Send now", "Place order", "Sign in", "Delete account", "Publish\u{2026}", "Jetzt kaufen", "Delete", "Permanently delete", "Delete selected messages", "Delete content"] { assert waits(window_with(part_on("button", name), "")?, "click", "") }
     assert waits(window_with(part_on("menu item", "Send Later..."), "")?, "click", "")
     assert waits(window_with(part_on("combo box", "More"), "")?, "choose", "Delete account")
+    // Choosing in a part presses it too.
+    assert waits(window_with(part_on("button", "Send"), "")?, "choose", "x")
 }
 
 test "work in an open file never waits" {
-    for name in ["Bold", "Save As...", "OK", "Open", "Delete Rows", "Delete Contents...", "Delete Layer", "Undo", "Print..."] { assert !waits(window_with(part_on("menu item", name), "")?, "click", "") }
+    for name in ["Bold", "Save As...", "OK", "Open", "Delete Rows", "Delete Cells...", "Delete Layer", "Undo", "Print..."] { assert !waits(window_with(part_on("menu item", name), "")?, "click", "") }
     assert !waits(window_with(part_on("table cell", "B2"), ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "type", "3.5\n")
     assert !waits(window_with(part_on("text", ""), "")?, "type", "Delete all of it")
     assert !waits(window_with(part_on("text", ""), "")?, "key", "Ctrl+S")
@@ -43,6 +46,51 @@ test "Enter counts as the button that it presses" {
     assert waits(window_with(field, ",\"buttons\":[[\"Send\",\"t\",\"\"]]")?, "key", "Ctrl+Enter")
     assert !waits(window_with(field, ",\"buttons\":[[\"Delete\",\"\",\"\"]]")?, "key", "Enter")
     assert waits(window_with(part_on("button", "Post"), "")?, "key", "Space")
+}
+
+test "every way to write a key counts as that key" {
+    let buttons = ",\"buttons\":[[\"Send\",\"\",\"<Primary><Shift>s\"]]"
+    for key in ["ctrl+shift+s", "shift+ctrl+s", "Shift+Control+S"] { assert waits(window_with(part_on("text", ""), buttons)?, "key", key) }
+    for key in ["NumpadEnter", "Return", "Spacebar", " "] { assert waits(window_with(part_on("button", "Send"), "")?, "key", key) }
+    assert waits(window_with(part_on("entry", ""), ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "type", "Hello\r")
+}
+
+test "when the app does not say what has the keys, each button counts" {
+    assert waits(window_with("null", ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "key", "Space")
+    assert waits(window_with("null", ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "type", "a b")
+    assert !waits(window_with("null", ",\"buttons\":[[\"Bold\",\"\",\"\"]]")?, "type", "a b")
+}
+
+priv fn where(on: str, text: str) -> str fails { Problem } { misplaced(window_with(on, "")?, AppDeed { action: "type", text: text.clone() }) }
+
+test "text goes only to where it stays in what the desk has looked at" {
+    for name in ["button", "link", "menu item", "check box", "page tab"] { assert where(part_on(name, "Send"), " ")? != "" }
+    assert misplaced(window_with(part_on("menu item", "Send"), "")?, AppDeed { action: "key", text: "s" }) != ""
+    assert where(part_on("entry", "To"), "a b")? == "" && where(part_on("entry", "To"), "arden\n")? == ""
+    // Behind the field can stand a button, and a space presses it.
+    assert where(part_on("entry", "To"), "a\t ")? != "" && where(part_on("entry", "To"), "a\n ")? != "" && where("null", "\t ")? != ""
+    assert where("{\"r\":\"table\",\"s\":\"fe\",\"names\":[]}", "a\tb\n")? == ""
+    assert where(part_on("table cell", "B7"), "1\t2\n3")? == "" && where(part_on("table cell", "Inbox"), "\t ")? != ""
+}
+
+test "a menu in a menu says what its items do" {
+    let sending = app_sending(window_with(part_on("menu item", "Now"), "")?, AppDeed { action: "click" }, ["Message", "Send"])
+    assert sending is .Some(found) && needs_person(found)
+}
+
+priv fn card_of(question: str) -> str fails { Problem } {
+    let sending = app_sending(window_with(part_on("button", "OK"), ",\"said\":[${quote(question)}]")?, AppDeed { action: "click" }, [])
+    if sending is .Some(found) { sending_text(found) } else { "" }
+}
+
+test "the card has the question of the app, so another question is asked anew" {
+    assert card_of("Delete 3 files?")?.contains("[\"the app asks\",\"Compose Delete 3 files?\"]")
+    assert card_of("Delete 3 files?")? != card_of("Delete all mail?")?
+}
+
+test "the name of an app has nothing that steers a terminal" {
+    let sending = app_sending(read("{\"ok\":true,\"front\":8,\"title\":\"a\",\"app\":\"Mail\\u001b[2J\\u009b1m\\nline\"}")?, AppDeed { action: "click" }, [])
+    assert sending is .Some(found) && found.site == "Mail[2J1m line"
 }
 
 test "a key that belongs to a button counts as the button" {

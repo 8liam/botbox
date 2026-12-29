@@ -22,9 +22,11 @@ priv struct Spot {
 /// Portuguese and Dutch.
 priv const SENDERS: str = "|send|post|publish|submit|reply|comment|send message|send now|senden|absenden|nachricht senden|antworten|envoyer|publier|répondre|enviar|publicar|responder|invia|pubblica|rispondi|versturen|verzenden|"
 /// Parts of an open file. Undo brings them back.
-priv const UNDOABLE: str = "|row|rows|column|columns|cell|cells|content|contents|sheet|line|lines|word|character|selection|selected|layer|shape|paragraph|page break|to|text|format|"
+priv const UNDOABLE: str = "|row|rows|column|columns|cell|cells|sheet|line|lines|word|character|layer|shape|paragraph|page break|"
 /// Keys that press what has the focus, or send.
-priv const PRESSING_KEYS: [str; 3] = ["enter", "return", "space"]
+priv const PRESSING_KEYS: [str; 2] = [ENTER_NAME, SPACE_NAME]
+/// Fields with one line. A new line in the middle of a text leaves them.
+priv const LINE_ROLES: [str; 6] = ["text", "entry", "spin button", "editbar", "combo box", "date editor"]
 
 priv fn spot_in(answer: std.json.Value) -> Option<Spot> {
     let .Some(on) = answer.get_view("on") else { return .None }
@@ -41,17 +43,36 @@ priv fn is_app_act(name: str) -> bool {
 
 /// Whether a key binding of a button, such as `s;;<Alt>s`, is this key, such as `alt+s`.
 priv fn is_bound(binding: str, key: str) -> bool {
-    for one in binding.split(";") {
-        let plain = std.text.lower(one).replace("<alt>", "alt+").replace("<control>", "ctrl+").replace("<primary>", "ctrl+").replace("<shift>", "shift+").replace("control+", "ctrl+")
-        if plain != "" && plain == key { return true }
-    }
+    for one in binding.split(";") { if one != "" && app_key(one.replace("<", "").replace(">", "+")) == .Some(key.clone()) { return true } }
     false
 }
 
-/// The key that a step presses, in small letters, or nothing. A text with a new line presses Enter.
+/// The key that a step presses, or nothing. A text with a new line presses Enter, and one with a space
+/// can press a button.
 priv fn key_of_deed(deed: AppDeed) -> str {
-    if deed.action == "key" { return std.text.lower(deed.text.trim()).replace("control+", "ctrl+").replace("return", "enter") }
-    if deed.action == "type" && deed.text.contains("\n") { "enter" } else { "" }
+    if deed.action == "key" { return deed.text.clone() }
+    if deed.action != "type" { return "" }
+    if deed.text.contains("\n") { ENTER_NAME.clone() } else if deed.text.contains(" ") { SPACE_NAME.clone() } else { "" }
+}
+
+/// What takes a press and no text.
+priv fn Spot.is_pressed(spot: Spot) -> bool { spot.role.contains("button") && spot.role != "spin button" || spot.role.contains("menu") || spot.role == "link" || spot.role == "page tab" || is_named(spot.role, SWITCH_ROLES) }
+
+/// Why the keys of a step would go to another part than the one that the desk has looked at, or nothing.
+priv fn misplaced(answer: std.json.Value, deed: AppDeed) -> str {
+    let spot = spot_in(answer)
+    let letters = deed.action == "type" || deed.action == "key" && is_one_sign(deed.text)
+    if !letters { return "" }
+    if spot is .Some(on) && on.is_pressed() && (deed.action == "type" || on.role.contains("menu")) { return "the keys are at \"${app_words(if on.names.is_empty() { on.role.clone() } else { on.names[0].clone() }, MOST_APP_NAME)}\", which takes no text. Name the field in on, or click the item" }
+    if deed.action != "type" { return "" }
+    // In the table of an office Tab and Enter go to other cells only.
+    let stays = if spot is .Some(on) { on.role == "terminal" || on.role == "document spreadsheet" || on.role == "table" && on.states.contains("e") || on.role == "table cell" && on.names.any({ name => is_place(name) }) } else { false }
+    if deed.text.contains("\t") && !stays { return "a tab can lead to another part of the window. Use spaces, or type into each part in a step of its own" }
+    let one_line = if spot is .Some(on) { is_named(on.role, LINE_ROLES) && !on.states.contains("l") || on.role == "table cell" } else { false }
+    // Only Enter at the very end is safe: a space behind it can press what comes next.
+    let body = if deed.text.ends_with("\n") { deed.text[0..deed.text.len() - 1] } else { deed.text }
+    if one_line && !stays && body.contains("\n") { return "this field has one line. Type into each part in a step of its own" }
+    ""
 }
 
 /// The buttons that a key presses in this window: by its focus, by the button that Enter means, by the
@@ -59,11 +80,10 @@ priv fn key_of_deed(deed: AppDeed) -> str {
 priv fn pressed_by(answer: std.json.Value, spot: Option<Spot>, key: str) -> Vec<str> {
     let names: Vec<str> = []
     if key == "" { return names }
-    let enter = key.contains("enter")
-    let last = key.split("+")
-    let presses = is_named(last[last.len() - 1], PRESSING_KEYS)
+    let enter = bare_key(key) == ENTER_NAME
+    let presses = is_named(bare_key(key), PRESSING_KEYS)
     let role = if spot is .Some(on) { on.role.clone() } else { "" }
-    let on_button = role.contains("button") || role.contains("menu") || role == "link"
+    let on_button = if spot is .Some(on) { on.is_pressed() } else { false }
     if presses && on_button && spot is .Some(on) { for name in on.names { names.push(name.clone()) } }
     let .Some(buttons) = answer.get_view("buttons") else { return names }
     for at in 0..buttons.len() {
@@ -74,7 +94,9 @@ priv fn pressed_by(answer: std.json.Value, spot: Option<Spot>, key: str) -> Vec<
         // Enter in a text mostly leaves the tools above it alone. With another key it can send a letter.
         let in_bar = (states.as_str() ?? "").contains("t")
         let sends = SENDERS.contains("|${letters_of(name)}|") && !(in_bar && (key == "enter" || letters_of(name) == "comment"))
-        if enter && !on_button && (default || sends) && role != "table cell" || is_bound(binding.as_str() ?? "", key) { names.push(name) }
+        // When the app does not say what has the keys, it can be any button.
+        let any = presses && spot is .None && is_app_act(name)
+        if enter && !on_button && (default || sends) && role != "table cell" || any || is_bound(binding.as_str() ?? "", key) { names.push(name) }
     }
     names
 }
@@ -97,8 +119,12 @@ priv fn app_sending(answer: std.json.Value, deed: AppDeed, path: Vec<str>) -> Op
     let spot = spot_in(answer)
     let key = key_of_deed(deed)
     let names: Vec<str> = []
-    let presses = deed.action == "click" || deed.action == "double"
-    if presses && spot is .Some(on) { for name in on.names { names.push(name.clone()) } }
+    let presses = deed.action == "click" || deed.action == "double" || deed.action == "choose"
+    if presses && spot is .Some(on) {
+        for name in on.names { names.push(name.clone()) }
+        // Such as Send > Now.
+        if !path.is_empty() && !on.names.is_empty() { names.push("${path[path.len() - 1]} ${on.names[0]}") }
+    }
     if deed.action == "choose" { names.push(deed.text.clone()) }
     for name in pressed_by(answer, spot, key) { names.push(name.clone()) }
     // In a list this deletes without the bin.
@@ -127,12 +153,20 @@ priv fn app_sending(answer: std.json.Value, deed: AppDeed, path: Vec<str>) -> Op
         size += deed.text.len()
         fields.push(("typed now", deed.text.clone()))
     }
-    let said = texts_at(answer, "said")
+    let title = app_words(text_at(answer, "title"), MOST_APP_TEXT)
+    let said = [app_words(one, MOST_APP_TEXT) for one in texts_at(answer, "said")]
     // A small window asks one thing. In a big one only the first words are about its button.
     if said.len() > MOST_ABOUT { said = said[0..MOST_ABOUT / 2].to_vec() }
-    let about = "${text_at(answer, "title")} ${std.text.join(said, " ")}"
+    let about = "$title ${std.text.join(said, " ")}"
+    // The person has to see what an OK or a Yes is the answer to.
+    if names.any({ name => YES.contains("|${letters_of(name)}|") }) {
+        size += about.len()
+        let asked: Vec<(str, str)> = [("the app asks", about.trim().clone())]
+        for field in fields { asked.push(field.clone()) }
+        fields = asked
+    }
     if size > MAX_SENDING_BYTES { return .None }
-    let app = text_at(answer, "app")
+    let app = app_words(text_at(answer, "app"), MOST_APP_NAME)
     // A password that stands in a window goes out with any button but one that calls it off.
     let calls_off = names.any({ name => CALLS_OFF.contains("|${letters_of(name)}|") })
     let on_button = presses && (if spot is .Some(on) { on.role.contains("button") } else { false }) || !names.is_empty() && key != ""

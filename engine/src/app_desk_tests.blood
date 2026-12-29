@@ -50,9 +50,16 @@ priv fn deeds_told(steps: str) -> str fails { Problem } {
 }
 
 test "steps that cannot be are noticed before the first one is done" {
-    assert deeds_told("[{\"do\":\"open\",\"on\":\"Calc\"},{\"do\":\"type\",\"text\":\"a\\tb\"},{\"do\":\"key\",\"on\":\"Enter\"}]")? == "open Calc; type  a\tb; key Enter Enter"
+    assert deeds_told("[{\"do\":\"open\",\"on\":\"Calc\"},{\"do\":\"type\",\"text\":\"a\\tb\"},{\"do\":\"key\",\"on\":\"Enter\"}]")? == "open Calc; type  a\tb; key Enter enter"
     assert deeds_told("[{\"do\":\"open\",\"on\":\"Calc\"},{\"do\":\"click\"}]")? == "Step 2: click needs something in \"on\""
     assert deeds_told("[{\"do\":\"choose\",\"on\":\"Font\"}]")? == "Step 1: choose needs something in \"text\""
     assert deeds_told("[{\"do\":\"shoot\"}]")?.starts_with("Step 1: there is no step \"shoot\"")
     assert deeds_told("[]")? == ""
+}
+
+test "a key is checked and pressed in the same form, and an unknown one is refused" {
+    let good = app_deeds(read("{\"steps\":[{\"do\":\"key\",\"text\":\"shift+Control+S\"},{\"do\":\"type\",\"text\":\"Hello\\r\"}]}")?)
+    assert good is .Ok(deeds) && deeds[0].text == "ctrl+shift+s" && deeds[1].text == "Hello\n"
+    let bad = app_deeds(read("{\"steps\":[{\"do\":\"key\",\"text\":\"Enter\"},{\"do\":\"key\",\"text\":\"foo\"}]}")?)
+    assert bad is .Err(why) && why.starts_with("Step 2: there is no key \"foo\"")
 }

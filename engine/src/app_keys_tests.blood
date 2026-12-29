@@ -1,0 +1,17 @@
+namespace botbox
+
+test "a key has one form, however it is written" {
+    for (written, form) in [("Enter", "enter"), ("NumpadEnter", "enter"), ("Return", "enter"), ("Spacebar", "space"), (" ", "space"), ("shift+ctrl+s", "ctrl+shift+s"), ("Control+Shift+S", "ctrl+shift+s"), ("Ctrl+Ctrl+s", "ctrl+s"), ("S", "shift+s"), ("s", "s"), ("F5", "f5"), ("Alt+F4", "alt+f4"), ("Ctrl++", "ctrl+plus"), ("+", "plus"), ("Ctrl + Enter", "ctrl+enter"), ("ArrowDown", "down"), ("\u{e4}", "\u{e4}")] {
+        assert app_key(written) == .Some(form.clone())
+    }
+}
+
+test "what is no key is not pressed" {
+    for written in ["foo", "", "Ctrl+foo", "Hyper+s", "F13", "ctrl+", "Enter Enter", "\u{1b}"] { assert app_key(written) is .None }
+}
+
+test "a text has no letters that steer, and each of its lines ends in one way" {
+    assert typed_text("Hello\r") == "Hello\n"
+    assert typed_text("a\r\nb\tc") == "a\nb\tc"
+    assert typed_text("a\u{1b}b\u{8}c\u{85}d\u{202e}") == "abcd"
+}

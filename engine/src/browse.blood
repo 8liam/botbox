@@ -555,6 +555,7 @@ priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
 priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> str
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     if !await_turn(client, mut child, mut sitting, key_of(request), windows)? { return "" }
+    show_browser(mut sitting, bot, windows)
     let settled: Result<Found, std.sys.IoError> = try settle_page(client, mut child, mut sitting, PAGE_QUESTION)
     end_step(windows, sitting.window)
     let found = settled?
@@ -655,7 +656,6 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
         return
     }
     if tool == PERSON_TOOL {
-        show_browser(mut sitting, bot, windows)
         let said = ask_person(client, mut child, mut sitting, request, bot, windows, asks)?
         if !sitting.cancelled.contains(key) { say_to_client(client, answer_text(key, said, false))? }
         return

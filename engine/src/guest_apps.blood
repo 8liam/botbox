@@ -7,7 +7,7 @@ namespace botbox
 /// interface for people who cannot see a screen). It takes one line of JSON at a time over a socket. All
 /// that it says is the machine's word: the desk on the Mac makes the lines and chooses the parts.
 priv const APPS_PROGRAM: str = r#"
-import fcntl, glob, gzip, json, os, re, shlex, shutil, signal, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
+import fcntl, glob, gzip, json, os, re, select, shlex, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 WORK, RUN = os.path.expanduser("~/desk"), "/run/user/%d/" % os.getuid()
 LISTS, ENTRIES = "/var/lib/apt/lists/", ["/usr/share/applications", "/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications", os.path.expanduser("~/.local/share/applications")]
 FLATHUB = "https://flathub.org/api/v2/"
@@ -26,11 +26,14 @@ def entry(place):
     except OSError: pass
     return found
 
+def is_browser(id): return "chrome" in id.lower()  # It has its own tools and is no app here.
+
 def installed():
     apps = {}
     for folder in ENTRIES:
         for place in sorted(glob.glob(folder + "/*.desktop")):
             one, id = entry(place), os.path.basename(place)[:-8]
+            if is_browser(id): continue
             if one.get("Type") == "Application" and one.get("NoDisplay") != "true" and one.get("Terminal") != "true" and one.get("Exec"):
                 apps.setdefault(id, dict(id=id, name=one.get("Name", id), about=one.get("Comment", ""), command=one["Exec"], kind=one.get("StartupWMClass", "")))
     return list(apps.values())
@@ -82,7 +85,7 @@ def find(name, source):
         for hit in fetch(FLATHUB + "search", dict(query=name))["hits"][:8]:
             one = dict(id=hit["app_id"], name=hit["name"], about=hit.get("summary") or "", arm="aarch64" in (hit.get("arches") or []))
             one["rank"] = rank(one, wanted)
-            if one["rank"] < 4: said["flathub"].append(one)
+            if one["rank"] < 4 and not is_browser(one["id"]): said["flathub"].append(one)
         said["flathub"].sort(key=lambda one: one["rank"])
         said["asked"] = True
     except (OSError, ValueError, KeyError): pass
@@ -122,22 +125,27 @@ def install_packages(names, spare):
         if turn == 0: run(APT[:6] + ["update"])
     return tell("failed", said=done.stdout[-500:])
 
+def install_deb(address, place, most, spare):
+    got = ran(["curl", "-sSfL", "--max-time", "540", "--max-filesize", str(most * 1000000), "-w", "\n%{url_effective}", "-o", place, address])
+    # A site can send the download on to another one.
+    words, _, last = got.stdout.strip().rpartition("\n")
+    if got.returncode == 63: return tell("disk", need=most + spare, free=room()["disk"])
+    if got.returncode != 0: return tell("download", said=words[-300:], host=urllib.parse.urlsplit(last).hostname or "")
+    arch = run(["dpkg-deb", "-f", place, "Architecture"]).strip()
+    if arch not in ("arm64", "all"): return tell("arch", said=arch[:80])
+    os.chmod(os.path.dirname(place), 0o755)
+    return install_packages([place], spare)
+
 def install(kind, what, spare):
     before = {app["id"] for app in installed()}
     if kind == "package": said = install_packages([what] + [extra for start, extra in EXTRAS.items() if what.startswith(start)], spare)
     elif kind == "deb":
-        folder = run(["mktemp", "-d"]).strip()
-        place = folder + "/app.deb"
-        got = ran(["curl", "-sSfL", "--max-time", "540", "--max-filesize", "1000000000", "-w", "\n%{url_effective}", "-o", place, what])
-        # A site can send the download on to another one.
-        words, _, last = got.stdout.strip().rpartition("\n")
-        if got.returncode != 0: return tell("download", said=words[-300:], host=urllib.parse.urlsplit(last).hostname or "")
-        arch = run(["dpkg-deb", "-f", place, "Architecture"]).strip()
-        if arch not in ("arm64", "all"): said = tell("arch", said=arch[:80])
-        else:
-            os.chmod(folder, 0o755)
-            said = install_packages([place], spare)
-        shutil.rmtree(folder, ignore_errors=True)
+        free = room()["disk"]
+        if free <= spare: return tell("disk", need=spare, free=free)
+        # Not in /tmp, which lies in the memory here.
+        folder = tempfile.mkdtemp(dir="/var/tmp")
+        try: said = install_deb(what, folder + "/app.deb", min(free - spare, 1000), spare)
+        finally: shutil.rmtree(folder, ignore_errors=True)
     else:
         try: about = fetch(FLATHUB + "summary/" + what)
         except (OSError, ValueError): return tell("download", said="Flathub did not answer")
@@ -213,10 +221,15 @@ from gi.repository import Atspi, Gio, GLib
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 # A bus of its own for the trees, so that the browser never hears of it and stays as fast as it is.
 os.environ["AT_SPI_BUS_ADDRESS"] = bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None, None, 0, 5000, None).unpack()[0]
-from Xlib import X, display, protocol
-NODES, CELLS, DEPTH, LETTERS, QUIET, LONGEST = 3000, 2000, 70, 60000, 0.12, 5.0
+from Xlib import X, XK, display, error, protocol
+from Xlib.ext import xtest
+NODES, CELLS, DEPTH, LETTERS, QUIET, LONGEST, ANSWERING = 3000, 2000, 70, 60000, 0.12, 5.0, 20.0
 PATIENCE, PRESSING = (3000, 8000), (500, 500)
 context, moved, focus, opened = GLib.MainContext.default(), 0.0, None, []
+# When the look through a tree ends, the window that a step is about, and who asks for the step.
+until, aimed, asker = 0.0, 0, None
+
+class Refused(Exception): pass
 
 def pump(seconds):
     end = time.monotonic() + seconds
@@ -240,9 +253,11 @@ def heard(event):
 
 def settle(least=0.12, most=LONGEST):
     # The window stands still when no part of it has changed for a moment.
+    global until
     began = time.monotonic()
     pump(least)
     while time.monotonic() - moved < QUIET and time.monotonic() - began < most: pump(0.03)
+    until = time.monotonic() + ANSWERING
 
 def ask(what, *told, other=None):
     try: return what(*told)
@@ -304,7 +319,7 @@ GROWN = {"table", "tree table", "tree", "list box", "list"}
 STATES = [("focused", "f"), ("selected", "s"), ("checked", "c"), ("pressed", "c"), ("expanded", "x"), ("indeterminate", "m"), ("editable", "e"), ("multi-line", "l"), ("is-default", "d"), ("modal", "o")]
 STATES = [(getattr(Atspi.StateType, name.replace("-", "_").upper()), letter) for name, letter in STATES]
 SHOWING, LIVE, SENSITIVE, SELECTABLE, HOLDS, SINGLE = (getattr(Atspi.StateType, name) for name in ("SHOWING", "ENABLED", "SENSITIVE", "SELECTABLE", "MANAGES_DESCENDANTS", "SINGLE_LINE"))
-ids, nodes, lines = {}, {}, []
+ids, nodes, lines, whole = {}, {}, [], True
 
 def number(node):
     if node not in ids:
@@ -316,7 +331,10 @@ def role_of(node): return ask(node.get_role_name, other="") or ""
 def clean(text): return re.sub(r"</?\w[^>]*>" if (text or "").startswith("<") else "\ufffc", "", text or "").strip()
 def name_of(node): return clean(ask(node.get_name)) if node else ""
 def hint_of(node): return clean(ask(node.get_description)) if node else ""
-def children(node, most=600): return [one for one in (ask(node.get_child_at_index, at) for at in range(min(ask(node.get_child_count, other=0), most))) if one] if node else []
+def children(node, most=600):
+    # A tree can be without an end. So the look ends in time, whatever goes through it.
+    if not node or time.monotonic() > until: return []
+    return [one for one in (ask(node.get_child_at_index, at) for at in range(min(ask(node.get_child_count, other=0), most))) if one]
 def text_of(node, most=LETTERS):
     count = ask(Atspi.Text.get_character_count, node, other=0) if ask(node.get_text_iface) else 0
     return ask(Atspi.Text.get_text, node, 0, min(count, most), other="") or "" if count > 0 else ""
@@ -365,6 +383,7 @@ def read_rows(table, group):
     # Only the part that a person sees. Of a big one the corners say which that is.
     rows, columns, box = ask(Atspi.Table.get_n_rows, table, other=0), ask(Atspi.Table.get_n_columns, table, other=0), ask(table.get_extents, Atspi.CoordType.SCREEN)
     if rows < 1 or columns < 1: return False
+    if not whole: return True
     first, final, left, right = 0, rows, 0, columns
     if rows * columns > CELLS and box:
         def place(x, y):
@@ -472,24 +491,30 @@ def toplevels(window):
             far = abs(size.width - window["w"]) + abs(size.height - window["h"]) if size else 999
             if role_of(one) in ("popup menu", "window", "menu", "list", "combo box", "tool tip") and title != window["title"].strip(): beside.append(one) if held.contains(SHOWING) else None
             else: own.append((title != window["title"].strip(), not held.contains(Atspi.StateType.ACTIVE), far, one))
-    # A question about a file can have the title of the dialog below it, so what is active goes first.
-    own.sort(key=lambda one: (one[0] or one[1], one[1], one[0], one[2]))
-    return (own[0][3] if own and (not own[0][0] or not own[0][1] or own[0][2] < 80 or len(own) == 1) else None), beside
+    # An app can have two windows of one title, or call the wrong one active. So most of the three signs count:
+    # the title, being active, and the size, and among equals the nearest size.
+    wrong = lambda one: one[0] + one[1] + (one[2] >= 80)
+    own.sort(key=lambda one: (wrong(one), one[2]))
+    return (own[0][3] if own and (wrong(own[0]) < 3 or len(own) == 1) else None), beside
 
 def front_window():
     found = windows()
     active = (property_of(root, "_NET_ACTIVE_WINDOW") or [0])[0]
     return next((one for one in found if one["id"] == active), found[-1] if found else None), found
 
+def is_active(window): return (property_of(root, "_NET_ACTIVE_WINDOW") or [0])[0] == window
+
 def bring(want=0):
     # The browser or another window can lie on top, and keys go to the one on top.
     front, all = front_window()
     want = want if any(one["id"] == want for one in all) else front["id"] if front else 0
-    if want and want != (property_of(root, "_NET_ACTIVE_WINDOW") or [0])[0]:
+    if want and not is_active(want):
         raise_window(want)
         settle()
 
-def read():
+def read(rows=True):
+    global whole
+    whole = rows
     front, all = front_window()
     if not front: return dict(ok=True, front=None, windows=[], nodes=[], tree=False)
     lines[:] = []
@@ -526,23 +551,36 @@ def is_there(node):
     held, _ = states_of(node)
     return bool(held) and not held.contains(Atspi.StateType.DEFUNCT)
 
-def focused():
-    global focus
-    if focus and is_there(focus) and "f" in states_of(focus)[1]: return focus
+def is_within(node, top):
+    for _ in range(DEPTH):
+        if not node or node == top: return bool(node)
+        node = ask(node.get_parent)
+    return False
+
+def focused(top=None):
+    # A window behind this one can still say that a part of it has the keys.
+    if focus and is_there(focus) and "f" in states_of(focus)[1] and (not top or is_within(focus, top)): return focus
     return next((nodes[line["i"]] for line in lines if line["i"] in nodes and "f" in states_of(nodes[line["i"]])[1]), None)
 
 def about(node):
     role, name = role_of(node), called(node)
     return dict(i=number(node), r=role, n=name, d=hint_of(node), s=states_of(node)[1], names=list(dict.fromkeys(filter(None, (name, name_of(node), hint_of(node), clean(ask(node.get_help_text)))))))
 
-def aim(id, key):
-    # What a step would press, and what else stands in the window that a person would want to see.
-    front, all = front_window()
-    if not front: return dict(ok=False, why="window")
-    node = nodes.get(id) if id else focused()
-    if id and (not node or not is_there(node)): return dict(ok=False, why="gone")
+def aim(window, id, key, keys):
+    # What a step would press, and what else stands in the window that a person would want to see. The window
+    # comes to the front first, for the step gets no other one than this look. It is read anew, but
+    # for the rows of its tables.
+    bring(window)
+    front, _ = front_window()
+    if not front or front["id"] != window or not is_active(window): return dict(ok=False, why="window")
     top, _ = toplevels(front)
-    said = dict(ok=True, front=front["id"], title=front["title"], app=app_name(front), role=role_of(top) if top else "", on=about(node) if node else None, buttons=[], fields=[], said=[])
+    if keys and top: leave_menus(top)
+    known = list(lines)
+    read(False)
+    node = nodes.get(id) if id else focused(top)
+    if id and (not node or not is_there(node)): return dict(ok=False, why="gone")
+    held = focused(top)
+    said = dict(ok=True, front=front["id"], title=front["title"], app=app_name(front), role=role_of(top) if top else "", focus=number(held) if held else 0, on=about(node) if node else None, buttons=[], fields=[], said=[])
     if node and id:
         # The words of the menus that lead to an item say what it does.
         up, path = ask(node.get_parent), []
@@ -558,6 +596,7 @@ def aim(id, key):
             text = str(ask(Atspi.Text.get_character_count, node, other=0)) if line["r"] == "password text" else text_of(node) or line["t"]
             if text.strip() and text != "0": said["fields"].append([line["n"], text, line["r"]])
         elif line["r"] in ("label", "group") and len(line["n"]) > 1: said["said"].append(line["n"])
+    lines[:] = known
     return said
 
 def key_of(node): return ask(Atspi.Action.get_key_binding, node, 0, other="") or "" if ask(node.get_action_iface) else ""
@@ -589,13 +628,95 @@ def middle(node):
     size = root.get_geometry()
     return (x, y) if 0 <= x < size.width and 0 <= y < size.height else None
 
-def tool(*words): subprocess.run(["xdotool", *map(str, words)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+# Keys and clicks. The browser of the bot is on the same screen, and an app can close at any moment. So the
+# screen stands still while it is looked at who gets a key, and until that one has it.
+def has_left():
+    # The desk has given up on this step.
+    if not asker or not select.select([asker], [], [], 0)[0]: return False
+    try: return not asker.recv(1, socket.MSG_PEEK)
+    except OSError: return True
+
+def client_of(window, clients):
+    # The window of the app that this one lies in, or its frame.
+    while window and window.id != root.id:
+        if window.id in clients: return window.id
+        window = window.query_tree().parent
+    return 0
+
+def gets_keys():
+    at = screen.get_input_focus().focus
+    return not isinstance(at, int) and client_of(at, {aimed}) == aimed
+
+def gets_clicks():
+    # What an app opens over its window, such as a menu, has no frame and belongs to no list.
+    at = root.query_pointer().child
+    if not at: return False
+    for client in property_of(root, "_NET_CLIENT_LIST_STACKING") or []:
+        up = screen.create_resource_object("window", client)
+        while up.id != at.id:
+            up = up.query_tree().parent
+            if not up or up.id == root.id: break
+        else: return int(client) == aimed
+    kind = at.get_wm_class()
+    return not (kind and "chrome" in kind[1].lower())
+
+def give(is_right, *events):
+    # An app that opens or closes something has the keys nowhere for a moment.
+    if has_left(): raise Refused("left")
+    began = time.monotonic()
+    while True:
+        screen.grab_server()
+        try:
+            right = is_right()
+            for kind, code in events if right else []: xtest.fake_input(screen, kind, code)
+        except (error.XError, error.ConnectionClosedError, AttributeError): right = False
+        finally:
+            screen.ungrab_server()
+            screen.sync()
+        if right: return
+        if time.monotonic() - began > 0.4: raise Refused("window")
+        pump(0.02)
+
+def key_codes():
+    # Each sign that the keyboard has now, with its key and whether that is held with shift.
+    first, count, found = screen.display.info.min_keycode, screen.display.info.max_keycode - screen.display.info.min_keycode + 1, {}
+    for at, signs in enumerate(screen.get_keyboard_mapping(first, count)):
+        for level, sign in enumerate(signs[:2]):
+            if sign: found.setdefault(sign, (first + at, level == 1))
+    return found
+
+SHIFT = XK.string_to_keysym("Shift_L")
+def stroke(codes, sign, held=()):
+    if sign not in codes: raise Refused("key")
+    code, high = codes[sign]
+    down = [codes[one][0] for one in dict.fromkeys(list(held) + ([SHIFT] if high else []))]
+    return [(X.KeyPress, one) for one in down + [code]] + [(X.KeyRelease, one) for one in [code] + down[::-1]]
+
+KEYS = dict(enter="Return", escape="Escape", tab="Tab", space="space", backspace="BackSpace", delete="Delete", up="Up", down="Down", left="Left", right="Right", pageup="Prior", pagedown="Next", home="Home", end="End", insert="Insert", menu="Menu", plus="plus",
+    ctrl="Control_L", alt="Alt_L", shift="Shift_L", super="Super_L", **{f"f{at}": f"F{at}" for at in range(1, 13)})
+def sign_of(name):
+    return XK.string_to_keysym(KEYS[name]) if name in KEYS else sign_for(name) if len(name) == 1 else 0
+
+def press_key(key):
+    # The desk has checked this very name, so another one is no key.
+    *held, last = map(sign_of, key.split("+"))
+    if not last or not all(held): raise Refused("key")
+    bind_letters([last])
+    give(gets_keys, *stroke(key_codes(), last, held))
 
 def point(node, button=1, times=1):
     ask(node.scroll_to, Atspi.ScrollType.ANYWHERE)
     at = middle(node)
     if not at: return False
-    tool("mousemove", *at, "click", "--repeat", times, "--delay", 80, button)
+    if has_left(): raise Refused("left")
+    xtest.fake_input(screen, X.MotionNotify, x=at[0], y=at[1])
+    screen.sync()
+    for _ in range(times):
+        give(gets_clicks, (X.ButtonPress, button))
+        pump(0.012)
+        xtest.fake_input(screen, X.ButtonRelease, button)
+        screen.sync()
+        if times > 1: pump(0.07)
     return True
 
 def is_shown(node):
@@ -659,7 +780,9 @@ def press(node):
     if role == "table cell" and re.fullmatch(r"[A-Z]{1,3}\d+", name_of(node)) and ask(node.grab_focus, other=False): return True
     if point(node): return True
     if ask(node.grab_focus, other=False):
-        if role not in WRITTEN: tool("key", "space" if "button" in role or "box" in role else "Return")
+        if role not in WRITTEN:
+            if not is_focused(node): return False
+            press_key("space" if "button" in role or "box" in role else "enter")
         return True
     return False
 
@@ -672,6 +795,7 @@ def put_text(node, text):
     if role in ("table cell", "terminal", "document spreadsheet", "table"):
         press(node)
         pump(0.15)
+        keys_are_at(node)
         # A cell takes its text with Enter. Without it the table cannot be read.
         return type_keys(text if role != "table cell" or text[-1:] in ("\n", "\t") else text + "\n")
     if role == "spin button" and ask(node.get_value_iface) and re.fullmatch(r"-?[\d.]+", text) and ask(Atspi.Value.set_current_value, node, float(text), other=False) and abs(ask(Atspi.Value.get_current_value, node, other=0) - float(text)) < 1e-6: return True
@@ -682,8 +806,16 @@ def put_text(node, text):
         pump(0.05)
         if text_of(node).strip() == body.strip():
             return finish(node) if ends else True
-    tool("key", "ctrl+a")
-    return type_keys(text) if text else tool("key", "Delete") or True
+    keys_are_at(node)
+    press_key("ctrl+a")
+    if text: return type_keys(text)
+    press_key("delete")
+    return True
+
+def keys_are_at(node):
+    # A field that does not take the keys leaves them at another part, and a space presses a button.
+    held = focused()
+    if held and held != node and (role_of(held) in PRESSED - {"combo box", "list item", "tree item"}): raise Refused("focus")
 
 def finish(node):
     # A list with suggestions can swallow the key, so the button that Enter means is pressed itself.
@@ -694,37 +826,53 @@ def finish(node):
         for one in below(top, 1500):
             held, states = states_of(one)
             if held and "d" in states and "z" not in states and held.contains(SHOWING) and "button" in role_of(one) and press(one): return True
-    tool("key", "Return")
+    keys_are_at(node)
+    press_key("enter")
     return True
 
 def is_focused(node):
     pump(0.03)
     return "f" in states_of(node)[1]
 
-def bind_letters(text):
-    # Letters that the keyboard does not have get free keys, all of them before the first is typed, or the app misses some.
+bound = {}
+def sign_for(letter): return ord(letter) if ord(letter) < 256 else 0x1000000 + ord(letter)
+def bind_letters(signs):
+    # Signs that the keyboard does not have get free keys, all of them before the first is typed, or the app
+    # misses some. False when they are too many for that.
     first, count = screen.display.info.min_keycode, screen.display.info.max_keycode - screen.display.info.min_keycode + 1
     held = [list(one) for one in screen.get_keyboard_mapping(first, count)]
-    signs = [ord(one) if ord(one) < 256 else 0x1000000 + ord(one) for one in dict.fromkeys(text) if ord(one) > 126]
-    signs, free = [one for one in signs if not any(one in keys for keys in held)], [at for at, keys in enumerate(held) if not any(keys)]
-    if not signs or len(free) < len(signs): return
-    for at, sign in zip(reversed(free), signs): screen.change_keyboard_mapping(first + at, [[sign] * len(held[at])])
-    screen.sync()
-    pump(0.15)
-
-def type_keys(text):
-    bind_letters(text)
-    for part in re.findall(r"[^\n\t]{1,400}|\n|\t", text.replace("\r\n", "\n")):
-        if part in "\n\t": tool("key", "Return" if part == "\n" else "Tab")
-        else: tool("type", "--delay", 1, "--args", 1, "--", part) if part.isascii() else tool("type", "--delay", 12, "--args", 1, "--", part)
-        pump(0.01)
+    signs = dict.fromkeys(signs)
+    new = [one for one in signs if not any(one in keys[:2] for keys in held)]
+    free = [first + at for at, keys in enumerate(held) if not any(keys)] + [code for code, sign in bound.items() if sign not in signs]
+    if len(free) < len(new): return False
+    for code, sign in zip(free, new):
+        screen.change_keyboard_mapping(code, [[sign] * len(held[code - first])])
+        bound[code] = sign
+    if new:
+        screen.sync()
+        pump(0.15)
     return True
 
-KEYS = dict(enter="Return", esc="Escape", escape="Escape", tab="Tab", space="space", backspace="BackSpace", delete="Delete", up="Up", down="Down", left="Left", right="Right", arrowup="Up", arrowdown="Down", arrowleft="Left", arrowright="Right",
-    pageup="Prior", pagedown="Next", home="Home", end="End", insert="Insert", ctrl="ctrl", control="ctrl", shift="shift", alt="alt", meta="super", cmd="super", super="super", plus="plus", minus="minus")
-def press_key(key):
-    parts = [part for part in re.split(r"\+(?=.)", key.strip()) if part]
-    tool("key", "+".join(KEYS.get(part.lower(), part if re.fullmatch(r"F\d\d?|\w", part) else "") or "space" for part in parts))
+def type_keys(text):
+    signs = [XK.string_to_keysym("Return") if one == "\n" else XK.string_to_keysym("Tab") if one == "\t" else sign_for(one) for one in text]
+    # A long text in a big script has more signs than there are free keys.
+    parts = [signs] if bind_letters(signs) else [signs[at:at + 20] for at in range(0, len(signs), 20)]
+    for part in parts:
+        if len(parts) > 1 and not bind_letters(part): raise Refused("key")
+        codes = key_codes()
+        # A few at a time. Enter and Tab go alone, for another part can have the keys behind them.
+        group = []
+        for at, sign in enumerate(part):
+            alone = 0xff00 < sign < 0x10000
+            if alone and group: give(gets_keys, *group)
+            if alone: group = []
+            group += stroke(codes, sign)
+            if not alone and len(group) < 16 and at + 1 < len(part): continue
+            give(gets_keys, *group)
+            group = []
+            pump(0.01 if alone else 0.005)
+            # An app that lags behind would go on with it under the hands of a person.
+            if at % 400 > 391: settle(0.02)
     return True
 
 def sheet_cell(name):
@@ -755,28 +903,41 @@ def choose(node, text):
         above = ask(one.get_parent)
         if role_of(one) == "list item" and above and ask(above.get_selection_iface) and ask(Atspi.Selection.select_child, above, ask(one.get_index_in_parent, other=0), other=False): return True
         if is_shown(one): return press(one)
-    press(node)
+    # The office puts the part that opens into another one of the same kind.
+    opener = next((one for one in children(node, 8) if role_of(one) == "combo box" and is_shown(one) and act_on(one)), None)
+    if not opener: press(node)
     settle(0.3)
     front, _ = front_window()
     top, beside = toplevels(front) if front else (None, [])
     for place in beside + [node] + ([top] if top else []):
         found = next(iter(choice_in(place, wanted)), None)
+        if not found: continue
+        if role_of(found) == "table cell":
+            # A row that lies further down comes into sight with the focus. Its own action leaves the choice as it was.
+            if not is_shown(found) and ask(found.grab_focus, other=False): settle(0.2)
+            if is_shown(found) and point(found): return True
+        return press(found)
+    return False
+
 def leave_menus(top):
     # A dialog that came from a menu can leave the keys with the row of menus, and what is typed then is lost.
     if any(role_of(one) == "menu bar" and "f" in states_of(one)[1] for one in below(top)):
-        tool("key", "Escape")
+        press_key("escape")
         pump(0.05)
 
 DIALOGS = ("dialog", "alert", "file chooser")
 def act(asked):
-    front, _ = front_window()
-    top, _ = toplevels(front) if front else (None, None)
-    before = list(lines)
+    # Only in the window, at the part and with the focus that the desk has looked at.
     what, id, text = asked["do"], asked.get("id", 0), asked.get("text", "")
-    if front and asked.get("front") and front["id"] != asked["front"]: return dict(ok=False, why="window")
+    if what in ("close", "right"): bring(aimed)
+    front, _ = front_window()
+    if not front or front["id"] != aimed or not is_active(aimed): return dict(ok=False, why="window")
+    top, _ = toplevels(front)
+    before = list(lines)
     node = nodes.get(id) if id else None
-    if id and (not node or not is_there(node)): return dict(ok=False, why="gone")
-    if top and what in ("key", "type"): leave_menus(top)
+    if id and (not node or not is_there(node) or "name" in asked and called(node) != asked["name"]): return dict(ok=False, why="gone")
+    held = focused(top) if what in ("key", "type") and not id else None
+    if (number(held) if held else 0) != asked.get("focus", 0) and not id and what in ("key", "type"): return dict(ok=False, why="focus")
     if what == "close": tell_window(front["id"], "_NET_CLOSE_WINDOW", X.CurrentTime, 2)
     elif what == "key": press_key(text)
     elif what == "type": put_text(node, text) if node else type_keys(text)
@@ -785,12 +946,12 @@ def act(asked):
     elif what == "right":
         if not point(node, 3):
             ask(node.grab_focus)
-            tool("key", "shift+F10")
+            if is_focused(node): press_key("shift+f10")
     elif what == "choose":
         if not choose(node, text.strip()):
             said = read()
             there = [cell[2] for line in lines if line["r"] == "row" for cell in line["c"] if not cell[1]] + [line["n"] for line in lines if line["r"] in CHOICES[:-1] and not line["b"]]
-            tool("key", "Escape")
+            press_key("escape")
             settle()
             return dict(ok=False, why="choice", choices=list(dict.fromkeys(filter(None, there)))[:30])
     elif not press(node): return dict(ok=False, why="press")
@@ -801,7 +962,7 @@ def act(asked):
         while time.monotonic() - began < 0.8 and (front_window()[0] or {}).get("id") == front["id"]: pump(0.05)
         settle()
     said = read()
-    if front and front["id"] == said["front"] and (lines == before or what == "click" and role_of(node) in ("toggle button", "page tab") and len(lines) == len(before)):
+    if front["id"] == said["front"] and (lines == before or what == "click" and role_of(node) in ("toggle button", "page tab") and len(lines) == len(before)):
         # It may still be at it.
         settle(0.6)
         said = read()
@@ -829,6 +990,9 @@ def office_settings():
         with open(file, "w") as out:
             out.write('<?xml version="1.0" encoding="UTF-8"?>\n<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n')
             for path, name, value in said: out.write(f'<item oor:path="/org.openoffice.{path}"><prop oor:name="{name}" oor:op="fuse"><value>{value}</value></prop></item>\n')
+            # A bare name goes where all steps of the agent begin, not to the home folder.
+            for app in ("Calc", "Writer", "Impress", "Draw"):
+                out.write(f'<item oor:path="/org.openoffice.Office.Common/Misc/FilePickerLastDirectory"><node oor:name="{app}SaveAs" oor:op="replace"><prop oor:name="LastPath" oor:op="fuse"><value>file://{WORK}</value></prop></node></item>\n')
             out.write("</oor:items>\n")
     return place
 
@@ -874,15 +1038,19 @@ def start(id, file):
     return dict(said, ok=True)
 
 def answer(asked):
-    what = asked["op"]
+    global until, aimed
+    what, aimed = asked["op"], asked.get("window", 0)
+    until = time.monotonic() + (60 if what == "start" else ANSWERING)
+    if what == "ping": return dict(ok=True)
     if what == "start": return start(asked["id"], asked.get("file", ""))
-    if what in ("read", "act"): bring(asked.get("window", 0))
-    if what == "read": return read()
+    if what == "read":
+        bring(aimed)
+        return read()
     if what == "menus": return menus()
     if what == "cell":
         cell = sheet_cell(asked["name"])
         return dict(ok=bool(cell), i=number(cell) if cell else 0, why="gone")
-    if what == "aim": return aim(asked.get("id", 0), asked.get("key", False))
+    if what == "aim": return aim(aimed, asked.get("id", 0), asked.get("key", False), asked.get("keys", False))
     if what == "act": return act(asked)
     if what == "browser":
         for one in windows(True): raise_window(one["id"])
@@ -891,6 +1059,8 @@ def answer(asked):
 
 def talk(client, keeper):
     # A line for a line, until the desk hangs up. Meanwhile the news of the apps is taken in.
+    global asker
+    asker = client
     client.settimeout(0.1)
     asked = b""
     while keeper.poll() is None:
@@ -904,6 +1074,7 @@ def talk(client, keeper):
         while b"\n" in asked:
             line, _, asked = asked.partition(b"\n")
             try: said = answer(json.loads(line))
+            except Refused as wrong: said = dict(ok=False, why=str(wrong))
             except Exception as wrong:
                 import traceback; traceback.print_exc()
                 said = dict(ok=False, why="broke", said=repr(wrong)[:300])
@@ -947,6 +1118,9 @@ priv fn apps_line(window: str) -> str {
     let start = "rm -f $socket; systemctl --user reset-failed $unit 2>/dev/null; systemd-run --user --collect --quiet --unit=$unit -p OOMScoreAdjust=500 -- dbus-run-session -- python3 -I -W ignore $GUEST_APPS serve $window </dev/null"
     "systemctl --user --quiet is-active $unit || { $start; }; for i in {1..200}; do [ -S $socket ] && break; sleep 0.05; done; exec nc -N -U $socket"
 }
+
+/// Ends the program and all apps that it has started.
+priv fn end_apps_line(window: str) -> str { "systemctl --user kill -s KILL $PROGRAM_NAME-apps-$window; sleep 0.3; rm -f $GUEST_SCREENS$window.apps" }
 
 /// The way out for programs that read no settings of the system.
 priv fn proxy_words() -> str { "http_proxy=http://127.0.0.1:$GUEST_PROXY_PORT https_proxy=http://127.0.0.1:$GUEST_PROXY_PORT" }

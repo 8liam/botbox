@@ -1,0 +1,71 @@
+// Keys and texts for an app in the one form that the desk checks and the machine presses. What has no
+// such form is not pressed at all, so the check and the pressing cannot mean two things.
+namespace botbox
+
+priv const KEY_PREFIXES: [(str, str); 9] = [("ctrl", "ctrl"), ("control", "ctrl"), ("primary", "ctrl"), ("alt", "alt"), ("shift", "shift"), ("super", "super"), ("meta", "super"), ("cmd", "super"), ("command", "super")]
+/// The order in which they stand.
+priv const PREFIX_ORDER: [str; 4] = ["ctrl", "alt", "shift", "super"]
+priv const ENTER_NAME: str = "enter"
+priv const SPACE_NAME: str = "space"
+priv const APP_KEYS: [(str, str); 35] = [
+    ("enter", ENTER_NAME), ("return", ENTER_NAME), ("numpadenter", ENTER_NAME), ("kp_enter", ENTER_NAME), ("space", SPACE_NAME), ("spacebar", SPACE_NAME), ("tab", "tab"), ("escape", "escape"), ("esc", "escape"),
+    ("backspace", "backspace"), ("delete", "delete"), ("del", "delete"), ("insert", "insert"), ("home", "home"), ("end", "end"), ("up", "up"), ("down", "down"), ("left", "left"), ("right", "right"),
+    ("arrowup", "up"), ("arrowdown", "down"), ("arrowleft", "left"), ("arrowright", "right"), ("pageup", "pageup"), ("page_up", "pageup"), ("prior", "pageup"), ("pagedown", "pagedown"), ("page_down", "pagedown"), ("next", "pagedown"),
+    ("menu", "menu"), ("contextmenu", "menu"), ("plus", "plus"), ("+", "plus"), ("minus", "-"), ("\n", ENTER_NAME),
+]
+priv const FUNCTION_KEYS: u64 = 12
+
+priv fn form_in(table: [(str, str)], name: str) -> str {
+    for (one, meant) in table { if one == name { return meant.clone() } }
+    ""
+}
+
+/// The key with its prefixes, such as `ctrl+shift+s` for "Shift+Control+S". None when there is no such key.
+priv fn app_key(text: str) -> Option<str> {
+    let bare = if text == " " { SPACE_NAME.clone() } else { text.trim().clone() }
+    let last = bare.clone()
+    let held: Vec<str> = []
+    // The sign between the keys can be the key itself.
+    while (try last.find("+")) is .Ok(at) && at > 0 && at + 1 < last.len() {
+        let prefix = form_in(KEY_PREFIXES, std.text.lower(last[0..at].trim()))
+        if prefix == "" { return .None }
+        held.push(prefix)
+        last = last[at + 1..].trim().clone()
+    }
+    let small = std.text.lower(last)
+    let name = form_in(APP_KEYS, small)
+    if name == "" && small.starts_with("f") {
+        let number: Option<u64> = try std.text.parse_u64(small[1..])
+        if number is .Some(at) && at > 0 && at <= FUNCTION_KEYS { name = "f$at" }
+    }
+    if name == "" {
+        // One sign is a key of its own. A capital alone needs its shift, and with a prefix it is only a way to write it.
+        if !is_one_sign(small) || typed_text(small) != small { return .None }
+        if small != last && held.is_empty() { held.push("shift") }
+        name = small
+    }
+    let words: Vec<str> = [one.clone() for one in PREFIX_ORDER if held.contains(one)]
+    words.push(name)
+    .Some(std.text.join(words, "+"))
+}
+
+priv fn is_one_sign(text: str) -> bool {
+    let count: u64 = 0
+    for _ in text.chars() { count += 1 }
+    count == 1
+}
+
+/// The key without its prefixes.
+priv fn bare_key(key: str) -> str {
+    let parts = key.split("+")
+    parts[parts.len() - 1].clone()
+}
+
+/// A text without the letters that only steer. Each end of a line is one new line.
+priv fn typed_text(text: str) -> str {
+    let clean = ""
+    for letter in text.replace("\r\n", "\n").replace("\r", "\n").chars() {
+        if letter == '\n' || letter == '\t' || !(letter < ' ' || letter >= 0x7f && letter < 0xa0 || letter >= 0x2028 && letter < 0x202f || letter >= 0x2066 && letter < 0x206a) { std.text.push_char(mut clean, letter) }
+    }
+    clean
+}

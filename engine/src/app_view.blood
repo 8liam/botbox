@@ -47,9 +47,11 @@ priv struct AppView {
     placed: bool
     /// An app lies over the browser.
     on_top: bool
+    /// The program did not answer the last time.
+    hung: bool
 }
 
-priv fn new_app_view() -> AppView { AppView { front: 0, panes: [], parts: [], known: [], tools: [], speaks: false, placed: false, on_top: false } }
+priv fn new_app_view() -> AppView { AppView { front: 0, panes: [], parts: [], known: [], tools: [], speaks: false, placed: false, on_top: false, hung: false } }
 
 priv const FIELD_ROLES: [str; 9] = ["text", "entry", "password text", "terminal", "spin button", "editbar", "date editor", "document text", "document email"]
 priv const SWITCH_ROLES: [str; 6] = ["check box", "radio button", "toggle button", "switch", "check menu item", "radio menu item"]
@@ -62,7 +64,7 @@ priv const BAR_HEADS: [(str, str); 4] = [("menus", "Menus"), ("tabs", "Tabs"), (
 
 /// A text of the app in one line of a limited length, without anything that looks like a ref.
 priv fn app_words(text: str, most: u64) -> str {
-    let line = one_line(text).trim().clone()
+    let line = one_line(typed_text(text)).trim().clone()
     for digit in 0..10 { line = line.replace("[a$digit", "[ a$digit").replace("[w$digit", "[ w$digit") }
     if line.len() <= most { return line }
     let short = ""
@@ -361,9 +363,15 @@ priv fn is_place(text: str) -> bool {
     true
 }
 
+/// Whether text can go into this part. One that the agent has not read is looked at once more later.
+priv fn AppView.takes_text(view: AppView, id: u64) -> bool {
+    for part in view.parts { if part.id == id && part.role != "row" { return part.is_field() || part.role == "combo box" || part.role == "table" } }
+    true
+}
+
 /// Finds the part that the agent means. `fills` is a step that puts text into it.
 priv fn aim_at(view: AppView, target: str, fills: bool) -> Aim {
-    if app_ref(target, "a") is .Some(id) { return .One { id } }
+    if app_ref(target, "a") is .Some(id) { return if fills && !view.takes_text(id) { .Menu } else { .One { id } } }
     let sheet = view.parts.any({ part => part.cells.any({ cell => cell.name != "" }) }) || view.parts.any({ part => part.role == "table" && part.name.starts_with("Sheet") })
     if sheet && is_place(target.trim()) { return .Place { name: std.text.upper(target.trim()) } }
     if target.contains(" > ") { return .Menu }
