@@ -4,6 +4,8 @@ namespace native
 pub shareable extern service WindowSys {
     priv fn keep(title: [u8], mut width: f64, mut height: f64) -> i32 = "botbox_keep_window"
     priv fn hide(title: [u8]) -> i32 = "botbox_close_hides"
+    priv fn watch(title: [u8]) -> i32 = "botbox_watch_sight"
+    priv fn seen() -> i32 = "botbox_in_sight"
 }
 
 /// Puts the window with this title where it was last, and has macOS keep its place from now on.
@@ -18,3 +20,10 @@ pub fn keep_window(title: str) -> Option<(f32, f32)> needs { WindowSys } {
 /// Closing the window with this title hides the app from now on, so that it stays in the Dock and can
 /// still tell the person something. False when there is no such window: then closing ends the app.
 pub fn close_hides(title: str) -> bool needs { WindowSys } { WindowSys.hide(std.bytes.of_str(title)) != 0 }
+
+/// Has [[in_sight]] tell about the window with this title from now on, and wakes the loop of the
+/// window when that changes. False when there is no such window: then it counts as seen.
+pub fn watch_sight(title: str) -> bool needs { WindowSys } { WindowSys.watch(std.bytes.of_str(title)) != 0 }
+
+/// Whether any of the window can be seen. False when it is hidden, in the Dock or behind other windows.
+pub fn in_sight() -> bool needs { WindowSys } { WindowSys.seen() != 0 }

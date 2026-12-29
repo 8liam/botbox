@@ -5,7 +5,7 @@ namespace botbox
 priv const NOT_NOW: str = "Open a chat first, then drop the file again."
 priv const TOO_BIG: str = "The file is too big. A bot can take up to ${size_words(MOST_GIVEN_BYTES)} of text."
 priv const NO_TEXT: str = "Only files with plain text work, such as .csv, .txt, .md or .json."
-priv const NOT_READ: str = "The file could not be read."
+priv const NOT_READ: str = "The file could not be read. Check that you may open it, then drop it again."
 priv const BYTE_ORDER_MARK: str = "\u{feff}"
 priv const FENCE: str = "```"
 
