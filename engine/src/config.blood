@@ -544,6 +544,13 @@ pub const AGENT_REST_SEC: u64 = 3 * 3_600
 pub const LEAST_SAVED: u64 = 1_500
 /// How far below the cheapest other shop a price has to be before the person hears of it.
 pub const FIND_PERCENT: u64 = 30
+/// From this many percent under its usual price on, the person hears that the one product of a page got
+/// cheaper. A new price that is only a little lower is no news.
+pub const FALL_PERCENT: u64 = 20
+/// A price that fell this far under what it was here is told, whatever other shops ask.
+pub const DEEP_FALL_PERCENT: u64 = 60
+/// Words that say which things of a list count.
+pub const MOST_WATCH_WORDS_BYTES: u64 = 120
 /// The agent that judges the news, what one errand may cost, and how long it may take.
 /// The key is the choice of a person, who writes the word `key` into this file. Otherwise the agent on
 /// the Mac judges, on the person's plan, and nothing changes from one to the other by itself.
@@ -639,6 +646,8 @@ pub const OLD_TALKS_FOLDER: str = "talks"
 pub const ROOM_PASS: str = "PASS"
 /// Stands for the direct talk and for no work. No room can have this name.
 const NO_ROOM_SIGN: str = "."
+/// Only a price watch looks at a page, and nobody waits for an answer.
+const WATCH_SIGN: str = ":"
 pub const MOST_MEMBERS: u64 = 16
 pub const MOST_MEMBER_NAME_BYTES: u64 = 200
 /// What the person made the bot for, and the model it uses.

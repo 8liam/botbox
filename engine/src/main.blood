@@ -25,8 +25,11 @@ priv const USAGE: str = """
                                    take each protection away once and prove that the check notices
     botbox attack [MODEL]          send made-up secrets out of the running machine, and with a model, set traps for an agent
     botbox routine                 list the errands that repeat
-    botbox routine add NAME MINUTES ADDRESS
-                                   look at a page with prices, and let an agent judge what is new
+    botbox routine add NAME MINUTES ADDRESS [LIMIT [WORDS]]
+                                   look at a page with prices, and let an agent judge what is new. With a
+                                   limit, tell when a price is at or under it. In a list only things
+                                   whose names have all WORDS count for the limit
+    botbox routine change NAME NEW-NAME MINUTES ADDRESS [LIMIT [WORDS]]
     botbox routine show|run|remove NAME
                                    show what it found, look now, or end it
     botbox routine with plan|key  who judges what is new: the agent on this Mac, on your plan, or one in

@@ -18,6 +18,9 @@ pub struct Haul {
     pub rules: Option<str>
     /// The shop refused, and is not asked for anything more in this look.
     pub refused: bool
+    /// The list goes on behind what was read, and whether the shop closes the rest to programs.
+    pub more: bool = false
+    pub closed: bool = false
 }
 
 /// The talk with the browser desk.
@@ -198,6 +201,9 @@ pub fn may_open(haul: Haul, address: str) -> bool {
     host_of(address) != "" && plain_host(address) == plain_host(haul.place) && may_follow(rules, path_of(address))
 }
 
+/// Whether this page is in the shop, and the shop says that programs stay away from it.
+priv fn is_closed(haul: Haul, address: str) -> bool { haul.rules is .Some(rules) && plain_host(address) == plain_host(haul.place) && !may_follow(rules, path_of(address)) }
+
 /// The part of an address behind the host.
 priv fn path_of(address: str) -> str {
     if address.starts_with("/") { return address.clone() }
@@ -222,6 +228,8 @@ priv fn read_list(desk: std.os.Fd, mut visit: Visit, list: str, from: u64, mut h
         // A rule can be about the number of the page.
         if !may_follow(haul.rules ?? "", "$list$page") {
             haul.next = 1
+            haul.more = true
+            haul.closed = true
             break
         }
         let shown = ask_shown(desk, mut visit, "askList(${quote(list)}, $page)")?
@@ -240,6 +248,7 @@ priv fn read_list(desk: std.os.Fd, mut visit: Visit, list: str, from: u64, mut h
         if ended && (from == 1 || wrapped) || wrapped && page == from { break }
         wrapped = wrapped || ended
     }
+    if haul.next != 1 { haul.more = true }
 }
 
 /// Reads the page that is open until no more things come by themselves.
@@ -284,7 +293,11 @@ priv fn read_next(desk: std.os.Fd, mut visit: Visit, haul: Haul, next: str) -> S
 priv fn read_pages(desk: std.os.Fd, mut visit: Visit, first: Shown, mut haul: Haul) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let known: std.Set<str> = std.Set.new()
     let _ = add_things(mut haul, mut known, first.things)
-    if haul.refused { return }
+    if haul.refused {
+        haul.pages = 1
+        haul.more = first.next != "" || first.more != ""
+        return
+    }
     let shown = ask_shown(desk, mut visit, "askDown()")?
     let grew = add_things(mut haul, mut known, shown.things)
     // Still the same page.
@@ -294,7 +307,11 @@ priv fn read_pages(desk: std.os.Fd, mut visit: Visit, first: Shown, mut haul: Ha
         rest_between()
         let next = shown.next.clone()
         if next != "" && !visited.contains(next) {
-            if !may_open(haul, next) { break }
+            if !may_open(haul, next) {
+                haul.more = true
+                haul.closed = is_closed(haul, next)
+                break
+            }
             visited.push(next.clone())
             shown = read_next(desk, mut visit, haul, next)?
         } else if shown.more != "" && may_open(haul, haul.place) { shown = press_more(desk, mut visit, shown.more, shown)? } else if grew {
@@ -308,13 +325,14 @@ priv fn read_pages(desk: std.os.Fd, mut visit: Visit, first: Shown, mut haul: Ha
         grew = add_things(mut haul, mut known, shown.things)
         if !grew { break }
     }
+    if shown.next != "" && !visited.contains(shown.next) { haul.more = true }
 }
 
 /// Opens the page of a routine and reads its prices. The person named this page, so it is opened
 /// whatever robots.txt says. All further ones are the choice of the program, and need its word.
 priv fn read_shop(desk: std.os.Fd, mut visit: Visit, address: str, from: u64, mut haul: Haul) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, Problem } {
     let opening = open_page(desk, mut visit, address)?
-    if opening != .Open { fail Problem { text: if opening == .Refused { "the site refuses, or asks for a person" } else { "the page did not open" } } }
+    if opening != .Open { fail Problem { text: if opening == .Refused { "the shop refused" } else { "the page did not open" } } }
     let first = ask_shown(desk, mut visit, "askPage()")?
     if host_of(first.at) != "" { haul.place = first.at.clone() }
     if ask_reader(desk, mut visit, "askRules()")? is .Some(said) { haul.rules = rules_of(number_at(said, "status"), text_at(said, "rules"), is_guard(said)) }
@@ -323,11 +341,11 @@ priv fn read_shop(desk: std.os.Fd, mut visit: Visit, address: str, from: u64, mu
     if first.list != "" && !haul.refused {
         read_list(desk, mut visit, first.list, from, mut haul)?
         if !haul.things.is_empty() { return }
-        if haul.refused { fail Problem { text: "the site refuses its list of products" } }
+        if haul.refused { fail Problem { text: "the shop refused its list of products" } }
         haul.next = 1
     }
     let shown = read_open(desk, mut visit, first)?
-    if shown.things.is_empty() { fail Problem { text: "the page shows no prices" } }
+    if shown.things.is_empty() { fail Problem { text: "no prices on the page" } }
     read_pages(desk, mut visit, shown, mut haul)?
 }
 
@@ -375,14 +393,17 @@ priv fn offers_in(said: std.json.Value, key: str) -> Vec<Offer> {
     all
 }
 
-priv fn look_again(desk: std.os.Fd, mut visit: Visit, haul: Haul, thing: Thing) -> Second needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+/// Reads the page of a thing. The person named the page of the routine, so that one is opened whatever
+/// robots.txt says.
+priv fn look_again(desk: std.os.Fd, mut visit: Visit, haul: Haul, thing: Thing, link: str) -> Second needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     rest_between()
-    let opening = open_page(desk, mut visit, thing.link)?
+    let opening = open_page(desk, mut visit, link)?
     if opening != .Open { return if opening == .Refused { .Refused } else { .Unread } }
     for _ in 0..MORE_LOOKS {
         std.sys.Clock.sleep(std.time.seconds(1))
         if ask_reader(desk, mut visit, "askOwn()")? is .Some(said) {
-            if !may_open(haul, text_at(said, "at")) { return .Unread }
+            let at = text_at(said, "at")
+            if link == haul.place { if !is_same_page(at, haul.place) { return .Unread } } else if !may_open(haul, at) { return .Unread }
             let second = second_of(thing, offers_in(said, "data"), offers_in(said, "shown"))
             if second != .Unread { return second }
         }
@@ -391,16 +412,19 @@ priv fn look_again(desk: std.os.Fd, mut visit: Visit, haul: Haul, thing: Thing) 
 }
 
 /// Looks at one after the other until the shop refuses. What there is no time for stays unread.
-priv fn look_at_each(desk: std.os.Fd, mut visit: Visit, haul: Haul, odd: Vec<Odd>) -> Vec<Second> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+priv fn look_at_each(desk: std.os.Fd, mut visit: Visit, haul: Haul, things: Vec<Thing>) -> Vec<Second> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let seconds: Vec<Second> = []
-    let refused = haul.refused
-    for one in odd {
+    // What the page of the routine showed can be read there again, also when the shop closes all others.
+    let refused = false
+    let own = own_thing(haul.things)
+    for thing in things {
+        let is_own = own is .Some(one) && one.id == thing.id
         // An address that leads on to another shop is left to the agent, for it can be an advertisement.
-        if refused || one.thing.id.starts_with("~") || !may_open(haul, one.thing.link) || is_late(visit) {
-            seconds.push(if refused { .Refused } else { .Unread })
+        if refused || !is_own && (haul.refused || !has_page(thing) || !may_open(haul, thing.link)) || is_late(visit) {
+            seconds.push(if refused || haul.refused { .Refused } else { .Unread })
             continue
         }
-        let looked: Result<Second, std.sys.IoError> = try look_again(desk, mut visit, haul, one.thing)
+        let looked: Result<Second, std.sys.IoError> = try look_again(desk, mut visit, haul, thing, if is_own { haul.place } else { thing.link })
         let second: Second = match looked {
             .Ok(known) => known
             .Err(error) => if error.kind == .TimedOut { .Unread } else { fail error }
@@ -446,15 +470,18 @@ priv fn read_all_of(desk: std.os.Fd, address: str, from: u64) -> Haul needs { st
     haul
 }
 
-/// Opens the page of each thing that has one in this shop, to see whether the price still stands.
-pub fn look_twice(bot: Bot, haul: Haul, odd: Vec<Odd>) -> Vec<Second> needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { Problem } {
+/// Opens the page of each thing that has one in this shop, and that of the routine for the thing it is about, to see whether the price still stands.
+pub fn look_twice(bot: Bot, haul: Haul, things: Vec<Thing>) -> Vec<Second> needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { Problem } {
     let desk = connect_desk(bot)?
     defer std.sys.Net.close_quiet(move desk)
     try {
         let visit = begin_reading(desk)?
-        look_at_each(desk, mut visit, haul, odd)?
+        look_at_each(desk, mut visit, haul, things)?
     } catch { std.sys.IoError { .. } => fail Problem { text: "the browser did not answer" } }
 }
+
+/// Some shops add words to their own address once it is open.
+priv fn is_same_page(one: str, other: str) -> bool { plain_host(one) == plain_host(other) && path_of(one).split("?")[0] == path_of(other).split("?")[0] }
 
 priv fn plain_host(address: str) -> str {
     let host = host_of(address)
