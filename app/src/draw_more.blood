@@ -83,6 +83,8 @@ fn draw_watches(app: App, width: f32, mut v: ui.View<Msg>) {
                 botbox.widgets.icon_button(mut v, kit, "now", botbox.widgets.IconButton { icon: .Eye, tip: .BelowEnd }, LOOK_NOW, .LookNow { name: watch.name.clone() })
                 botbox.widgets.icon_button(mut v, kit, "end", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, END_WATCH, .Unwatch { name: watch.name.clone() })
             }
+            let finds = app.finds_of(watch.name)
+            if !finds.is_empty() { v.col("finds-${watch.name}", ui.Box { h: .Hug }) { mut v => draw_finds(app, finds, width, mut v) } }
         }
     }
 }

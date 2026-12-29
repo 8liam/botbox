@@ -135,6 +135,12 @@ const JOB_LINES: f32 = 6.0
 const NOTE_LINES: f32 = 8.0
 const WATCH_ROW: f32 = 44.0
 const WATCH_BUTTONS: f32 = 96.0
+/// Under a price watch. All of them stand in the chat.
+const MOST_FINDS: u64 = 3
+/// Three days. Wrong prices are put right sooner than that.
+const FIND_AGE_NS: i64 = 259_200_000_000_000
+/// For VoiceOver, before the name of a site.
+const OPENS: str = "Opens"
 
 const FORM: f32 = 520.0
 /// The least above and below a form.

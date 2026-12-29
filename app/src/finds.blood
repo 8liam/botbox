@@ -1,0 +1,122 @@
+// What the price watches found, for the column at the right. It is taken from the talk that the window
+// has anyway: the bot answers a watch with one line for each find, and each has a link.
+namespace botbox
+
+@derive(Eq, Show)
+struct Find {
+    /// The line without its address.
+    words: str
+    address: str
+    /// The site that a click opens. The words can say anything.
+    site: str
+    /// Nanoseconds since 1970.
+    at: i64
+}
+
+/// What the newest look of a watch found that found anything, if that is not too long ago.
+fn App.finds_of(app: App, watch: str) -> Vec<Find> {
+    if !app.is_read() || app.old != "" { return [] }
+    let parts = app.seen.parts
+    let found: Vec<Find> = []
+    let at = parts.len()
+    while at > 0 {
+        at -= 1
+        if parts[at].at < app.wall_ns - FIND_AGE_NS { return [] }
+        match parts[at].piece {
+            // Only the last answer before the next message counts, and the talk is gone through from its end.
+            .Bot(text) if found.is_empty() => found = finds_in(text, parts[at].at)
+            .Watch { name, .. } => {
+                if name == watch && !found.is_empty() { return found }
+                found = []
+            }
+            .Person { .. } | .Fresh => found = []
+            _ => {}
+        }
+    }
+    []
+}
+
+fn finds_in(text: str, at: i64) -> Vec<Find> {
+    let finds: Vec<Find> = []
+    let before = ""
+    for line in text.lines() {
+        if finds.len() == MOST_FINDS { break }
+        let .Some(address) = address_in(line) else {
+            before = without_signs(line)
+            continue
+        }
+        let own = trimmed(without_signs(without_link(line, address)).replace(", ,", ","))
+        // The link can stand on a line of its own under the words.
+        let said = if own == "" { trimmed(before) } else { own }
+        before = ""
+        if said != "" { finds.push(Find { words: botbox.bots.plain(said), site: site_of(address), address, at }) }
+    }
+    finds
+}
+
+/// Without the signs that only make sense where the text is laid out.
+priv fn without_signs(line: str) -> str {
+    let text = line.trim().replace("**", "").replace("`", "")
+    for sign in ["- ", "* ", "> "] { if text.starts_with(sign) { text = text[sign.len()..].clone() } }
+    text
+}
+
+/// `[Lamp](https://shop.example), $3` becomes `Lamp, $3`.
+priv fn without_link(line: str, address: str) -> str {
+    let pieces = line.split("]($address")
+    if pieces.len() < 2 { return line.replace(address, "") }
+    let opened: Option<u64> = try pieces[0].rfind("[")
+    let closed: Option<u64> = try pieces[1].find(")")
+    let (.Some(start), .Some(end)) = (opened, closed) else { return line.replace(address, "") }
+    "${pieces[0][..start]}${pieces[0][start + 1..]}${pieces[1][end + 1..]}"
+}
+
+/// Without the signs that led to the link.
+priv fn trimmed(text: str) -> str {
+    let now = text.trim()
+    while [":", ",", "(", "-", ".", " "].any({ sign => now.ends_with(sign) }) { now = now[..now.len() - 1].clone() }
+    now
+}
+
+/// The first web address of a line, bare or as a link of Markdown.
+priv fn address_in(line: str) -> Option<str> {
+    let begin: Option<u64> = try line.find("https://")
+    let .Some(start) = begin else { return .None }
+    let rest = line[start..].clone()
+    let address = rest
+    for sign in [" ", ")", ">", "]", "|", "\"", "*"] {
+        let ended: Option<u64> = try address.find(sign)
+        if ended is .Some(end) { address = address[..end].clone() }
+    }
+    while address.ends_with(".") || address.ends_with(",") || address.ends_with(";") { address = address[..address.len() - 1].clone() }
+    if site_of(address) == "" { .None } else { .Some(address) }
+}
+
+priv fn site_of(address: str) -> str {
+    let rest = address["https://".len()..].clone()
+    let host = rest.split("/")[0].split("?")[0].split("#")[0].clone()
+    // What stands before an @ is no site.
+    let parts = host.split("@")
+    let site = botbox.bots.plain(parts[parts.len() - 1])
+    if site.starts_with("www.") { site[4..].clone() } else { site }
+}
+
+fn draw_finds(app: App, finds: Vec<Find>, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    for at in 0..finds.len() {
+        let find = finds[at]
+        let key = "find-$at"
+        let bright = v.hover_within(v.scope_id().child(key))
+        v.row(key, ui.Box { h: .Fixed(WATCH_ROW), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+            v.on_click(.Tap { tap: .Link(find.address.clone()) })
+            botbox.icons.icon(mut v, "icon", .Tag, botbox.theme.ICON, if bright { colors.ink } else { colors.icon })
+            let room = width - botbox.theme.ICON - botbox.theme.GAP_2
+            v.col("words", ui.Box { w: .Fixed(room), h: .Hug }) { mut v =>
+                botbox.widgets.line(mut v, kit, "find", find.words, botbox.widgets.Line { color: if bright { colors.ink } else { colors.soft }, max_w: room })
+                botbox.widgets.line(mut v, kit, "site", "${find.site}, ${age(find.at, app.wall_ns)}", botbox.widgets.Line { text: .Small, color: colors.dim, max_w: room })
+            }
+        }
+        v.describe(0, "${find.words}. $OPENS ${find.site}")
+    }
+}
