@@ -186,7 +186,7 @@ A machine runs a browser and a shell, so botbox leaves out of its start what ser
 - Chrome runs with a window on a screen of its own, and its profile stays between runs. Without a window it calls itself headless, and five of six sites that were tried refused it. With one, two did.
 - A Chrome that is steered this way says so to every site that asks (`navigator.webdriver` is true), and botbox does not hide it. With a new profile Kogan, Harvey Norman, Big W and Bing Lee refused the browser or its searches in December 2026. Playwright, which steered Chrome before, was refused by the same four.
 - Up to four browsers run at once. Each takes the first free profile and keeps it, so a price watch comes back to a shop as the same visitor.
-- The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the text.
+- No tool steers by screenshot. A picture costs thousands of tokens and says less than the text. Apps with a window are read as text too, see "Apps".
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
 - Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.
 
@@ -220,6 +220,47 @@ One call without a model, the median of three:
 | choose in a list, and the price changes | 1.23 | 0.92 | 214 | 193 |
 | search one site | 1.45 | 1.15 | 773 | 609 |
 | read four pages side by side | 3.45 | 4.53 | 8,570 | 6,134 |
+
+## Apps
+
+A bot can install apps with a window in its machine and use them, for work that the browser and the shell do not do.
+
+- One tool, `app_do`, works like `browser_do`: up to 20 steps in one call, one answer at the end. The steps are open, click, double, right, type, choose, key, window, read, close and person. The answer is the window as text, and after the first time only what is new in it. A part has a ref such as `[a12]`. A step also takes a name, a cell such as `B7`, or a way through the menus such as `File > Save As`.
+- The text comes from the accessibility tree that apps have for screen readers. The agent gets no picture. A program in the machine, `guest_apps.blood`, reads the tree and presses the parts. The Mac makes the lines, chooses the parts and limits the lengths. What the tree says is data.
+- `open` finds an app by its name: first among those that are there, then in Ubuntu's packages, then at Flathub. It also takes the address of a `.deb` file. A name that is only near is told to the agent and not taken. Installing asks nobody, for it stays in the machine. It needs the sites `archive.ubuntu.com` and `security.ubuntu.com`, and for Flathub `flathub.org` and `dl.flathub.org`. When one is closed, the answer names it. The answer also says when an app does not exist for arm64, or when the disk or the memory is too small.
+- Apps run on the screen of the bot's browser, over its window. So the person sees them in the same place and takes over in the same way. Before the next step in the browser its window comes to the front again. [Openbox](https://openbox.org) gives the windows their title bars. It and the program start with the first step in an app. Until then no part of this runs or is in the machine.
+- With `person` the agent hands the screen to the person, for a step that it cannot do, and goes on when the person has given it back.
+- All steps of a call share one connection. The socket of ssh in the machine takes 50 connections in 30 seconds and then rests for the remainder.
+
+Tried without a model in December 2026:
+
+| App | Made with | What worked | What did not |
+|---|---|---|---|
+| LibreOffice Calc 26.2 | its own, GTK 3 | a table in one step, a formula, menus, save as csv, a question before it writes over a file | choosing in the lists of the toolbar, such as the font size. The Format menu does it |
+| Mousepad | GTK 3 | typing, saving, settings | |
+| GNOME Text Editor, Calculator | GTK 4 | typing, saving, settings, sums | |
+| FeatherPad, KCalc, Kate | Qt | typing with umlauts, saving, sums, menus. Kate was only opened | |
+| draw.io (`.deb`) | Electron | all parts, and putting shapes on the page | what lies where on the page is not in the tree |
+| Obsidian (Flathub) | Electron | opening, the first dialogs | |
+| Pinta (Flathub) | .NET, GTK 4 | menus and tools | the picture itself is not in the tree |
+| GIMP, Inkscape | GTK 3 | opening, the welcome window | drawing was not tried |
+| LocalSend (`.deb`) | Flutter | opening | it has no tree. The agent hears so, and the person can do the step |
+
+One step takes 0.2 to 1.3 seconds. Opening takes 1 to 3 seconds, and 6 to 10 after a start of the machine for a big app. The memory grew by 120 MB with Calc. The tool adds 243 tokens to each turn. A machine that only browses is as fast and as small as before: ready after 2.2 seconds and 0.9 GB in use with one browser, the medians of 4 starts each.
+
+With gpt-6-luna, one run each:
+
+| Errand | Seconds | Turns | Input tokens | Result |
+|---|---|---|---|---|
+| Costs with a total in Calc, as a csv file | 32 | 8 | 34,097 | right |
+| The same when a file of this name was there | 61 | 16 | 57,067 | made with the shell in the end. The question about the file was not shown to it, which is repaired |
+| A packing list in Mousepad, as a file | 18 | 5 | 26,538 | right |
+| A rectangle and an ellipse in draw.io | 16 | 5 | 33,165 | both there, one on top of the other |
+| Write and send a message in a made-up mail app | 14 | 3 | 24,548 | right, after a yes |
+| Install Pinta and name its menus | 130 | 4 | 34,412 | right, 117 of the seconds for the installation |
+| Two numbers from Wikipedia and their sum in Calc | 61 | 11 | 54,424 | right, but it could not see its cells, which is repaired |
+
+The two repairs were tried without a model only.
 
 ## When a site refuses
 
@@ -293,6 +334,15 @@ A script that the agent runs in a page only reads. While it runs and for five se
 
 A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field, what the step types, and the site that the form goes to. Where the page has the same button more than once, the words around it are shown too. A password is shown as its length. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. That covers the whole address and the values of hidden fields too. The button for that works only when the list was on the screen for a moment and was read to its end. When anything changed, nothing goes out. No answer means no. The same step asks once an hour, and a person gets ten questions an hour at most: further steps of this kind are not done. A step that the desk cannot read is not done either, and neither is a key pressed inside a frame. The agent is told to click the button instead.
 
+**In an app** the same steps need a person. The desk asks the tree what a step would press: the button or the item of a menu with the menus above it, and for a key the button that has the focus, that Enter means, or that has this key. A name that begins with one of the words above asks. So does any button beside a filled password, and Enter in a window with a button such as Send, unless that stands in a tool bar. Deleting a row, a cell or a layer does not ask, for Undo brings it back. The person sees the app, the button and the filled fields, and the desk looks once more before it goes on.
+
+The app describes itself, so this cannot see
+
+- an app that sends on Enter and has no button with such a word, or whose button is a picture without a name,
+- a key that belongs to an item of a closed menu, such as Ctrl+Enter where only a menu has the word Send,
+- what an app without a tree does with a key or a text,
+- what an app sends by itself, such as one that keeps its files at a service.
+
 Tools that would go around this are closed: free code in the browser's program, and files for a site. What still goes around it:
 
 - The agent has a shell and root in its machine. It can send a request without the browser.
@@ -355,7 +405,7 @@ Limits:
 
 ### Files for the person
 
-With `offer_file` a bot offers a file from its machine. This is the only way for a file from the machine to the Mac, so it is narrow. The name may hold letters, digits, spaces, `-`, `_` and dots, and has to end in `.csv`, `.txt`, `.md` or `.json`. The file has to be plain text of 2 MB at most. A `.csv` with a cell that begins like a formula is refused, because a page could have written that cell and a program for tables would run it. The engine writes what passes to `files/` in the folder of the bot and says so in its answer. Whoever shows the talk lets the person save a copy. After 200 files a bot can offer no more. Nothing deletes old ones by itself.
+With `offer_file` a bot offers a file from its machine. This is the only way for a file from the machine to the Mac, so it is narrow. The name may hold letters, digits, spaces, `-`, `_` and dots, and has to end in `.csv`, `.txt`, `.md` or `.json`. The file has to be plain text of 2 MB at most. A `.csv` with a cell that begins like a formula is refused, because a page could have written that cell and a program for tables would run it. The engine writes what passes to `files/` in the folder of the bot and says so in its answer. Whoever shows the talk lets the person save a copy. So a file that an app made gets out as one of these, such as a table as csv. A document of an office or a picture stays in the machine. After 200 files a bot can offer no more. Nothing deletes old ones by itself.
 
 ## What stays open
 
@@ -372,3 +422,6 @@ With `offer_file` a bot offers a file from its machine. This is the only way for
 - Runs with the API key that share a machine. They are one user there, so one can take the token of another while that one lives.
 - The exact cost with the API key. The day's limit is kept with list prices, and a PDF can cost more than was set aside for it. All of it is counted afterwards, and the day then ends. Give the key a limit of its own.
 - Your own public address in the minutes after your provider changes it. The proxy refuses that address, because a router may answer on it from inside the home, and looks for a new one every five minutes.
+- Apps end with the browser that they lie over. When Chrome or its screen falls over, work that was not saved is lost.
+- An app from Ubuntu, Flathub or a `.deb` file is a program of a stranger with all rights of the bot in its machine. The seal and the proxy hold it like everything else in there. Nobody looks at it before.
+- An agent that runs in the machine has no tool for apps.

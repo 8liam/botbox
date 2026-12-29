@@ -109,6 +109,9 @@ folder goes anyway.
 The column at the right lists earlier chats. They can be read and deleted there, not gone on with.
 The window deletes only files in `talks/` whose name is a time.
 
+While an app lies over the bot's browser, the title of the picture at the right names the app and not the
+browser. The steps in it show in the chat, such as "Opened LibreOffice Calc".
+
 ## Messages at a set time
 
 A bot or a group can get a message by itself, on chosen days of the week at a time of the clock on the
