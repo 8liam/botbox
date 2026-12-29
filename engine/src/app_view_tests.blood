@@ -122,10 +122,13 @@ test "a target is a ref, a name, a cell or a way through the menus" {
 }
 
 test "a menu item is found by its way or by its name alone when only one has it" {
-    let answer = read("{\"menus\":[[5,\"File\",false,true],[6,\"File > Save As...\",true,true],[7,\"File > Export > PDF\u{2026}\",true,true],[8,\"Edit > Copy\",true,true],[9,\"Table > Copy\",true,true]]}")?
+    let answer = read("{\"menus\":[[5,\"File\",false,true],[6,\"File > Save As...\",true,true],[7,\"File > Export > PDF\u{2026}\",true,true],[8,\"Edit > Copy\",true,true],[9,\"Table > Copy\",true,true],[16,\"File > Save As...\",true,true],[17,\"File > Export > PDF\u{2026}\",true,true]]}")?
     assert menu_item(answer, "File > Save As") == .Some(6)
     assert menu_item(answer, "file > export > pdf...") == .Some(7)
     assert menu_item(answer, "Save as") == .Some(6)
+    assert menu_item(answer, "File > PDF") == .Some(7)
+    assert menu_item(answer, "Export > File > PDF") is .None
+    assert menu_item(answer, "File > Export") is .None
     assert menu_item(answer, "Copy") is .None
     assert menu_item(answer, "File > Copy") is .None
 }

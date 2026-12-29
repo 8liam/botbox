@@ -412,13 +412,21 @@ priv fn aim_at(view: AppView, target: str, fills: bool) -> Aim {
     .Menu
 }
 
+/// Whether a way ends at the same item, and all its steps lie on the way there.
+priv fn leads_by(steps: Vec<str>, way: Vec<str>) -> bool {
+    let next: u64 = 0
+    for step in steps { if next < way.len() && way[next] == step { next += 1 } }
+    next == way.len() && steps[steps.len() - 1] == way[way.len() - 1]
+}
+
 /// The item of a menu with this name or this way, such as "File > Save As". The machine tells all items
-/// with their ways. None when there is none, or more than one.
+/// with their ways, and a way can leave out menus in the middle. None when there is none, or more than one.
 priv fn menu_item(answer: std.json.Value, target: str) -> Option<u64> {
     let way: Vec<str> = []
     for step in target.split(">") { way.push(bare_name_of(step)) }
     let wanted = std.text.join(way, " > ")
-    let found: Vec<u64> = []
+    // An office tells its menus twice, so an item with the same way is the same one.
+    let found: Map<str, u64> = Map.new()
     let .Some(menus) = answer.get_view("menus") else { return .None }
     for at in 0..menus.len() {
         let .Some(item) = menus.at_view(at) else { continue }
@@ -426,9 +434,12 @@ priv fn menu_item(answer: std.json.Value, target: str) -> Option<u64> {
         let steps: Vec<str> = []
         for step in (path.as_str() ?? "").split(" > ") { steps.push(bare_name_of(step)) }
         if std.text.join(steps, " > ") == wanted { return .Some(id.as_u64() ?? 0) }
-        if steps[steps.len() - 1] == wanted { found.push(id.as_u64() ?? 0) }
+        let whole = std.text.join(steps, " > ")
+        if leads_by(steps, way) && found.lookup(whole) is .None { found.insert(whole, id.as_u64() ?? 0) }
     }
-    if found.len() == 1 { .Some(found[0]) } else { .None }
+    if found.len() != 1 { return .None }
+    for (_, id) in found.entries() { return .Some(id) }
+    .None
 }
 
 /// The window that the agent means, by its number or by words of its title. 0 is the one in front.
