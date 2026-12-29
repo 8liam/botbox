@@ -4,7 +4,7 @@ namespace botbox
 /// has no such tree. A part is a list: role, name, states, parts, and it knows what it lies in.
 priv const TRY_APPS: str = r#"
 import ast, hashlib, itertools, re, sys, time, types
-wanted = {"LONGEST", "EXACT", "GROWN", "PAGES", "SEARCHED", "ABOVE", "PRESSED", "WRITTEN", "CHOICES", "offices", "LISTED", "STARTS", "HAND_LINES", "HAND_DEPTH"}
+wanted = {"LONGEST", "EXACT", "GROWN", "PAGES", "SEARCHED", "ABOVE", "PRESSED", "WRITTEN", "CHOICES", "offices", "LISTED", "STARTS", "HAND_LINES", "HAND_DEPTH", "HAND_PARTS"}
 names = lambda one: {part.id for target in one.targets for part in ast.walk(target) if isinstance(part, ast.Name)}
 tree = ast.parse(sys.argv[1])
 tree.body = [one for one in tree.body if isinstance(one, ast.FunctionDef) or isinstance(one, ast.Assign) and names(one) & wanted]
@@ -206,10 +206,12 @@ assert goes_on(name) == ["ctrl+a", "more"]
 said = lambda text: Part("static", text)
 shop = Part("document web", "Shop", "", Part("heading", "Kettles", "", said("Kettles")),
     Part("list item", "", "", said("Arden  "), Part("link", "Kettle", "", said("Kettle")), said("$"), said("12"), said(".99")), Part("link", "Basket"), Part("image", "a cat"),
-    Part("entry", "Search", "", said("typed by hand")), Part("password text", "", "", said("hunter2")), Part("section", "", "e", said("a letter")), Part("section", "", "h", said("hidden")),
+    Part("entry", "Search", "", said("typed by hand")), Part("combo box", "Size", "", said("XL")), Part("password text", "", "", said("hunter2")), Part("section", "", "e", said("a letter")), Part("section", "", "h", said("hidden")),
     Part("table", "", "", Part("table row", "", "", Part("table cell", "", "", said("Red")), Part("table cell", "", "", said("$5")))),
     Part("internal frame", "", "", Part("document web", "", "", Part("paragraph", "", "", said("In a frame")))))
-assert page_lines(shop) == ["Kettles", "Arden Kettle $12.99", "Basket", "Red", "$5", "In a frame"], page_lines(shop)
+until = time.monotonic() + 20
+assert page_lines(shop) == (["Kettles", "Arden Kettle $12.99", "Basket", "Red", "$5", "In a frame"], True), page_lines(shop)
+assert page_lines(Part("document web", "", "", *[Part("paragraph", "", "", said(str(at))) for at in range(HAND_LINES + 1)]))[1] is False
 print("right")
 "#
 

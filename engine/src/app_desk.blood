@@ -350,7 +350,7 @@ priv fn hand_over(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     set_asked(windows, sitting.window, .Some(app.clone()))
     end_step(windows, sitting.window)
     notify("A person is needed for $app: $PROGRAM_NAME watch")
-    let turn = await_hands(client, mut child, mut sitting, request, windows)?
+    let turn = await_hands(client, mut child, mut sitting, request, windows, false)?
     let (done, declined) = (turn == .Done, turn == .Declined)
     note(bot.folder, "person ${if done { "used" } else if declined { "declined" } else { "did not answer for" }} the app $app")?
     if !await_turn(client, mut child, mut sitting, key_of(request), windows)? { return .Err("") }

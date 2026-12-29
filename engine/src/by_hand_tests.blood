@@ -14,6 +14,22 @@ test "the agent gets the text of a page that the person opened, and can look thr
     assert copy_text(copy, "toaster") == whole
 }
 
+test "a new page, a new message or another use of the browser asks for a new visit" {
+    let copy = HandCopy { page: "https://shop.example/a", heard: 5, ..hand_copy("Kettles", ["Bern Kettle"]) }
+    assert copy_fits(copy, "", 5) && copy_fits(copy, "https://shop.example/a", 5)
+    assert !copy_fits(copy, "https://shop.example/b", 5) && !copy_fits(copy, "", 6)
+}
+
+test "a secret that was saved after the visit is not in the copy" {
+    let copy = hand_copy("Account", ["Your code is lantern-harbour-93", "Bye"])
+    let covered = covered_copy(Veil { covers: [cover_of("shop.example/password", "lantern-harbour-93", true)] }, copy)
+    assert !copy_text(covered, "code").contains("lantern-harbour") && covered.lines.len() == 2
+}
+
+test "a page that was cut says so" {
+    assert copy_text(HandCopy { cut: true, ..hand_copy("Long", ["a"]) }, "").contains("its end is missing")
+}
+
 test "a long page says how to read the rest" {
     let line = std.text.repeat("word ", 100)
     let text = copy_text(hand_copy("Long", [line.clone() for _ in 0..100]), "")
@@ -28,6 +44,8 @@ test "a page cannot pose as the desk or name parts to click" {
 
 test "a refusal that the person got is told as one" {
     assert turned_away(hand_copy("shop.example", ["Access denied", "This request was blocked by our security service"]))
+    assert turned_away(hand_copy("Shop", ["You\u{2019}ve been blocked"]))
+    assert turned_away(hand_copy("Processing", ["Oops! Reference Number: 0.3da82d17.1798547226.57174741"]))
     assert !turned_away(hand_copy("Kettles", ["Arden Kettle $$20"]))
 }
 

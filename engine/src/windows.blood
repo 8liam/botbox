@@ -36,6 +36,8 @@ pub struct Window {
     holder: str
     /// The agent does not know yet that a person had control.
     was_held: bool = false
+    /// The person gave the screen back by their own word since they were asked. A lost connection is none.
+    given: bool = false
     renewed: u64
     hands: Vec<Hand>
 }
@@ -162,7 +164,10 @@ pub fn end_step(windows: std.sync.Mutex<Vec<Window>>, name: str) {
 
 /// Says that a site waits for a person, or that none does any more.
 pub fn set_asked(windows: std.sync.Mutex<Vec<Window>>, name: str, site: Option<str>) {
-    std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name { all[at].asked = site.clone() } } }
+    std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name {
+        all[at].asked = site.clone()
+        all[at].given = false
+    } } }
 }
 
 pub fn is_asked(windows: std.sync.Mutex<Vec<Window>>, name: str) -> bool {
@@ -215,6 +220,7 @@ pub fn take_control(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str
             if held && all[at].holder != viewer { continue }
             if !held {
                 all[at].hands = []
+                all[at].given = false
                 all[at].was_held = true
             }
             all[at].holder = viewer.clone()
@@ -236,7 +242,16 @@ pub fn holds_window(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str
     }
 }
 
-/// An empty viewer means whoever has it.
+/// The person presses the button that hands the screen back.
+pub fn hand_back(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str) {
+    std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name && viewer != "" && all[at].holder == viewer { all[at].given = true } } }
+    give_control(windows, name, viewer)
+}
+
+/// Whether the person handed the screen back since they were asked.
+pub fn was_given(windows: std.sync.Mutex<Vec<Window>>, name: str) -> bool { std.sync.Mutex.with(windows) { mut all => all.any({ window => window.name == name && window.given }) } }
+
+/// Ends the control of a viewer, whatever the reason. An empty one means whoever has it.
 pub fn give_control(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str) {
     std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name && (viewer == "" || all[at].holder == viewer) { all[at].holder = "" } } }
 }

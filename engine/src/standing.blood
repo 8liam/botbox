@@ -130,6 +130,20 @@ priv fn has_captcha(page: Page) -> bool {
     page.title.contains(PERSON_SOURCE_WORD)
 }
 
+/// One guard ends its refusals with a number such as `0.3da82d17.1798547226.57174741`: a server, the time in
+/// seconds and the request. The shop writes the words around it, so they can be any.
+priv fn has_guard_number(text: str) -> bool {
+    text.split(" ").any({ word =>
+        let parts = word.split(".")
+        parts.len() == GUARD_NUMBER_PARTS && parts.all({ part => is_hex(part) }) && is_number(parts[0]) && parts[1].len() >= GUARD_HEX_LETTERS && is_number(parts[2]) && parts[2].len() == GUARD_TIME_DIGITS && parts[3].len() >= GUARD_HEX_LETTERS
+    })
+}
+
+priv fn is_hex(text: str) -> bool {
+    let bytes: [u8] = text
+    !bytes.is_empty() && bytes.all({ byte => byte >= '0' && byte <= '9' || byte >= 'a' && byte <= 'f' })
+}
+
 /// Some shops send the browser to a page of their own for the question. What stands behind the question
 /// mark can be any text.
 priv fn is_captcha_place(address: str) -> bool { address.split("?")[0].contains(PERSON_SOURCE_WORD) }
@@ -153,7 +167,7 @@ pub fn standing_of(page: Page) -> Standing {
     let lonely = refused || page.links <= GUARD_PAGE_LINKS && page.buttons <= GUARD_PAGE_BUTTONS
     let checking = lonely && holds_any(words, CHECKING_HINTS) || bare && any_source(page, CHECKING_SOURCES)
     if holds_any(words, PERSON_WORDS) || holds_any(page.inner, PERSON_WORDS) && bare || lonely && holds_any(words, PERSON_HINTS) || bare && any_source(page, PERSON_SOURCES) || lonely && is_captcha_place(page.address) { return .Check }
-    if holds_any(words, BLOCKED_WORDS) || holds_any(page.inner, BLOCKED_WORDS) && bare || lonely && holds_any(words, BLOCKED_HINTS) { return .Blocked }
+    if holds_any(words, BLOCKED_WORDS) || holds_any(page.inner, BLOCKED_WORDS) && bare || lonely && (holds_any(words, BLOCKED_HINTS) || has_guard_number(page.text)) { return .Blocked }
     if checking {
         // One that wants to let the browser in does so within a few seconds.
         if page.age < CHECKING_PATIENCE_SEC { return .Checking }

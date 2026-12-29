@@ -99,8 +99,12 @@ priv fn act_on(call: Call, body: str, bot: Bot, windows: std.sync.Mutex<Vec<Wind
         }
         "renew" => renew_control(windows, call.window, call.viewer, now)
         "give" => {
-            give_control(windows, call.window, call.viewer)
+            hand_back(windows, call.window, call.viewer)
             note(bot.folder, "person gives back browser ${call.window}")?
+            true
+        }
+        "leave" => {
+            give_control(windows, call.window, call.viewer)
             true
         }
         "skip" => {

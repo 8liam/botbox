@@ -292,7 +292,7 @@ Harvey Norman and Amazon refuse a Chrome that a program steers. The same Chrome 
 
 The desk asks the person about the same site once an hour, and about ten sites an hour at most. A page to open by hand it can ask for again when the person has written since. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
 
-The states are told apart by the status, the length of the text, the number of links and buttons, a box with a question that can be seen, and the addresses and words of known guards. The words are there in thirteen languages. A guard that is not known, answers with status 200 and uses none of these words looks like an ordinary page.
+The states are told apart by the status, the length of the text, the number of links and buttons, a box with a question that can be seen, and the addresses and words of known guards. The words are there in thirteen languages. A guard that is not known, answers with status 200 and uses none of these words looks like an ordinary page. One guard puts a number of its own form under each refusal, and that counts too: Jetstar showed it under a friendly text after its search form, in December 2026.
 
 The desk remembers which part of a site refused, in `refused.txt` in the bot's folder. A part is the first step of the address after the host. The other parts of the site stay open to the agent, until a second one or the front page refuses too: then all of the site rests. The next errand hears so at once, without a visit, and takes another route. An agent that asks for the same address again within 15 minutes gets it opened, which it needs before it can ask the person. The site is tried anew after two hours, and after three times as long at each further refusal, up to three days. A page that opens is forgotten at once.
 
@@ -302,10 +302,11 @@ botbox does not disguise the browser, imitate a hand on the mouse or solve a che
 
 ### Opening a page by hand
 
-A second Chrome opens over that of the bot. No program steers it, and it begins with an empty profile and a page of ours: which site refused, what the bot looks for, and the address as a link. The person takes over, clicks the link, goes where they like and hands the screen back. Then the program for the apps reads the page of the front tab once, through the same tree as the windows of apps, and that Chrome ends with its profile.
+A second Chrome opens over that of the bot. No program steers it, and it begins with an empty profile and a page of ours: which site refused, what the bot looks for, and the address as a link. The person takes over, clicks the link, goes where they like and presses the button that hands the screen back. Only that counts: when the connection breaks off, the bot goes on waiting and reads nothing. Then the program for the apps reads the page of the front tab once, through the same tree as the windows of apps, and that Chrome ends with its profile.
 
 - The program starts this Chrome, reads it once and ends it. It has no step that clicks, types or opens an address there, and the windows that `app_do` knows leave it out. Root in the machine could still act in it, as in any other window there.
-- The agent gets the lines of text and the address, up to 8,000 letters, and finds the rest by words. What stands in fields is left out. All else that the page shows goes to the agent, so an account that the person signs in to there can be read too.
+- The agent gets the lines of text and the address, up to 8,000 letters, and finds the rest by words. A page that is too long to be read whole says so. What stands in fields is left out. All else that the page shows goes to the agent, so an account that the person signs in to there can be read too.
+- The profile lies in the memory of the machine and never on its disk. What a program leaves that is killed in the middle of a visit goes when the next one starts, or with the machine.
 - It needs the person at each visit, so a price watch cannot use it.
 - When the site refuses the person too, the agent hears that and asks no more.
 

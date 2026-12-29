@@ -237,7 +237,7 @@ pub const WATCH_SCRIPT: str = """
         const tab = document.createElement("button");
         tab.textContent = "Browser " + (index + 1) + (window.asked || window.proposal || window.secret ? " (asks)" : "");
         tab.setAttribute("aria-pressed", String(window.name === shown));
-        tab.onclick = async () => { if (window.name !== shown) { await giveBack(); show(window.name); look(); } };
+        tab.onclick = async () => { if (window.name !== shown) { await giveBack("leave"); show(window.name); look(); } };
         return tab;
       }));
       at("hand").hidden = !now;
@@ -258,7 +258,8 @@ pub const WATCH_SCRIPT: str = """
         : notice || "You are watching. The agent has the control.";
     }
 
-    async function giveBack() {
+    // The button hands the screen back. Whoever goes to another browser only leaves this one.
+    async function giveBack(how = "give") {
       if (!mine) return;
       const name = shown;
       letGo();
@@ -266,7 +267,7 @@ pub const WATCH_SCRIPT: str = """
       // The last moves are still on their way into the machine, and end with the control.
       await new Promise((done) => setTimeout(done, 2 * BATCH_PAUSE));
       mine = wanted = ready = false;
-      await tell("give", undefined, name);
+      await tell(how, undefined, name);
     }
 
     // One batch after the other, all to the browser they were meant for.
@@ -285,7 +286,7 @@ pub const WATCH_SCRIPT: str = """
           held.clear();
           mine = wanted = ready = false;
           notice = "The control went back to the agent.";
-          await tell("give", undefined, name);
+          await tell("leave", undefined, name);
         }
         sending = null;
       })();

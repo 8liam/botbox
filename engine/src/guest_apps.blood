@@ -1293,26 +1293,49 @@ def start(id, file):
 # A page that refuses the browser of the bot can open in one that no program steers. The person does all in it:
 # this program starts it with a page of its own, whose link they click, reads the page once when they are
 # done, and ends it. It never clicks, types or opens a page there. Each time it begins with an empty profile.
-HAND_PLACE = "/var/tmp/" + HAND + "-" + sys.argv[2]
-HAND_LINES, HAND_DEPTH = 4000, 200
+# It lies in the memory, so nothing of a visit stays when the machine loses its power. Who has the lock of a
+# folder is alive.
+HAND_PLACES = "/tmp/" + HAND + "-"
+HAND_PLACE = HAND_PLACES + sys.argv[2]
+HAND_LINES, HAND_DEPTH, HAND_PARTS = 4000, 200, 5000
 HAND_PAGE = """<!doctype html><meta charset="utf-8"><title>Open it yourself</title><style>body{font:26px/1.5 sans-serif;max-width:900px;margin:12vh auto;padding:0 24px}a{overflow-wrap:anywhere}</style>
 <h1>Open this page yourself</h1><p>%s refused the bot.%s</p><p>No program steers this window, so only you can use it.</p><p><a rel="noreferrer" href="%s">%s</a></p>
 <p>When the page shows what the bot needs, hand the screen back. The bot then gets the text of that page once, without what stands in its fields. After that this window closes and forgets everything.</p>"""
-hand = None
+hand, hand_lock = None, None
+
+def lock_place(place):
+    lock = os.open(place, os.O_RDONLY)
+    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        os.close(lock)
+        return None
+    return lock
+
+def sweep_hands():
+    # What a program left that was killed in the middle of a visit.
+    for place in glob.glob(HAND_PLACES + "*"):
+        try: lock = lock_place(place)
+        except OSError: continue
+        if lock is None: continue
+        shutil.rmtree(place, ignore_errors=True)
+        os.close(lock)
 
 def end_hand():
-    global hand
+    global hand, hand_lock
     if hand:
         try: os.killpg(hand.pid, signal.SIGKILL)
         except OSError: pass
         hand.wait()
     hand = None
     shutil.rmtree(HAND_PLACE, ignore_errors=True)
+    if hand_lock is not None: os.close(hand_lock)
+    hand_lock = None
 
 def start_hand(chrome, site, address, about):
-    global hand
+    global hand, hand_lock
     end_hand()
     os.makedirs(HAND_PLACE, 0o700)
+    hand_lock = lock_place(HAND_PLACE)
     with open(HAND_PLACE + "/start.html", "w") as file: file.write(HAND_PAGE % tuple(html.escape(one) for one in (site, about and " It looks for: " + about + ".", address, address)))
     size = root.get_geometry()
     words = [chrome, "--class=" + HAND, "--user-data-dir=" + HAND_PLACE + "/profile", "--force-renderer-accessibility", "--window-position=0,0", "--window-size=%d,%d" % (size.width, size.height),
@@ -1332,29 +1355,36 @@ def is_drawn(node):
     return bool(held) and held.contains(Atspi.StateType.VISIBLE)
 
 def page_lines(page):
-    # The words of a page, one line for each block. What stands in a field can be the person's and is left out.
-    found, part = [], []
+    # The words of a page, one line for each block, and whether that is all of it. What stands in a field can be the person's and is left out.
+    found, part, cut = [], [], False
     def close():
         text = re.sub(r"\s+", " ", "".join(part)).strip(" |")
         part.clear()
         if text and found[-1:] != [text]: found.append(text)
+    def inside(node):
+        nonlocal cut
+        parts = children(node, HAND_PARTS)
+        cut = cut or len(parts) >= HAND_PARTS or time.monotonic() > until
+        return parts
     def go(node, depth):
+        nonlocal cut
         role = role_of(node)
-        if depth > HAND_DEPTH or len(found) >= HAND_LINES or role in WRITTEN or role == "image" or "e" in states_of(node)[1] or not is_drawn(node): return
+        if depth > HAND_DEPTH or len(found) >= HAND_LINES: cut = True
+        if cut or role in WRITTEN or role in ("image", "combo box") or "e" in states_of(node)[1] or not is_drawn(node): return
         if role == "static": return part.append(ask(node.get_name, other="") or "")
         if role in ("link", "button", "push button", "toggle button"):
             before = len(found), len(part)
-            for one in children(node): go(one, depth + 1)
+            for one in inside(node): go(one, depth + 1)
             if before == (len(found), len(part)): part.append(name_of(node))
             return part.append(" ")
         close()
-        for one in children(node):
+        for one in inside(node):
             go(one, depth + 1)
             if role == "table row" and part: part.append(" | ")
         close()
-    for one in children(page): go(one, 0)
+    for one in inside(page): go(one, 0)
     close()
-    return found
+    return found, not cut
 
 def open_page(top):
     # The page of the tab in front. The pages of others are not drawn.
@@ -1372,7 +1402,8 @@ def read_hand():
     if not page: return dict(ok=False, why="closed")
     address = ask(Atspi.Document.get_document_attribute_value, page, "URI", other="") or ""
     if not address.startswith("http"): return dict(ok=False, why="unopened")
-    return dict(ok=True, address=address, title=name_of(page), lines=page_lines(page), whole=time.monotonic() < until)
+    lines, whole = page_lines(page)
+    return dict(ok=True, address=address, title=name_of(page), lines=lines, whole=whole)
 
 def answer(asked):
     global until, aimed
@@ -1423,6 +1454,9 @@ def talk(client, keeper):
             client.settimeout(0.1)
 
 def serve():
+    # So that being ended by the machine also clears a visit away.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit())
+    sweep_hands()
     with open(SETTINGS, "w") as file: file.write(OPENBOX)
     keeper = subprocess.Popen(["openbox", "--config-file", SETTINGS])
     Atspi.init()
@@ -1462,7 +1496,7 @@ priv fn apps_line(window: str) -> str {
 }
 
 /// Ends the program and all apps that it has started.
-priv fn end_apps_line(window: str) -> str { "systemctl --user kill -s KILL $PROGRAM_NAME-apps-$window; sleep 0.3; rm -f $GUEST_SCREENS$window.apps" }
+priv fn end_apps_line(window: str) -> str { "systemctl --user kill -s KILL $PROGRAM_NAME-apps-$window; sleep 0.3; rm -f $GUEST_SCREENS$window.apps; rm -rf /tmp/botbox-hand-$window" }
 
 /// The way out for programs that read no settings of the system.
 priv fn proxy_words() -> str { "http_proxy=http://127.0.0.1:$GUEST_PROXY_PORT https_proxy=http://127.0.0.1:$GUEST_PROXY_PORT" }
