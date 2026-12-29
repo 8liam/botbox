@@ -1,0 +1,81 @@
+// The parts of the page's scripts that choose words, run on small pages of plain objects.
+namespace botbox
+
+/// Runs a script of the page after `before` has made the page smaller or larger.
+priv fn page_says(before: str, script: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let command = std.sys.argv_command(["/usr/bin/osascript", "-l", "JavaScript", "-e", "function run() {$SMALL_PAGE $before return JSON.stringify($script) }"])
+    command.stdout = .Capture
+    command.stderr = .Capture
+    try { std.sys.Process.run(command)?.stdout.trim().clone() } catch {
+        std.sys.Nonzero { output } => fail Problem { text: output.stderr.clone() }
+        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+    }
+}
+
+/// A list of boxes to tick with these names, in a box with these attributes.
+priv fn is_content(around: str, names: str) -> str needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let before = "const list = make('ul'), around = make($around, '', [list]); list.closest = what => { for (let at = list; at; at = at.parentElement) if (at.matches(what)) return at; return null; }; const doc = document; $CONTENT_SCRIPT"
+    page_says(before, "isContent(list, $names)")?
+}
+
+test "the parts of a recipe are told whole, and a filter stays short" {
+    provide { std.sys.SystemProcess } {
+        let recipe = "['2 cups (250g) flour', '1 teaspoon baking soda', '2 large eggs', '1 cup milk']"
+        assert is_content("'div', {}", recipe)? == "true"
+        // The theme of a site can have such a word on the whole page.
+        assert is_content("'main', { class: 'facetwp-template' }", recipe)? == "true"
+        for around in ["'form', {}", "'aside', {}", "'div', { class: 'facetList' }", "'div', { id: 'product-filters' }", "'div', { role: 'dialog' }"] { assert is_content(around, recipe)? == "false" }
+        for names in ["['Sony', 'Bose', 'Apple', 'Philips']", "['Desk lamps (12)', 'Floor lamps (4)', 'Table lamps (31)', 'Other']", "['Desk lamps 12', 'Floor lamps 4', 'Table lamps 31', 'Other']"] { assert is_content("'div', {}", names)? == "false" }
+    }
+}
+
+test "millions and footnotes are no prices of things" {
+    provide { std.sys.SystemProcess } {
+        let lines = "['- Kettle | $$1,249.00 | Shop', '- Kettle (was $$30) $$20', '- Lamp 3m | $$5 | 2 bulbs', '- A tower for $$1.3 Billion', '- A tower for $$15 million', '- Sold for $$2.2b', '- Jump up Ada: A lamp for $$4', '- ^ A lamp for $$4', '- \\u2191 A lamp for $$4']"
+        assert page_says(COSTS_SCRIPT, "$lines.map(costs)")? == "[124900,2000,500,0,0,0,0,0,0]"
+    }
+}
+
+/// What the page finds under a name. `page` adds to the small page.
+priv fn found_by(page: str, kind: str, words: str) -> std.json.Value needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let script = NAMED_SCRIPT.replace("WAYS", WAYS).replace("GAP", "$OFFER_GAP_PX").replace("KIND", quote(kind)).replace("TEXT", quote(words))
+    read(page_says(page, "($script)()")?)?
+}
+
+/// A field in its label, as in many forms: the label has the words, and no button has them.
+priv const LABELLED: str = r#"
+  const typed = make('input', { id: 'typed', name: 'my-text' }), called = make('label', {}, 'Text input', [typed]);
+  called.childNodes = [{ textContent: ' Text input ', contains: () => false }, typed]; typed.childNodes = []; called.contains = other => other === called || other === typed;
+  called.control = typed; typed.labels = [called];
+  body.children.push(called); called.parentElement = body;
+"#
+
+test "a click finds a field by the name that its label gives it" {
+    provide { std.sys.SystemProcess } {
+        let answer = found_by(LABELLED, LINK_KIND, "Text input")?
+        assert number_at(answer, "count") == 1 && sheet_of(answer).marks[0].path == "#typed"
+        // A button with these words comes first.
+        let button = "$LABELLED const other = make('button', { id: 'other' }, 'Text input'); body.children.push(other); other.parentElement = body;"
+        assert sheet_of(found_by(button, LINK_KIND, "Text input")?).marks[0].path == "#other"
+    }
+}
+
+/// Suggestions of plain boxes that lie over the page. The one at `far` belongs to something else.
+priv const PLAIN_LIST: str = r#"
+  const row = (id, words) => { const one = make('div', { id, class: 'option' }, words); one.classList = ['option']; return one; };
+  const list = make('div', { over: '' }, '', [row('first', 'Canberra Airport'), row('second', 'Canberra')]), far = make('div', { over: '' }, '', [row('third', 'Cooma')]);
+  for (const one of [list, far]) { one.classList = ['list']; body.children.push(one); one.parentElement = body; }
+  for (const one of [...list.children, ...far.children]) one.firstElementChild = null;
+  list.firstElementChild = far.firstElementChild = {};
+  const rect = (one, top) => { one.getBoundingClientRect = () => ({ x: 0, y: top, left: 0, right: 90, top, bottom: top + 20, width: 90, height: 20 }); };
+  document.activeElement = body.querySelectorAll('#from')[0]; rect(document.activeElement, 0); rect(list, 30); rect(far, 900);
+"#
+
+test "a choice is found among suggestions without a role, and only beside the field" {
+    provide { std.sys.SystemProcess } {
+        let answer = found_by(PLAIN_LIST, OFFER_KIND, "Canberra")?
+        assert number_at(answer, "count") == 1 && sheet_of(answer).marks[0].path == "#second"
+        let none = found_by(PLAIN_LIST, OFFER_KIND, "Cooma")?
+        assert number_at(none, "count") == 0 && all_words(none, "offers") == ["Canberra Airport", "Canberra"]
+    }
+}

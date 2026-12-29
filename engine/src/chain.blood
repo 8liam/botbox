@@ -7,6 +7,8 @@ pub const CHAIN_TOOL: str = "browser_do"
 priv const DEEDS: [str; 16] = ["open", "click", "type", "secret", "choose", "key", "hover", "back", "wait", "script", "yes", "no", "tab", "requests", "request", "tree"]
 /// It works, but the list does not tell of it. A model that knows it waits after each step for nothing.
 priv const UNTOLD_DEED: str = "wait"
+/// Models make this one up.
+priv const READING_DEED: str = "read"
 priv const PERSON_BETWEEN: str = "a person used the browser meanwhile"
 /// How many things with one name the agent hears of.
 priv const MOST_CHOICES: u64 = 8
@@ -54,15 +56,35 @@ priv const NAMED_SCRIPT: str = r#"() => {
   const speaks = one => ['press', 'any', 'offer'].includes(KIND) || KIND === 'list' && one.tagName !== 'SELECT' || one.isContentEditable;
   const plain = text => clean(text).toLowerCase().replace(/^\W+|[\s:*]+$/g, ''), want = plain(TEXT);
   const all = (root, what, found = []) => { for (const one of root.querySelectorAll('*')) { if (one.matches(what)) found.push(one); if (one.shadowRoot) all(one.shadowRoot, what, found); } return found; };
-  const labelText = one => one.labels && one.labels[0] ? (one.labels[0].contains(one) ? [...one.labels[0].childNodes].filter(node => !node.contains(one)).map(node => node.textContent).join(' ') : one.labels[0].innerText) : '';
-  const names = one => [speaks(one) ? one.innerText : '', one.getAttribute('aria-label'), namedBy(one), labelText(one), one.placeholder, one.title, one.getAttribute('name'), speaks(one) && one.matches('input[type=submit],input[type=button]') ? one.value : '', speaks(one) && !clean(one.innerText) ? (one.querySelector('img[alt]') || {}).alt : ''].map(plain).filter(Boolean);
-  let visible = all(doc, kinds[KIND]).filter(canBeSeen), seen = visible.filter(one => !shutPart(one));
+  const names = one => [speaks(one) ? one.innerText : '', one.getAttribute('aria-label'), namedBy(one), labelWords(one), one.placeholder, one.title, one.getAttribute('name'), speaks(one) && one.matches('input[type=submit],input[type=button]') ? one.value : '', speaks(one) && !clean(one.innerText) ? (one.querySelector('img[alt]') || {}).alt : ''].map(plain).filter(Boolean);
+  // The label of a field is no button of its own, and that of a box stands for the box.
+  const isAim = one => canBeSeen(one) && !(one.tagName === 'LABEL' && one.control && !/^(checkbox|radio)$/.test(one.control.type));
+  let visible = all(doc, kinds[KIND]).filter(isAim), seen = visible.filter(one => !shutPart(one));
+  const floats = one => /^(absolute|fixed)$/.test(getComputedStyle(one).position);
+  const rowsBeside = field => {
+    if (!field || field === doc.body) return [];
+    const near = field.getBoundingClientRect(), rows = new Set(), make = one => one.tagName + '.' + [...one.classList][0];
+    for (const list of all(doc, '*').filter(one => floats(one) && canBeSeen(one) && !one.contains(field) && !field.contains(one))) {
+      const box = list.getBoundingClientRect();
+      if (box.left > near.right || box.right < near.left || Math.min(Math.abs(box.top - near.bottom), Math.abs(near.top - box.bottom)) > GAP) continue;
+      for (const leaf of all(list, '*').filter(one => canBeSeen(one) && !one.firstElementChild && clean(one.textContent))) {
+        let row = leaf;
+        // A part of a row, such as the letters that fit, is not all of it.
+        while (row.parentElement && row.parentElement !== list && [...row.parentElement.children].filter(one => make(one) === make(row)).length < 2) row = row.parentElement;
+        rows.add(row);
+      }
+    }
+    return [...rows].filter(row => ![...rows].some(other => other !== row && other.contains(row)));
+  };
   // Of what is offered, one that begins with the words is nearer than one that has them somewhere.
   const fits = [(name) => name === want, ...KIND === 'offer' ? [name => name.startsWith(want)] : [], name => name.length < 300 && name.includes(want)];
   const pick = list => want ? fits.map(fit => list.filter(one => names(one).some(fit))).find(some => some.length) || [] : [];
   let found = pick(seen);
   // A field can be clicked too, when no button has its name.
-  if (!found.length && KIND === 'press') { visible = all(doc, kinds.any).filter(canBeSeen); seen = visible.filter(one => !shutPart(one)); found = pick(seen); }
+  if (!found.length && KIND === 'press') { visible = all(doc, kinds.any).filter(isAim); seen = visible.filter(one => !shutPart(one)); found = pick(seen); }
+  // Many pages make their suggestions of plain boxes without a role. What lies over the page and right beside
+  // the field is such a list, and each of its rows is a choice.
+  if (!found.length && KIND === 'offer') { const rows = rowsBeside(doc.activeElement); if (rows.length) { seen = rows; found = pick(rows); } }
   const offers = found.length || KIND !== 'offer' ? [] : seen.slice(0, 50).map(one => clean(one.innerText).slice(0, 80)).filter(Boolean);
   const shut = found.length ? '' : pick(visible).map(whyShut).find(Boolean) || '';
   // A label stands for its box, and a thing inside of another one is the same click.
@@ -177,7 +199,7 @@ priv fn fits_openly(veil: Veil, answer: std.json.Value) -> Vec<u64> {
 
 /// The ref of the one element that these words name, or why there is none.
 priv fn ref_by_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, deed: Deed, limit: u64) -> Result<str, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let script = NAMED_SCRIPT.replace("WAYS", WAYS).replace("KIND", quote(deed.kind)).replace("TEXT", quote(deed.words))
+    let script = NAMED_SCRIPT.replace("WAYS", WAYS).replace("GAP", "$OFFER_GAP_PX").replace("KIND", quote(deed.kind)).replace("TEXT", quote(deed.words))
     let offered = deed.kind == OFFER_KIND
     let started = std.sys.Clock.now()
     loop {
@@ -275,7 +297,8 @@ priv fn choose_offered(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
     let opens = if kind == TYPED_KIND { Deed { tool: "browser_type", arguments: "{\"target\":${quote(target)},\"text\":${quote(choice)}}" } } else { Deed { tool: "browser_click", arguments: "{\"target\":${quote(target)}}" } }
     if !do_deed(client, mut child, mut sitting, key, opens, "", mut tale, bot, windows, asks, vault)? { return false }
     if tale.broken != "" { return true }
-    do_deed(client, mut child, mut sitting, key, offer, "", mut tale, bot, windows, asks, vault)?
+    let done = do_deed(client, mut child, mut sitting, key, offer, "", mut tale, bot, windows, asks, vault)?
+    done
 }
 
 /// Does one step of a chain. False when the agent called it off.
@@ -347,7 +370,11 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
             if tale.told {
                 let result = other_words(said)
                 tale.parts.push(short_text(if step.tool == READ_TOOL { said } else if step.tool == "browser_evaluate" { result_about(result, about) } else { result }, PAGE_ROOM))
+            } else if is_named(step.tool, OPENER_TOOLS) && !went_wrong(message) && !said.starts_with(DIALOG_WORDS) && follow_tab(client, mut child, mut sitting, tabs_after(said))? {
+                tale.parts.push(NEW_TAB.clone())
+                tale.opened = true
             } else if other_words(said) != "" { tale.parts.push(other_words(said)) }
+            if is_named(step.tool, OPENING_TOOLS) && !said.starts_with(DIALOG_WORDS) { sitting.tabs = tabs_after(said) }
             if went_wrong(message) { tale.broken = "it went wrong" }
             // A dialog stands in front of the page, and only its answer goes on.
             if said.starts_with(DIALOG_WORDS) {
@@ -356,6 +383,23 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
             }
         }
     }
+    true
+}
+
+priv const NEW_TAB: str = "(This opened a new tab, and here it is. The step tab leads back.)"
+
+/// These can open a tab of the page's own.
+priv const OPENER_TOOLS: [str; 2] = ["browser_click", "browser_press_key"]
+
+/// How many tabs there are after a step. The browser server lists them only when there are several.
+priv fn tabs_after(said: str) -> u64 { std.num.max(tabs_in(said).1, 1) }
+
+/// Goes to the tab that a step has opened, as the browser of a person does. False when there is none.
+priv fn follow_tab(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, count: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let before = sitting.tabs
+    sitting.tabs = count
+    if before == 0 || count <= before { return false }
+    let _ = turn_tabs(client, mut child, mut sitting, "\"select\",\"index\":${count - 1}")?
     true
 }
 
@@ -475,6 +519,10 @@ priv fn read_further(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
         }
     }
     sheet.lowest = lowest_of(sheet)
+    if why == "" {
+        let ways = list_ways(client, mut child, mut sitting)?
+        if ways.next == "" && ways.button == "" || ways.left == .Some(0) { why = "that is all of the list" }
+    }
     "($read further ${if read == 1 { "page" } else { "pages" }} read too, ${if why == "" { "and the list goes on after them" } else { "and $why" }}.)"
 }
 
@@ -489,6 +537,8 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
         if steps.len() > MOST_DEEDS { return .Some(answer_text(key, "Nothing was done: $MOST_DEEDS steps at most go into one call.", true)) }
         for at in 0..steps.len() {
             let .Some(step) = steps.at_view(at) else { continue }
+            // The page is read at the end of every call.
+            if text_at(step, "do") == READING_DEED { continue }
             match deed_of(step) {
                 .Ok(deed) => deeds.push(deed.clone())
                 .Err(why) => return .Some(answer_text(key, "Nothing was done. Step ${at + 1}: $why.", true))
@@ -541,6 +591,12 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
     if !tale.opened && tale.broken == "" && is_named(last, TURNING_TOOLS) && last != "browser_tabs" && nothing_new(sitting.view, sheet_of(found.answer)) {
         // The site may still be at it.
         pause(client, mut child, mut sitting, STILL_PAUSE_NS)?
+        // A new tab can take a moment to come.
+        let count = if sitting.tabs > 0 { turn_tabs(client, mut child, mut sitting, "\"list\"")?.1 } else { 0 }
+        if follow_tab(client, mut child, mut sitting, count)? {
+            tale.parts.push(NEW_TAB.clone())
+            tale.opened = true
+        }
         let later = read_ready(client, mut child, mut sitting, wish)?
         if later.standing != .Unread { found = later }
     }

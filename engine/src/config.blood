@@ -419,6 +419,8 @@ pub const MOST_WAIT_SEC: u64 = 30
 pub const WORDS_LIMIT_NS: u64 = 4 * SECOND_NS
 /// How long a field may take to bring its suggestions, for most ask their site for them.
 pub const OFFER_LIMIT_NS: u64 = 4 * SECOND_NS
+/// A list of suggestions without a role lies this near to its field.
+pub const OFFER_GAP_PX: u64 = 80
 /// A row with more letters than this has details in it, and is no plain button.
 pub const DETAIL_ROW_LETTERS: u64 = 60
 /// How long the desk looks for the thing that a step names or means by its ref, and how much it says of each when several

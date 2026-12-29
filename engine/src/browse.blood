@@ -67,6 +67,8 @@ priv struct Sitting {
     /// The ref of the last thing that was clicked or typed into. The page can have moved the keys from it
     /// to a field that it opened, and that is where the next key belongs.
     touched: str = ""
+    /// How many tabs there were after the last step, or 0 when nobody knows.
+    tabs: u64 = 0
 }
 
 priv fn new_sitting(window: str) -> Sitting {
@@ -483,6 +485,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     let (_, count) = turn_side_tabs(client, mut child, mut sitting, "\"list\"")?
     if count > first { for back in 0..count - first { let _ = turn_side_tabs(client, mut child, mut sitting, "\"close\",\"index\":${count - 1 - back}")? } }
     let (_, rest) = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":$own")?
+    sitting.tabs = rest
     if !prices.is_empty() { parts.push(lowest_text(prices)) }
     "${std.text.join(parts, "\n\n")}\n\n[${if rest == first { "These pages are closed again. Open one to use it, also by a ref." } else { "Some of these pages are still open. The step tab of $CHAIN_TOOL lists them." }}]"
 }
@@ -810,7 +813,10 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
     if !await_turn(client, mut child, mut sitting, key, windows)? { return }
     let held = was_held(windows, sitting.window)
     // The keys can be anywhere now.
-    if held { sitting.touched = "" }
+    if held {
+        sitting.touched = ""
+        sitting.tabs = 0
+    }
     let done: Result<Option<str>, std.sys.IoError> = try do_step(client, mut child, mut sitting, request, tool, arguments, bot, windows, asks, vault)
     end_step(windows, sitting.window)
     if done? is .Some(answer) && !sitting.cancelled.contains(key) { say_to_client(client, sitting.veil, if held { with_hand_note(key, answer) } else { answer })? }

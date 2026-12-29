@@ -13,8 +13,10 @@ priv const FAKE_BROWSER: str = """
             said = "### Result\\n" + (pages.pop(0) if len(pages) > 1 else pages[0]) + "\\n### Page\\n"
         else:
             said = {"browser_navigate": "### Page\\n- Page URL: x\\n### Events\\n- went there", "browser_snapshot": "the tree"}.get(name, "")
-            if name == "browser_click": said = "clicked " + asked["params"]["arguments"].get("target", "")
-        result = {"content": [{"type": "text", "text": said}], "isError": name == "browser_click"}
+            target = asked.get("params", {}).get("arguments", {}).get("target", "")
+            if name == "browser_click": said = "clicked " + target
+            if "new tab" in target: said = "### Open tabs\\n- 0: (current) [a](https://shop.example/a)\\n- 1: [b](https://shop.example/b)"
+        result = {"content": [{"type": "text", "text": said}], "isError": said.startswith("clicked")}
         if asked["method"] == "tools/list":
             result = {"tools": [{"name": "browser_click"}, {"name": "browser_find", "old": 1}, {"name": "browser_take_screenshot"}]}
         print(json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": result}), flush=True)
