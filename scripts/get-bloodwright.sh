@@ -3,8 +3,8 @@
 # release of this repo that .github/workflows/bloodwright.yml made.
 set -euo pipefail
 
-RELEASE=bloodwright-0.1.3-2
-SUM=f84d7252aae490bdf700f12ff24e12e210b81d61f1834a5897d57350333a8306
+RELEASE=bloodwright-0.1.3-3
+SUM=5ca70b96071e7eab7b69f9d7b4bd3f345c599e2ed584e98206f706f29ebc938a
 
 folder="${1:?name a folder}"
 kept="$(cd "$(dirname "$0")/.." && pwd)/build/$RELEASE.tar.gz"
