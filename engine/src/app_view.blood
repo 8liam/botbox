@@ -75,6 +75,15 @@ priv fn app_words(text: str, most: u64) -> str {
     "$short..."
 }
 
+/// All texts in a list. One that is left out could be the name of a button that sends.
+priv fn app_texts(answer: std.json.Value, key: str) -> Vec<str> {
+    let texts: Vec<str> = []
+    if answer.get_view(key) is .Some(list) {
+        for at in 0..list.len() { if list.at_view(at) is .Some(one) && one.as_str() is .Some(text) { texts.push(text.trim().clone()) } }
+    }
+    texts
+}
+
 priv fn cells_in(node: std.json.Value) -> Vec<Cell> {
     let cells: Vec<Cell> = []
     if node.get_view("c") is .Some(list) {

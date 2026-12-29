@@ -94,7 +94,7 @@ priv fn refusal_of(answer: std.json.Value) -> str {
         "key" => "the keyboard of the machine cannot do this"
         "choice" => {
             let there: Vec<str> = []
-            for one in texts_at(answer, "choices") { there.push(app_words(one, MOST_APP_NAME)) }
+            for one in app_texts(answer, "choices") { if there.len() < MOST_APP_CHOICES { there.push(app_words(one, MOST_APP_NAME)) } }
             "this choice is not there${if there.is_empty() { "" } else { ". These are: ${std.text.join(there, ", ")}" }}"
         }
         "press" => "this part cannot be pressed. Try another one, or a key"
@@ -295,7 +295,7 @@ priv fn look_at_deed(mut wire: Wire, front: u64, id: u64, deed: AppDeed) -> Resu
     if !flag_at(answer, "ok") { return .Err(refusal_of(answer)) }
     let wrong = misplaced(answer, deed)
     if wrong != "" { return .Err(wrong) }
-    let .Some(sending) = app_sending(answer, deed, texts_at(answer, "path")) else { return .Err("what stands in the window is too long to show to a person") }
+    let .Some(sending) = app_sending(answer, deed, app_texts(answer, "path")) else { return .Err("what stands in the window is too long to show to a person") }
     let name = if answer.get_view("on") is .Some(on) { text_at(on, "n") } else { "" }
     .Ok(DeedLook { sending, focus: number_at(answer, "focus"), name })
 }

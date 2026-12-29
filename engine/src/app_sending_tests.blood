@@ -78,6 +78,15 @@ test "a menu in a menu says what its items do" {
     assert sending is .Some(found) && needs_person(found)
 }
 
+test "no name, menu or word of a question is left out, however many there are" {
+    let on = "{\"i\":1,\"r\":\"button\",\"n\":\"a\",\"s\":\"\",\"names\":[\"a\",\"b\",\"c\",\"d\",\"Send\"]}"
+    assert waits(window_with(on, "")?, "click", "")
+    let question = read("{\"path\":[\"a\",\"b\",\"c\",\"d\",\"Send\"]}")?
+    let sending = app_sending(window_with(part_on("menu item", "Now"), "")?, AppDeed { action: "click" }, app_texts(question, "path"))
+    assert sending is .Some(found) && needs_person(found)
+    assert waits(window_with(part_on("button", "OK"), ",\"said\":[\"a\",\"b\",\"c\",\"d\",\"This will permanently delete 3 files\"]")?, "click", "")
+}
+
 priv fn card_of(question: str) -> str fails { Problem } {
     let sending = app_sending(window_with(part_on("button", "OK"), ",\"said\":[${quote(question)}]")?, AppDeed { action: "click" }, [])
     if sending is .Some(found) { sending_text(found) } else { "" }

@@ -31,7 +31,7 @@ priv const LINE_ROLES: [str; 6] = ["text", "entry", "spin button", "editbar", "c
 priv fn spot_in(answer: std.json.Value) -> Option<Spot> {
     let .Some(on) = answer.get_view("on") else { return .None }
     if on.get_view("r") is .None { return .None }
-    .Some(Spot { role: text_at(on, "r"), states: text_at(on, "s"), names: texts_at(on, "names") })
+    .Some(Spot { role: text_at(on, "r"), states: text_at(on, "s"), names: app_texts(on, "names") })
 }
 
 /// Whether the words name an act that a person has to see. What only changes an open file is none.
@@ -154,7 +154,7 @@ priv fn app_sending(answer: std.json.Value, deed: AppDeed, path: Vec<str>) -> Op
         fields.push(("typed now", deed.text.clone()))
     }
     let title = app_words(text_at(answer, "title"), MOST_APP_TEXT)
-    let said = [app_words(one, MOST_APP_TEXT) for one in texts_at(answer, "said")]
+    let said = [app_words(one, MOST_APP_TEXT) for one in app_texts(answer, "said")]
     // A small window asks one thing. In a big one only the first words are about its button.
     if said.len() > MOST_ABOUT { said = said[0..MOST_ABOUT / 2].to_vec() }
     let about = "$title ${std.text.join(said, " ")}"

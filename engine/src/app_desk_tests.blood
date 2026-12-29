@@ -32,6 +32,12 @@ test "the agent hears when Flathub was not asked" {
     assert !planned("{$NO_APPS,\"asked\":false}", "Tool", "ubuntu")?.contains("Flathub was not asked")
 }
 
+test "a choice that is not there is answered with those that are" {
+    let list = std.text.join(["\"Kind $at\"" for at in 0..MOST_APP_CHOICES + 1], ",")
+    let why = refusal_of(read("{\"ok\":false,\"why\":\"choice\",\"choices\":[$list]}")?)
+    assert why.contains("Kind ${MOST_APP_CHOICES - 1}") && !why.contains("Kind $MOST_APP_CHOICES")
+}
+
 test "closed sites are named, and nothing is said about open ones" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/bot")?
