@@ -259,7 +259,7 @@ The first copy is what the machine had before its first run under this rule. Nob
 | A bundle for 15 or 40 percent less than one part of it | 55, 70 |
 | The page itself says "price error" | 60 |
 
-A price that was followed up is no news again until it falls further or was back to normal. When the agent cannot finish, for example because the day's share is used, the odd prices stay news and it rests for three hours, while the looks go on in time. Those with 80 points or more that their own page confirms are told at once, with the word that nobody compared them.
+A price that was followed up is no news again until it falls further or was back to normal. When the agent cannot finish, for example because the day's share is used, the odd prices stay news and it rests for three hours, while the looks go on in time. Those with 80 points or more that their own page confirms are told at once, with the word that nobody compared them. Those of them that the agent leaves out of its answer are told too, with the word that it sees no error.
 
 All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. An errand counts as failed from its start until it is done, so a crash or a full disk cannot start it again and again.
 
@@ -270,7 +270,7 @@ Limits:
 - In the first look only the rules without a history work. A usual price is known from the second one on.
 - A new thing is no news by itself, so on a page of deals only a crossed out price or the word "price error" can stand out.
 - Some shops close their further pages to everyone, or have them only behind a button without words. There a look reads one page.
-- A find is the word of a model about pages that anybody can write. Look at the shop before you buy.
+- A find is the word of a model or of plain rules about pages that anybody can write. Look at the shop before you buy.
 
 ### Files for the person
 

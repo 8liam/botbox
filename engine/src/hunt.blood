@@ -36,7 +36,10 @@ pub fn errand_text(address: str, candidates: Vec<Candidate>) -> str {
     These stand out and may be mistakes of the shop. The page is $address
 
     Say which of them look like a real price error: the same new thing at least $FIND_PERCENT percent
-    below the cheapest other shop. A crossed out price proves nothing, because nearly every sale shows
+    below the cheapest other shop. Judge each one by itself, and judge the price, not the shop: the
+    person chose the page and looks at the shop before buying. A price far too low to be meant is what
+    they look for, so it is no reason to leave one out. When something about it speaks against it, name
+    it and say so. A crossed out price proves nothing, because nearly every sale shows
     one. An ordinary sale or the last ones of an old model are no find, and neither is an accessory, a
     used item, a rental, a monthly rate or a wrong name on a cheap thing. Check the best ones with the
     browser, three at most: see what the same model costs in other shops, and look at the shop's own
@@ -179,7 +182,7 @@ priv fn tell_finds(folder: str, name: str, finds: Vec<Candidate>, said: str) nee
     notify("The routine $name found something: $PROGRAM_NAME routine show $name")
 }
 
-/// Shows finds in the talk that no agent has judged.
+/// Shows finds in the talk that no agent stands for.
 priv fn show_unjudged(folder: str, name: str, address: str, finds: Vec<Candidate>, said: str) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     let texts: Vec<str> = []
     for one in finds { texts.push(find_text(one)) }
@@ -192,6 +195,22 @@ priv fn show_unjudged(folder: str, name: str, address: str, finds: Vec<Candidate
 }
 
 priv const UNJUDGED: str = "No agent had time to compare this with other shops. Look at the shop before you buy."
+priv const TURNED_DOWN: str = "The agent that compared this with other shops sees no price error. The rules are nearly sure of one. Look at the shop before you buy."
+
+priv fn is_sure(one: Candidate) -> bool { one.odd.score >= SURE_SCORE && one.second == .Stands }
+
+/// Those that the rules are nearly sure of, and that an answer does not name.
+pub fn turned_down(candidates: Vec<Candidate>, said: str) -> Vec<Candidate> {
+    let named: Vec<u64> = if said == "" { [] } else { named_in(said, candidates.len()) }
+    [candidates[at].clone() for at in 0..candidates.len() if is_sure(candidates[at]) && !named.contains(at)]
+}
+
+/// Tells of finds that only the rules stand for.
+priv fn tell_unjudged(folder: str, name: str, address: str, finds: Vec<Candidate>, said: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Problem } {
+    if finds.is_empty() { return }
+    show_unjudged(folder, name, address, finds, said)?
+    tell_finds(folder, name, finds, said)?
+}
 
 /// Follows up what is odd: a second look at each, and then the agent. What the agent could not judge
 /// stays news, unless it is as good as sure. Answers why it did not judge, or an empty text.
@@ -211,14 +230,14 @@ priv fn follow_up(bot: Bot, name: str, routine: Routine, odd: Vec<Odd>, asks: bo
         .Ok(said) => {
             mark_judged(mut book, [one.odd.clone() for one in candidates])
             if said != "" { tell_finds(bot.folder, name, [candidates[at].clone() for at in named_in(said, candidates.len())], said)? }
+            tell_unjudged(bot.folder, name, routine.address, turned_down(candidates, said), TURNED_DOWN)?
             ""
         }
         .Err(problem) => {
-            let sure = candidates.filter({ one => one.odd.score >= SURE_SCORE && one.second == .Stands })
-            if !sure.is_empty() && !std.tasks.scope_cancelled() {
+            if !std.tasks.scope_cancelled() {
+                let sure = candidates.filter({ one => is_sure(one) })
                 mark_judged(mut book, [one.odd.clone() for one in sure])
-                show_unjudged(bot.folder, name, routine.address, sure, UNJUDGED)?
-                tell_finds(bot.folder, name, sure, UNJUDGED)?
+                tell_unjudged(bot.folder, name, routine.address, sure, UNJUDGED)?
             }
             problem.text.clone()
         }
