@@ -544,7 +544,11 @@ priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     // Exactly what the person saw goes out, and what the page hides is as it was then. Or nothing.
     let again = read_sending(client, mut child, mut sitting, request, question)?
     if sitting.cancelled.contains(key_of(request)) { return .Some("") }
-    if again is .Some(now) && sending_text(now) == sending_text(sending) && now.mark == sending.mark { return .None }
+    if again is .Some(now) && sending_text(now) == sending_text(sending) && now.mark == sending.mark {
+        // The person can say yes to the same again, such as a sign-in an hour later.
+        forget_ask(asks, id)
+        return .None
+    }
     // The person said yes to another content, so the new one is a new question.
     forget_ask(asks, id)
     .Some("Nothing was done: the page changed after the person had said yes. Take a new snapshot.")
