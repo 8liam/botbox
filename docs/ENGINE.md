@@ -228,7 +228,10 @@ A bot can install apps with a window in its machine and use them, for work that 
 - One tool, `app_do`, works like `browser_do`: up to 20 steps in one call, one answer at the end. The steps are open, click, double, right, type, choose, key, window, read, close and person. The answer is the window as text, and after the first time only what is new in it. A part has a ref such as `[a12]`. A step also takes a name, a cell such as `B7`, or a way through the menus such as `File > Save As`.
 - The text comes from the accessibility tree that apps have for screen readers. The agent gets no picture. A program in the machine, `guest_apps.blood`, reads the tree and presses the parts. The Mac makes the lines, chooses the parts and limits the lengths. What the tree says is data.
 - `open` finds an app by its name: first among those that are there, then in Ubuntu's packages, then at Flathub. It also takes the address of a `.deb` file. A name that is only near is told to the agent and not taken. Installing asks nobody, for it stays in the machine. It needs the sites `archive.ubuntu.com` and `security.ubuntu.com`, and for Flathub `flathub.org` and `dl.flathub.org`. When one is closed, the answer names it. The answer also says when an app does not exist for arm64, or when the disk or the memory is too small.
-- Apps run on the screen of the bot's browser, over its window. So the person sees them in the same place and takes over in the same way. Before the next step in the browser its window comes to the front again. [Openbox](https://openbox.org) gives the windows their title bars. It and the program start with the first step in an app. Until then no part of this runs or is in the machine.
+- Apps run on the screen of the bot's browser, over its window. So the person sees them in the same place and takes over in the same way. Before the next step in the browser its window comes to the front again, but not while the person has the screen. [Openbox](https://openbox.org) gives the windows their title bars. It and the program start with the first step in an app. Until then no part of this runs or is in the machine.
+- Before each step the program puts the window of the agent in front and says what a click or a key would hit there. The Mac checks that, and the program acts only on the same window with the same focus. Keys and clicks go to windows of apps and never to the browser: it is not in the list of windows, its tree is not read, and it cannot be opened by name. When an app closes in the middle of a text, the rest of the text goes nowhere.
+- A step ends when the Mac stops waiting for it. Up to 125 letters came after that in one try, which the app had already been given. A program that does not answer any more is ended and started anew, and its apps close with it.
+- While an app is being installed, the title of the picture says so. LibreOffice Calc took 122 and 232 seconds in new machines. Of the 122 seconds, 117 were the download of 92 MB from Ubuntu's server, which gave less than 2 MB a second on a line that does 6.
 - With `person` the agent hands the screen to the person, for a step that it cannot do, and goes on when the person has given it back.
 - All steps of a call share one connection. The socket of ssh in the machine takes 50 connections in 30 seconds and then rests for the remainder.
 
@@ -236,7 +239,7 @@ Tried without a model in December 2026:
 
 | App | Made with | What worked | What did not |
 |---|---|---|---|
-| LibreOffice Calc 26.2 | its own, GTK 3 | a table in one step, a formula, menus, save as csv, a question before it writes over a file | choosing in the lists of the toolbar, such as the font size. The Format menu does it |
+| LibreOffice Calc 26.2 | its own, GTK 3 | a table in one step, a formula, menus, the lists of the toolbar, save as csv, a question before it writes over a file | |
 | Mousepad | GTK 3 | typing, saving, settings | |
 | GNOME Text Editor, Calculator | GTK 4 | typing, saving, settings, sums | |
 | FeatherPad, KCalc, Kate | Qt | typing with umlauts, saving, sums, menus. Kate was only opened | |
@@ -253,14 +256,15 @@ With gpt-6-luna, one run each:
 | Errand | Seconds | Turns | Input tokens | Result |
 |---|---|---|---|---|
 | Costs with a total in Calc, as a csv file | 32 | 8 | 34,097 | right |
-| The same when a file of this name was there | 61 | 16 | 57,067 | made with the shell in the end. The question about the file was not shown to it, which is repaired |
+| The same when a file of this name was there | 50 | 14 | 114,773 | right, but made with the shell in the end |
+| Save the costs from Calc over an old file, not with the shell | 21 | 8 | 22,874 | right |
 | A packing list in Mousepad, as a file | 18 | 5 | 26,538 | right |
 | A rectangle and an ellipse in draw.io | 16 | 5 | 33,165 | both there, one on top of the other |
 | Write and send a message in a made-up mail app | 14 | 3 | 24,548 | right, after a yes |
 | Install Pinta and name its menus | 130 | 4 | 34,412 | right, 117 of the seconds for the installation |
 | Two numbers from Wikipedia and their sum in Calc | 61 | 11 | 54,424 | right, but it could not see its cells, which is repaired |
 
-The two repairs were tried without a model only.
+A run before the last one put the file into the home folder and said that the old file was replaced. Now the office saves in the folder where the agent works. The repair for the sum in Calc was tried without a model only.
 
 ## When a site refuses
 
@@ -334,7 +338,7 @@ A script that the agent runs in a page only reads. While it runs and for five se
 
 A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field, what the step types, and the site that the form goes to. Where the page has the same button more than once, the words around it are shown too. A password is shown as its length. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. That covers the whole address and the values of hidden fields too. The button for that works only when the list was on the screen for a moment and was read to its end. When anything changed, nothing goes out. No answer means no. The same step asks once an hour, and a person gets ten questions an hour at most: further steps of this kind are not done. A step that the desk cannot read is not done either, and neither is a key pressed inside a frame. The agent is told to click the button instead.
 
-**In an app** the same steps need a person. The desk asks the tree what a step would press: the button or the item of a menu with the menus above it, and for a key the button that has the focus, that Enter means, or that has this key. A name that begins with one of the words above asks. So does any button beside a filled password, and Enter in a window with a button such as Send, unless that stands in a tool bar. Deleting a row, a cell or a layer does not ask, for Undo brings it back. The person sees the app, the button and the filled fields, and the desk looks once more before it goes on.
+**In an app** the same steps need a person. The desk asks the tree what a step would press: the button or the item of a menu with the menus above it, and for a key the button that has the focus, that Enter means, or that has this key. A name that begins with one of the words above asks. So does any button beside a filled password, and Enter in a window with a button such as Send, unless that stands in a tool bar. Deleting a row, a column, a cell, a sheet, a line, a word, a character, a layer, a shape, a paragraph or a page break does not ask. Most apps can undo that. For a button that only says OK or Yes, the question of the app is shown and counts. When the desk cannot tell what has the focus, Enter and space ask if any button in the window sends. The person sees the app, the button and the filled fields. After a yes the desk reads the window anew, and when anything is different, nothing is done. A key that the desk does not know is refused, and so is a tab inside a text.
 
 The app describes itself, so this cannot see
 
@@ -423,5 +427,7 @@ With `offer_file` a bot offers a file from its machine. This is the only way for
 - The exact cost with the API key. The day's limit is kept with list prices, and a PDF can cost more than was set aside for it. All of it is counted afterwards, and the day then ends. Give the key a limit of its own.
 - Your own public address in the minutes after your provider changes it. The proxy refuses that address, because a router may answer on it from inside the home, and looks for a new one every five minutes.
 - Apps end with the browser that they lie over. When Chrome or its screen falls over, work that was not saved is lost.
+- The browser and the apps share one clipboard. What a person or a page copied in the browser can be pasted into an app and read there. The desk does not close that.
+- The desk keeps the steps of `app_do` out of the browser, and nothing more. An app that takes pictures of the screen could show the browser to the agent, and the agent's shell can do that without an app.
 - An app from Ubuntu, Flathub or a `.deb` file is a program of a stranger with all rights of the bot in its machine. The seal and the proxy hold it like everything else in there. Nobody looks at it before.
 - An agent that runs in the machine has no tool for apps.
