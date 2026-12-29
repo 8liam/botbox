@@ -14,12 +14,12 @@ priv const LACKS_DRIVER: str = "driver"
 priv const LACKS_ROOM: str = "room"
 
 /// Makes room on a full disk: the packages that were installed long ago, and old lines of the journal.
-/// Nothing that an agent wrote is touched.
+/// Nothing that an agent wrote is touched. A slow disk must not look like a machine that hangs.
 priv const ROOM_SCRIPT: str = """
     lacks_room() { [ "$$(df --output=avail -k / | tail -n 1)" -lt $LEAST_ROOM_KB ]; }
     if lacks_room; then
-      sudo -n apt-get clean </dev/null >/dev/null 2>&1
-      sudo -n journalctl --quiet --rotate --vacuum-size=8M </dev/null >/dev/null 2>&1
+      timeout 3 sudo -n apt-get clean </dev/null >/dev/null 2>&1
+      timeout 3 sudo -n journalctl --quiet --rotate --vacuum-size=8M </dev/null >/dev/null 2>&1
       if lacks_room; then echo $LACKS_ROOM; fi
     fi
 

@@ -128,7 +128,7 @@ priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sy
         let signal = try { std.sys.Signals.wait(signals, .Some(LOOK_NS))? } catch { error => fail problem_of("the signals", error) }
         if signal is .Some(_) { return }
         if proxy_ended.load(.Acquire) { fail Problem { text: "a part of botbox broke down, so the machine was stopped" } }
-        let why = if !is_sealed(bot) { "ended" } else if !still_answers(bot, mut watched) { "did not answer any more" } else { "" }
+        let why = if !is_sealed(bot) { "ended" } else if watched.failed { "was not ready" } else if !still_answers(bot, mut watched) { "did not answer any more" } else { "" }
         if why != "" {
             let now = std.sys.Clock.now()
             watched.returns = recent_returns(watched.returns, now)
@@ -324,7 +324,11 @@ priv fn run(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher) -> V
     if begun.1 is .Err(problem) {
         if task is .Serve(_) {
             // The bot can say so itself, and it goes on when the internet is back. Until then no site opens.
-            forget_home(bot.folder)?
+            let forgotten: Result<(), Problem> = try forget_home(bot.folder)
+            if forgotten is .Err(unforgotten) {
+                stop_machine(bot)?
+                fail Problem { text: unforgotten.text.clone() }
+            }
             std.sys.Stdio.eprintln("botbox: ${problem.text}. botbox asks again.")
         } else {
             stop_machine(bot)?

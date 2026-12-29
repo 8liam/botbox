@@ -155,10 +155,10 @@ Without internet at the start, the bot starts all the same and opens no site unt
 
 ### A lean machine
 
-A machine runs a browser and a shell, so botbox leaves out of its start what serves neither: snaps, timers for updates, modems, disk arrays, the boot picture and cloud-init. It is ready 2.2 seconds after `botbox up` and not 5.3, the median of 5 starts each. An older bot gets the same at its next start, and it counts from the one after. `src/guest_lean.blood` has the list.
+A machine runs a browser and a shell, so botbox leaves out of its start what serves neither: snaps, modems, disk arrays, the boot picture and cloud-init. It is ready 2.2 seconds after `botbox up` and not 5.3, the median of 5 starts each. An older bot gets the same at its next start, and it counts from the one after. `src/guest_lean.blood` has the list.
 
-- Ubuntu's own updates are off in the machine. `sudo apt-get upgrade` still works where the sites of Ubuntu are open.
-- It has 3 GiB of memory and a compressed swap of 3 GiB in it, not the 6 GiB of the reviewed settings. The Mac never gets back what the machine once used, so this is also the most that it takes. Four browsers with four heavy pages each filled the swap and loaded about as fast as with 6 GiB. More than that was not tried.
+- Ubuntu's own security updates stay on. They arrive only where the sites of Ubuntu are open.
+- It has 3 GiB of memory and a compressed swap of 3 GiB in it, not the 6 GiB of the reviewed settings. The Mac never gets back what the machine once used, so this is also the most that it takes. Four browsers with four heavy pages each filled the swap and loaded about as fast as with 6 GiB. More than that was not tried. A botbox from before December 2026 refuses a machine with this setting.
 
 ## The broker
 
