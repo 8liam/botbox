@@ -903,36 +903,53 @@ def sheet_cell(name):
     return None
 
 CHOICES = ("menu item", "list item", "table cell", "radio menu item", "check menu item", "tree item", "label")
-def choice_in(node, wanted):
-    found, rest = [], [node]
+def alike(text): return re.sub(r"[\u2010-\u2015]", "-", " ".join(text.lower().split()))
+def ending(text): return (re.search(r"\.(\w+)\)?$", text) or [None, ""])[1]
+
+def choice_in(node, wanted, heard, near=False):
+    # `heard` takes in what else there is. `near` takes a kind of file by its ending, such as (.docx).
+    found, close, rest = [], [], [node]
     while rest and len(found) < 40:
         one = rest.pop(0)
         rest += children(one, 400)
-        if one is not node and role_of(one) in CHOICES and called(one).lower() == wanted: found.append(one)
+        if one is node or role_of(one) not in CHOICES: continue
+        name = alike(called(one))
+        if name: heard.append(called(one))
+        if name == wanted: found.append(one)
+        elif near and name.endswith(")") and ending(name) in (wanted, ending(wanted) or None): close.append((name, one))
+    # The list names the usual kind first, and each kind stands in it as a row and as a cell.
+    found = found or [one for name, one in close if name == close[0][0]]
     return sorted(found, key=lambda one: (not is_shown(one), CHOICES.index(role_of(one))))
 
-def choose(node, text):
+FILLING = (0.3, 0.6)
+def choose(node, text, heard):
     # Some lists take the choice while they are closed. The others are opened first.
-    wanted = text.lower()
-    for one in choice_in(node, wanted):
+    wanted, near = alike(text), role_of(node) == "combo box"
+    for one in choice_in(node, wanted, heard, near):
         above = ask(one.get_parent)
         if role_of(one) == "list item" and above and ask(above.get_selection_iface) and ask(Atspi.Selection.select_child, above, ask(one.get_index_in_parent, other=0), other=False): return True
         if is_shown(one): return press(one)
     # The office puts the part that opens into another one of the same kind.
     opener = next((one for one in children(node, 8) if role_of(one) == "combo box" and is_shown(one) and act_on(one)), None)
     if not opener: press(node)
-    settle(0.3)
+    # A long list comes in parts, so what is not there yet is looked for once more.
+    for wait in FILLING:
+        settle(wait)
+        if (done := choose_open(node, wanted, near, heard)) is not None: return done
+    return False
+
+def choose_open(node, wanted, near, heard):
     front, _ = front_window()
     top, beside = toplevels(front) if front else (None, [])
     for place in beside + [node] + ([top] if top else []):
-        found = next(iter(choice_in(place, wanted)), None)
+        found = next(iter(choice_in(place, wanted, heard, near)), None)
         if not found: continue
         if role_of(found) == "table cell":
             # A row that lies further down comes into sight with the focus. Its own action leaves the choice as it was.
             if not is_shown(found) and ask(found.grab_focus, other=False): settle(0.2)
             if is_shown(found) and point(found): return True
         return press(found)
-    return False
+    return None
 
 def leave_menus(top):
     # A dialog that came from a menu can leave the keys with the row of menus, and what is typed then is lost.
@@ -963,9 +980,8 @@ def act(asked):
             ask(node.grab_focus)
             if is_focused(node): press_key("shift+f10")
     elif what == "choose":
-        if not choose(node, text.strip()):
-            said = read()
-            there = [cell[2] for line in lines if line["r"] == "row" for cell in line["c"] if not cell[1]] + [line["n"] for line in lines if line["r"] in CHOICES[:-1] and not line["b"]]
+        there = []
+        if not choose(node, text.strip(), there):
             press_key("escape")
             settle()
             return dict(ok=False, why="choice", choices=list(dict.fromkeys(filter(None, there)))[:30])
