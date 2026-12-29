@@ -8,8 +8,8 @@ priv fn one_bot(phase: botbox.bots.Phase, last_at: i64) -> botbox.bots.Seen {
 
 priv fn one_group(turn: bool, last_at: i64) -> botbox.bots.Seen {
     let seen = one_bot(.Ready, 1)
-    let now: Option<botbox.bots.Turn> = if turn { .Some(botbox.bots.Turn { bot: "a", name: "Wick", room: "g", id: "1", handed: true }) } else { .None }
-    seen.groups = [botbox.bots.Group { id: "g", name: "Trip", members: ["a"], last: "At nine.", last_by: .Bot, last_name: "Wick", last_at, turn: now }]
+    let now: Vec<botbox.bots.Turn> = if turn { [botbox.bots.Turn { bot: "a", name: "Wick", room: "g", id: "1", handed: true }] } else { [] }
+    seen.groups = [botbox.bots.Group { id: "g", name: "Trip", members: ["a"], last: "At nine.", last_by: .Bot, last_name: "Wick", last_at, turns: now }]
     seen
 }
 

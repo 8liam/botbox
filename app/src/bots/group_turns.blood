@@ -1,5 +1,5 @@
-// Whose turn it is in a group. This is the plain part: it knows the talk of the group and what is known
-// about the running turn, and touches no file.
+// Whose turn it is in a group. Several bots can have one at the same time. This is the plain part: it
+// knows the talk of the group and what is known about the running turns, and touches no file.
 namespace botbox.bots
 
 /// A bot in a group.
@@ -35,6 +35,12 @@ pub struct Turn {
     pub upto: u64 = 0
     /// The bot has taken them.
     pub handed: bool = false
+    /// It puts together what the others found.
+    pub joins: bool = false
+    /// Who got the same message, in the order of the group. A later message does not change it.
+    pub asked: Vec<str> = []
+    /// What the bot is told about those who work beside it. Settled together with the lines.
+    pub note: str = ""
 }
 
 /// How far a group is.
@@ -46,8 +52,16 @@ pub struct Round {
     pub seen: u64 = 0
     /// Turns until the person has to say something again.
     pub left: u64 = 0
+    /// Bots that the person has asked and that have no turn yet.
     pub queue: Vec<str> = []
-    pub turn: Option<Turn> = .None
+    /// Bots that another bot has named. They begin when nobody is at work any more, so they read everything.
+    pub named: Vec<str> = []
+    /// Whom the last message of the person is for, in the order of the group.
+    pub asked: Vec<str> = []
+    /// Who puts the answers together when the last message with a share for several is done.
+    pub joiner: str = ""
+    /// The turns that go on now, each of another bot.
+    pub turns: Vec<Turn> = []
     /// How many lines each bot has been given.
     pub read: Vec<(str, u64)> = []
 }
@@ -93,6 +107,18 @@ priv fn is_in_word(text: str, at: u64) -> bool {
     false
 }
 
+/// Nobody has a turn or waits for one.
+fn Round.is_over(round: Round) -> bool { round.turns.is_empty() && round.queue.is_empty() && round.named.is_empty() }
+
+/// Those that wait for a turn, in the order in which they get it.
+fn Round.line(round: Round) -> Vec<str> {
+    let line = [bot.clone() for bot in round.queue if !round.has_turn(bot)]
+    for bot in round.named { if !round.has_turn(bot) && !line.contains(bot) { line.push(bot.clone()) } }
+    line
+}
+
+fn Round.has_turn(round: Round, bot: str) -> bool { round.turns.any({ turn => turn.bot == bot }) }
+
 /// Puts the bots in line that the new lines are for. The person speaks to all when no bot is named, and
 /// a bot only to those that it names.
 fn Round.hear(mut round: Round, talk: Vec<GroupLine>, members: Vec<Member>) {
@@ -101,10 +127,19 @@ fn Round.hear(mut round: Round, talk: Vec<GroupLine>, members: Vec<Member>) {
         if line.by == .Nobody { continue }
         let wanted = named_in(line.text, members)
         if line.by == .Person {
-            round.left = std.num.max(MOST_TURNS, members.len())
+            // One more than the bots, for the joint answer.
+            round.left = std.num.max(MOST_TURNS, members.len() + 1)
             if wanted.is_empty() { wanted = [member.id.clone() for member in members] }
+            // A word to one bot in the middle leaves the work of the others as it is.
+            if wanted.len() > 1 { round.joiner = wanted[wanted.len() - 1].clone() } else if round.is_over() { round.joiner = "" }
+            round.asked = wanted.clone()
+            // Whoever the person asks does not have to wait for the others.
+            round.named.retain({ bot => !wanted.contains(bot) })
         }
-        for bot in wanted { if bot != line.bot && !round.queue.contains(bot) { round.queue.push(bot.clone()) } }
+        for bot in wanted {
+            if bot == line.bot || round.queue.contains(bot) || round.named.contains(bot) { continue }
+            if line.by == .Person { round.queue.push(bot.clone()) } else { round.named.push(bot.clone()) }
+        }
     }
     round.seen = talk.len()
 }
@@ -143,35 +178,84 @@ priv fn char_start(text: str, at: u64) -> u64 {
     start
 }
 
-/// Gives the turn to the next bot in line that has something to read. True when the turns are used up
-/// while bots still wait. They are sent away then.
+/// Gives a turn to each bot in line that has something to read. Those whom the person asked work at the
+/// same time, and those whom a bot named come after them. True when the turns are used up while bots still
+/// wait. They are sent away then.
 fn Round.begin(mut round: Round, talk: Vec<GroupLine>, members: Vec<Member>, stamp: str) -> bool {
-    if round.turn is .Some(_) { return false }
-    while !round.queue.is_empty() {
-        let bot = round.queue[0].clone()
-        round.queue = round.queue[1..].to_vec()
+    round.queue = round.begin_those(round.queue.clone(), false, talk, members, stamp)
+    if round.queue.is_empty() && round.turns.is_empty() { round.named = round.begin_those(round.named.clone(), true, talk, members, stamp) }
+    if round.left > 0 || !round.turns.is_empty() || round.queue.is_empty() && round.named.is_empty() { return false }
+    round.queue = []
+    round.named = []
+    true
+}
+
+/// Returns those that have to wait: they are still at work, or no turn is left.
+priv fn Round.begin_those(mut round: Round, bots: Vec<str>, after_others: bool, talk: Vec<GroupLine>, members: Vec<Member>, stamp: str) -> Vec<str> {
+    let later: Vec<str> = []
+    for bot in bots {
         let known = members.find({ member => member.id == bot })
         let .Some(member) = known else { continue }
+        if round.has_turn(bot) {
+            later.push(bot.clone())
+            continue
+        }
         if round.news_for(bot, talk, talk.len()).is_empty() { continue }
         if round.left == 0 {
-            round.queue = []
-            return true
+            later.push(bot.clone())
+            continue
         }
         round.left -= 1
-        round.turn = .Some(Turn { bot: bot.clone(), name: member.name.clone(), id: "$stamp-$bot", room: round.room.clone() })
-        return false
+        let joins = after_others && round.joiner == bot
+        round.turns.push(Turn { bot: bot.clone(), name: member.name.clone(), id: "$stamp-$bot", room: round.room.clone(), joins, asked: if after_others { [] } else { round.asked.clone() } })
     }
-    false
+    later
 }
+
+/// What a bot is told about those whom the person asked together with it, so that they divide the work and
+/// end with one answer. The last one of them gives it: when there is no room for all machines it comes
+/// last anyway, and then it needs no turn of its own for that. Empty when nobody else was asked.
+fn Round.note_for(round: Round, turn: Turn, members: Vec<Member>) -> str {
+    if turn.joins { return JOIN_NOTE }
+    let asked: Vec<Member> = []
+    for bot in turn.asked { for member in members { if member.id == bot { asked.push(member.clone()) } } }
+    let found = asked.find_index({ member => member.id == turn.bot })
+    let .Some(at) = found else { return "" }
+    if asked.len() < 2 { return "" }
+    let others = [quote(member.name) for member in asked if member.id != turn.bot]
+    let count = asked.len()
+    let split = "${std.text.join(others, " and ")} got the same message at the same time as you, and each of you does another share. When the message lists several things to look at, do only those at place ${at + 1}, ${at + 1 + count}, ${at + 1 + 2 * count} and so on, counted in the order in which they are written, and all of these. Only when it lists nothing, take the shops and sites whose name begins with ${letters_of(at, count)}. Leave the shares of the others alone, also when you know something about them. When there is nothing to divide, answer for yourself in a sentence or two."
+    let last = asked.len() - 1
+    let others_done = !asked.any({ member => member.id != turn.bot && (round.has_turn(member.id) || round.queue.contains(member.id)) })
+    let end = if at == last {
+        if others_done { ALL_ELSE_DONE } else { "Say what you found and what you could not check. You put the answer together later." }
+    } else if round.left == 0 { "Say what you found and what you could not check." } else {
+        "Say what you found and what you could not check. Then end your message with @${asked[last].name}, who puts the shares together. Leave that out only when there was nothing to divide."
+    }
+    "[The app adds this for the person: $split $end]"
+}
+
+/// The share of the alphabet that a bot takes, such as `A to M`.
+fn letters_of(at: u64, count: u64) -> str {
+    let (first, next) = (at * LETTERS.len() / count, (at + 1) * LETTERS.len() / count)
+    let start = LETTERS[first..first + 1]
+    let share = if next - first < 2 { start.clone() } else { "$start to ${LETTERS[next - 1..next]}" }
+    if at == 0 { "$share or a digit" } else { share }
+}
+
+priv const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 /// The turn is over. What a bot got in a turn that was stopped or broke off, it gets again in its next one:
 /// nobody knows how much of it the bot has read.
-fn Round.finish(mut round: Round, why: str) {
-    let .Some(turn) = round.turn.take() else { return }
+fn Round.finish(mut round: Round, turn: Turn, why: str) {
+    round.turns.retain({ one => one.id != turn.id })
     if turn.upto == 0 || why != WHY_DONE { return }
     round.read.retain({ one => one.0 != turn.bot })
     round.read.push((turn.bot.clone(), turn.upto))
 }
+
+/// Puts the turn in the place of the one with the same name.
+fn Round.keep(mut round: Round, turn: Turn) { for at in 0..round.turns.len() { if round.turns[at].id == turn.id { round.turns[at] = turn.clone() } } }
 
 /// The line that the group gets for a turn. None when the bot had nothing to add.
 fn line_of(turn: Turn, end: TurnEnd) -> Option<GroupLine> {
@@ -226,32 +310,50 @@ fn end_of_turn(talk: str, turn: str) -> Option<TurnEnd> {
 /// the person.
 fn turn_order(turn: Turn, members: Vec<Member>, news: Vec<(str, str)>) -> str {
     let others = std.text.join([quote(member.name) for member in members if member.id != turn.bot], ",")
-    let said = std.text.join([("{\"from\":${quote(from)},\"text\":${quote(text)}}") for (from, text) in news], ",")
+    let lines = news.clone()
+    if turn.note != "" { lines.push(("", turn.note.clone())) }
+    let said = std.text.join([("{\"from\":${quote(from)},\"text\":${quote(text)}}") for (from, text) in lines], ",")
     "{\"do\":\"say\",\"id\":${quote(turn.id)},\"room\":${quote(turn.room)},\"me\":${quote(turn.name)},\"others\":[$others],\"said\":[$said]}"
 }
 
 fn round_text(round: Round) -> str {
     let queue = std.text.join([quote(bot) for bot in round.queue], ",")
     let read = std.text.join([("[${quote(bot)},$count]") for (bot, count) in round.read], ",")
-    let turn = if round.turn is .Some(turn) { "{\"bot\":${quote(turn.bot)},\"name\":${quote(turn.name)},\"id\":${quote(turn.id)},\"room\":${quote(turn.room)},\"upto\":${turn.upto},\"handed\":${turn.handed}}" } else { "null" }
-    "{\"room\":${quote(round.room)},\"seen\":${round.seen},\"left\":${round.left},\"queue\":[$queue],\"turn\":$turn,\"read\":[$read]}\n"
+    let named = std.text.join([quote(bot) for bot in round.named], ",")
+    let asked = std.text.join([quote(bot) for bot in round.asked], ",")
+    let turns = std.text.join([turn_text(turn) for turn in round.turns], ",")
+    "{\"room\":${quote(round.room)},\"seen\":${round.seen},\"left\":${round.left},\"queue\":[$queue],\"named\":[$named],\"asked\":[$asked],\"joiner\":${quote(round.joiner)},\"turns\":[$turns],\"read\":[$read]}\n"
+}
+
+priv fn turn_text(turn: Turn) -> str {
+    let asked = std.text.join([quote(bot) for bot in turn.asked], ",")
+    "{\"bot\":${quote(turn.bot)},\"name\":${quote(turn.name)},\"id\":${quote(turn.id)},\"room\":${quote(turn.room)},\"upto\":${turn.upto},\"handed\":${turn.handed},\"joins\":${turn.joins},\"asked\":[$asked],\"note\":${quote(turn.note)}}"
+}
+
+priv fn turn_in(value: std.json.Value) -> Turn {
+    Turn { bot: text_at(value, "bot"), name: text_at(value, "name"), id: text_at(value, "id"), room: text_at(value, "room"), upto: number_at(value, "upto"), handed: flag_at(value, "handed"), joins: flag_at(value, "joins"), asked: words_at(value, "asked"), note: text_at(value, "note") }
+}
+
+priv fn words_at(value: std.json.Value, key: str) -> Vec<str> {
+    let words: Vec<str> = []
+    if value.get_view(key) is .Some(list) { for at in 0..list.len() { if list.at_view(at) is .Some(word) { words.push((word.as_str() ?? "").clone()) } } }
+    words
 }
 
 /// None when it is no such text.
 fn round_in(text: str) -> Option<Round> {
     let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
     let .Some(value) = parsed else { return .None }
-    let (.Some(queue), .Some(read)) = (value.get_view("queue"), value.get_view("read")) else { return .None }
-    let round = Round { room: text_at(value, "room"), seen: number_at(value, "seen"), left: number_at(value, "left") }
-    for at in 0..queue.len() { if queue.at_view(at) is .Some(bot) { round.queue.push((bot.as_str() ?? "").clone()) } }
+    let (.Some(_), .Some(read)) = (value.get_view("queue"), value.get_view("read")) else { return .None }
+    let round = Round { room: text_at(value, "room"), seen: number_at(value, "seen"), left: number_at(value, "left"), queue: words_at(value, "queue"), named: words_at(value, "named"), asked: words_at(value, "asked"), joiner: text_at(value, "joiner") }
     for at in 0..read.len() {
         let .Some(one) = read.at_view(at) else { continue }
         let (.Some(bot), .Some(count)) = (one.at_view(0), one.at_view(1)) else { continue }
         round.read.push(((bot.as_str() ?? "").clone(), count.as_u64() ?? 0))
     }
-    if value.get_view("turn") is .Some(turn) && text_at(turn, "id") != "" {
-        round.turn = .Some(Turn { bot: text_at(turn, "bot"), name: text_at(turn, "name"), id: text_at(turn, "id"), room: text_at(turn, "room"), upto: number_at(turn, "upto"), handed: flag_at(turn, "handed") })
-    }
+    if value.get_view("turns") is .Some(turns) { for at in 0..turns.len() { if turns.at_view(at) is .Some(turn) && text_at(turn, "id") != "" { round.turns.push(turn_in(turn)) } } }
+    // An older keeper knew only one turn at a time.
+    if value.get_view("turn") is .Some(turn) && text_at(turn, "id") != "" { round.turns.push(turn_in(turn)) }
     .Some(round)
 }
 

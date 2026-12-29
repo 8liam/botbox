@@ -62,8 +62,10 @@ priv const READ_FILE: str = "read.txt"
 /// its machine holds nothing of the person.
 pub const EVERY_SITE: str = "*"
 
-/// The keeper writes this one.
+/// The keeper writes these two. The second names the message that it gives to the bot now, and how long the
+/// talk was before.
 priv const NOW_FILE: str = "now.json"
+priv const HANDING_FILE: str = "handing.txt"
 
 // Messages at a set time. The window writes the first file, and the keeper when it went out last.
 priv const TIMES_FOLDER: str = "times"
@@ -95,6 +97,10 @@ pub const MOST_MEMBERS: u64 = 16
 /// become six in there.
 priv const MOST_NEWS_BYTES: u64 = 200_000
 priv const NEWS_CUT: str = "\n[The rest was too long.]"
+/// What the last of several bots is told that worked side by side.
+priv const JOIN_NOTE: str = "[The app adds this for the person: all that were asked are done now, and their words are above. Give the person one joint answer made of all of them: the best first, each with its price and its address, nothing twice, and then what nobody could check. Do not search again, and name nobody with an @.]"
+/// The same one, when it began so late that the others were done already.
+priv const ALL_ELSE_DONE: str = "The others are done and their words are above. So do your share, and then give the person one joint answer made of all shares: the best first, each with its price and its address, nothing twice, and then what nobody could check. Name nobody with an @."
 /// What a bot answers when it has nothing to add.
 priv const PASS: str = "PASS"
 
@@ -112,6 +118,12 @@ priv const TURNS_USED: str = "The bots have used up their turns. Write again and
 /// What a bot reads below the lines that the person has stopped before it was done with them.
 priv const STOPPED_NOTE: str = "[The person pressed Stop here. Nothing above is to be done any more, unless the person asks for it again.]"
 priv const LEFT_GROUP: str = "Is not in this group any more."
+/// The engine takes 2 MB with everything around the words, and a sign can take six bytes there.
+priv const MOST_MESSAGE_BYTES: u64 = 300_000
+priv const MESSAGE_TOO_LONG: str = "This message is too long for a bot. Give it as a file."
+/// The engine's word for a run that did not come to its end.
+priv const WHY_BROKEN: str = "broken"
+priv const LOST_ANSWER: str = "Its computer was turned off before it answered."
 priv const LOST_TURN: str = "Its computer was turned off in the middle of its turn."
 priv const NO_START: str = "Its computer did not start."
 priv const REFUSED_TURN: str = "Its engine did not take the turn. It may be too old for groups."
@@ -128,6 +140,8 @@ priv const PLACES_FILE: str = "bot.txt"
 priv const TALK_FILE: str = "talk.jsonl"
 /// The bot's side of each group that it is in.
 priv const ROOMS_FOLDER: str = "rooms"
+/// What the engine calls the bot's own talk.
+priv const OWN_ROOM: str = "."
 /// Between the ID of a group and the time of its last clear. No ID has it.
 priv const ROOM_SIGN: str = "-"
 /// Talks that were put away, and how the names of their files end.
@@ -170,9 +184,27 @@ priv const ZONE_FILE: str = "/etc/localtime"
 priv const MAKING_LOG: str = "log.txt"
 priv const DONE_FILE: str = "done.txt"
 priv const STARTED_FILE: str = "started"
+/// Held for as long as the copy is being made.
+priv const MAKING_LOCK: str = "lock"
 
-/// Machines that run at once. One takes 0.7 to 1.5 GB when idle and up to 4.8 GB after hard work.
-pub const MOST_AWAKE: u64 = 2
+/// Machines that run at once, also on a Mac with much memory: each has work for the processor as well.
+pub const MOST_AWAKE: u64 = 4
+/// The same when macOS does not say how much memory is free.
+priv const FEW_AWAKE: u64 = 2
+/// Room for one more machine, and what has to stay free beside it. A bot that browses took 2.3 to 4.1 GB.
+priv const MACHINE_BYTES: u64 = 4_000_000_000
+priv const SPARE_BYTES: u64 = 2_000_000_000
+priv const MEGABYTE: u64 = 1_048_576
+priv const MEMORY_PROGRAM: str = "/usr/sbin/sysctl"
+/// The word of macOS for a memory that is not short.
+priv const CALM: u64 = 1
+/// Between two looks at the memory: while a bot waits for a machine, and else.
+priv const ROOM_PAUSE_NS: u64 = 1_000_000_000
+priv const CALM_PAUSE_NS: u64 = 15_000_000_000
+/// A machine that is younger than this has not yet taken all the memory that it will.
+priv const YOUNG_NS: u64 = 60_000_000_000
+/// No further machine for this long after the Mac has swapped.
+priv const STRAIN_REST_NS: u64 = 60_000_000_000
 /// A machine rests after this long without anything to do.
 priv const REST_AFTER_NS: u64 = 1_200_000_000_000
 /// And after this long when another bot waits for the room. That one has work, and this one has none. It

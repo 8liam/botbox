@@ -12,6 +12,7 @@ pub fn browsers_in(list: std.json.Value) -> Option<Vec<Browser>> {
             name: text_at(one, "name"), asked: if asked == "" { .None } else { .Some(asked) }
             step: if one.get_view("proposal") is .Some(proposal) { step_in(proposal) } else { .None }
             busy: flag_at(one, "busy"), mine: flag_at(one, "mine"), used: if one.get_view("used") is .Some(_) { .Some(number_at(one, "used")) } else { .None }
+            watch: flag_at(one, "watch")
         })
     }
     .Some(browsers)
@@ -38,7 +39,8 @@ priv fn browsers_text(browsers: Vec<Browser>) -> str {
         } else { "null" }
         let asked = if browser.asked is .Some(site) { quote(site) } else { "null" }
         let used = if browser.used is .Some(minute) { ",\"used\":$minute" } else { "" }
-        list.push("{\"name\":${quote(browser.name)},\"asked\":$asked,\"proposal\":$step,\"busy\":${browser.busy},\"mine\":${browser.mine}$used}")
+        let watch = if browser.watch { ",\"watch\":true" } else { "" }
+        list.push("{\"name\":${quote(browser.name)},\"asked\":$asked,\"proposal\":$step,\"busy\":${browser.busy},\"mine\":${browser.mine}$used$watch}")
     }
     "[${std.text.join(list, ",")}]"
 }
@@ -46,14 +48,15 @@ priv fn browsers_text(browsers: Vec<Browser>) -> str {
 pub fn now_text(now: Now) -> str {
     let phase = ""
     for (one, name) in PHASES { if one == now.phase { phase = name.clone() } }
-    "{\"phase\":${quote(phase)},\"note\":${quote(now.note)},\"room\":${quote(now.room)},\"browsers\":${browsers_text(now.browsers)}}\n"
+    let wait = if now.since == 0 { "" } else { ",\"since\":${now.since},\"ahead\":${now.ahead}" }
+    "{\"phase\":${quote(phase)},\"note\":${quote(now.note)}$wait,\"room\":${quote(now.room)},\"browsers\":${browsers_text(now.browsers)}}\n"
 }
 
 /// A file that cannot be read says that the bot rests, which is what holds without a keeper.
 pub fn now_in(text: str) -> Now {
     let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
     let .Some(value) = parsed else { return Now {} }
-    let now = Now { note: text_at(value, "note"), room: text_at(value, "room") }
+    let now = Now { note: text_at(value, "note"), room: text_at(value, "room"), since: number_at(value, "since").to_i64(), ahead: number_at(value, "ahead") }
     let named = text_at(value, "phase")
     for (phase, name) in PHASES { if name == named { now.phase = phase } }
     if value.get_view("browsers") is .Some(list) { now.browsers = browsers_in(list) ?? [] }
