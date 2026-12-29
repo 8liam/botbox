@@ -259,7 +259,7 @@ The first copy is what the machine had before its first run under this rule. Nob
 | A bundle for 15 or 40 percent less than one part of it | 55, 70 |
 | The page itself says "price error" | 60 |
 
-A price that was followed up is no news again until it falls further or was back to normal. When the agent cannot finish, for example because the day's share is used, the odd prices stay news for the next look. Those with 80 points or more that their own page confirms are told at once, with the word that nobody compared them.
+A price that was followed up is no news again until it falls further or was back to normal. When the agent cannot finish, for example because the day's share is used, the odd prices stay news and it rests for three hours, while the looks go on in time. Those with 80 points or more that their own page confirms are told at once, with the word that nobody compared them.
 
 All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. An errand counts as failed from its start until it is done, so a crash or a full disk cannot start it again and again.
 

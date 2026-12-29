@@ -194,8 +194,8 @@ priv fn show_unjudged(folder: str, name: str, address: str, finds: Vec<Candidate
 priv const UNJUDGED: str = "No agent had time to compare this with other shops. Look at the shop before you buy."
 
 /// Follows up what is odd: a second look at each, and then the agent. What the agent could not judge
-/// stays news, unless it is as good as sure.
-priv fn follow_up(bot: Bot, name: str, routine: Routine, odd: Vec<Odd>, mut book: Book, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Problem } {
+/// stays news, unless it is as good as sure. Answers why it did not judge, or an empty text.
+priv fn follow_up(bot: Bot, name: str, routine: Routine, odd: Vec<Odd>, asks: bool, mut book: Book, errand: std.sync.Mutex<Errand>) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Problem } {
     let seconds = look_twice(bot, routine.address, odd)?
     let candidates: Vec<Candidate> = []
     let gone: Vec<Odd> = []
@@ -204,20 +204,23 @@ priv fn follow_up(bot: Bot, name: str, routine: Routine, odd: Vec<Odd>, mut book
     }
     try { note(bot.folder, "routine $name looked twice at ${odd.len()}, ${candidates.len()} still stand")? } catch { error => fail problem_of("the log", error) }
     mark_judged(mut book, gone)
-    if candidates.is_empty() { return }
+    if candidates.is_empty() { return "" }
     let text = errand_text(routine.address, candidates)
-    let judged: Result<str, Problem> = try { if setting(bot.folder, ROUTINE_AGENT_FILE, "plan") == "key" { judge_with_key(bot, name, text)? } else { judge_on_plan(name, routine.address, candidates.len(), text, bot, errand)? } }
+    let judged: Result<str, Problem> = try { if !asks { fail Problem { text: "its agent rests" } } else if setting(bot.folder, ROUTINE_AGENT_FILE, "plan") == "key" { judge_with_key(bot, name, text)? } else { judge_on_plan(name, routine.address, candidates.len(), text, bot, errand)? } }
     match judged {
         .Ok(said) => {
             mark_judged(mut book, [one.odd.clone() for one in candidates])
             if said != "" { tell_finds(bot.folder, name, [candidates[at].clone() for at in named_in(said, candidates.len())], said)? }
+            ""
         }
         .Err(problem) => {
             let sure = candidates.filter({ one => one.odd.score >= SURE_SCORE && one.second == .Stands })
-            if sure.is_empty() || std.tasks.scope_cancelled() { fail Problem { text: problem.text.clone() } }
-            mark_judged(mut book, [one.odd.clone() for one in sure])
-            show_unjudged(bot.folder, name, routine.address, sure, UNJUDGED)?
-            tell_finds(bot.folder, name, sure, UNJUDGED)?
+            if !sure.is_empty() && !std.tasks.scope_cancelled() {
+                mark_judged(mut book, [one.odd.clone() for one in sure])
+                show_unjudged(bot.folder, name, routine.address, sure, UNJUDGED)?
+                tell_finds(bot.folder, name, sure, UNJUDGED)?
+            }
+            problem.text.clone()
         }
     }
 }
@@ -232,11 +235,22 @@ priv fn hunt(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<Erran
     let odd = news_in(odd_things(haul.things, book, now), book)
     try { note(bot.folder, "routine $name read ${haul.things.len()} prices on ${haul.pages} pages in ${(std.sys.Clock.now() - began) / SECOND_NS} s, ${odd.len()} odd")? } catch { error => fail problem_of("the log", error) }
     mark_waiting(mut book, odd)
-    let done: Result<(), Problem> = if odd.is_empty() { .Ok(()) } else { try follow_up(bot, name, routine, odd[0..std.num.min(odd.len(), MOST_ODD)].to_vec(), mut book, errand) }
+    // While its agent rests, only what is as good as sure is followed up.
+    let asks = agent_may_start(routine, now)
+    let due = odd.filter({ one => asks || one.score >= SURE_SCORE })
+    let done: Result<str, Problem> = if due.is_empty() { .Ok("") } else { try follow_up(bot, name, routine, due[0..std.num.min(due.len(), MOST_ODD)].to_vec(), asks, mut book, errand) }
     // The prices are true, whatever became of the odd ones. Nobody wants those of a routine that is gone.
     if routine_names(bot.folder).contains(name) { keep_book(bot.folder, name, book)? }
-    if done is .Err(problem) { fail Problem { text: problem.text.clone() } }
+    let unjudged = match done {
+        .Ok(why) => why.clone()
+        .Err(problem) => fail Problem { text: problem.text.clone() }
+    }
     let after = routine.clone()
+    // The look itself was good, so the next one comes in time. Only the agent rests.
+    if unjudged != "" && asks {
+        after.ask_from = seconds_now() + AGENT_REST_SEC
+        try { note(bot.folder, "no agent judged what routine $name found, $unjudged")? } catch { error => fail problem_of("the log", error) }
+    }
     after.seen = seen_after(routine.seen, haul.things)
     after.looked = now
     after.read = haul.things.len()
@@ -344,7 +358,9 @@ pub fn obey_routine(bot: Bot, words: Vec<str>) -> str needs { std.sys.Fs, std.sy
             }
             "run" => {
                 let routine = load_routine(bot.folder, name)?
-                keep_routine(bot.folder, name, moved(routine, 0, routine.failures))?
+                let now = moved(routine, 0, routine.failures)
+                now.ask_from = 0
+                keep_routine(bot.folder, name, now)?
                 return "$name looks as soon as botbox is up"
             }
             "remove" => {

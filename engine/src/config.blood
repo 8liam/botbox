@@ -356,6 +356,8 @@ pub const ODD_SCORE: u64 = 50
 pub const SURE_SCORE: u64 = 80
 /// How many odd prices one look follows up. The others wait for the next one.
 pub const MOST_ODD: u64 = 5
+/// How long a routine goes on without its agent after one that could not finish.
+pub const AGENT_REST_SEC: u64 = 3 * 3_600
 /// Nobody wants to hear of a price error that saves less than this, in hundredths.
 pub const LEAST_SAVED: u64 = 1_500
 /// How far below the cheapest other shop a price has to be before the person hears of it.

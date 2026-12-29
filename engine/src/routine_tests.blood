@@ -24,6 +24,14 @@ test "missed looks become one" {
     assert is_due(routine_with(900, 1_000_000), 5)
 }
 
+test "an agent that could not finish rests, and the looks go on" {
+    let resting = Routine { ask_from: 100_000, ..routine_with(900, 1000) }
+    assert !agent_may_start(resting, 99_999) && is_due(resting, 1000)
+    assert agent_may_start(resting, 100_000) && agent_may_start(routine_with(900, 1000), 5)
+    assert agent_may_start(resting, 100_000 - AGENT_REST_SEC - 1)
+    assert routine_in(routine_text(resting)) is .Some(read) && read.ask_from == 100_000
+}
+
 test "each failure in a row waits longer, up to a day" {
     let hourly = routine_with(3600, 0)
     assert rest_after(hourly, 0) == 3600
