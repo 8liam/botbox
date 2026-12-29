@@ -525,6 +525,13 @@ priv fn read_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     sending_of(value)
 }
 
+/// What the agent hears when a step was not allowed. `act` is the page's word for it.
+priv fn not_allowed(act: str, answered: bool) -> str {
+    let step = if act.trim() == "" { "this step" } else { quote(short_text(one_line(without_breaks(act)), MAX_CHOICE_BYTES)) }
+    let why = if answered { "and said no" } else { "and did not answer" }
+    "The person was asked to allow $step $why, so it was not done. Nothing is wrong with the page. Do not ask again, and do not try the same in another way. Tell the person that you left out this step because they ${if answered { "said no" } else { "did not answer" }}, and what is missing without it."
+}
+
 /// Shows a step to the person and waits for the answer. Answers what the agent hears instead of the step,
 /// or none when the person said yes. The agent's step has begun before, and is still on afterwards.
 priv fn await_yes(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, sending: Sending, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
@@ -551,7 +558,7 @@ priv fn await_yes(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     let turn = await_turn(client, mut child, mut sitting, key_of(request), windows)?
     note(bot.folder, "person ${if answer == .Some(true) { "allowed" } else if answer == .Some(false) { "refused" } else { "did not answer for" }} a step at ${sitting.veil.cover(sending.site)}")?
     if !turn { return .Some("") }
-    if answer != .Some(true) { return .Some("Nothing was done: ${if answer is .Some(_) { "the person said no" } else { "nobody answered" }}. Do not ask again. Say in your answer what you wanted to send and why.") }
+    if answer != .Some(true) { return .Some(not_allowed(sitting.veil.cover(sending.act), answer is .Some(_))) }
     // The person can say yes to the same again, such as a sign-in an hour later.
     forget_ask(asks, id)
     .None

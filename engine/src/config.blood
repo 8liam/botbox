@@ -399,7 +399,7 @@ pub const WORDS_LIMIT_NS: u64 = 4 * SECOND_NS
 /// How long the desk looks for the thing that a step names, and how much it says of each when several
 /// have that name.
 pub const NAMED_LIMIT_NS: u64 = SECOND_NS
-pub const MAX_CHOICE_BYTES: u64 = 120
+pub const MAX_CHOICE_BYTES: u64 = 200
 pub const PAGE_OLD_MS: u64 = 3000
 /// How much of a page one answer holds, in bytes: of a page alone, and of each of several.
 pub const PAGE_ROOM: u64 = 8000

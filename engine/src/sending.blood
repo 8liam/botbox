@@ -342,9 +342,16 @@ pub fn dialog_sending(text: str, request: std.json.Value) -> Option<Sending> {
     .Some(Sending { site: "", to: "", act: "Yes: $message", names: if asks { ["yes"] } else { [] }, fields, hidden: 0, link: false, submits: asks, method: "script", password: false, search: false, writes: entered != "" || doubts, about: message, mark: "" })
 }
 
-/// All that a person sees of it, as the page of `botbox watch` gets it.
+/// The words on a button or beside a field in one line. A label of several lines has breaks in it that say
+/// nothing. Every other sign stays, so that the person can see it.
+priv fn without_breaks(words: str) -> str {
+    let lines = [line.trim().clone() for line in words.replace("\r", "\n").split("\n") if line.trim() != ""]
+    std.text.join(lines, " ")
+}
+
+/// All that a person sees of it, as the page of `botbox watch` gets it. What is filled in keeps its lines.
 pub fn sending_text(sending: Sending) -> str {
     let fields: Vec<str> = []
-    for (name, value) in sending.fields { fields.push("[${quote(name)},${quote(value)}]") }
-    "{\"site\":${quote(sending.site)},\"to\":${quote(sending.to)},\"act\":${quote(sending.act)},\"fields\":[${std.text.join(fields, ",")}],\"hidden\":${sending.hidden}}"
+    for (name, value) in sending.fields { fields.push("[${quote(without_breaks(name))},${quote(value)}]") }
+    "{\"site\":${quote(sending.site)},\"to\":${quote(sending.to)},\"act\":${quote(without_breaks(sending.act))},\"fields\":[${std.text.join(fields, ",")}],\"hidden\":${sending.hidden}}"
 }

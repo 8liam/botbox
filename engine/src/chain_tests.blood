@@ -79,7 +79,7 @@ test "a step that sends stops the chain until a person says so" {
         let id = if sending is .Some(known) { hex(digest_of(sending_text(known))) } else { "" }
         let steps = "{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"click\",\"on\":\"Send\"},{\"do\":\"open\",\"on\":\"other.example\"}"
         let said = agent_hears(chain(steps, ""), [page.clone(), named(1), "{\"paths\":[\"#b0\"]}", words, page.clone()], [id])?
-        assert said.contains("Step 2 of 3 stopped here: Nothing was done")
+        assert said.contains("Step 2 of 3 was not done: Nothing was done")
         assert !said.contains("clicked")
         // The third step was not done either: only the first one went anywhere.
         assert said.split("went there").len() == 2
@@ -91,7 +91,7 @@ test "a dialog stops the chain and keeps its words" {
     assert tale.broken == ""
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let said = agent_hears(chain("{\"do\":\"click\",\"on\":\"Send\"},{\"do\":\"back\"}", ""), [named(1), "{\"paths\":[\"#b0\"]}", "a dialog"], [])?
-        assert said.contains("Step 1 of 2 stopped here")
+        assert said.contains("Step 1 of 2 was not done")
         assert !said.contains("clicked")
     }
 }

@@ -208,6 +208,8 @@ priv struct Tale {
     parts: Vec<str>
     /// Why it ended before its last step.
     broken: str = ""
+    /// That step was held back and nothing of it was done.
+    held: bool = false
     /// The last step only told something, so the page is no news.
     told: bool = false
     page: Option<Found> = .None
@@ -263,13 +265,19 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
         }
         if known_refusal(bot.folder, text_at(arguments, "url"))? is .Some(why) {
             tale.broken = why
+            tale.held = true
+            // The page before is still there, and reading it again can take long when that one refused too.
+            tale.told = true
             return true
         }
         tale.opened = true
     }
     match carry_out(client, mut child, mut sitting, request, step.tool, arguments, bot, windows, asks, vault)? {
         .Off => return false
-        .Refused { why } => tale.broken = why.clone()
+        .Refused { why } => {
+            tale.broken = why.clone()
+            tale.held = true
+        }
         .Answer { message } => {
             // Covered before it is shortened, or a part of a value could be left.
             let said = sitting.veil.cover(text_of(message))
@@ -457,7 +465,7 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
         } else if !tale.told { tale.page = .None }
         if tale.broken != "" {
             let before = if at == 0 { "" } else { " The steps before it are done." }
-            tale.parts.push("Step ${at + 1} of ${deeds.len()} stopped here: ${tale.broken.trim()}.$before".replace("..", "."))
+            tale.parts.push("Step ${at + 1} of ${deeds.len()} ${if tale.held { "was not done" } else { "stopped here" }}: ${tale.broken.trim()}.$before".replace("..", "."))
             break
         }
     }
