@@ -35,6 +35,8 @@ pub enum Block {
     Rule
     Code { language: str, text: str }
     Table { sides: Vec<Side>, rows: Vec<Vec<Vec<Words>>> }
+    /// Lines that each begin with a name in bold and a colon: the names, and what is said of each.
+    Named { rows: Vec<(Vec<Words>, Vec<Words>)> }
     /// What follows stands in a quote, until its end.
     Quote
     QuoteEnd
@@ -83,6 +85,61 @@ pub fn blocks_of(markdown: str) -> Vec<Block> {
         }
     })
     blocks
+}
+
+/// Two or more names in a row, each with a colon and something behind it, become rows of two columns. They
+/// can be paragraphs of their own or the lines of one. Lists stay as they are.
+fn with_names(blocks: Vec<Block>) -> Vec<Block> {
+    let all: Vec<Block> = []
+    let depth: u64 = 0
+    for block in blocks {
+        if block is .Item { first: true, .. } { depth += 1 }
+        if block is .ListEnd { depth = depth.saturating_sub(1) }
+        if depth == 0 && block is .Paragraph { words, .. } && named_lines(words) is .Some(rows) {
+            if !all.is_empty() && all[all.len() - 1] is .Named { rows: before } {
+                let longer = before.clone()
+                longer.append_cloned(rows)
+                all[all.len() - 1] = .Named { rows: longer }
+            } else { all.push(.Named { rows: rows.clone() }) }
+            continue
+        }
+        all.push(block.clone())
+    }
+    // One alone is a sentence.
+    for at in 0..all.len() { if all[at] is .Named { rows } && rows.len() == 1 { all[at] = .Paragraph { words: as_sentence(rows[0]), tight: false } } }
+    all
+}
+
+fn as_sentence(row: (Vec<Words>, Vec<Words>)) -> Vec<Words> {
+    let words = row.0.clone()
+    words.push(Words { text: ":", strong: true })
+    words.push(Words { text: " " })
+    words.append_cloned(row.1)
+    words
+}
+
+/// The name and the rest of each line, when all lines of a paragraph are of that kind.
+priv fn named_lines(words: Vec<Words>) -> Option<Vec<(Vec<Words>, Vec<Words>)>> {
+    let lines: Vec<Vec<Words>> = [[]]
+    for one in words { if one.text == LINE_BREAK { lines.push([]) } else { lines[lines.len() - 1].push(one.clone()) } }
+    let rows: Vec<(Vec<Words>, Vec<Words>)> = []
+    for line in lines { rows.push(named_line(line)?) }
+    .Some(rows)
+}
+
+priv fn named_line(line: Vec<Words>) -> Option<(Vec<Words>, Vec<Words>)> {
+    if line.len() < 2 || !line[0].strong || line[0].link.is_some() || line[0].code { return .None }
+    let (name, next) = (line[0].text.trim_end().clone(), line[1].text.clone())
+    let rest = line[1..].to_vec()
+    // The colon stands within the bold words, or right behind them.
+    let named = if name.ends_with(":") { name[..name.len() - 1].clone() } else if next.starts_with(":") && !line[1].strong {
+        rest[0].text = next[1..].clone()
+        name.clone()
+    } else { return .None }
+    rest[0].text = rest[0].text.trim_start().clone()
+    if rest[0].text == "" { rest = rest[1..].to_vec() }
+    if named.trim() == "" || rest.is_empty() { return .None }
+    .Some(([Words { text: named, ..line[0].clone() }], rest))
 }
 
 priv fn marker_of(task: md.TaskState, mut numbers: Vec<Option<u64>>) -> Marker {

@@ -24,7 +24,7 @@ pub const RADIUS: f32 = 8.0
 /// Cards in the conversation.
 pub const RADIUS_CARD: f32 = 12.0
 /// The composer, dialogs, messages and the details card.
-pub const RADIUS_LARGE: f32 = 16.0
+pub const RADIUS_LARGE: f32 = 14.0
 
 pub const ICON_SMALL: f32 = 14.0
 pub const ICON: f32 = 16.0
@@ -34,4 +34,4 @@ pub const HAIRLINE: f32 = 1.0
 pub const CONTROL_TINY: f32 = 20.0
 pub const CONTROL_SMALL: f32 = 24.0
 pub const CONTROL: f32 = 28.0
-pub const CONTROL_LARGE: f32 = 32.0
+pub const CONTROL_LARGE: f32 = 36.0

@@ -56,13 +56,13 @@ fn draw_times(app: App, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let times = app.seen.more.times
-    v.col("times", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+    v.col("times", part_box(width)) { mut v =>
         v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v =>
             heading(kit, TIMES, mut v)
             v.spacer("space", .Fill, .Fixed(0.0))
             botbox.widgets.icon_button(mut v, kit, "new", botbox.widgets.IconButton { icon: .Plus, tip: .BelowEnd }, NEW_TIMED, .NewTimed)
         }
-        if times.is_empty() { botbox.widgets.line(mut v, kit, "none", NO_TIMES, botbox.widgets.Line { color: colors.dim, max_w: width }) }
+        if times.is_empty() { botbox.widgets.paragraph(mut v, kit, "none", NO_TIMES, botbox.widgets.Line { color: colors.dim }) }
         for timed in times {
             v.row(timed.name, ui.Box { h: .Fixed(WATCH_ROW), gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
                 let room = width - TIMED_BUTTONS

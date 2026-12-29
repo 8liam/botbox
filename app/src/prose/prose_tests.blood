@@ -171,3 +171,25 @@ test "a new line that a person typed stays one, and code stays as it is" {
         assert typed_page("- a\n- b", dark(), 400.0).height == page_of("- a\n- b", dark(), 400.0).height
     }
 }
+
+test "names in bold with a colon stand beside what is said of them" {
+    provide { Letters.Columns(LETTER) } {
+        let text = "**Demo:** a leaky one\n**Signal**: finds real leaks\n\n**To get eyes:** open it"
+        let page = page_of(with_breaks(text), dark(), 600.0)
+        let column = 11.0 * LETTER + NAMES_GAP
+        let xs = [written.at.x for written in page.texts]
+        assert xs == [0.0, column, 0.0, column, 0.0, column]
+        assert page.all_text() == "Demo: a leaky one\n\nSignal: finds real leaks\n\nTo get eyes: open it"
+        // Without room they are paragraphs, and one alone always is.
+        assert page_of(with_breaks(text), dark(), 200.0).texts[1].at.x < NAMES_MIN
+        assert with_names(blocks_of("**Demo:** a leaky one")).len() == 1 && page_of("**Demo:** a leaky one", dark(), 600.0).all_text() == "Demo: a leaky one"
+        assert with_names(blocks_of("- **a:** b\n- **c:** d")) == blocks_of("- **a:** b\n- **c:** d")
+    }
+}
+
+test "a line in bold is a heading" {
+    provide { Letters.Columns(LETTER) } {
+        let page = page_of("**How it works**\n\nIt runs.", dark(), 600.0)
+        assert page.texts[0].font == dark().font(.Heading3, .Semibold) && page.texts[1].at.y == dark().line_height(.Heading3) + HEADING_AFTER
+    }
+}

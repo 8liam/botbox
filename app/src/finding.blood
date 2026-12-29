@@ -121,7 +121,7 @@ fn draw_find(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let .Some(now) = app.finding else { return }
     let count = now.places.len()
     let words = if now.field.text().is_empty() { "" } else if count == 0 { FIND_NONE } else { "${now.at + 1}/$count" }
-    botbox.widgets.at(mut v, "find-place", 0.0, (TOPBAR - botbox.widgets.FIND_HEIGHT) / 2.0, layout.paper_w, botbox.widgets.FIND_HEIGHT) { mut v =>
+    botbox.widgets.at(mut v, "find-place", 0.0, (PAPER_GAP + TOPBAR - botbox.widgets.FIND_HEIGHT) / 2.0, layout.paper_w, botbox.widgets.FIND_HEIGHT) { mut v =>
         v.stack("find-stack", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(botbox.widgets.FIND_HEIGHT) }) { mut v =>
             botbox.widgets.find_bar(mut v, app.kit, "find", layout.paper_w, now.field, botbox.widgets.FindLook { placeholder: FIND_HINT, count: words, steps: count > 1 }) { move event => .Find { event } }
         }

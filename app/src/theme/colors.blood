@@ -24,6 +24,8 @@ pub struct Colors {
     /// Around fields and outline buttons.
     pub field_edge: ui.Color
     pub field: ui.Color
+    /// A button with a border.
+    pub outline: ui.Color
 
     pub ink: ui.Color
     /// Long text.
@@ -44,11 +46,9 @@ pub struct Colors {
     /// Under the pointer, on `raised`.
     pub raised_hover: ui.Color
     pub raised_pressed: ui.Color
-    /// A bot under the pointer, and the open one, which has the colour of the paper.
+    /// A bot under the pointer, and the open one.
     pub row_hover: ui.Color
     pub row_open: ui.Color
-    /// Around the open bot.
-    pub row_edge: ui.Color
 
     pub primary: ui.Color
     pub primary_hover: ui.Color
@@ -93,6 +93,8 @@ pub fn Colors.of(palette: botbox.look.Palette, appearance: botbox.look.Appearanc
     let dim = named(palette, .Dim)
     let edge = named(palette, .Edge)
     let open = named(palette, .Active)
+    // Around what is typed in and what floats.
+    let strong_edge = ui.Color.over_srgb(edge, ink, if dark { 0.075 } else { 0.06 })
     let info = named(palette, .Blue)
     let success = named(palette, .Green)
     let warning = named(palette, .Gold)
@@ -103,27 +105,27 @@ pub fn Colors.of(palette: botbox.look.Palette, appearance: botbox.look.Appearanc
         base
         sidebar
         raised
-        nap: ui.Color.over_srgb(sidebar, ink, if dark { 0.09 } else { 0.0 })
+        nap: ui.Color.over_srgb(sidebar, ink, if dark { 0.05 } else { 0.0 })
         inset: if dark { ui.Color.over_srgb(base, ink, 0.025) } else { raised }
         bubble: ui.Color.over_srgb(base, ink, 0.052)
         edge
-        raised_edge: edge
-        field_edge: edge
+        raised_edge: strong_edge
+        field_edge: strong_edge
         field: raised
+        outline: if dark { ui.Color.over_srgb(base, ink, 0.052) } else { raised }
         ink
-        prose: ui.Color.over_srgb(base, ink, 0.9)
+        prose: ink
         soft: ui.Color.over_srgb(raised, ink, 0.8)
         dim
         faint: ui.Color.over_srgb(base, dim, 0.72)
-        icon: ui.Color.over_srgb(sidebar, dim, 0.85)
+        icon: dim
         link: info
         hover: ui.Color.over_srgb(base, ink, if dark { 0.08 } else { 0.05 })
         pressed: ui.Color.over_srgb(base, ink, if dark { 0.12 } else { 0.08 })
         raised_hover: ui.Color.over_srgb(raised, ink, if dark { 0.08 } else { 0.045 })
         raised_pressed: ui.Color.over_srgb(raised, ink, if dark { 0.12 } else { 0.075 })
-        row_hover: ui.Color.over_srgb(sidebar, ink, if dark { 0.11 } else { 0.036 })
+        row_hover: ui.Color.over_srgb(sidebar, ink, if dark { 0.05 } else { 0.03 })
         row_open: open
-        row_edge: edge
         primary: named(palette, .Primary)
         primary_hover: named(palette, .PrimaryHover)
         on_primary: named(palette, .OnPrimary)
@@ -144,7 +146,7 @@ pub fn Colors.of(palette: botbox.look.Palette, appearance: botbox.look.Appearanc
         added_wash: named(palette, .Add)
         removed_wash: named(palette, .Del)
         code: ui.Color.over_srgb(base, ink, 0.052)
-        inline_code: ui.Color.over_srgb(base, ink, 0.1)
+        inline_code: ui.Color.over_srgb(base, ink, 0.052)
         selection: ui.Color.over_srgb(raised, info, if dark { 0.45 } else { 0.22 })
         scrollbar: ui.Color.over_srgb(base, ink, if dark { 0.36 } else { 0.15 })
         scrollbar_hover: ui.Color.over_srgb(base, ink, if dark { 0.45 } else { 0.25 })

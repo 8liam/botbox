@@ -143,6 +143,7 @@ test "a step that is not over yet is told as going on" {
     assert deed_words("app_open", false).0 == "Opened"
     assert deed_words("browser_do", false).0 == "Used the browser"
     assert deed_words("browser_resize", true).0 == "resize"
+    assert short_address("https://shop.example/a") == "shop.example/a" && short_address("http://shop.example") == "http://shop.example"
 }
 
 priv fn lines_since(first: i64) -> Vec<botbox.bots.Part> { [botbox.bots.Part { at, piece: .Bot { text: "Line $at" } } for at in first..80] }

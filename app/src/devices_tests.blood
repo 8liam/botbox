@@ -22,14 +22,12 @@ priv fn open_afar(contact: botbox.bots.Contact, setup: botbox.bots.Setup) -> App
     app
 }
 
-priv fn words_of(parts: Vec<Phrase>) -> str { std.text.join([match part { .Words(text) => text.clone(), .Name { name, .. } => name.clone() } for part in parts], "") }
-
 test "a bot on a Mac that is off is away, and the message for it stays in the box" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = open_afar(.Off, .Ready)
         let two = app.seen.bots[1].clone()
         assert app.place_of(two) == .Away && app.words_about_bot(two) == CUT_OFF && app.mac_of(two.id) == "book" && app.mac_of("one") == ""
-        assert words_of(app.lost_words(app.seen.bots)) == "Two and One are on book, which cannot be reached now."
+        assert [bot.id.clone() for bot in app.away()] == ["one", "nBook2:two", "nBook2:three"] && app.time_of(two) == ""
         app.text.set_text("hello")
         app.inbox.push(.Send)
         app.turn(2 * TICK, LATER)
@@ -38,13 +36,6 @@ test "a bot on a Mac that is off is away, and the message for it stays in the bo
         app.inbox.push(.Send)
         app.turn(3 * TICK, LATER)
         assert app.orders == [botbox.bots.Order.Say { id: "nBook2:two", text: "hello" }] && app.text.text() == ""
-    }
-}
-
-test "two bots with one name are told apart" {
-    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
-        let app = open_afar(.Here, .Ready)
-        assert [app.called(bot) for bot in app.seen.bots] == ["One", "Two", "One on book"]
     }
 }
 

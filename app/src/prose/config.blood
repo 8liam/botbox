@@ -2,15 +2,23 @@
 namespace botbox.prose
 
 /// Between paragraphs, lists, tables and code.
-priv const BLOCK_GAP: f32 = 10.0
-priv const HEADING_BEFORE: f32 = 20.0
+priv const BLOCK_GAP: f32 = 15.0
+priv const HEADING_BEFORE: f32 = 16.0
 priv const HEADING_AFTER: f32 = 8.0
-priv const ITEM_GAP: f32 = 4.0
+priv const ITEM_GAP: f32 = 5.0
+/// Paragraphs that begin with a name in bold and a colon: the least and the most that the names take, as
+/// points and as a share of the page, and how wide the page has to be for it.
+priv const NAMES_MIN: f32 = 108.0
+priv const NAMES_SHARE: f32 = 0.35
+priv const NAMES_GAP: f32 = 16.0
+priv const NAMES_ROOM: f32 = 380.0
+priv const NAMES_BETWEEN: f32 = 10.0
 priv const RULE_GAP: f32 = 16.0
 /// How far text in a list stands in.
-priv const LIST_INDENT: f32 = 22.0
+priv const LIST_INDENT: f32 = 28.0
 /// Between the number or the dot and the text.
-priv const MARKER_GAP: f32 = 8.0
+priv const MARKER_GAP: f32 = 10.0
+priv const BULLET_GAP: f32 = 14.0
 priv const TASK_SIZE: f32 = 13.0
 priv const BULLET_SIZE: f32 = 4.0
 priv const QUOTE_INDENT: f32 = 14.0

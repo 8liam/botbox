@@ -139,25 +139,36 @@ on it is like a typed one: the same limits, the same approvals.
 
 ## The list of bots
 
-The list reads like a standup: each bot says a line. Its words come from the last message, cut by a
+Each bot and group has a card in the list, with its name, a time and up to two lines of text. Its words come from the last message, cut by a
 fixed rule, from what the bot does now, or from its next price watch. No model is asked for them, so
 the list uses nothing of the plan.
 
 From the top to the bottom:
 
-1. Bots that wait for the person or could not start, with "Needs input" or "Failed" at the top right.
+1. Bots that wait for the person or could not start. "Needs input" or "Failed" stands in place of the time.
 2. Bots that are done and whose last word the person has not seen.
 3. Bots at work or in line, in grey.
 4. Groups, each with who spoke last and what. The name has no colour of its own.
-5. One sentence with the names of all the others and when each comes back. A click on a name opens it,
-   and the open bot has a line of its own below the sentence instead.
+5. All the others. First those that will do something by themselves, the soonest at the top: each shows
+   when, such as "tomorrow", and says "Asleep until then". Bots of a Mac that does not answer come last.
 
-A bot moves into the sentence when the person goes on from it to another one. At the foot stands how
+A bot moves down to the others when the person goes on from it to another one. At the foot stands how
 full each plan is, as the bots last heard. The list has no field to type in: answers belong in the
 chat.
 
-Each bot has one of eight characters, picked from its ID, and its name has the colour of that
-character. With more than eight bots some share one. The eyes are closed while its computer is off.
+Each bot is a ghost in one of eight colours, picked from its ID, and its name has the same colour. With
+more than eight bots some share one. The eyes are closed while its computer is off.
+
+## The chat and the column beside it
+
+What a bot does stands in a card with one line for each step: what it did, and to which page, words or
+command. While the bot works, the head of the card says for how long, and the card shows its last three
+steps. A click on the head shows all of them, and a click on a step what came back.
+
+Lines of an answer that each begin with a bold name and a colon become two columns, the names at the left.
+
+The column at the right shows the bot's browser with "Take over" above it, then the scheduled messages,
+the price watches, the facts about the bot and its job. The button at the end of the top bar hides it.
 
 ## Groups
 
@@ -338,7 +349,7 @@ second when the person is away, and at once when another chat is opened.
 |---|---|
 | Cmd+N | new bot |
 | Cmd+Shift+N | new group |
-| Cmd+1 to 9 | opens a bot or a group, in the order of the list from the top, with the sentence last |
+| Cmd+1 to 9 | opens a bot or a group, in the order of the list from the top |
 | Cmd+Shift+] and [ | the next one and the one before |
 | Cmd+E | edits the open bot or group |
 | Cmd+O | puts the text of a file into the message box |

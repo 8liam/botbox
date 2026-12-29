@@ -60,7 +60,7 @@ test "a bot that needs input is told of at once, without what it wants to send" 
         let calm = bot_that_asks("a lamp")
         calm.bots[0].now.browsers = []
         let _ = after(mut app, mut tidings, 1, calm)
-        assert after(mut app, mut tidings, 2, bot_that_asks("a secret")) == ["One: wants to press a button at shop.example."]
+        assert after(mut app, mut tidings, 2, bot_that_asks("a secret")) == ["One: Wants to press a button at shop.example."]
         assert after(mut app, mut tidings, 3, bot_that_asks("a secret")).is_empty()
         // The keeper is gone for a moment.
         let gone = bot_that_asks("a secret")
@@ -70,7 +70,7 @@ test "a bot that needs input is told of at once, without what it wants to send" 
         let next = bot_that_asks("a secret")
         next.bots[0].now.browsers[0].step = .None
         next.bots[0].now.browsers[0].asked = .Some("shop.example")
-        assert after(mut app, mut tidings, 6, next) == ["One: needs you at shop.example."]
+        assert after(mut app, mut tidings, 6, next) == ["One: Needs you at shop.example."]
     }
 }
 

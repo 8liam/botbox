@@ -9,12 +9,6 @@ priv fn bot_named(id: str, said: str, next: Option<i64> = .None) -> botbox.bots.
     botbox.bots.Bot { id: id.clone(), name: id.upper(), job: "", model: "", sites: [], now: botbox.bots.Now {}, unsent: [], last: said.clone(), last_by: .Bot, last_at: 5, next }
 }
 
-priv fn text_of(phrases: Vec<Phrase>) -> str {
-    let text = ""
-    for phrase in phrases { match phrase { .Words(words) => text.push(words), .Name { name, .. } => text.push(name) } }
-    text
-}
-
 test "a line leaves out the opener and stops after a short sentence" {
     assert brief("On it. Two match so far. Harbour Power is next.") == "Two match so far. Harbour Power is next."
     assert brief("Basil seeds are back at Fennmark, $$2.90 a packet. Sow them indoors from late February.") == "Basil seeds are back at Fennmark, $$2.90 a packet."
@@ -41,13 +35,13 @@ test "a bot at work without a message of the person has no empty quotes" {
     let bot = bot_named("a", "")
     bot.now.phase = .Working
     bot.last_by = .Nobody
-    assert words_about(bot) == "is at work."
+    assert words_about(bot) == "At work."
 }
 
 test "a bot that asks says so in our words, not in those of the page" {
     let bot = bot_that_asks("a lamp").bots[0].clone()
     assert place_of_bot(bot, 99) == .Calls
-    assert words_about(bot) == "wants to press a button at shop.example."
+    assert words_about(bot) == "Wants to press a button at shop.example."
 }
 
 test "when a bot is back, on the clock of the wall" {
@@ -62,12 +56,17 @@ test "when a bot is back, on the clock of the wall" {
     assert back_words(.Some(TUESDAY + 240 * HOUR), TUESDAY, 0) == "in 10 days"
 }
 
-test "bots that are away share a sentence" {
-    let day = 24 * HOUR
-    let bots: Vec<botbox.bots.Bot> = [bot_named("a", ""), bot_named("b", "", .Some(TUESDAY + 2 * day)), bot_named("c", "", .Some(TUESDAY + HOUR)), bot_named("d", "", .Some(TUESDAY + 2 * day + 1))]
-    assert text_of(away_words(bots, TUESDAY, 0)) == "C is back at 3:00 and B and D on Thursday. A has nothing planned."
-    assert text_of(away_words([bots[0].clone(), bots[0].clone()], TUESDAY, 0)) == "A and A have nothing planned."
-    assert text_of(away_words([], TUESDAY, 0)) == ""
+test "a bot that comes back by itself says when, and the next one stands first" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(botbox.bots.Seen { bots: [bot_named("a", "Nothing."), bot_named("b", "Nothing.", .Some(TUESDAY + 48 * HOUR)), bot_named("c", "Nothing.", .Some(TUESDAY + HOUR)), bot_named("d", "One new.", .Some(TUESDAY + HOUR))] })
+        app.wall_ns = TUESDAY * SECOND_NS.to_i64()
+        for at in 0..3u64 { app.seen.bots[at].read_at = 5 }
+        app.seen.bots[3].last_at = app.wall_ns - 120 * SECOND_NS.to_i64()
+        assert [bot.id.clone() for bot in app.away()] == ["c", "b", "a"]
+        let lines = [(app.time_of(bot), app.words_about_bot(bot)) for bot in app.seen.bots[1..]]
+        assert lines == [("Thursday", ASLEEP), ("3:00", ASLEEP), ("2m", "One new.")]
+    }
 }
 
 test "eight bots have eight characters, and more share them" {

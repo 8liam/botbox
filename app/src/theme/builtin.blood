@@ -10,44 +10,44 @@ pub fn builtin_palettes() -> botbox.look.BuiltInPalettes {
 
 priv fn dark_value(name: botbox.look.ColorName) -> u32 {
     match name {
-        .Base => 0x171717
-        .Panel => 0x0d0d0d
-        .Raised => 0x171717
-        .Edge => 0x2e2e2e
-        .Ink => 0xf1f1f1
-        .Dim => 0x999999
-        .Blue => 0x5b9dff
-        .Active => 0x171717
+        .Base => 0x19191c
+        .Panel => 0x0e0e10
+        .Raised => 0x1f1f23
+        .Edge => 0x2b2b33
+        .Ink => 0xefeff2
+        .Dim => 0xa8a8b2
+        .Blue => 0x88b6ff
+        .Active => 0x242428
         .Green => 0x00d492
         .Red => 0xff6467
         .Add => 0x06241a
         .Del => 0x2b1012
         .Gold => 0xffb900
         .Orange => 0xd97757
-        .Primary => 0xf1f1f1
-        .PrimaryHover => 0xd2d2d2
-        .OnPrimary => 0x171717
+        .Primary => 0xefeff2
+        .PrimaryHover => 0xd4d4dc
+        .OnPrimary => 0x19191c
     }
 }
 
 priv fn light_value(name: botbox.look.ColorName) -> u32 {
     match name {
         .Base => 0xffffff
-        .Panel => 0xf3f3f3
+        .Panel => 0xf4f4f6
         .Raised => 0xffffff
-        .Edge => 0xe2e2e2
-        .Ink => 0x191919
-        .Dim => 0x666666
+        .Edge => 0xe3e3e8
+        .Ink => 0x1a1a1d
+        .Dim => 0x63636d
         .Blue => 0x0a66e8
-        .Active => 0xffffff
+        .Active => 0xe8e8ec
         .Green => 0x007a55
         .Red => 0xc10007
         .Add => 0xe3f6ee
         .Del => 0xfde8e8
         .Gold => 0xbb4d00
         .Orange => 0xd97757
-        .Primary => 0x191919
-        .PrimaryHover => 0x393939
+        .Primary => 0x1a1a1d
+        .PrimaryHover => 0x3a3a40
         .OnPrimary => 0xffffff
     }
 }

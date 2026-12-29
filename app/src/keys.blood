@@ -7,7 +7,7 @@ fn App.in_line(app: App) -> Vec<str> {
     let ids: Vec<str> = []
     for place in [Place.Calls, Place.News, Place.Busy] { for bot in app.bots_at(place) { ids.push(bot.id.clone()) } }
     for group in app.seen.groups { ids.push(group.id.clone()) }
-    for part in away_words(app.bots_at(.Away), app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead) { if part is .Name { id, .. } { ids.push(id.clone()) } }
+    for bot in app.away() { ids.push(bot.id.clone()) }
     ids
 }
 

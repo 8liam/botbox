@@ -101,10 +101,10 @@ test "what the list says about a group" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = open_group()
         let group = app.seen.groups[0].clone()
-        assert app.words_about_group(group) == "One wants to press a button at shop.example."
+        assert app.words_about_group(group) == "One: Wants to press a button at shop.example."
         app.seen.bots[0].now.browsers = []
-        assert app.words_about_bot(app.seen.bots[0]) == "is at work in \"Trip\"."
-        assert app.words_about_group(group) == "waits for its first message."
+        assert app.words_about_bot(app.seen.bots[0]) == "At work in \"Trip\"."
+        assert app.words_about_group(group) == "Waits for its first message."
         group.last = "A boat?"
         group.last_by = .Person
         assert app.words_about_group(group) == "One is at work on \"A boat?\""

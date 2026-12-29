@@ -139,7 +139,7 @@ test "the right button on a text field cuts, copies and pastes there" {
         let app = test_app()
         app.see(full_list())
         app.text.set_text("two lamps")
-        let menu: Msg = .Text { heard: botbox.input.Heard { event: .Menu { x: 32.0, y: 4.0 }, rect: ui.Rect.zero() } }
+        let menu: Msg = .Text { heard: botbox.input.Heard { event: .Menu { x: 24.0, y: 4.0 }, rect: ui.Rect.zero() } }
         app.inbox.push(menu.clone())
         app.turn(app.now_ns + 1, 0)
         assert [choice.title.clone() for choice in app.choices] == [SELECT_ALL]

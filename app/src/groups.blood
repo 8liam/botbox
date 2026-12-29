@@ -37,9 +37,9 @@ priv fn asking(bot: botbox.bots.Bot, turn: botbox.bots.Turn) -> Vec<botbox.bots.
 
 /// What the list says about a bot. Its last message has nothing to do with its work for a group.
 fn App.words_about_bot(app: App, bot: botbox.bots.Bot) -> str {
-    if bot.now.phase == .Working && !bot.asks() && app.group_at_work(bot.id) is .Some(group) { return "is at work in \"${botbox.bots.plain(group.name)}\"." }
+    if bot.now.phase == .Working && !bot.asks() && app.group_at_work(bot.id) is .Some(group) { return "At work in \"${botbox.bots.plain(group.name)}\"." }
     if !app.can_reach(bot.id) { return CUT_OFF }
-    words_about(bot)
+    if app.sleeps(bot) { ASLEEP } else { words_about(bot) }
 }
 
 /// The bot that asks the person for something in its turn.
@@ -60,10 +60,10 @@ fn App.bots_of(app: App, group: botbox.bots.Group) -> Vec<botbox.bots.Bot> {
     bots
 }
 
-/// The words after the name of a group.
+/// What the list says of a group under its name.
 fn App.words_about_group(app: App, group: botbox.bots.Group) -> str {
     if !app.can_reach(group.id) { return CUT_OFF }
-    if app.asking_in(group) is .Some(bot) { return "${botbox.bots.plain(bot.name)} ${words_about(bot)}" }
+    if app.asking_in(group) is .Some(bot) { return "${botbox.bots.plain(bot.name)}: ${words_about(bot)}" }
     let said = brief(botbox.bots.plain(group.last))
     match group.last_by {
         .Bot => "${botbox.bots.plain(group.last_name)}: $said"
@@ -71,7 +71,7 @@ fn App.words_about_group(app: App, group: botbox.bots.Group) -> str {
             let names = [botbox.bots.plain(turn.name) for turn in app.turns_on(group)]
             if names.is_empty() { "You: $said" } else { "${who_are(names)} at work on \"$said\"" }
         }
-        .Nobody => if group.unsent.is_empty() { "waits for its first message." } else { "has your message." }
+        .Nobody => if group.unsent.is_empty() { "Waits for its first message." } else { "Has your message." }
     }
 }
 

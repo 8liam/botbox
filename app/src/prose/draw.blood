@@ -63,7 +63,7 @@ priv fn paint_shape<Msg>(mut v: ui.View<Msg>, kit: botbox.widgets.Kit, shape: Sh
         .CodeBlock => ui.PaintRect { at: shape.at, fill: colors.code, radius: botbox.theme.RADIUS_ROW }
         .Rule => ui.PaintRect { at: shape.at, fill: colors.edge }
         .QuoteBar => ui.PaintRect { at: shape.at, fill: colors.field_edge }
-        .Bullet => ui.PaintRect { at: shape.at, fill: colors.faint, radius: BULLET_SIZE / 2.0 }
+        .Bullet => ui.PaintRect { at: shape.at, fill: colors.ink, radius: BULLET_SIZE / 2.0 }
         .Stroke(ink) => ui.PaintRect { at: shape.at, fill: ink_color(ink, kit) }
         .Task { done } => ui.PaintRect {
             at: shape.at, fill: if done { colors.primary } else { colors.field }, radius: botbox.theme.RADIUS_SMALL
