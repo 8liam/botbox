@@ -21,7 +21,7 @@ priv const SCRIPT_GUARD: str = r#"async (element) => {
       Object.defineProperty(owner, name, { ...kept, value: now });
       undo.push(() => { if (owner[name] === now) Object.defineProperty(owner, name, kept); });
     };
-    const asks = way => /^(get|head)$/i.test(String(way || 'GET')), always = () => true;
+    const asks = way => /^(get|head|options)$/i.test(String(way || 'GET')), always = () => true;
     watch(window, 'fetch', ([what, how]) => !asks((how && how.method) || (what && what.method)));
     watch(XMLHttpRequest.prototype, 'open', ([way]) => !asks(way));
     watch(Navigator.prototype, 'sendBeacon', always);
@@ -33,15 +33,19 @@ priv const SCRIPT_GUARD: str = r#"async (element) => {
     Object.defineProperty(window, AT, { value: state, configurable: true });
   }
   const state = window[AT], before = state.held;
+  // A script can wait for what never comes.
+  state.timer = setTimeout(() => state.end(), MOST);
   try {
     const value = (0, eval)('(' + source.trim().replace(/;+$/, '') + '\n)\n//# sourceURL=' + MARK);
     const result = await (typeof value === 'function' ? (element ? value(element) : value()) : value);
     if (state.held > before) throw new Error(words);
     return result;
-  } finally { state.timer = setTimeout(() => state.end(), STAY); }
+  } finally { clearTimeout(state.timer); state.timer = setTimeout(() => state.end(), STAY); }
 }"#
 /// How long after its end a script is still held, in milliseconds. It can have set a timer.
 priv const SCRIPT_STAY_MS: u64 = 5000
+/// How long a script that does not end is held.
+priv const SCRIPT_MOST_MS: u64 = 120_000
 
 /// The step as the browser gets it: a script goes in under guard, everything else as it came. `line` is
 /// the whole message.
@@ -52,7 +56,7 @@ pub fn guarded_step(tool: str, line: str) -> str {
     let .Some(params) = request.get_view("params") else { return line.clone() }
     let .Some(arguments) = params.get_view("arguments") else { return line.clone() }
     // The script goes in last, so that no word of it is taken for a place to fill.
-    let script = SCRIPT_GUARD.replace("WORDS_LINE", "words = ${quote(SCRIPT_REFUSED)}").replace("STAY", "$SCRIPT_STAY_MS").replace("SOURCE_LINE", "source = ${quote(text_at(arguments, "function"))}")
+    let script = SCRIPT_GUARD.replace("WORDS_LINE", "words = ${quote(SCRIPT_REFUSED)}").replace("STAY", "$SCRIPT_STAY_MS").replace("MOST)", "$SCRIPT_MOST_MS)").replace("SOURCE_LINE", "source = ${quote(text_at(arguments, "function"))}")
     let kept: Vec<str> = ["\"function\":${quote(script)}"]
     for name in ["element", "target", "ref"] { if arguments.get_view(name) is .Some(value) { kept.push("${quote(name)}:${value.encode()}") } }
     "{\"jsonrpc\":\"2.0\",\"id\":${key_of(request)},\"method\":\"tools/call\",\"params\":{\"name\":\"browser_evaluate\",\"arguments\":{${std.text.join(kept, ",")}}}}"

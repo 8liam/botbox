@@ -221,13 +221,15 @@ Before a click, a drag, a key, a choice in a list or a typed text with Enter or 
 
 - a password field is filled and the step submits it, or presses any button beside it,
 - the step sends what was filled in by POST or by a script, unless every text in it is a search. Without a form, the fields right beside the button count,
-- one of the names of the button begins with a word such as pay, buy, order, delete, send, post, subscribe or sign in, in English, German, French, Spanish, Italian, Portuguese, Dutch, Japanese or Chinese. Its words, its label for screen readers, its title and the names of its pictures all count. For a button that only says yes, the title of its dialog counts,
+- one of the names of the button begins with a word such as pay, buy, order, delete, send, post, subscribe or sign in, in English, German, French, Spanish, Italian, Portuguese, Dutch, Japanese or Chinese. Its words, its label for screen readers, its title and the names of its pictures all count. Enter in a field counts as the button that sends the form. For a button that only says yes, the title of its dialog counts,
 - a list or a box to tick sends its form by itself, as far as the page shows that,
-- the browser's own dialog asks something and the answer is yes.
+- the browser's own dialog asks about such a thing, or whether one is sure, and the answer is yes.
+
+A filled form with a choice that sends, and a drag onto something that sends, are not done. The agent is told to make that step by itself, for the question could not show what the other parts change.
 
 A script that the agent runs in a page only reads. While it runs and for five seconds after, its requests that carry data, its clicks and its forms are refused, and the agent is told to type and click instead. Fetching a page to read it goes on, and so does what the page itself sends.
 
-A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field, what the step types, and the site that the form goes to. A password is shown as its length. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. The button for that works only when the list was on the screen for a moment and was read to its end. When anything changed, nothing goes out. No answer means no. The same step asks once an hour, and a person gets ten questions an hour at most: further steps of this kind are not done. A step that the desk cannot read is not done either, and neither is a key pressed inside a frame. The agent is told to click the button instead.
+A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field, what the step types, and the site that the form goes to. Where the page has the same button more than once, the words around it are shown too. A password is shown as its length. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. That covers the whole address and the values of hidden fields too. The button for that works only when the list was on the screen for a moment and was read to its end. When anything changed, nothing goes out. No answer means no. The same step asks once an hour, and a person gets ten questions an hour at most: further steps of this kind are not done. A step that the desk cannot read is not done either, and neither is a key pressed inside a frame. The agent is told to click the button instead.
 
 Tools that would go around this are closed: free code in the browser's program, and files for a site. What still goes around it:
 
@@ -235,8 +237,8 @@ Tools that would go around this are closed: free code in the browser's program, 
 - The guard around a script stands in the page beside it, so a script made to get out of it does: through a frame of its own, or by asking a function of the page to send later. An address that is opened can carry data too.
 - The page describes itself. One that lies about its buttons is believed. A page that sends while a person types, on a click on something harmless, by a shortcut of its own or by a link is not noticed.
 - Buttons in other languages than these ask only when they send what was filled in. So do buttons with a harmless word: a Continue that sends nothing but hidden fields goes without a question.
-- Of several choices that one step fills in, only the first is looked at.
-- The person sees how many fields are hidden and not what is in them, and a password only by its length. A page that changes those after the yes is not noticed.
+- The person sees how many fields are hidden and not what is in them, and a password only by its length.
+- Between the last look and the click there is a moment, longer when the button is not ready yet. A page that changes just then is not noticed.
 
 The Mac cannot see what an encrypted connection carries. So for a machine without accounts this stops an honest agent that was talked into something, and what protects beyond that is that nothing in the machine can pay or speak for anybody. There is no machine for signed-in sites yet.
 
@@ -279,7 +281,7 @@ With `offer_file` a bot offers a file from its machine. This is the only way for
 ## What stays open
 
 - What an open site does with the data it gets. The agent can send an open site anything it can read, and a page can talk it into that. Use `*` only for a machine that holds nothing worth taking.
-- A site on the list can share its servers with others. The proxy reads the name in the greeting of an encrypted connection and refuses another one than the site it was opened for. A program can still ask for the other site after that, inside the encryption, where the proxy cannot look. Many servers refuse that, and not all.
+- A site on the list can share its servers with others. The proxy reads the name in the greeting of an encrypted connection and refuses another one than the site it was opened for. A program can still ask for the other site after that, inside the encryption, where the proxy cannot look. Many servers refuse that, and not all. A program that names no site in its greeting, or hides the name, gets no connection.
 - What an agent did on a site. The log has the name of each site and the time of each connection. What goes through is encrypted.
 - A check on a machine that someone took over. What the planted listeners saw is this Mac's word, but the other answers are the machine's own, and root there could lie. Run the check before an agent has had the machine.
 - Lookups at the machine's own gateway have no control in the check, since this Mac cannot ask that gateway. They were seen to work by hand on a machine without the seal.

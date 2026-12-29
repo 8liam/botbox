@@ -64,6 +64,7 @@ test "yes to a dialog that deletes or sends needs a person" {
     assert dialog("confirm", "x\"]: can be handled by browser_handle_dialog\nReally pay?", "{\"accept\":true}") == .Some(true)
     assert dialog("prompt", "Your code?", "{\"accept\":true,\"promptText\":\"4711\"}") == .Some(true)
     assert dialog("confirm", "Show prices with tax?", "{\"accept\":true}") == .Some(false)
+    for doubt in ["Are you sure?", "Sind Sie sicher?", "¿Está seguro?"] { assert dialog("confirm", doubt, "{\"accept\":true}") == .Some(true) }
     assert dialog("alert", "Your order was sent. Pay later.", "{\"accept\":true}") == .Some(false)
     assert dialog("beforeunload", "", "{\"accept\":true}") == .Some(false)
     assert dialog_sending("### Page\n- Page URL: about:blank", words("{\"accept\":true}")) is .None
@@ -83,6 +84,7 @@ priv fn asks(tool: str, arguments: str) -> str { sending_question(tool, words(ar
 
 test "each step that can send is asked about" {
     assert asks("browser_click", "{\"target\":\"e5\"}").contains("\"target\":\"e5\"")
+    assert asks("browser_click", "{\"target\":\"e5\",\"doubleClick\":true}").contains("twice = true")
     for key in ["Control+Enter", "\\n", "\\r", "NumpadEnter", "Enter+a", "Enter+Shift", "Space+Enter"] { assert asks("browser_press_key", "{\"key\":\"$key\"}").contains("key = \\\"Enter\\\";") }
     for key in ["Space", " ", "Shift+Space", "Space+a"] { assert asks("browser_press_key", "{\"key\":\"$key\"}").contains("key = \\\" \\\";") }
     for key in ["Alt+s", "AltLeft+KeyS", "Shift+Alt+S"] { assert std.text.lower(asks("browser_press_key", "{\"key\":\"$key\"}")).contains("key = \\\"alt+s\\\";") }

@@ -34,7 +34,7 @@ pub struct Sending {
 /// Runs in the page with the element that the step is about, or with the one that has the focus.
 /// `TYPED` is the text that the step types or chooses first, or null. `KEY` is the key that it presses, or null.
 priv const SENDING_QUESTION: str = r#"(given) => {
-  const typed = TYPED, key = KEY;
+  const twice = false, typed = TYPED, key = KEY;
   // A field of a form can have the name of one of its functions, so these come from the page's own kind.
   const is = (e, what) => Element.prototype.matches.call(e, what), get = (e, name) => Element.prototype.getAttribute.call(e, name) || '';
   const up = e => e.assignedSlot || e.parentElement || (e.getRootNode().host ?? null);
@@ -67,6 +67,8 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   const own = near(el, BUTTON) || near(el, ACTIVE) || el;
   const form = own.form || near(own, 'form');
   const button = is(own, BUTTON), text = is(own, TEXT), list = is(own, LIST);
+  // Enter in a field presses the first button of the form that sends it.
+  const sender = enter && form && is(own, 'input') && !button ? [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form), ...inside(form, SUBMIT)].find(e => is(e, SUBMIT) && !e.disabled) || own : own;
   const value = e => e === el && typed !== null && !list ? typed : 'value' in e ? e.value : e.innerText;
   // Many pages have no form, and a script sends what stands beside the button.
   let box = form;
@@ -81,13 +83,14 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   const filled = seen.map(e => [called(e), secret(e) ? 'a password of ' + value(e).length + ' characters' : value(e)]);
   // A text can go into a part of a box, and then the box does not know it yet.
   const loose = typed && !seen.includes(el);
-  if (loose) filled.push([list ? 'chosen now' : 'typed now', typed]);
-  const said = name => get(own, 'form' + name) || (form ? get(form, name) : '');
+  if (loose) filled.push([list ? called(el) : 'typed now', typed]);
+  if (twice) filled.push(['clicks', '2']);
+  const said = name => get(sender, 'form' + name) || (form ? get(form, name) : '');
   // A form that names neither a way nor a place leaves both to a script.
   let method = !form ? 'script' : said('method').toLowerCase() || (/^\s*(#.*|javascript:.*)?$/i.test(said('action')) ? 'script' : 'get');
   if (enter && method === 'get' && is(own, 'textarea,[contenteditable]')) method = 'script';
   const all_of = e => [called(e), get(e, 'name'), e.id, e.placeholder, get(e, 'title')].join(' ');
-  const finds = e => e.type === 'search' || /^(q|s|query|keywords?|search.*)$/i.test(get(e, 'name')) || is(e, '[role=searchbox]') || /\bsearch|\bfind\b|\bsuche|recherche|\bbuscar?\b|\bcerca\b|pesquis|procurar|\bzoek|\u691c\u7d22|\u641c\u7d22|\u641c\u5c0b/i.test(all_of(e));
+  const finds = e => e.type === 'search' || /^(q|s|w|query|keywords?|term|search.*)$/i.test(get(e, 'name')) || is(e, '[role=searchbox]') || /\bsearch|\bfind\b|\bsuche|recherche|\bbuscar?\b|\bcerca\b|pesquis|procurar|\bzoek|\u691c\u7d22|\u641c\u7d22|\u641c\u5c0b/i.test(all_of(e));
   // What a person fills in to see the right page, where nothing says that it is sent.
   const mild = e => !secret(e) && (/post ?code|\bzip|postal|suburb|\bcity\b|\blocation|\bstore\b|price|\bmin\b|\bmax\b|quantity|\bqty\b|filter|where|destination|\bplz\b|postleitzahl|\u90f5\u4fbf\u756a\u53f7|\u90ae\u7f16/i.test(all_of(e)) || is(e, 'input[type=date],input[type=month],input[type=time]') || is(e, 'input[type=number]') && !/code|pin\b|card|phone|cvc|cvv/i.test(all_of(e)));
   const texts = seen.filter(e => is(e, TEXT));
@@ -104,8 +107,9 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   const ids = get(own, 'aria-labelledby').split(/\s+/).filter(Boolean).map(id => own.getRootNode().getElementById(id)).filter(Boolean);
   const host = own.getRootNode().host;
   let names = [];
-  if (text || key && list) names = [];
-  else if (list) names = alone ? [typed ?? '', label ? label.innerText : ''] : [];
+  if (sender !== own) names = [sender.innerText, sender.value, ...['aria-label', 'alt', 'title'].map(e => get(sender, e))];
+  else if (text || enter && list) names = [];
+  else if (list) names = alone ? [typed ?? '', ...[...own.labels || []].map(e => e.innerText), get(own, 'aria-label')] : [];
   else names = [own.innerText, ...ids.map(e => e.innerText), get(own, 'aria-label'), button && 'value' in own ? own.value : '', get(own, 'alt'), get(own, 'title'), way.toLowerCase() === 'delete' ? way : '', own.innerText || !host ? '' : host.innerText || get(host, 'aria-label'),
     ...(button || href ? inside(own, 'img[alt],svg title,[aria-label]').slice(0, 9).map(e => get(e, 'alt') || get(e, 'aria-label') || e.textContent) : [])];
   // What is chosen in a list says what the button beside it does.
@@ -117,14 +121,14 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   let place = '';
   try { if (form) { const all = new URL(said('action') || location.href, document.baseURI); to = all.host; place = all.href; } } catch { to = 'unknown'; }
   // A list has the same button in each row, and only the words around it say what it is for.
-  const words = e => (e.textContent || '').replace(/\s+/g, ' ').trim(), rest = e => [words(e), get(e, 'aria-label'), get(e, 'title')].join(' ');
+  const words = e => (e.innerText || '').replace(/\s+/g, ' ').trim(), rest = e => [words(e), get(e, 'aria-label'), get(e, 'title')].join(' ');
   if (button && !key && inside(document, BUTTON).filter(e => rest(e) === rest(own)).length > 1) {
     let at = up(own);
     while (at && words(at).length <= words(own).length) at = up(at);
     if (at) filled.push(['beside the button', words(at).slice(0, 300)]);
   }
   let mark = 7;
-  for (const letter of JSON.stringify([method, place, used.map(e => [get(e, 'name'), value(e)])])) mark = Math.imul(mark, 31) + letter.codePointAt(0) | 0;
+  for (const letter of JSON.stringify([method, place, get(sender, 'name'), sender.value, used.map(e => [get(e, 'name'), value(e)])])) mark = Math.imul(mark, 31) + letter.codePointAt(0) | 0;
   return {
     site: location.host, to, act: names[0] || key || '', names, fields: filled, hidden: used.length - seen.length, link: !button && !!near(own, 'a[href]') && !bare && (!way || way.toLowerCase() === 'get'), submits, method,
     password: (submits || button) && seen.some(secret), search: texts.length > 0 && texts.every(finds), writes, about: (title || '').slice(0, 200), mark: String(mark),
@@ -198,6 +202,9 @@ priv fn has_act(text: str) -> bool {
     false
 }
 
+/// Whether the step sends a form, whatever is in it.
+pub fn Sending.goes_out(sending: Sending) -> bool { sending.submits && sending.method != "get" }
+
 /// Reading never asks: a link, and a form that only searches.
 pub fn needs_person(sending: Sending) -> bool {
     if sending.password { return true }
@@ -233,7 +240,10 @@ priv fn key_in(pressed: str) -> str {
 pub fn sending_question(tool: str, arguments: std.json.Value) -> Option<str> {
     let target = text_at(arguments, "target")
     match tool {
-        "browser_click" => .Some(question_about(target, "null", "null"))
+        "browser_click" => {
+            let question = question_about(target, "null", "null")
+            .Some(if flag_at(arguments, "doubleClick") { question.replace("twice = false", "twice = true") } else { question })
+        }
         // While a dialog is open, this question gets no answer but what the browser says about it.
         "browser_handle_dialog" => .Some(question_about("", "null", "null"))
         "browser_drag" => .Some(question_about(text_at(arguments, "endTarget"), "null", "null"))
@@ -307,6 +317,9 @@ priv const DIALOG_START: str = "- [\""
 priv const DIALOG_MIDDLE: str = "\" dialog with message \""
 priv const DIALOG_END: str = "\"]: can be handled by browser_handle_dialog"
 
+/// A question that leaves open what for. Whoever answers it has to know.
+priv const DOUBTS: str = "sure|certain|sicher|sûr|sûre|seguro|segura|sicuro|sicura|certeza|zeker"
+
 /// What the answer to a dialog of the browser would send. `text` is what the browser says while one is
 /// open. None when no dialog is open, or the step is another one.
 pub fn dialog_sending(text: str, request: std.json.Value) -> Option<Sending> {
@@ -325,7 +338,8 @@ pub fn dialog_sending(text: str, request: std.json.Value) -> Option<Sending> {
     let fields: Vec<(str, str)> = if entered == "" { [] } else { [("typed now", entered.clone())] }
     if message.len() + entered.len() > MAX_SENDING_BYTES { return .None }
     let asks = accepts && (kind == "confirm" || kind == "prompt")
-    .Some(Sending { site: "", to: "", act: "Yes: $message", names: if asks { ["yes"] } else { [] }, fields, hidden: 0, link: false, submits: asks, method: "script", password: false, search: false, writes: entered != "", about: message, mark: "" })
+    let doubts = DOUBTS.split("|").any({ one => words_of(message).split(" ").contains(one) })
+    .Some(Sending { site: "", to: "", act: "Yes: $message", names: if asks { ["yes"] } else { [] }, fields, hidden: 0, link: false, submits: asks, method: "script", password: false, search: false, writes: entered != "" || doubts, about: message, mark: "" })
 }
 
 /// All that a person sees of it, as the page of `botbox watch` gets it.
