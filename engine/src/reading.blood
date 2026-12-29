@@ -11,6 +11,8 @@ priv struct Mark {
     same: str
     /// The words around it, when other things on the page are the same. Nothing for the only one.
     near: str
+    /// Where a link leads, so that it can be opened when its page is gone. Nothing for all else.
+    to: str = ""
 }
 
 /// What the agent has read so far, so that its refs mean something.
@@ -32,6 +34,8 @@ priv struct Sheet {
     marks: Vec<Mark>
     /// The lowest prices in its lists, in cents and in words. Empty for a page with few prices.
     lowest: Vec<(u64, str)>
+    /// The price in each line, in cents. 0 for a line without one.
+    prices: Vec<u64> = []
 }
 
 /// How to read a page.
@@ -46,6 +50,12 @@ priv struct Wish {
     /// Only lines with these words, or with this pattern.
     text: str
     regex: str
+    /// Only links get refs, and what can be filled in or pressed is left out.
+    links: bool = false
+    /// What the agent wants to know. The columns of a table with these words are summed up.
+    about: str = ""
+    /// The page fetches nothing any more, so it is read after a shorter rest.
+    calm: bool = false
 }
 
 priv fn new_view() -> View { View { marks: [], gone: 0, place: "", lines: [] } }
@@ -56,10 +66,13 @@ priv fn whole_page() -> Wish { Wish { left: "", moved: false, all: false, refs: 
 /// own text.
 priv const MARK_OPENS: str = "\u{e000}"
 priv const MARK_ENDS: str = "\u{e001}"
+/// The same around the address of a link.
+priv const PLACE_OPENS: str = "\u{e002}"
+priv const PLACE_ENDS: str = "\u{e003}"
 
 /// The ways to an element and back, for the scripts below.
 priv const WAYS: str = r#"
-  const doc = document, clean = text => (text || '').replace(/[\s\u00a0\u202f\u200b\u2060\ufeff\ue000\ue001]+/g, ' ').trim();
+  const doc = document, clean = text => (text || '').replace(/[\s\u00a0\u202f\u200b\u2060\ufeff\ue000-\ue004]+/g, ' ').trim();
   const pathOf = one => {
     const parts = [];
     for (let at = one; at; at = at.parentElement) {
@@ -97,14 +110,17 @@ async () => {
   const began = performance.now(), wait = ms => new Promise(done => setTimeout(done, ms));
   // Shops never finish loading. So the page is read once it stands still, and at the latest when the time is up.
   const size = () => doc.body ? doc.body.textContent.length + doc.body.getElementsByTagName('*').length : 0;
+  // A shop can move for as long as it is open. What it says by then is read as it stands.
+  const loadedAt = () => { const page = performance.getEntriesByType('navigation')[0]; return page ? page.domContentLoadedEventEnd : 0; };
+  const hadTime = () => given.calm && loadedAt() > 0 && performance.now() - Math.max(began, loadedAt()) > given.enough;
   const busy = () => {
     const main = doc.querySelector('main,[role=main]') || doc.body;
     if (!main) return true;
     const text = clean(main.innerText);
-    if (text.length < 200) return true;
+    if (text.length < (given.calm && performance.now() > 1000 ? 1 : 200)) return true;
     // Many shops fetch the prices last.
     if (!money.test(text) && /\b(add to (cart|bag|basket|trolley)|wishlist|sort by|out of stock|in stock)\b/i.test(text)) return true;
-    return [...main.querySelectorAll('[aria-busy=true],[class*=skeleton i],[class*=shimmer i]')].slice(0, 40).some(one => one.checkVisibility({ visibilityProperty: true }) && one.getBoundingClientRect().height > 8);
+    return !hadTime() && [...main.querySelectorAll('[aria-busy=true],[class*=skeleton i],[class*=shimmer i]')].slice(0, 40).some(one => one.checkVisibility({ visibilityProperty: true }) && one.getBoundingClientRect().height > 8);
   };
   // The page is about to go: it is the one that was left, or the link that was just used leads away.
   const leaving = () => {
@@ -112,14 +128,19 @@ async () => {
     const link = doc.activeElement && doc.activeElement.closest && doc.activeElement.closest('a[href]');
     return given.moved && !!link && !link.target && /^https?:/.test(link.href) && link.href.split('#')[0] !== location.href.split('#')[0];
   };
+  // A script of the page itself that is still on its way will change the page. One of another site, such
+  // as a tracker, gets less time.
+  const isOwn = place => { try { const to = new URL(place, doc.baseURI), tail = host => /^[\d.:]+$/.test(host) ? host : host.split('.').slice(-2).join('.'); return tail(to.host) === tail(location.host); } catch { return false; } };
+  const awaits = () => performance.getEntriesByType('resource').length < 250 && [...doc.scripts].some(one => one.src && !one.noModule && (!one.type || /javascript|module/.test(one.type)) && performance.now() < (isOwn(one.src) ? given.old : given.others) && !performance.getEntriesByName(one.src).length);
+  const isYoung = () => performance.now() - loadedAt() < given.young;
   let last = -1, still = began;
   for (;;) {
     const now = performance.now(), here = size();
     if (here !== last) { last = here; still = now; }
     const quiet = now - still, done = doc.readyState === 'complete' || now > given.old;
-    const wanted = leaving() ? (given.left ? 1e9 : 1500) : busy() ? 1500 : done ? given.quiet : given.quiet * 2;
-    if (doc.readyState !== 'loading' && quiet >= wanted || now - began > given.most) break;
-    await wait(50);
+    const wanted = leaving() ? (given.left ? 1e9 : 1500) : awaits() ? 1500 : busy() ? 1500 : done || given.calm ? given.quiet : given.quiet * 2;
+    if (doc.readyState !== 'loading' && !isYoung() && (quiet >= wanted || hadTime() && !leaving() && !busy()) || now - began > given.most) break;
+    await wait(25);
   }
 
   const lines = [], marks = [];
@@ -135,11 +156,13 @@ async () => {
     return text.length > 160 ? '' : text;
   };
   const mark = one => {
-    if (!given.refs) return '';
+    if (!given.refs && !(given.links && one.matches('a[href]'))) return '';
     marks.push(one);
     return `\ue000${marks.length - 1}\ue001`;
   };
-  const labelOf = one => clean(one.getAttribute('aria-label') || (one.labels && one.labels[0] && one.labels[0].innerText) || one.placeholder || one.title || one.name || one.id || one.type || '').slice(0, 80);
+  // A label around a list has the words of all its choices in it.
+  const wordsOfLabel = (label, one) => label.contains(one) ? [...label.childNodes].filter(node => !node.contains(one)).map(node => node.textContent).join(' ').trim() : label.innerText;
+  const labelOf = one => clean(one.getAttribute('aria-label') || (one.labels && one.labels[0] && wordsOfLabel(one.labels[0], one)) || one.placeholder || one.title || one.name || one.id || one.type || '').slice(0, 80);
   const nameOf = one => clean(one.innerText).slice(0, 200) || clean(one.getAttribute('aria-label') || one.title || (one.querySelector('img[alt]') || { alt: '' }).alt || (one.querySelector('svg title,[aria-label]') || { textContent: '' }).textContent).slice(0, 80) || (one.value && one.tagName === 'INPUT' ? clean(one.value) : '');
   const isField = one => one.matches('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),select,textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=combobox]:not(button)');
   const isButton = one => one.matches('button,input[type=submit],input[type=button],input[type=image],input[type=reset],summary,[role=button],[role=tab],[role=option],[role=menuitem],[role=switch],[role=checkbox],[role=radio]');
@@ -169,10 +192,16 @@ async () => {
     return false;
   };
 
+  // Every shop writes them in another way, and the agent looks for one.
+  const starsIn = said => {
+    const word = said.match(/\b(one|two|three|four|five)\b/i), number = said.match(/(\d(?:[.,]\d+)?)\s*(?:out of|\/|of)\s*5\b/);
+    return number ? `${number[1]} stars` : word && !/\d/.test(said) ? `${['one', 'two', 'three', 'four', 'five'].indexOf(word[0].toLowerCase()) + 1} stars` : said;
+  };
+
   // What a place says, in one piece. `out` gets texts and breaks.
   const say = (node, out, way) => {
     if (node.nodeType === 3) {
-      const text = node.data.replace(/[\s\u00a0\u202f\u200b\ue000\ue001]+/g, ' ');
+      const text = node.data.replace(/[\s\u00a0\u202f\u200b\ue000-\ue004]+/g, ' ');
       if (text) out.push(way.struck && text.trim() ? { struck: text.trim() } : text);
       return;
     }
@@ -191,7 +220,7 @@ async () => {
     // Stars that are only drawn. Their number stands in a name for the eye of a program.
     if (/rating|stars?\b/i.test(one.getAttribute('class') || '') && !clean(one.innerText)) {
       const said = [one, ...one.querySelectorAll('[aria-label],[title],[style*=width]')].map(kid => kid.getAttribute('aria-label') || kid.title || (kid.style.width.endsWith('%') ? kid.style.width : '')).find(Boolean) || one.getAttribute('data-rating') || one.getAttribute('class');
-      if (/\d|\b(one|two|three|four|five)\b/i.test(said)) out.push(way.flat ? { gap: true } : BREAK, clean(said).slice(0, 60), way.flat ? { gap: true } : BREAK);
+      if (/\d|\b(one|two|three|four|five)\b/i.test(said)) out.push(way.flat ? { gap: true } : BREAK, starsIn(clean(said)).slice(0, 60), way.flat ? { gap: true } : BREAK);
       return;
     }
     // The same thing twice: once for the eye and once for a reader.
@@ -248,6 +277,8 @@ async () => {
         out.push(BREAK, '#'.repeat(Math.min(2, +heading[1])) + ' ', ...inner, BREAK);
         return;
       }
+      // In a table with headings a number says nothing without its column, so every cell keeps its place.
+      if (tag === 'TR' && one.closest('table').querySelector('th')) { out.push(BREAK, { row: true }, ...[...one.cells].flatMap((cell, at) => [...at ? [{ cell: true }] : [], ...flat(cell, next)]), BREAK); return; }
       if (tag === 'TR') { out.push(BREAK, ...flat(one, next), BREAK); return; }
       if (tag === 'UL' || tag === 'OL' || tag === 'DL' || tag === 'FIELDSET') {
         if (choices(one, out)) return;
@@ -270,7 +301,7 @@ async () => {
       // A shop builds a price from pieces.
       .replace(/([$\u00a3\u20ac])\s*\|?\s*(?=\d)/g, '$1').replace(/([$\u00a3\u20ac][\d,]+)\s*\|?\s*(\.\d\d)(?!\d)/g, '$1$2').replace(/\) ?\(was /g, ' ');
     const seen = [], parts = text.split(' | ');
-    for (const part of parts) if (part && !/^[\s\u00b7\u2022,;:.\-]+$/.test(part) && !seen.some(one => one === part || part.length > 3 && one.length < 300 && one.includes(part))) seen.push(part);
+    for (const part of parts) if (part && !/^[\s\u00b7\u2022,;:.\-]+$/.test(part) && !seen.some(one => one === part || part.length > 3 && one.length < 300 && one.includes(part.replace(/\s*(\u2026|\.\.\.)$/, '')))) seen.push(part);
     return seen.join(' | ');
   };
   // Many boxes to tick are a filter, and the names of a few say what it is about.
@@ -324,6 +355,8 @@ async () => {
     for (const part of links) { const to = part.goes.href; if (!places.has(to) || places.get(to).words.length < part.words.length) places.set(to, part); }
     for (const part of row) {
       if (typeof part === 'string') { if (!isList || !isCommon('t' + part.trim())) text += part; }
+      else if (part.row) continue;
+      else if (part.cell) text += '\ue004';
       else if (part.gap) text += ' | ';
       else if (part.struck) text += ` (was ${part.struck}) `;
       else if (part.button) {
@@ -335,17 +368,17 @@ async () => {
         // A price can be a link of its own to the same thing.
         if (!part.words || places.get(part.goes.href) !== part) { text += ` | ${part.words} | `; continue; }
         const to = isMany || isProse ? '' : placeOf(part.goes.href), [name, ...more] = part.words.split(' | ');
-        text += `${part.block || isMany ? ' | ' : ' '}${mark(part.goes)} ${name}${to ? ` <${to}>` : ''}${more.length ? ' | ' + more.join(' | ') : ''}${part.block ? ' | ' : ' '}`;
+        text += `${part.block || isMany ? ' | ' : ' '}${mark(part.goes)} ${name}${to ? ` \ue002${to}\ue003` : ''}${more.length ? ' | ' + more.join(' | ') : ''}${part.block ? ' | ' : ' '}`;
       }
     }
-    text = tidy(text.replace(/^- /, ''));
+    text = row[0] && row[0].row ? text.split('\ue004').map(cell => tidy(cell) || '-').join(' | ') : tidy(text.replace(/^- /, ''));
     if (!text || /^[#_\s]+$/.test(text)) continue;
     if (/^[$\u00a3\u20ac]$/.test(lines[lines.length - 1] || '') && /^\d/.test(text)) lines[lines.length - 1] += text;
     else lines.push((isList ? '- ' : '') + text);
   }
   // Many short lines of the same kind become one: the names of a list, and boxes to tick.
   const short = line => {
-    const link = line.match(/^(?:- )?(\ue000\d+\ue001 [^<|]{1,110}?)(?: <[^>]*>)?$/);
+    const link = line.match(/^(?:- )?(\ue000\d+\ue001 [^\ue002|]{1,110}?)(?: \ue002[^\ue003]*\ue003)?$/);
     if (link && !money.test(line)) return /^\S+ \((x| )\)/.test(link[1]) ? 'box' : 'link';
     return '';
   };
@@ -355,7 +388,7 @@ async () => {
     let end = at;
     while (kind && end < lines.length && short(lines[end]) === kind) end++;
     if (end - at < (kind === 'box' ? 2 : 6)) { joinedLines.push(lines[at++]); continue; }
-    const names = lines.slice(at, end).map(line => line.replace(/^- /, '').replace(/ <[^>]*>$/, ''));
+    const names = lines.slice(at, end).map(line => line.replace(/^- /, '').replace(/ \ue002[^\ue003]*\ue003$/, ''));
     joinedLines.push(names.slice(0, 60).join(' | ') + (names.length > 60 ? ` | and ${names.length - 60} more` : ''));
     at = end;
   }
@@ -381,16 +414,18 @@ async () => {
     if (best < whole) shown.unshift(best ? '(No line has all of these words. The nearest ones:)' : '(Nothing on the page has these words.)');
   }
   // Agents overlook the lowest of dozens of prices, and a program does not.
+  const bareOf = line => line.replace(/\ue000\d+\ue001 ?| ?\ue002[^\ue003]*\ue003/g, '');
+  const costs = line => { const found = bareOf(line).replace(/\(was [^)]*\)/g, '').match(/[$\u00a3\u20ac](\d[\d,]*(?:\.\d\d)?)/); return found ? Math.round(+found[1].replace(/,(\d\d)$/, '.$1').replace(/,/g, '') * 100) : 0; };
   const priced = [];
   for (const line of shown) {
     const found = line.startsWith('- ') && !/sold out|out of stock/i.test(line) && line.replace(/\(was [^)]*\)/g, '').match(/([$\u00a3\u20ac])(\d[\d,]*(?:\.\d\d)?)/);
-    if (found) priced.push([+found[2].replace(/,(\d\d)$/, '.$1').replace(/,/g, ''), `${found[1]}${found[2]} ${line.replace(/\ue000\d+\ue001/g, '').slice(2).split(' | ')[0].trim().slice(0, 240)}`]);
+    if (found) priced.push([+found[2].replace(/,(\d\d)$/, '.$1').replace(/,/g, ''), `${found[1]}${found[2]} ${bareOf(line).slice(2).split(' | ')[0].trim().slice(0, 120)}`]);
   }
   const lowest = priced.length < 8 ? [] : priced.sort((one, other) => one[0] - other[0]).slice(0, 3).map(one => [Math.round(one[0] * 100), one[1]]);
   const kept = [], twins = new Map();
   shown = shown.slice(0, given.lines);
   for (const one of marks) twins.set(sameOf(one), (twins.get(sameOf(one)) || 0) + 1);
-  const markOf = one => [pathOf(one), sameOf(one), twins.get(sameOf(one)) > 1 && !leads(one) ? nearOf(one) : ''];
+  const markOf = one => [pathOf(one), sameOf(one), twins.get(sameOf(one)) > 1 && !leads(one) ? nearOf(one) : '', leads(one) && /^https?:/.test(one.href) && one.href.length < 1000 ? one.href : ''];
   shown = shown.map(line => line.replace(/\ue000(\d+)\ue001/g, (_, at) => { kept.push(markOf(marks[at])); return `\ue000${kept.length - 1}\ue001`; }));
   // Shops tell search engines what a thing is and costs.
   const facts = [];
@@ -403,7 +438,19 @@ async () => {
     if (price) facts.push(clean(`The page's data for search engines: ${value.name}, ${offer.priceCurrency || ''} ${price}${offer.availability ? `, ${String(offer.availability).split('/').pop()}` : ''}`).slice(0, 300));
   };
   for (const one of [...doc.querySelectorAll('script[type="application/ld+json"]')].slice(0, 12)) try { goods(JSON.parse(one.textContent)); } catch { }
-  return { ...(PAGE)(), name: doc.title.slice(0, 300), lines: [...facts, ...shown], marks: kept, lowest };
+  // Nobody overlooks the largest of eighty numbers in this way.
+  const wants = clean(given.about).toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word.length > 2);
+  for (const table of [...doc.querySelectorAll('table')].filter(isShown).slice(0, 5)) {
+    const rows = [...table.rows].map(row => [...row.cells].map(cell => clean(cell.innerText))), heads = rows[0] || [];
+    if (rows.length < 8 || rows.length > 3000) continue;
+    heads.forEach((head, at) => {
+      const name = head.toLowerCase();
+      if (!at || name.length < 2 || !wants.some(word => word.startsWith(name) && name.length > 2 || name.split(' ').some(part => part.startsWith(word)))) return;
+      const all = rows.slice(1).filter(row => row.length === heads.length && /^[^\d-]{0,3}-?\d[\d,]*(\.\d+)?\D{0,6}$/.test(row[at])).map(row => [parseFloat(row[at].replace(/[^\d.-]/g, '')), `${row[0]} ${row[at]}`]).sort((one, other) => other[0] - one[0]);
+      if (all.length > rows.length / 2) facts.push(`(Column ${head} of the table, highest: ${all.slice(0, 3).map(one => one[1]).join(', ')}; lowest: ${all.slice(-3).reverse().map(one => one[1]).join(', ')}.)`);
+    });
+  }
+  return { ...(PAGE)(), name: doc.title.slice(0, 300), lines: [...facts, ...shown], prices: [...facts, ...shown].map(costs), marks: kept, lowest };
   } catch (error) {
     const page = { ...(PAGE)(), name: doc.title.slice(0, 300) };
     if (given.find) return { ...page, lines: [`(${error.message})`], marks: [] };
@@ -474,7 +521,7 @@ priv fn go_script(address: str, text: str) -> str { "() => { location.href = ${q
 
 priv fn read_script(wanted: Wish) -> str {
     let find = if wanted.text == "" && wanted.regex == "" { "null" } else { "{\"text\":${quote(wanted.text)},\"regex\":${quote(wanted.regex)}}" }
-    let given = "{\"quiet\":$PAGE_QUIET_MS,\"most\":$PAGE_READ_MS,\"old\":$PAGE_OLD_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"all\":${wanted.all},\"refs\":${wanted.refs},\"lines\":$MOST_PAGE_LINES,\"find\":$find}"
+    let given = "{\"quiet\":${if wanted.calm { PAGE_CALM_MS } else { PAGE_QUIET_MS }},\"most\":$PAGE_READ_MS,\"old\":$PAGE_OLD_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"links\":${wanted.links},\"calm\":${wanted.calm},\"others\":$PAGE_OTHERS_MS,\"enough\":$PAGE_ENOUGH_MS,\"young\":${if wanted.calm { PAGE_YOUNG_MS } else { 0 }},\"about\":${quote(wanted.about)},\"all\":${wanted.all},\"refs\":${wanted.refs},\"lines\":$MOST_PAGE_LINES,\"find\":$find}"
     READ_SCRIPT.replace("WAYS", WAYS).replace("PAGE", PAGE_QUESTION).replace("GIVEN", given)
 }
 
@@ -503,7 +550,8 @@ priv fn sheet_of(answer: std.json.Value) -> Sheet {
         for at in 0..list.len() {
             if list.at_view(at) is .Some(one) && one.at_view(0) is .Some(path) && one.at_view(1) is .Some(same) {
                 let near = if one.at_view(2) is .Some(words) { (words.as_str() ?? "").clone() } else { "" }
-                marks.push(Mark { place: place_of(address), path: (path.as_str() ?? "").clone(), same: (same.as_str() ?? "").clone(), near })
+                let to = if one.at_view(3) is .Some(link) { one_line(link.as_str() ?? "") } else { "" }
+                marks.push(Mark { place: place_of(address), path: (path.as_str() ?? "").clone(), same: (same.as_str() ?? "").clone(), near, to })
             }
         }
     }
@@ -513,7 +561,12 @@ priv fn sheet_of(answer: std.json.Value) -> Sheet {
             if lowest.len() < LOWEST_PRICES && list.at_view(at) is .Some(one) && one.at_view(0) is .Some(cents) && one.at_view(1) is .Some(words) { lowest.push((cents.as_u64() ?? 0, one_line(words.as_str() ?? ""))) }
         }
     }
-    Sheet { address, title: one_line(text_at(answer, "name")), status: number_at(answer, "status"), lines, marks, lowest }
+    let prices: Vec<u64> = []
+    if answer.get_view("prices") is .Some(list) {
+        for at in 0..list.len() { if prices.len() < lines.len() && list.at_view(at) is .Some(one) { prices.push(one.as_u64() ?? 0) } }
+    }
+    while prices.len() < lines.len() { prices.push(0) }
+    Sheet { address, title: one_line(text_at(answer, "name")), status: number_at(answer, "status"), lines, marks, lowest, prices }
 }
 
 /// The number of a mark. The same thing on the same page keeps its number.
@@ -579,8 +632,9 @@ priv fn sheet_head(sheet: Sheet) -> str {
 /// The lines of a page from one on, as many as fit. `rest` says how to get at the others.
 priv fn lines_text(mut view: View, sheet: Sheet, from: u64, room: u64, rest: str) -> str {
     let text = ""
+    let shown = shows_places(sheet.lines)
     for at in from..sheet.lines.len() {
-        let line = line_with_refs(mut view, sheet, sheet.lines[at])
+        let line = with_places(line_with_refs(mut view, sheet, sheet.lines[at]), shown)
         if text != "" && text.len() + line.len() > room { return "$text[${sheet.lines.len() - at} more lines. ${rest.replace("AT", "$at")}]" }
         text.push("$line\n")
     }

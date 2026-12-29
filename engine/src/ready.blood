@@ -1,0 +1,102 @@
+// When a page is ready to be read: once it stands still and has what it fetches. No fixed pause can
+// know that, for a shop never ends to load and a small page is there at once.
+namespace botbox
+
+/// What a page still waits for, as the browser server lists it. `mine` belongs to the page's own site.
+priv struct OnTheWay {
+    mine: Vec<str>
+    others: Vec<str>
+    /// The hosts that did answer.
+    heard: Vec<str>
+}
+
+/// The host that a line of the list asks.
+priv fn asked_host(line: str) -> str {
+    let start: Option<u64> = try line.find("] http")
+    let .Some(at) = start else { return "" }
+    let rest = line[at + 2..].clone()
+    host_of("${rest.split(" ")[0]}/")
+}
+
+/// The part of a host that its owner has: the last two names, or all of an address in numbers.
+priv fn owner_of(host: str) -> str {
+    let bytes: [u8] = host
+    let numbers = true
+    for byte in bytes { numbers = numbers && (std.text.is_ascii_digit(byte) || byte == '.' || byte == ':') }
+    if numbers { return host.clone() }
+    let names = host.split(":")[0].split(".")
+    if names.len() < 2 { host.clone() } else { "${names[names.len() - 2]}.${names[names.len() - 1]}" }
+}
+
+/// Reads the list of requests: `12. [GET] https://shop.example/prices => [200] OK`. One without an
+/// answer has no arrow.
+/// Scripts, styles and pictures bring no text by themselves, and the page is asked about its scripts.
+priv const QUIET_ENDS: [str; 12] = [".js", ".mjs", ".css", ".gif", ".png", ".jpg", ".jpeg", ".webp", ".avif", ".svg", ".woff2", ".woff"]
+
+priv fn is_quiet_kind(line: str) -> bool {
+    let start: Option<u64> = try line.find("] http")
+    let .Some(at) = start else { return true }
+    let rest = line[at + 2..].clone()
+    let path = std.text.ascii_lower_str(rest.split(" ")[0].split("?")[0])
+    QUIET_ENDS.any({ end => path.ends_with(end) })
+}
+
+priv fn on_the_way(list: str, address: str) -> OnTheWay {
+    let mine: Vec<str> = []
+    let others: Vec<str> = []
+    let heard: Vec<str> = []
+    let owner = owner_of(host_of(address))
+    for line in list.split("\n") {
+        let host = asked_host(line)
+        if host == "" { continue }
+        if line.contains(" => ") { heard.push(host) } else if is_quiet_kind(line) { continue } else if owner != "" && owner_of(host) == owner { mine.push(line.clone()) } else { others.push(line.clone()) }
+    }
+    OnTheWay { mine, others, heard }
+}
+
+/// Waits until the page has what it fetches, or for as long as that is worth it. Answers whether it
+/// waited at all, for then the page can say something else now.
+priv fn await_fetches(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, address: str, started: u64) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let waited = false
+    loop {
+        let .Some(said) = ask_browser(client, mut child, mut sitting, "browser_network_requests", "{\"static\":false}")? else { return waited }
+        let way = on_the_way(text_of(said), address)
+        // What did not come the last time does not hold up the next step too.
+        way.mine.retain({ one => !sitting.given_up.contains(one) })
+        sitting.deaf.retain({ one => !way.heard.contains(one) })
+        way.others.retain({ one => !sitting.given_up.contains(one) && !sitting.deaf.contains(asked_host(one)) })
+        let passed = std.sys.Clock.now() - started
+        if way.mine.is_empty() && way.others.is_empty() { return waited }
+        if passed > OWN_FETCH_NS || way.mine.is_empty() && passed > OTHER_FETCH_NS {
+            sitting.given_up = []
+            for one in way.mine { sitting.given_up.push(one.clone()) }
+            // Who says nothing on one page says nothing on the next one either.
+            for one in way.others { if sitting.deaf.len() < MOST_DEAF { sitting.deaf.push(asked_host(one)) } }
+            return waited
+        }
+        waited = true
+        pause(client, mut child, mut sitting, FETCH_PAUSE_NS)?
+    }
+}
+
+/// The page once it is ready, read in this way.
+priv fn read_ready(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, wish: Wish) -> Found needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let script = read_script(Wish { calm: true, ..wish.clone() })
+    let found = settle_page(client, mut child, mut sitting, script)?
+    let quiet = read_once_calm(client, mut child, mut sitting, script, found)?
+    quiet
+}
+
+/// The same for a page that was looked at already. It is read again when it still fetched something.
+priv fn read_once_calm(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, script: str, first: Found) -> Found needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let found = first.clone()
+    // All rounds together have this time.
+    let started = std.sys.Clock.now()
+    for _ in 0..FETCH_ROUNDS {
+        if found.standing != .Clear || !await_fetches(client, mut child, mut sitting, found.address, started)? { break }
+        let later = settle_page(client, mut child, mut sitting, script)?
+        if later.standing == .Unread { break }
+        found = later
+    }
+    found
+}

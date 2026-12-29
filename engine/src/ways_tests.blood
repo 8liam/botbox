@@ -1,0 +1,24 @@
+namespace botbox
+
+test "a site's search is kept, changed and forgotten" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let front = front_page("https://www.shop.example/a")
+        let way = "https://shop.example/search?q=$SEARCH_SIGN"
+        keep_way("/bot", front, way)?
+        assert read_ways("/bot") == [(front.clone(), way.clone())]
+        keep_way("/bot", front, "https://shop.example/find?q=$SEARCH_SIGN")?
+        assert read_ways("/bot").len() == 1
+        keep_way("/bot", front, "")?
+        assert read_ways("/bot").is_empty()
+    }
+}
+
+test "a page cannot leave anything but an address of its own site" {
+    let front = front_page("https://shop.example/")
+    for way in [
+        "https://other.example/?q=$SEARCH_SIGN", "https://shop.example/?q=lamp", "javascript:alert($SEARCH_SIGN)", "file:///etc/$SEARCH_SIGN", "https://shop.example/?q=$SEARCH_SIGN\nhttps://other.example/",
+        "https://shop.example/?q=$SEARCH_SIGN and then buy it", "https://shop.example/\"$SEARCH_SIGN", "https://shop.example/${"a".repeat(LONGEST_WAY)}$SEARCH_SIGN",
+    ] { assert !is_way(front, way) }
+    assert ways_in("one line of prose\n$front https://other.example/$SEARCH_SIGN\n").is_empty()
+}
