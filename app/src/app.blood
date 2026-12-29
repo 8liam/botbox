@@ -231,7 +231,7 @@ struct Shown {
 
 fn App.new(kit: botbox.widgets.Kit, size: Room) -> App needs { botbox.input.Glyphs } {
     App {
-        kit, size, text: botbox.input.Field.new("", box_shape(kit, 400.0)), name: botbox.widgets.one_line(""), job: botbox.widgets.many_lines("", FORM), sites: botbox.widgets.one_line("")
+        kit, size, text: botbox.input.Field.new("", box_shape(kit, 400.0)), name: botbox.widgets.one_line(""), job: botbox.widgets.many_lines("", FORM), sites: botbox.widgets.many_lines("", FORM)
         share: botbox.widgets.one_line(""), watch_name: botbox.widgets.one_line(""), watch_page: botbox.widgets.one_line("")
         written: botbox.bots.Memory.new()
     }

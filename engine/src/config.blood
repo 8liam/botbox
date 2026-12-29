@@ -315,6 +315,8 @@ pub const MOST_SECRET_BYTES: u64 = 1000
 pub const CODE_LIFE_NS: u64 = 600 * SECOND_NS
 /// Hosts that a card offers to open, and how long ago the machine can have asked for them.
 pub const MOST_WANTED_HOSTS: u64 = 12
+/// Chrome asks for these by itself, and no sign-in needs them.
+pub const CHROME_OWN: [str; 4] = ["content-autofill.googleapis.com", "passwordsleakcheck-pa.googleapis.com", "update.googleapis.com", "optimizationguide-pa.googleapis.com"]
 pub const WANTED_SPAN_NS: i64 = 600 * 1_000_000_000
 pub const LOG_TAIL_BYTES: u64 = 65536
 /// The agent's reason on a card.
