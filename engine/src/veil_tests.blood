@@ -82,3 +82,20 @@ test "a message stays a message that a program can read" {
     assert said == "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"[hidden a.example/username] and [hidden a.example/password]\"}],\"isError\":false}}"
     assert veil.message("no message, text") == "no message, [hidden a.example/username]"
 }
+
+test "a short value that lacks a letter or two is hidden too" {
+    let veil = Veil { covers: [cover_of("a", "sunshine", false), cover_of("b", "4815", false)] }
+    assert veil.cover("sunshin, nshine, sunsh, 481, 4815") == "[hidden a], [hidden a], sunsh, 481, [hidden b]"
+}
+
+test "base64 leaves no letter that holds a part of the value" {
+    for before in ["", "x", "xy", "code=", "user:"] {
+        for after in ["", "z", "zz", " and more"] {
+            let left: Vec<str> = []
+            // What is left is the same, whichever value stood there.
+            for value in ["74205518", "91357042", "aZ+/\u{1}~~~"] { left.push(Veil { covers: [cover_of("a", value, false)] }.cover(std.enc.base64_str(std.bytes.of_str("$before$value$after"), .Standard))) }
+            assert left[0].contains("[hidden a]") && left[0] == left[1] && left[1] == left[2]
+        }
+    }
+    assert Veil { covers: [cover_of("a", "74205518", false)] }.cover("code NzQyMDU1MTg= ok") == "code [hidden a] ok"
+}

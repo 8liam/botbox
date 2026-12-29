@@ -76,3 +76,27 @@ test "a connection on which nothing moves ends" {
         assert std.sys.Clock.now() - before < SECOND_NS
     }
 }
+
+test "an open connection ends when the person closes its site" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        open_site("/bot", "*")?
+        let (client, program) = socket_pair()?
+        defer std.sys.Net.close_quiet(move client)
+        defer std.sys.Net.close_quiet(move program)
+        let (site, server) = socket_pair()?
+        defer std.sys.Net.close_quiet(move site)
+        defer std.sys.Net.close_quiet(move server)
+        let waiting = std.sync.Channel.new<std.os.Fd>(1)
+        defer hang_up_all(move waiting)
+        let patience = Patience { idle_ns: 3 * SECOND_NS }
+        let before = std.sys.Clock.now()
+        relay(client, site, std.bytes.Bytes.new(), waiting, patience, Leave { folder: "/bot", host: "shop.example" })?
+        assert std.sys.Clock.now() - before >= 3 * SECOND_NS
+        // The person gives the bot a secret for another site, which closes the whole web.
+        write_note("/bot", SecretNote { site: "id.example", kind: .Password, kept: false, given: 1 })?
+        before = std.sys.Clock.now()
+        relay(client, site, std.bytes.Bytes.new(), waiting, patience, Leave { folder: "/bot", host: "shop.example" })?
+        assert std.sys.Clock.now() - before < 2 * SECOND_NS
+    }
+}

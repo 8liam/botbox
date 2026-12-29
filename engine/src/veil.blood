@@ -1,8 +1,9 @@
 // Takes what a person keeps secret out of everything that goes to an agent, into a file or into the log.
 namespace botbox
 
-/// From this many letters on a part of a value is hidden too, for a text can be cut in the middle of it.
-priv const LEAST_CUT_LETTERS: u64 = 12
+/// From this many letters on a part of a value is hidden too, for a text can be cut in the middle of it:
+/// a part that lacks two letters, and of a long value any that has the second number.
+priv const LEAST_CUT_LETTERS: u64 = 8
 priv const PIECE_LETTERS: u64 = 8
 /// Parts of a message that say how to read it. A program would not understand it without them. What a
 /// page or a program says never stands in one of these, or in the name of a part.
@@ -17,8 +18,8 @@ pub struct Cover {
     /// decide. `-` and `_` are written as `+` and `/`.
     cores: Vec<str>
     hex: str
-    /// Whether a part of it is hidden too.
-    pieces: bool
+    /// How many letters of it are hidden as a part. 0 when only the whole is.
+    piece: u64
     /// Which bytes one of its forms can begin with.
     begins: Vec<bool>
 }
@@ -44,18 +45,18 @@ pub fn cover_of(name: str, value: str, whole: bool) -> Cover {
     let bytes: [u8] = value
     let hex = std.enc.hex_str(bytes)
     let cores = [core_of(value, before) for before in 0u64..3]
-    let pieces = !whole && letters.len() >= LEAST_CUT_LETTERS
+    let piece: u64 = if whole || letters.len() < LEAST_CUT_LETTERS { 0 } else { std.num.min(PIECE_LETTERS, letters.len() - 2) }
     let signs: [u8; 4] = ['\\', '%', '&', '+']
     for one in signs { begins[one.to_u64()] = true }
     let firsts: Vec<u8> = [hex.byte(0)]
     for core in cores { for one in [core.byte(0), other_sign(core.byte(0))] { begins[one.to_u64()] = true } }
-    for at in 0..value.len() { if value.is_char_boundary(at) && (at == 0 || pieces) { firsts.push(bytes[at]) } }
+    for at in 0..value.len() { if value.is_char_boundary(at) && (at == 0 || piece > 0) { firsts.push(bytes[at]) } }
     for byte in firsts {
         let small = folded(byte)
         begins[small.to_u64()] = true
         if small >= 'a' && small <= 'z' { begins[small.to_u64() - 32] = true }
     }
-    Cover { name: name.clone(), letters, cores, hex, pieces, begins }
+    Cover { name: name.clone(), letters, cores, hex, piece, begins }
 }
 
 /// `-` and `_` do in addresses what `+` and `/` do elsewhere.
@@ -215,20 +216,31 @@ priv fn hex_end(text: [u8], at: u64, hex: [u8]) -> Option<u64> {
     .Some(place)
 }
 
-/// Where the value ends when it begins at `at` in one of its forms, or `at`.
-priv fn Cover.reach(cover: Cover, text: [u8], at: u64) -> u64 {
-    if !cover.begins[text[at].to_u64()] { return at }
+/// Whether a letter of base64 stands there.
+priv fn is_base64(text: [u8], at: u64) -> bool { at < text.len() && (std.text.is_ascii_alnum(text[at]) || text[at] == '+' || text[at] == '/' || text[at] == '-' || text[at] == '_') }
+
+/// Where the value ends when it begins at `at` in one of its forms, or `at`. The second answer says that
+/// the letter before it holds a part of it too: base64 cuts the bytes in the middle.
+priv fn Cover.reach(cover: Cover, text: [u8], at: u64) -> (u64, bool) {
+    if !cover.begins[text[at].to_u64()] { return (at, false) }
     let (count, reached) = run_of(text, at, cover.letters, 0)
-    let end = if count == cover.letters.len() || cover.pieces && count >= PIECE_LETTERS { reached } else { at }
-    if cover.pieces && end == at {
-        for from in 1..cover.letters.len() - PIECE_LETTERS + 1 {
+    let end = if count == cover.letters.len() || cover.piece > 0 && count >= cover.piece { reached } else { at }
+    if cover.piece > 0 && end == at {
+        for from in 1..cover.letters.len() - cover.piece + 1 {
             let (some, there) = run_of(text, at, cover.letters, from)
-            if some >= PIECE_LETTERS && there > end { end = there }
+            if some >= cover.piece && there > end { end = there }
         }
     }
-    for core in cover.cores { if base64_end(text, at, std.bytes.of_str(core)) is .Some(there) && there > end { end = there } }
     if hex_end(text, at, std.bytes.of_str(cover.hex)) is .Some(there) && there > end { end = there }
-    end
+    let shared = false
+    for before in 0..cover.cores.len() {
+        let .Some(there) = base64_end(text, at, std.bytes.of_str(cover.cores[before])) else { continue }
+        if there <= end { continue }
+        end = if is_base64(text, there) { there + 1 } else { there }
+        while end < text.len() && text[end] == '=' { end += 1 }
+        shared = before > 0 && at > 0 && is_base64(text, at - 1)
+    }
+    (end, shared)
 }
 
 /// What stands in the place of a value.
@@ -243,14 +255,17 @@ pub fn Veil.cover(veil: Veil, text: str) -> str {
     while at < bytes.len() {
         let end = at
         let name = ""
+        let from = at
         for one in veil.covers {
-            let there = one.reach(bytes, at)
+            let (there, shared) = one.reach(bytes, at)
             if there > end {
                 end = there
                 name = one.name.clone()
+                from = if shared { at - 1 } else { at }
             }
         }
         if end > at {
+            if from < at && out.len() > 0 && out.byte(out.len() - 1) == bytes[from] { out.truncate(out.len() - 1) }
             out.push_str(stand_in_for(name))
             at = end
         } else {
