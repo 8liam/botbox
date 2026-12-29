@@ -24,6 +24,8 @@ priv const OWN_MARK: str = "botbox-"
 /// How a note about the state begins.
 priv const STATE_WORDS: str = "### State of the site:"
 priv const CHECK_NOTE: str = "\n$STATE_WORDS check\nThis page asks something that only a person can answer. Do not try to answer it. Take another route first: a public interface or feed of the site, a shopping search, another shop. If none gives what the task needs, call browser_ask_person once."
+/// How the browser server begins when a page asks something in a dialog.
+priv const DIALOG_WORDS: str = "### Modal state"
 priv const UNREAD_NOTE: str = "The page cannot be read. A dialog may be open: browser_handle_dialog answers it."
 priv const BLOCKED_NOTE: str = "\n$STATE_WORDS blocked\nThe site refused this browser, also after a reload. A person cannot change that. Take another route: a public interface or feed of the site, a shopping search, another shop."
 
@@ -287,6 +289,8 @@ priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
 
 /// What the agent hears after its step: what the browser server says beside the page, and the page.
 priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, tool: str, answer: std.json.Value, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    // A dialog stands in front of the page, and only its answer goes on.
+    if text_of(answer).starts_with(DIALOG_WORDS) { return answer.encode() }
     let script = read_script(Wish { left: "", moved: true, all: false, refs: true, text: "", regex: "" })
     let found = settle_page(client, mut child, mut sitting, script)?
     if found.standing == .Unread { return answer.encode() }
@@ -374,14 +378,20 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
             }
             pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
         }
-        if place == "" { lost.push(at) } else { sitting.searches.push((addresses[at].clone(), place)) }
+        if place == "" {
+            lost.push(at)
+            left[at] = ""
+        } else { sitting.searches.push((addresses[at].clone(), place)) }
     }
     let parts: Vec<str> = []
+    let prices: Vec<(u64, str)> = []
     for at in 0..addresses.len() {
         let _ = turn_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
-        let found = read_arrival(client, mut child, mut sitting, if lost.contains(at) { "" } else { left[at].clone() }, if lost.contains(at) { "" } else { text.clone() })?
+        let found = read_arrival(client, mut child, mut sitting, left[at], text)?
         note_state(folder, found)?
         let sheet = sheet_of(found.answer)
+        // The cheapest thing that several shops find is mostly an accessory.
+        if search == "" { for (cents, words) in sheet.lowest { prices.push((cents, "$words on page ${at + 1}")) } }
         let page = match found.standing {
             .Clear | .Checking => if lost.contains(at) { "The search of this site was not found. Open it with browser_navigate and type into its search field." } else { lines_text(mut sitting.view, sheet, 0, SHARED_PAGE_ROOM, "Open the page alone to read on.") }
             .Check => "This page asks something that only a person can answer. Take another route."
@@ -394,6 +404,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     let (_, count) = turn_tabs(client, mut child, mut sitting, "\"list\"")?
     for back in 0..count - first { let _ = turn_tabs(client, mut child, mut sitting, "\"close\",\"index\":${count - 1 - back}")? }
     let _ = turn_tabs(client, mut child, mut sitting, "\"select\",\"index\":$own")?
+    if !prices.is_empty() { parts.push(lowest_text(prices)) }
     "${std.text.join(parts, "\n\n")}\n\n[These pages are closed again. browser_navigate opens one to use it.]"
 }
 

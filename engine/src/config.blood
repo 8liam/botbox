@@ -304,6 +304,8 @@ pub const PAGE_OLD_MS: u64 = 3000
 pub const PAGE_ROOM: u64 = 8000
 pub const SHARED_PAGE_ROOM: u64 = 4500
 pub const MOST_PAGE_LINES: u64 = 4000
+/// How many of the lowest prices of a list are named by themselves.
+pub const LOWEST_PRICES: u64 = 3
 /// Refs that the desk remembers.
 pub const MOST_MARKS: u64 = 5000
 /// A step that seems to have done nothing gets this much more time.

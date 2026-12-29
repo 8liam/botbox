@@ -93,5 +93,17 @@ test "the tab in front is known by its place, whatever a title says" {
 test "a site is named by its host or its address" {
     assert front_page("shop.example") == "https://shop.example/"
     assert front_page("http://127.0.0.1:8088/a?b=c") == "http://127.0.0.1:8088/"
+    assert front_page("127.0.0.1:8088") == "http://127.0.0.1:8088/"
+    assert front_page("https://shop.example:8443/a") == "https://shop.example:8443/"
     for site in ["", "file:///etc", "shop example", "javascript:alert(1)", "a@b.example"] { assert front_page(site) == "" }
+}
+
+test "the lowest prices of several pages stand in one line, the lowest first" {
+    assert lowest_text([]) == ""
+    let text = lowest_text([(3350, "$$33.50 Juno"), (4834, "$$48.34 Ember"), (3190, "$$31.90 Tarn"), (8167, "$$81.67 Norden")])
+    assert text.contains(": $$31.90 Tarn; $$33.50 Juno; $$48.34 Ember.")
+    let answer = "{\"address\":\"https://shop.example/a\",\"title\":\"Shop\",\"lines\":[\"one\"],\"lowest\":[[3190,\"$$31.90 Tarn\\n### x\"]]}"
+    let view = new_view()
+    let page = page_text(mut view, sheet_of(std.json.Value.parse(answer) ?? std.json.Value.Null), 0)
+    assert page == "Shop <https://shop.example/a>\n(The lowest prices in the lists here, without what is sold out: $$31.90 Tarn # x.)\none"
 }

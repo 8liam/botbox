@@ -28,6 +28,8 @@ priv struct Sheet {
     status: u64
     lines: Vec<str>
     marks: Vec<(str, str)>
+    /// The lowest prices in its lists, in cents and in words. Empty for a page with few prices.
+    lowest: Vec<(u64, str)>
 }
 
 /// How to read a page.
@@ -301,6 +303,7 @@ async () => {
   }
   const isCommon = key => !given.all && (often.get(key) || 0) > Math.max(2, key[0] === 't' ? items.length / 2 : 0);
   const samePage = href => href.includes('#') && href.split('#')[0] === location.href.split('#')[0];
+  let inText = 0;
   for (const row of rows) {
     let text = '';
     const isList = row[0] === '- ', places = new Map(), links = row.filter(part => part.goes);
@@ -319,7 +322,7 @@ async () => {
         if (isList && isCommon('b' + keyOf(part.words))) { common.add(keyOf(part.words)); continue; }
         text += ` | ${mark(part.button)} ${part.words.slice(0, 80)} | `;
       } else {
-        if (!given.all && (isProse || samePage(part.goes.href))) { text += ' ' + part.words + ' '; continue; }
+        if (!given.all && (isProse || samePage(part.goes.href))) { inText += +isProse; text += ' ' + part.words + ' '; continue; }
         // A price can be a link of its own to the same thing.
         if (!part.words || places.get(part.goes.href) !== part) { text += ` | ${part.words} | `; continue; }
         const to = isMany || isProse ? '' : placeOf(part.goes.href), [name, ...more] = part.words.split(' | ');
@@ -348,6 +351,7 @@ async () => {
     at = end;
   }
   if (common.size) joinedLines.push(`(Each thing in the lists also has: ${[...common].slice(0, 6).join(', ')}.)`);
+  if (inText) leftOut.unshift(`the addresses of ${inText} links in running text`);
   if (leftOut.length) joinedLines.push(`(Left out: ${leftOut.slice(0, 6).join('; ')}. browser_find looks there too.)`);
   // A line has a length too.
   let shown = joinedLines.filter((line, at) => line !== joinedLines[at - 1]).flatMap(line => line.length <= 1500 ? [line] : line.match(/[^]{1,1400}(?=\s|$)|[^]{1,1400}/g).map(part => part.trim()));
@@ -367,6 +371,13 @@ async () => {
     shown = shown.filter((_, at) => keep.has(at));
     if (best < whole) shown.unshift(best ? '(No line has all of these words. The nearest ones:)' : '(Nothing on the page has these words.)');
   }
+  // Agents overlook the lowest of dozens of prices, and a program does not.
+  const priced = [];
+  for (const line of shown) {
+    const found = line.startsWith('- ') && !/sold out|out of stock/i.test(line) && line.replace(/\(was [^)]*\)/g, '').match(/([$\u00a3\u20ac])(\d[\d,]*(?:\.\d\d)?)/);
+    if (found) priced.push([+found[2].replace(/,(\d\d)$/, '.$1').replace(/,/g, ''), `${found[1]}${found[2]} ${line.replace(/\ue000\d+\ue001/g, '').slice(2).split(' | ')[0].trim().slice(0, 240)}`]);
+  }
+  const lowest = priced.length < 8 ? [] : priced.sort((one, other) => one[0] - other[0]).slice(0, 3).map(one => [Math.round(one[0] * 100), one[1]]);
   const kept = [];
   shown = shown.map(line => line.replace(/\ue000(\d+)\ue001/g, (_, at) => { kept.push([pathOf(marks[at]), sameOf(marks[at])]); return `\ue000${kept.length - 1}\ue001`; }));
   // Shops tell search engines what a thing is and costs.
@@ -380,7 +391,7 @@ async () => {
     if (price) facts.push(clean(`The page's data for search engines: ${value.name}, ${offer.priceCurrency || ''} ${price}${offer.availability ? `, ${String(offer.availability).split('/').pop()}` : ''}`).slice(0, 300));
   };
   for (const one of [...doc.querySelectorAll('script[type="application/ld+json"]')].slice(0, 12)) try { goods(JSON.parse(one.textContent)); } catch { }
-  return { ...(PAGE)(), lines: [...facts, ...shown], marks: kept };
+  return { ...(PAGE)(), lines: [...facts, ...shown], marks: kept, lowest };
   } catch (error) {
     const page = (PAGE)();
     if (given.find) return { ...page, lines: [`(${error.message})`], marks: [] };
@@ -430,7 +441,7 @@ priv const SEARCH_SCRIPT: str = r#"async () => {
     return '';
   };
   let to = '';
-  while (performance.now() - began < MOST) {
+  while (performance.now() - began < MOST && location.protocol !== 'chrome-error:') {
     if (location.href !== 'about:blank') to = form() || (document.readyState !== 'loading' ? data() : '');
     if (to || document.readyState === 'complete' && performance.now() - began > MOST / 2) break;
     await new Promise(done => setTimeout(done, 100));
@@ -476,7 +487,13 @@ priv fn sheet_of(answer: std.json.Value) -> Sheet {
             if list.at_view(at) is .Some(one) && one.at_view(0) is .Some(path) && one.at_view(1) is .Some(same) { marks.push(((path.as_str() ?? "").clone(), (same.as_str() ?? "").clone())) }
         }
     }
-    Sheet { address: one_line(text_at(answer, "address")), title: one_line(text_at(answer, "title")), status: number_at(answer, "status"), lines, marks }
+    let lowest: Vec<(u64, str)> = []
+    if answer.get_view("lowest") is .Some(list) {
+        for at in 0..list.len() {
+            if lowest.len() < LOWEST_PRICES && list.at_view(at) is .Some(one) && one.at_view(0) is .Some(cents) && one.at_view(1) is .Some(words) { lowest.push((cents.as_u64() ?? 0, one_line(words.as_str() ?? ""))) }
+        }
+    }
+    Sheet { address: one_line(text_at(answer, "address")), title: one_line(text_at(answer, "title")), status: number_at(answer, "status"), lines, marks, lowest }
 }
 
 /// The number of a mark. The same thing on the same page keeps its number.
@@ -537,8 +554,21 @@ priv fn lines_text(mut view: View, sheet: Sheet, from: u64, room: u64, rest: str
     if text == "" { "(No more text.)" } else { text.trim().clone() }
 }
 
+/// The lowest prices of all, in one line, or nothing.
+priv fn lowest_text(prices: Vec<(u64, str)>) -> str {
+    let rest = prices.clone()
+    let words: Vec<str> = []
+    while words.len() < LOWEST_PRICES && !rest.is_empty() {
+        let best: u64 = 0
+        for at in 0..rest.len() { if rest[at].0 < rest[best].0 { best = at } }
+        words.push(rest[best].1.clone())
+        let _: Option<(u64, str)> = try rest.remove(best)
+    }
+    if words.is_empty() { "" } else { "(The lowest prices in the lists here, without what is sold out: ${std.text.join(words, "; ")}.)" }
+}
+
 /// The page from its first line on, or from a later one.
-priv fn page_text(mut view: View, sheet: Sheet, from: u64) -> str { "${sheet_head(sheet)}\n${lines_text(mut view, sheet, from, PAGE_ROOM, PAGE_REST)}" }
+priv fn page_text(mut view: View, sheet: Sheet, from: u64) -> str { "${sheet_head(sheet)}\n${if sheet.lowest.is_empty() { "" } else { "${lowest_text(sheet.lowest)}\n" }}${lines_text(mut view, sheet, from, PAGE_ROOM, PAGE_REST)}" }
 
 /// What a step on the same page has changed. None when it is another page, or mostly new.
 priv fn news_text(mut view: View, sheet: Sheet) -> Option<str> {
@@ -550,7 +580,7 @@ priv fn news_text(mut view: View, sheet: Sheet) -> Option<str> {
     for line in sheet.lines { if before.lookup(bare_line(line)) is .Some(_) { stayed += 1 } else { news.push(line.clone()) } }
     if news.len() > stayed { return .None }
     if news.is_empty() { return .Some("${sheet_head(sheet)}\n(${if stayed < view.lines.len() { "Nothing new, and ${view.lines.len() - stayed} lines are gone" } else { "Nothing changed" }}.)") }
-    let fresh = Sheet { address: sheet.address.clone(), title: "", status: 0, lines: news, marks: sheet.marks.clone() }
+    let fresh = Sheet { address: sheet.address.clone(), title: "", status: 0, lines: news, marks: sheet.marks.clone(), lowest: [] }
     .Some("${sheet_head(sheet)}\nNew on this page, all else is as before:\n${lines_text(mut view, fresh, 0, PAGE_ROOM, "browser_snapshot reads the whole page.")}")
 }
 
@@ -664,10 +694,11 @@ priv fn texts_at(arguments: std.json.Value, key: str) -> Vec<str> {
     texts
 }
 
-/// The front page of a site that may be named by its host alone.
+/// The front page of a site that may be named by its host alone. One with a port is a test shop or a
+/// thing at home, and those have no certificate.
 priv fn front_page(site: str) -> str {
     if site.contains("://") && !site.starts_with("http://") && !site.starts_with("https://") { return "" }
-    let address = if site.starts_with("http://") || site.starts_with("https://") { "$site/" } else { "https://$site/" }
-    let host = host_of(address)
-    if host == "" { "" } else if site.starts_with("http://") { "http://$host/" } else { "https://$host/" }
+    let is_plain = site.starts_with("http://") || !site.contains("://") && site.contains(":")
+    let host = host_of(if site.contains("://") { "$site/" } else { "https://$site/" })
+    if host == "" { "" } else if is_plain { "http://$host/" } else { "https://$host/" }
 }
