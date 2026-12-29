@@ -58,7 +58,7 @@ test "the word on a bot survives its file" {
     let asks = Now { phase: .Working, browsers: [Browser { step: .None, asked: .None, secret: .Some(a_card()), ..now.browsers[0].clone() }] }
     assert now_in(now_text(asks)) == asks && asks.browsers[0].asks()
     // A card for a site has no fields, and one for a value has some.
-    let opens = Now { browsers: [Browser { secret: .Some(SecretCard { fields: [], opens: true, ..a_card() }), ..asks.browsers[0].clone() }], ..asks.clone() }
+    let opens = Now { browsers: [Browser { secret: .Some(SecretCard { fields: [], opens: true, sealed: true, ..a_card() }), ..asks.browsers[0].clone() }], ..asks.clone() }
     assert now_in(now_text(opens)) == opens
     let empty = Now { browsers: [Browser { secret: .Some(SecretCard { fields: [], ..a_card() }), ..asks.browsers[0].clone() }], ..asks.clone() }
     assert now_in(now_text(empty)).browsers[0].secret is .None

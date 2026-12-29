@@ -11,7 +11,7 @@ test "a closed page says that Botbox closed it, and how to ask for it" {
     // Once more changes nothing, for an answer passes twice.
     assert sealed_to(["shop.example"]).explain(said) == said
     let short = Shut { rules: .Some(["shop.example"]) }.explain(NOT_THERE)
-    assert short.contains("not on the list of sites") && short.contains("write * there") && !short.contains("browser_ask_secret")
+    assert short.contains("not on the list of sites") && !short.contains("has a password") && short.contains("browser_ask_secret with what site")
 }
 
 test "a site that is open and does not answer keeps the words of the browser" {
@@ -25,19 +25,17 @@ test "of several pages only the closed one is explained" {
     assert said.starts_with("== 1. Lamps <https://shop.example/>\nA lamp\n\n== 2. books.example\nBotbox closed books.example")
 }
 
-test "a host that a sign-in called and did not get is named, and the password is not blamed" {
-    let log = "2026-12-29T11:00:00Z refused early.example:443, not an open site\n2026-12-29T11:00:05Z filled shop.example/password\n2026-12-29T11:00:06Z person allowed a step at shop.example\n2026-12-29T11:00:07Z refused id.other.example:443, not an open site\n2026-12-29T11:00:07Z refused www.google-analytics.com:443, not an open site\n2026-12-29T11:00:07Z refused api.shop.example:443, not an open site\n2026-12-29T11:00:07Z refused open.example:443, no answer\n"
+test "a host of the site that a sign-in called and did not get is named, and foreign ones are not" {
+    let log = "2026-12-29T11:00:00Z refused early.shop.example:443, not an open site\n2026-12-29T11:00:05Z filled shop.example/password\n2026-12-29T11:00:06Z person allowed a step at shop.example\n2026-12-29T11:00:07Z refused www.google.com:443, not an open site\n2026-12-29T11:00:07Z refused code.other.example:443, not an open site\n2026-12-29T11:00:07Z refused api.shop.example:443, not an open site\n2026-12-29T11:00:07Z refused open.shop.example:443, no answer\n"
     let now = std.time.parse_rfc3339("2026-12-29T11:00:10Z")?.ns
     let minute: i64 = 60 * 1_000_000_000
-    assert called_after_fill(log, ["shop.example", "open.example"], CALLED_SPAN_NS, now) == .Some(("shop.example", ["api.shop.example", "id.other.example"]))
-    // A minute later it is no news, and after a long time the fill is none either.
-    assert called_after_fill(log, ["open.example"], CALLED_SPAN_NS, now + minute) is .Some((_, late)) && late.is_empty()
-    assert called_after_fill(log, ["open.example"], SIGN_IN_SPAN_NS, now + minute) is .Some((_, all)) && all.len() == 2
-    assert called_after_fill(log, [], SIGN_IN_SPAN_NS, now + 20 * minute) is .None
-    assert called_after_fill("2026-12-29T11:00:07Z refused api.shop.example:443, not an open site\n", [], SIGN_IN_SPAN_NS, now) is .None
+    assert called_after_fill(log, ["shop.example", "open.shop.example"], now) == ["api.shop.example"]
+    // A minute later it is no news.
+    assert called_after_fill(log, ["open.shop.example"], now + minute).is_empty()
+    assert called_after_fill("2026-12-29T11:00:07Z refused api.shop.example:443, not an open site\n", [], now).is_empty()
     let veil = Veil { shut: Shut { called: ["api.shop.example"], ..sealed_to([]) } }
     let once = veil.message("{\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid email or password\"}],\"isError\":false}}")
-    assert once.contains("Closed by Botbox during the sign-in: api.shop.example") && once.contains("Do not say that the password is wrong")
+    assert once.contains("Closed by Botbox: api.shop.example") && once.contains("also when the page blames the password") && once.contains("once more with again")
     assert veil.message(once) == once
 }
 
@@ -50,7 +48,7 @@ test "a bot with a password is not sent to a search engine that is closed" {
     assert system_text("job", room, ["shop.example", "www.bing.com"]).contains("https://www.bing.com/search?q=")
 }
 
-priv fn a_site_card(id: str) -> Card { Card { id: id.clone(), window: "w", site: "api.shop.example", kinds: [], text: site_card_shown(id, "api.shop.example", "to sign in", ["shop.example"]) } }
+priv fn a_site_card(id: str) -> Card { Card { id: id.clone(), window: "w", site: "api.shop.example", kinds: [], text: site_card_shown(id, "api.shop.example", "to sign in", ["shop.example"], true) } }
 
 test "a closed site opens by the click of the person alone, and no other one with it" {
     provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
@@ -82,13 +80,12 @@ priv fn asks_to_open(host: str) -> str needs { std.sys.Net, std.sys.Poll, std.sy
     agent_hears_with(step(ASK_SECRET_TOOL).replace("{}", "{\"what\":\"site\",\"site\":\"$host\",\"why\":\"x\"}"), [], [], Vault { folder: "/bot" })?
 }
 
-test "nobody is asked for a site that is open, that is a rule, or while nothing is sealed" {
+test "nobody is asked for a site that is open, or that is a rule" {
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         std.sys.Fs.make_dir_all("/bot")?
         std.sys.Fs.write_atomic("/bot/$SITES_FILE", "shop.example\n")?
         assert asks_to_open("shop.example")?.contains("is open already")
         for none in ["*", "*.shop.example", "10.0.0.1", ""] { assert asks_to_open(none)?.contains("Name one exact host") }
-        assert asks_to_open("api.shop.example")?.contains("not on the list of sites")
     }
 }
 

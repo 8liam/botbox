@@ -26,7 +26,7 @@ pub fn dialog<Msg>(
             v.col("panel", ui.Box { style: panel, w: .Fixed(width), max_h: size.h - 2.0 * DIALOG_MARGIN }) { mut v =>
                 let head = ui.Insets { left: DIALOG_PAD, top: DIALOG_PAD, right: DIALOG_PAD, bottom: DIALOG_PAD }
                 v.col("page", ui.Box { pad: head, gap: botbox.theme.GAP_2 }) { mut v =>
-                    line(mut v, kit, "title", dialog.title, Line { text: .Title, weight: .Semibold, color: colors.ink, max_w: width - 2.0 * DIALOG_PAD })
+                    paragraph(mut v, kit, "title", dialog.title, Line { text: .Title, weight: .Semibold, color: colors.ink })
                     if !dialog.detail.is_empty() { paragraph(mut v, kit, "detail", dialog.detail, Line { color: colors.dim }) }
                     body(mut v)
                 }

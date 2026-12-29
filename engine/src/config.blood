@@ -339,12 +339,12 @@ pub const CHROME_OWN: [str; 5] = ["accounts.google.com", "content-autofill.googl
 pub const WANTED_SPAN_NS: i64 = 600 * 1_000_000_000
 pub const LOG_TAIL_BYTES: u64 = 65536
 /// Hosts that count visitors or show advertising. A card does not offer them, and no sign-in fails without them.
-pub const TRACKERS: [str; 22] = [
+pub const TRACKERS: [str; 24] = [
     "google-analytics.com", "googletagmanager.com", "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com", "adtrafficquality.google", "facebook.net", "hotjar.com", "clarity.ms", "bat.bing.com",
-    "segment.io", "segment.com", "mixpanel.com", "amplitude.com", "newrelic.com", "nr-data.net", "sentry.io", "cloudflareinsights.com", "criteo.com", "taboola.com", "scorecardresearch.com",
+    "segment.io", "segment.com", "mixpanel.com", "amplitude.com", "newrelic.com", "nr-data.net", "sentry.io", "cloudflareinsights.com", "criteo.com", "taboola.com", "scorecardresearch.com", "optimizely.com", "backtrace.io",
 ]
 /// A closed host counts for a sign-in when it was asked for this short a time ago, and when something secret was
-/// filled in no longer ago than the second. The person can take a while to allow the step.
+/// filled in no longer ago than the second.
 pub const CALLED_SPAN_NS: i64 = 20 * 1_000_000_000
 pub const SIGN_IN_SPAN_NS: i64 = 900 * 1_000_000_000
 pub const MOST_CALLED_HOSTS: u64 = 4

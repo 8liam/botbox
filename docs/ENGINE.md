@@ -388,9 +388,9 @@ The card:
 - After "Not now", or without an answer, the bot cannot ask for the same again before the person writes to it. A no to a password also counts for a sign-in that wants it with the user name.
 - A value has at least four letters or digits, and the card says so. A user name can be shorter.
 
-When a bot has a secret, all sites that are not on its list are closed. An agent that meets one hears that Botbox closed it, and not the words of Chrome about a site that is down. It can ask for one exact host with `browser_ask_secret` and `site`. The card "Open this site?" names the host, says that the bot has a password or a code and that an open site can receive data, and only a click of the person opens it. A rule with `*` is refused, and the same host can be asked for three times in an hour at most, once after each message of the person.
+When a bot has a secret, or a list without `*`, all sites that are not on its list are closed. An agent that meets one hears that Botbox closed it, and not the words of Chrome about a site that is down. It can ask for one exact host with `browser_ask_secret` and `site`. The card "Open this site?" names the host, says whether the bot has a password or a code and that an open site can receive data, and only a click of the person opens it. A rule with `*` is refused, and the same host can be asked for three times in an hour at most, once after each message of the person.
 
-When the page calls a closed host during a sign-in, the agent hears its name and that the password may be right. It is sent to that card first, before it can ask for the password again. The desk reads this from the log of the proxy, for calls in the last 20 seconds and up to 15 minutes after a fill.
+When a site calls a closed host of its own, such as `api.shop.example`, after something was filled in, the agent hears its name and that a failed sign-in can come from that. It can always ask for the password again, and the person decides. Closed hosts of others are not named to it: pages call many, and few matter. When one does, the person finds it on the next card. The desk reads this from the log of the proxy, for calls in the last 20 seconds and up to 15 minutes after a fill.
 
 A value goes in only when all of this holds, and the desk looks at it in the same step:
 
