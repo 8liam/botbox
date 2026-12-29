@@ -59,8 +59,13 @@ priv fn still_waits(client: std.os.Fd, mut heard: std.bytes.Bytes) -> bool needs
     }
 }
 
-/// Runs a line in the machine until it ends, the time is over or nobody waits for it any more.
+/// What a line in the machine prints, as text.
 priv fn run_line(bot: Bot, line: str, limit_ns: u64, client: std.os.Fd, mut heard: std.bytes.Bytes) -> str needs { std.sys.Process, std.sys.Clock, std.sys.Net } fails { std.sys.IoError } {
+    std.text.from_utf8_lossy(read_from_line(bot, line, limit_ns, client, mut heard)?)
+}
+
+/// Runs a line in the machine until it ends, the time is over or nobody waits for it any more.
+priv fn read_from_line(bot: Bot, line: str, limit_ns: u64, client: std.os.Fd, mut heard: std.bytes.Bytes) -> std.bytes.Bytes needs { std.sys.Process, std.sys.Clock, std.sys.Net } fails { std.sys.IoError } {
     let child = std.sys.spawn_io(attached_command(bot, line, false), std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
     let started = std.sys.Clock.now()
     let bytes = std.bytes.Bytes.new()
@@ -76,7 +81,7 @@ priv fn run_line(bot: Bot, line: str, limit_ns: u64, client: std.os.Fd, mut hear
     }
     std.sys.IoChild.abort(move child)
     if read is .Err(error) { fail error }
-    std.text.from_utf8_lossy(bytes)
+    bytes
 }
 
 /// Passes one step on to the desk of the browsers and waits for its answer.
@@ -143,9 +148,9 @@ priv fn do_call(key: str, name: str, arguments: std.json.Value, bot: Bot, mut de
         let path = text_at(arguments, "path")
         let file = name_in(path)
         if wrong_with_name(file) is .Some(wrong) { return answer_text(key, wrong, true) }
-        let printed = run_line(bot, read_line(path), QUICK_LIMIT_NS, client, mut heard)?
-        if veil_of(vault, std.sys.Clock.now()).hides(printed) { return answer_text(key, "The file holds something that the person keeps secret, so it is not offered.", true) }
-        let kept: Result<str, NoFile> = try keep_file(bot.folder, file, printed)
+        let printed = read_from_line(bot, read_line(path), QUICK_LIMIT_NS, client, mut heard)?
+        if veil_of(vault, std.sys.Clock.now()).hides(std.text.from_utf8_lossy(printed)) { return answer_text(key, "The file holds something that the person keeps secret, so it is not offered.", true) }
+        let kept: Result<str, NoFile> = try keep_file(bot.folder, file, printed.view_of())
         return match kept {
             .Ok(said) => answer_text(key, said, false)
             .Err(problem) => answer_text(key, problem.text, true)

@@ -540,8 +540,8 @@ pub const TOOL_PREFIX: str = "mcp__bot__"
 pub const DESK_FOLDER: str = "desk"
 /// Files that a bot offers to the person, on the Mac.
 pub const FILES_FOLDER: str = "files"
-/// A table with some ten thousand prices.
-pub const MOST_FILE_BYTES: u64 = 2_000_000
+/// A long document with pictures.
+pub const MOST_FILE_BYTES: u64 = 10_000_000
 /// A bot that offers more than this is running wild.
 pub const MOST_FILES: u64 = 200
 pub const SHELL_SECONDS: u64 = 120
