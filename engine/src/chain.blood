@@ -8,6 +8,8 @@ priv const DEEDS: [str; 16] = ["open", "click", "type", "secret", "choose", "key
 /// It works, but the list does not tell of it. A model that knows it waits after each step for nothing.
 priv const UNTOLD_DEED: str = "wait"
 priv const PERSON_BETWEEN: str = "a person used the browser meanwhile"
+/// How many things with one name the agent hears of.
+priv const MOST_CHOICES: u64 = 8
 priv const LINK_KIND: str = "press"
 priv const FIELD_KIND: str = "field"
 priv const LIST_KIND: str = "list"
@@ -51,7 +53,8 @@ priv const NAMED_SCRIPT: str = r#"() => {
   const places = new Set();
   found = found.filter(one => { if (!leads(one)) return true; const to = one.href.split('#')[0]; if (places.has(to)) return false; places.add(to); return true; });
   const twins = one => seen.filter(other => sameOf(other) === sameOf(one)).length > 1;
-  return { address: location.href, count: found.length, marks: found.slice(0, 8).map(one => [pathOf(one), sameOf(one), twins(one) && !leads(one) ? nearOf(one) : '', leads(one) && /^https?:/.test(one.href) && one.href.length < 1000 ? one.href : '']), names: found.slice(0, 8).map(one => `${names(one)[0]}${leads(one) ? '' : ` (${nearOf(one).slice(0, 80)})`}`) };
+  const said = one => names(one).find(name => name === want) || names(one).find(name => name.length < 300 && name.includes(want)) || '';
+  return { address: location.href, count: found.length, want, said: found.slice(0, 50).map(said), marks: found.slice(0, 50).map(one => [pathOf(one), sameOf(one), twins(one) && !leads(one) ? nearOf(one) : '', leads(one) && /^https?:/.test(one.href) && one.href.length < 1000 ? one.href : '']), names: found.slice(0, 50).map(one => `${names(one)[0]}${leads(one) ? '' : ` (${nearOf(one).slice(0, 80)})`}`) };
 }"#
 
 /// An address that the agent wrote, with the usual beginning if it has none.
@@ -133,6 +136,16 @@ priv fn deed_of(step: std.json.Value) -> Result<Deed, str> {
     }
 }
 
+/// All texts of a list, in its order.
+priv fn all_words(answer: std.json.Value, key: str) -> Vec<str> { if answer.get_view(key) is .Some(list) { [words_at(list, at) for at in 0..list.len()] } else { [] } }
+
+/// Which of the found things the words fit without anything that the agent does not see. It could guess
+/// that letter by letter.
+priv fn fits_openly(veil: Veil, answer: std.json.Value) -> Vec<u64> {
+    let said = all_words(answer, "said")
+    [at for at in 0..said.len() if !veil.hides(said[at]) || veil.cover(said[at]).contains(text_at(answer, "want"))]
+}
+
 /// The ref of the one element that these words name, or why there is none.
 priv fn ref_by_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, deed: Deed) -> Result<str, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let script = NAMED_SCRIPT.replace("WAYS", WAYS).replace("KIND", quote(deed.kind)).replace("TEXT", quote(deed.words))
@@ -140,7 +153,10 @@ priv fn ref_by_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     loop {
         let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(script)}}")?
         let found: Option<std.json.Value> = if said is .Some(message) { result_in(text_of(message)) } else { .None }
-        let count = if found is .Some(answer) { number_at(answer, "count") } else { 0 }
+        let answer = found ?? std.json.Value.Null
+        let fitting = fits_openly(sitting.veil, answer)
+        // The page counts all, and tells of fifty.
+        let count = number_at(answer, "count").saturating_sub(all_words(answer, "said").len() - fitting.len())
         if count == 0 {
             // It may come in a moment.
             if std.sys.Clock.now() - started < NAMED_LIMIT_NS {
@@ -149,12 +165,13 @@ priv fn ref_by_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
             }
             return .Err("nothing here is called \"${deed.words}\"")
         }
-        let answer = found ?? std.json.Value.Null
-        let refs: Vec<str> = ["r${number_of(mut sitting.view, mark)}" for mark in sheet_of(answer).marks]
+        let marks = sheet_of(answer).marks
+        let shown = fitting[0..std.num.min(fitting.len(), MOST_CHOICES)].to_vec()
+        let refs: Vec<str> = ["r${number_of(mut sitting.view, marks[at])}" for at in shown if at < marks.len()]
         if count == 1 && refs.len() == 1 { return .Ok(refs[0].clone()) }
-        let names = names_in(answer, "names", "") ?? []
+        let names = all_words(answer, "names")
         let told: Vec<str> = []
-        for at in 0..refs.len() { told.push("[${refs[at]}] ${if at < names.len() { short_text(one_line(sitting.veil.cover(names[at])), MAX_CHOICE_BYTES) } else { "" }}") }
+        for at in 0..refs.len() { told.push("[${refs[at]}] ${if shown[at] < names.len() { short_text(one_line(sitting.veil.cover(names[shown[at]])), MAX_CHOICE_BYTES) } else { "" }}") }
         return .Err("$count things here are called \"${deed.words}\": ${std.text.join(told, "; ")}. Name one by its ref")
     }
 }
@@ -198,13 +215,14 @@ priv struct Tale {
     opened: bool = false
 }
 
-/// Whether these words stand on the page soon.
-priv fn await_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, words: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let script = "() => ({ there: (document.body ? document.body.innerText : '').toLowerCase().includes(${quote(words)}.toLowerCase()) })"
+/// Whether these words stand on the page soon, or with `gone`, whether they are gone from it. They are
+/// looked for in what the agent may see, for it could guess the rest letter by letter.
+priv fn await_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, words: str, gone: bool) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let script = "() => ({ text: (document.body ? document.body.innerText : '').toLowerCase(), words: ${quote(words)}.toLowerCase() })"
     let started = std.sys.Clock.now()
     loop {
         let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(script)}}")?
-        if said is .Some(message) && result_in(text_of(message)) is .Some(answer) && flag_at(answer, "there") { return true }
+        if said is .Some(message) && result_in(text_of(message)) is .Some(answer) && sitting.veil.cover(text_at(answer, "text")).contains(text_at(answer, "words")) != gone { return true }
         if std.sys.Clock.now() - started > WORDS_LIMIT_NS { return false }
         pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
     }
@@ -227,7 +245,7 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
     let arguments = arguments_of(request)
     if step.tool == "browser_wait_for" && text_at(arguments, "text") != "" {
         // The page is ready anyway, so the next step can still be done.
-        if !await_words(client, mut child, mut sitting, text_at(arguments, "text"))? { tale.parts.push("(${quote(text_at(arguments, "text"))} did not come. No step needs a wait, for each waits until the page is ready.)") }
+        if !await_words(client, mut child, mut sitting, text_at(arguments, "text"), false)? { tale.parts.push("(${quote(text_at(arguments, "text"))} did not come. No step needs a wait, for each waits until the page is ready.)") }
         return !sitting.cancelled.contains(key)
     }
     let target = text_at(arguments, "target")
@@ -373,7 +391,7 @@ priv fn read_further(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
             }
         }
         let found = read_ready(client, mut child, mut sitting, Wish { about: about.clone(), ..whole_page() })?
-        note_state(bot.folder, found)?
+        note_state(bot.folder, sitting.veil, found)?
         if found.standing != .Clear {
             why = "the next page did not open"
             break
@@ -456,7 +474,7 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
         let later = read_ready(client, mut child, mut sitting, wish)?
         if later.standing != .Unread { found = later }
     }
-    note_state(bot.folder, found)?
+    note_state(bot.folder, sitting.veil, found)?
     let sheet = sheet_of(found.answer)
     let news: Option<str> = if tale.opened || deeds.is_empty() || about != "" { .None } else { news_text(mut sitting.view, sheet) }
     keep_seen(mut sitting.view, sheet)

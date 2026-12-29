@@ -141,6 +141,8 @@ priv const MACHINE_PID_FILE: str = "t3os/.local/lima/t3os/ha.pid"
 priv const SITES_FILE: str = "sites.txt"
 /// Of the engine: the names of the passwords and codes that the bot can use, never a value.
 priv const SECRETS_FILE: str = "secrets.jsonl"
+/// The engine and the window hold it while they change that list or the one of the open sites.
+priv const SECRETS_LOCK: str = "secrets.lock"
 priv const PLACES_FILE: str = "bot.txt"
 priv const TALK_FILE: str = "talk.jsonl"
 /// The bot's side of each group that it is in.

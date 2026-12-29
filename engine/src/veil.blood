@@ -276,6 +276,22 @@ pub fn Veil.cover(veil: Veil, text: str) -> str {
     std.text.from_utf8_lossy(out)
 }
 
+/// How many bytes a value takes at most, written in the longest way that is common, such as `\u0041`.
+priv fn Veil.span(veil: Veil) -> u64 {
+    let most: u64 = 0
+    for one in veil.covers { most = std.num.max(most, one.hex.len()) }
+    most * 3
+}
+
+/// The same for a text that was cut before it came here, at its start or at its end. Beside a cut half a
+/// value can stand, which nobody knows as one any more, so that much of the text goes too.
+pub fn Veil.cover_cut(veil: Veil, text: str, at_start: bool, at_end: bool) -> str {
+    let bytes: [u8] = veil.cover(text)
+    let from = if at_start { std.num.min(veil.span(), bytes.len()) } else { 0 }
+    let to = if at_end { bytes.len() - std.num.min(veil.span(), bytes.len()) } else { bytes.len() }
+    if from < to { std.text.from_utf8_lossy(bytes[from..to]) } else { "" }
+}
+
 /// Whether one of the values is in the text.
 pub fn Veil.hides(veil: Veil, text: str) -> bool { !veil.covers.is_empty() && veil.cover(text) != text }
 
@@ -302,7 +318,7 @@ priv fn Veil.over(veil: Veil, value: std.json.Value) -> str {
 
 /// Parts of what a script of the desk answers that an agent reads. The others say where things are, and a
 /// way to an element that lacks a word does not lead there any more.
-priv const SHOWN_PARTS: [str; 3] = ["title", "lines", "lowest"]
+priv const SHOWN_PARTS: [str; 4] = ["title", "name", "lines", "lowest"]
 
 /// The answer of a script without any of the values in what the agent reads. The desk shortens these
 /// texts, and a part of a value that is left alone is not known as one any more.

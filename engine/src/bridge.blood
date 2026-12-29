@@ -24,9 +24,18 @@ priv fn short_text(text: str, most: u64) -> str {
     "${std.text.from_utf8_lossy(clean.view_range(0, half))}\n[... ${clean.len() - most} bytes left out ...]\n${std.text.from_utf8_lossy(clean.view_range(clean.len() - half, clean.len()))}"
 }
 
+/// Stands where the machine leaves out the middle of a long text.
+priv const SHELL_CUT: str = "[... cut ...]"
+
 priv fn shell_line(command: str, seconds: u64) -> str {
-    let script = "mkdir -p \"$$HOME/$DESK_FOLDER\" && cd \"$$HOME/$DESK_FOLDER\" || exit 1; o=$$(mktemp); timeout -k 5 $seconds bash -lc ${std.os.shell_quote(command)} </dev/null >\"$$o\" 2>&1; c=$$?; s=$$(stat -c %s \"$$o\"); if [ $$s -le $MOST_SHELL_BYTES ]; then cat \"$$o\"; else head -c $HALF_SHELL_BYTES \"$$o\"; printf '\\n[... cut ...]\\n'; tail -c $HALF_SHELL_BYTES \"$$o\"; fi; unlink \"$$o\"; printf '\\n[exit %s]\\n' $$c"
+    let script = "mkdir -p \"$$HOME/$DESK_FOLDER\" && cd \"$$HOME/$DESK_FOLDER\" || exit 1; o=$$(mktemp); timeout -k 5 $seconds bash -lc ${std.os.shell_quote(command)} </dev/null >\"$$o\" 2>&1; c=$$?; s=$$(stat -c %s \"$$o\"); if [ $$s -le $MOST_SHELL_BYTES ]; then cat \"$$o\"; else head -c $HALF_SHELL_BYTES \"$$o\"; printf '\\n$SHELL_CUT\\n'; tail -c $HALF_SHELL_BYTES \"$$o\"; fi; unlink \"$$o\"; printf '\\n[exit %s]\\n' $$c"
     "exec bash -c ${std.os.shell_quote(script)}"
+}
+
+/// What a command said, without what the person keeps secret. Only then it is made shorter.
+priv fn shell_text(veil: Veil, said: str) -> str {
+    let parts = said.split(SHELL_CUT)
+    short_text(std.text.join([veil.cover_cut(parts[at], at > 0, at + 1 < parts.len()) for at in 0..parts.len()], SHELL_CUT), MOST_ANSWER_BYTES)
 }
 
 priv fn write_line(path: str, text: str) -> str {
@@ -115,7 +124,7 @@ priv fn open_line(bot: Bot, mut line: Line) -> std.os.Fd needs { std.sys.Unix, s
 }
 
 /// Does what one call asks. Answers a line for the agent program.
-priv fn do_call(key: str, name: str, arguments: std.json.Value, bot: Bot, mut desk: std.os.Fd, mut line: Line, veil: Veil, client: std.os.Fd, mut heard: std.bytes.Bytes) -> str
+priv fn do_call(key: str, name: str, arguments: std.json.Value, bot: Bot, mut desk: std.os.Fd, mut line: Line, vault: std.sync.Mutex<Vault>, client: std.os.Fd, mut heard: std.bytes.Bytes) -> str
     needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     if !tool_names().contains("$TOOL_PREFIX$name") { return answer_text(key, wrong_with_call("", arguments), true) }
     let .Some(clean) = clean_call(name, arguments) else { return answer_text(key, wrong_with_call(name, arguments), true) }
@@ -127,14 +136,15 @@ priv fn do_call(key: str, name: str, arguments: std.json.Value, bot: Bot, mut de
         let seconds = if asked == 0 { SHELL_SECONDS } else if asked > MOST_SHELL_SECONDS { MOST_SHELL_SECONDS } else { asked }
         let command = text_at(arguments, "command")
         if command.len() > MAX_COMMAND_BYTES { return answer_text(key, "The command is too long. Write it into a file first, in parts.", true) }
-        return answer_text(key, short_text(run_line(bot, shell_line(command, seconds), (seconds + 20) * SECOND_NS, client, mut heard)?, MOST_ANSWER_BYTES), false)
+        let said = run_line(bot, shell_line(command, seconds), (seconds + 20) * SECOND_NS, client, mut heard)?
+        return answer_text(key, shell_text(veil_of(vault, std.sys.Clock.now()), said), false)
     }
     if name == FILE_TOOL {
         let path = text_at(arguments, "path")
         let file = name_in(path)
         if wrong_with_name(file) is .Some(wrong) { return answer_text(key, wrong, true) }
         let printed = run_line(bot, read_line(path), QUICK_LIMIT_NS, client, mut heard)?
-        if veil.hides(printed) { return answer_text(key, "The file holds something that the person keeps secret, so it is not offered.", true) }
+        if veil_of(vault, std.sys.Clock.now()).hides(printed) { return answer_text(key, "The file holds something that the person keeps secret, so it is not offered.", true) }
         let kept: Result<str, NoFile> = try keep_file(bot.folder, file, printed)
         return match kept {
             .Ok(said) => answer_text(key, said, false)
@@ -199,7 +209,7 @@ priv fn serve_program(client: std.os.Fd, listener: std.os.Fd, beside: bool, bot:
                 let params = message.get_view("params")
                 if params is .Some(told) && told.get_view("arguments") is .Some(arguments) {
                     // What the program says while a step is on stands behind this line, so nothing is lost.
-                    let answered = do_call(key, text_at(told, "name"), arguments, bot, mut desk, mut line, veil_of(vault, std.sys.Clock.now()), client, mut heard)?
+                    let answered = do_call(key, text_at(told, "name"), arguments, bot, mut desk, mut line, vault, client, mut heard)?
                     seen = 0
                     // All that a tool says passes here. The person can have given a value meanwhile.
                     veil_of(vault, std.sys.Clock.now()).message(answered)

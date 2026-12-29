@@ -279,10 +279,10 @@ priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
     found
 }
 
-/// Keeps the state of a page in mind and in the log.
-priv fn note_state(folder: str, found: Found) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    remember_page(folder, found.address, found.standing)?
-    if found.standing == .Check || found.standing == .Blocked { note(folder, "page ${host_of(found.address)} is ${if found.standing == .Check { "a check" } else { "blocked" }}")? }
+/// Keeps the state of a page in mind and in the log. A page can lead to an address with something secret.
+priv fn note_state(folder: str, veil: Veil, found: Found) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if !veil.hides(found.address) { remember_page(folder, found.address, found.standing)? }
+    if found.standing == .Check || found.standing == .Blocked { note(folder, "page ${veil.cover(host_of(found.address))} is ${if found.standing == .Check { "a check" } else { "blocked" }}")? }
 }
 
 priv fn state_note(standing: Standing) -> str {
@@ -297,7 +297,7 @@ priv fn state_note(standing: Standing) -> str {
 priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, from: u64, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let found = read_ready(client, mut child, mut sitting, whole_page())?
     if found.standing == .Unread { return UNREAD_NOTE.clone() }
-    note_state(folder, found)?
+    note_state(folder, sitting.veil, found)?
     let sheet = sheet_of(found.answer)
     keep_seen(mut sitting.view, sheet)
     "${page_text(mut sitting.view, sheet, from)}${state_note(found.standing)}"
@@ -319,7 +319,7 @@ priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
         let later = read_ready(client, mut child, mut sitting, wish)?
         if later.standing != .Unread { found = later }
     }
-    note_state(folder, found)?
+    note_state(folder, sitting.veil, found)?
     let sheet = sheet_of(found.answer)
     let news: Option<str> = if opens { .None } else { news_text(mut sitting.view, sheet) }
     let view = if wrong && nothing_new(sitting.view, sheet) { "" } else if news is .Some(text) { text.clone() } else { page_text(mut sitting.view, sheet, 0) }
@@ -432,7 +432,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     for at in 0..addresses.len() {
         let _ = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
         let found = read_arrival(client, mut child, mut sitting, left[at], about)?
-        note_state(folder, found)?
+        note_state(folder, sitting.veil, found)?
         let sheet = sheet_of(found.answer)
         // A site can change its search. Then it is looked for anew the next time.
         if search != "" && (found.standing != .Clear || sheet.status >= 400 || best_lines(sheet, about, SHARED_ABOUT_ROOM) is .None) {
@@ -464,6 +464,12 @@ priv fn read_for_agent(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
     if tool == FIND_TOOL {
         let regex = text_at(arguments, "regex")
         if text == "" && regex == "" { return .Some("Say what to look for: text or regex.") }
+        if !sitting.veil.covers.is_empty() {
+            // The page would look in its lines as they are, and by what it finds one could guess what is hidden.
+            if text == "" { return .Some("A pattern is not looked for while this bot has something secret. Give text.") }
+            let found = look(client, mut child, mut sitting, read_script(Wish { all: true, ..whole_page() }))?
+            return .Some(if found.standing == .Unread { UNREAD_NOTE.clone() } else { lines_text(mut sitting.view, lines_with(sheet_of(found.answer), text), 0, PAGE_ROOM, "Look for more words at once.") })
+        }
         let found = look(client, mut child, mut sitting, read_script(Wish { left: "", moved: false, all: true, refs: true, text, regex }))?
         return .Some(if found.standing == .Unread { UNREAD_NOTE.clone() } else { lines_text(mut sitting.view, sheet_of(found.answer), 0, PAGE_ROOM, "Look for more words at once.") })
     }
@@ -521,11 +527,11 @@ priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     let text = sitting.veil.message(sending_text(sending))
     let id = hex(digest_of(text))
     if !may_ask(asks, id, std.sys.Clock.now()) { return .Some("Nothing was done: the person was asked about exactly this already, or about many things. Do not ask again. Say in your answer what you wanted to send and why.") }
-    note(bot.folder, "person asked to allow a step at ${sending.site}")?
+    note(bot.folder, "person asked to allow a step at ${sitting.veil.cover(sending.site)}")?
     propose(windows, sitting.window, id, text)
     // Meanwhile the person may use the browser.
     end_step(windows, sitting.window)
-    notify("A person is needed for ${if sending.site == "" { "a page" } else { sending.site }}: $PROGRAM_NAME watch")
+    notify("A person is needed for ${if sending.site == "" { "a page" } else { sitting.veil.cover(sending.site) }}: $PROGRAM_NAME watch")
     let started = std.sys.Clock.now()
     let shown: u64 = 0
     while person_answer(windows, sitting.window) is .None && !sitting.cancelled.contains(key_of(request)) && std.sys.Clock.now() - started < PERSON_LIMIT_NS {
@@ -538,7 +544,7 @@ priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     let answer = person_answer(windows, sitting.window)
     withdraw(windows, sitting.window)
     let turn = await_turn(client, mut child, mut sitting, key_of(request), windows)?
-    note(bot.folder, "person ${if answer == .Some(true) { "allowed" } else if answer == .Some(false) { "refused" } else { "did not answer for" }} a step at ${sending.site}")?
+    note(bot.folder, "person ${if answer == .Some(true) { "allowed" } else if answer == .Some(false) { "refused" } else { "did not answer for" }} a step at ${sitting.veil.cover(sending.site)}")?
     if !turn { return .Some("") }
     if answer != .Some(true) { return .Some("Nothing was done: ${if answer is .Some(_) { "the person said no" } else { "nobody answered" }}. Do not ask again. Say in your answer what you wanted to send and why.") }
     // Exactly what the person saw goes out, and what the page hides is as it was then. Or nothing.
@@ -562,7 +568,7 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     end_step(windows, sitting.window)
     let found = settled?
     let standing = found.standing
-    let site = host_of(found.address)
+    let site = sitting.veil.cover(host_of(found.address))
     if standing == .Clear { return "The page is open. Nobody was asked.\n${fresh_view(client, mut child, mut sitting, 0, bot.folder)?}" }
     if standing == .Unread { return "Nobody was asked, for this page cannot be read. A dialog may be open: browser_handle_dialog answers it." }
     if standing == .Blocked || site == "" { return "Nobody was asked, for a person cannot change this.$BLOCKED_NOTE" }
@@ -589,11 +595,34 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     "${if declined { "The person does not want to answer this check" } else { "Nobody answered" }}. Do not ask again. Take another route, or leave this site out and say so."
 }
 
+/// An answer of the desk in the form of one of the browser.
+priv fn own_answer(key: str, text: str) -> Done {
+    let said: Option<std.json.Value> = try std.json.Value.parse(answer_text(key, text, false))
+    .Answer { message: said ?? std.json.Value.Null }
+}
+
+/// The lines of the list of requests with one of these words, `|` between them. The browser would look
+/// for them in the addresses as they are, and the agent could guess by that what is hidden in one.
+priv fn requests_with(veil: Veil, list: str, words: str) -> str {
+    let wanted = [std.text.ascii_lower_str(word.trim()) for word in words.split("|") if word.trim() != ""]
+    let kept = [line.clone() for line in veil.cover(list).lines() if !starts_with_number(line) || wanted.any({ word => std.text.ascii_lower_str(line).contains(word) })]
+    std.text.join(kept, "\n")
+}
+
+/// Such as `12. [GET] https://shop.example/`.
+priv fn starts_with_number(line: str) -> bool {
+    let number: Option<u64> = try std.text.parse_u64(line.split(".")[0])
+    number is .Some(_)
+}
+
 /// Lets the browser do one step, after all that has to come before it.
 priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Done
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
+    // The person can have given something since the last step, also in another window.
+    sitting.veil = veil_of(vault, std.sys.Clock.now())
     if tool == FILL_SECRET_TOOL { return fill_secret(client, mut child, mut sitting, key, arguments, bot, vault)? }
+    if !filled_hosts(vault).is_empty() && moves_text(tool, arguments) { return .Refused { why: NO_CLIPBOARD.clone() } }
     let line = request.encode()
     let aimed = arguments.clone()
     let refs = refs_in(arguments)
@@ -605,6 +634,14 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
         let parsed: Option<std.json.Value> = try std.json.Value.parse(told)
         aimed = parsed ?? std.json.Value.Null
         line = "{\"jsonrpc\":\"2.0\",\"id\":$key,\"method\":\"tools/call\",\"params\":${call_params(tool, told)}}"
+    }
+    let filter = if tool == "browser_network_requests" && !sitting.veil.covers.is_empty() { text_at(arguments, "filter") } else { "" }
+    if filter != "" { line = "{\"jsonrpc\":\"2.0\",\"id\":$key,\"method\":\"tools/call\",\"params\":${call_params(tool, "{\"static\":${flag_at(arguments, "static")}}")}}" }
+    if tool == "browser_wait_for" && !sitting.veil.covers.is_empty() {
+        for (name, gone) in [("text", false), ("textGone", true)] {
+            let words = text_at(arguments, name)
+            if words != "" { return own_answer(key, if await_words(client, mut child, mut sitting, words, gone)? { "### Result\nThe wait is over." } else { "### Result\nThat did not happen." }) }
+        }
     }
     // Each question is about the very element that the step takes.
     for question in sending_questions(tool, aimed) {
@@ -618,7 +655,8 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
             if sitting.cancelled.contains(key) { return .Off }
             continue
         }
-        return .Answer { message: answer }
+        sitting.veil = veil_of(vault, std.sys.Clock.now())
+        return if filter == "" { .Answer { message: answer } } else { own_answer(key, requests_with(sitting.veil, text_of(answer), filter)) }
     }
     fail std.sys.io(.Denied, "the desk")
 }

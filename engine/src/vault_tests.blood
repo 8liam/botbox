@@ -54,6 +54,25 @@ test "a value for one time is used up and stays hidden" {
     }
 }
 
+test "two browsers cannot both use what was given for one use" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        show_card(vault, a_card("one", [.Password]))
+        assert save_card(vault, "w", "{\"id\":\"one\",\"values\":{\"password\":\"$PASSWORD\"}}")
+        let now = std.sys.Clock.now()
+        let name = "shop.example/password"
+        assert take_value(vault, name, now) == .Some(PASSWORD.clone())
+        assert take_value(vault, name, now) is .None && value_of(vault, name, now) is .None && veil_of(vault, now).hides(PASSWORD)
+        give_back(vault, name)
+        assert take_value(vault, name, now) == .Some(PASSWORD.clone())
+        use_up(vault, "shop.example", name, 1, now)?
+        give_back(vault, name)
+        assert take_value(vault, name, now) is .None
+    }
+}
+
 test "a folder that was copied by hand has the names and no value" {
     provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
         std.sys.Fs.make_dir_all("/copy")?

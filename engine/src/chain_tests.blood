@@ -6,11 +6,13 @@ priv fn chain(steps: str, rest: str) -> str { step(CHAIN_TOOL).replace("\"argume
 priv fn named(count: u64) -> str {
     let marks: Vec<str> = []
     let names: Vec<str> = []
+    let said: Vec<str> = []
     for number in 0..count {
         marks.push("[\"#b$number\",\"BUTTON b$number\"]")
         names.push("\"Send $number\"")
+        said.push("\"send $number\"")
     }
-    "{\"address\":\"https://shop.example/a\",\"count\":$count,\"marks\":[${std.text.join(marks, ",")}],\"names\":[${std.text.join(names, ",")}]}"
+    "{\"address\":\"https://shop.example/a\",\"count\":$count,\"marks\":[${std.text.join(marks, ",")}],\"names\":[${std.text.join(names, ",")}],\"want\":\"send\",\"said\":[${std.text.join(said, ",")}]}"
 }
 
 priv fn deed_from(text: str) -> Result<Deed, str> fails { Problem } { deed_of(read(text)?) }

@@ -51,11 +51,15 @@ priv fn is_open(rules: Vec<str>, host: str) -> bool {
     false
 }
 
+priv fn file_rules(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text("$folder/$SITES_FILE")
+    read_rules(text ?? "")
+}
+
 /// The rules as they are now. Without a file, or with one that cannot be read, every site is closed. The
 /// whole web is closed too while the bot holds something secret, whoever wrote the rule.
 pub fn site_rules(folder: str) -> Vec<str> needs { std.sys.Fs } {
-    let text: Option<str> = try std.sys.Fs.read_text("$folder/$SITES_FILE")
-    let rules = read_rules(text ?? "")
+    let rules = file_rules(folder)
     if rules.contains(WHOLE_WEB) && holds_secret(folder) { [rule.clone() for rule in rules if rule != WHOLE_WEB] } else { rules }
 }
 
@@ -70,6 +74,8 @@ priv fn keep_rules(folder: str, rules: Vec<str>) needs { std.sys.Fs } fails { Pr
 
 pub fn open_site(folder: str, text: str) needs { std.sys.Fs } fails { Problem } {
     let .Some(rule) = site_rule(text) else { fail Problem { text: "$text cannot be opened. A rule is a public name such as site.example, *.site.example, or * for the whole web." } }
+    let lock = lock_lists(folder)?
+    defer std.sys.Fs.close_quiet(move lock)
     if rule == WHOLE_WEB && holds_secret(folder) { fail Problem { text: "the whole web stays closed while this bot holds a secret. `botbox secret list` shows them." } }
     let rules = site_rules(folder)
     if !rules.contains(rule) { rules.push(rule) }
@@ -78,12 +84,16 @@ pub fn open_site(folder: str, text: str) needs { std.sys.Fs } fails { Problem } 
 
 /// Opens these sites, and closes the whole web if it was open.
 pub fn open_only(folder: str, sites: Vec<str>) needs { std.sys.Fs } fails { Problem } {
+    let lock = lock_lists(folder)?
+    defer std.sys.Fs.close_quiet(move lock)
     let rules = [rule.clone() for rule in site_rules(folder) if rule != WHOLE_WEB]
     for site in sites { if !is_open(rules, site) { rules.push(site.clone()) } }
     keep_rules(folder, rules)?
 }
 
 pub fn close_site(folder: str, text: str) needs { std.sys.Fs } fails { Problem } {
+    let lock = lock_lists(folder)?
+    defer std.sys.Fs.close_quiet(move lock)
     let gone = std.text.ascii_lower_str(text.trim())
     let kept: Vec<str> = []
     for rule in site_rules(folder) { if rule != gone { kept.push(rule.clone()) } }

@@ -9,6 +9,8 @@ priv struct Held {
     value: str
     kept: bool
     given: u64
+    /// A browser is filling it in, and it is for one use.
+    taken: bool = false
 }
 
 /// How far the person is with a card.
@@ -75,8 +77,26 @@ pub fn value_of(vault: std.sync.Mutex<Vault>, name: str, now: u64) -> Option<str
     let listed: Option<Vec<SecretNote>> = try secret_notes(all.folder)
     if !(listed ?? []).any({ note => note.name() == name }) { return .None }
     let .Some(found) = all.held.find({ one => one.name == name }) else { return .None }
-    if found.kind == .Code && now > found.given + CODE_LIFE_NS { .None } else { .Some(found.value.clone()) }
+    if found.taken || found.kind == .Code && now > found.given + CODE_LIFE_NS { .None } else { .Some(found.value.clone()) }
 }
+
+/// The same for a fill. What was given for one use is gone for everybody else from here on.
+priv fn take_value(vault: std.sync.Mutex<Vault>, name: str, now: u64) -> Option<str> needs { std.sys.Fs } {
+    let .Some(value) = value_of(vault, name, now) else { return .None }
+    let first = std.sync.Mutex.with(vault) { mut all =>
+        let free = false
+        for at in 0..all.held.len() {
+            if all.held[at].name != name || all.held[at].taken { continue }
+            free = true
+            all.held[at].taken = !all.held[at].kept
+        }
+        free
+    }
+    if first { .Some(value) } else { .None }
+}
+
+/// Nothing went in, so it can still be used. What is used up stays gone.
+priv fn give_back(vault: std.sync.Mutex<Vault>, name: str) { std.sync.Mutex.with(vault) { mut all => for at in 0..all.held.len() { if all.held[at].name == name { all.held[at].taken = false } } } }
 
 /// Says that a value went into a page of its host. One that was given for once is used up.
 pub fn use_up(vault: std.sync.Mutex<Vault>, site: str, name: str, wall: i64, now: u64) needs { std.sys.Fs } fails { Problem } {
@@ -160,14 +180,19 @@ priv fn keep_values(vault: std.sync.Mutex<Vault>, card: Card, answer: std.json.V
     for (kind, value) in given {
         let name = secret_name(card.site, kind)
         let kept = flag_at(answer, "keep") && kind != .Code
+        let account = secret_account(folder, name)
+        let before = known.find({ note => note.name() == name })
+        let was_kept = before is .Some(old) && old.kept
+        // Only the list knows the names in the Keychain. So it says of a value that it is kept before that is
+        // true, and as long as it can be true, also when the engine ends in between.
+        if was_kept && !kept { drop_secret(home, account)? }
         // From here on the whole web is closed, whatever goes wrong after it.
         write_note(folder, SecretNote { site: card.site.clone(), kind, kept, given: wall })?
         open_only(folder, sites)?
-        let account = secret_account(folder, name)
-        let before = known.find({ note => note.name() == name })
-        let stored: Result<(), Problem> = try { if kept { keep_secret(home, account, value)? } else if before is .Some(old) && old.kept { drop_secret(home, account)? } }
+        let stored: Result<(), Problem> = try { if kept { keep_secret(home, account, value)? } }
         if stored is .Err(problem) {
-            if before is .Some(old) { write_note(folder, old)? } else { drop_note(folder, name)? }
+            let gone: Result<(), Problem> = if was_kept { .Ok(()) } else { try drop_secret(home, account) }
+            if gone.is_ok() { if before is .Some(old) { write_note(folder, old)? } else { drop_note(folder, name)? } }
             fail Problem { text: problem.text.clone() }
         }
         std.sync.Mutex.with(vault) { mut all => all.remember(name, kind, value, kept, std.sys.Clock.now()) }

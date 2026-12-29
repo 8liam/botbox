@@ -537,7 +537,8 @@ priv fn do_work(unready: Desk, codex: Codex, bot: Bot, work: Work, talk: std.syn
 priv fn copy_notes(bot: Bot, vault: std.sync.Mutex<Vault>) needs { std.sys.Process, std.sys.Fs, std.sys.Clock } {
     let read: Option<std.sys.Output> = try run_in_guest(bot, "head -c $MOST_NOTES_BYTES \"$$HOME/$NOTES_IN_GUEST\" 2>/dev/null || true\n", QUICK_LIMIT_NS)
     if read is .Some(output) && output.status == .Code(0) {
-        let _: Option<()> = try std.sys.Fs.write_atomic("${bot.folder}/$NOTES_FILE", short_text(veil_of(vault, std.sys.Clock.now()).cover(std.text.from_utf8_lossy(output.stdout)), MOST_NOTES_BYTES))
+        let notes = veil_of(vault, std.sys.Clock.now()).cover_cut(std.text.from_utf8_lossy(output.stdout), false, output.stdout.len() >= MOST_NOTES_BYTES)
+        let _: Option<()> = try std.sys.Fs.write_atomic("${bot.folder}/$NOTES_FILE", short_text(notes, MOST_NOTES_BYTES))
     }
 }
 

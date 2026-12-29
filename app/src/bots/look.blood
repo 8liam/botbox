@@ -503,11 +503,10 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .Delete(id) => std.sys.Fs.write_atomic("${folder_of_talk(home, id)}/$GONE_FILE", "")?
             .Describe { id, name, job, look, model, sites, share } => {
                 let folder = home.bot(id)
-                if sites.contains(EVERY_SITE) && !may_open_all(folder) { fail Trouble { text: NOT_ALL_SITES } }
+                keep_sites(folder, sites)?
                 std.sys.Fs.write_atomic("$folder/$JOB_FILE", "${job.trim()}\n")?
                 std.sys.Fs.write_atomic("$folder/$MODEL_FILE", "${model.trim()}\n")?
                 std.sys.Fs.write_atomic("$folder/$LOOK_FILE", "$look\n")?
-                std.sys.Fs.write_atomic("$folder/$SITES_FILE", "${std.text.join(sites, "\n")}\n")?
                 std.sys.Fs.write_atomic("$folder/$NAME_FILE", "${name.trim()}\n")?
                 ask_engine(home, id, ["share", "$share"])?
             }
