@@ -148,8 +148,28 @@ priv fn about_deed(tool: str, about: str) -> str {
         let address = first_line(first.as_str() ?? "")
         return if urls.len() > 1 { "$address and ${urls.len() - 1} more" } else { address }
     }
+    if value.get_view("steps") is .Some(steps) { return about_steps(steps, text_at(value, "about")) }
     for key in TELLING { if text_at(value, key) != "" { return first_line(text_at(value, key)) } }
     ""
+}
+
+/// What several steps are about: the first address or words in them. A ref says nothing to a person.
+priv fn about_steps(steps: std.json.Value, about: str) -> str {
+    for at in 0..steps.len() {
+        let .Some(step) = steps.at_view(at) else { continue }
+        for key in ["on", "text"] {
+            let words = first_line(text_at(step, key))
+            if words != "" && !is_ref(words) { return words }
+        }
+    }
+    first_line(about)
+}
+
+/// `r12` or `[r12]`.
+priv fn is_ref(words: str) -> bool {
+    let bare = words.replace("[", "").replace("]", "")
+    let number: Option<u64> = if bare.starts_with("r") { try std.text.parse_u64(bare[1..]) } else { .None }
+    number is .Some(_)
 }
 
 /// The shortest piece of a pattern that still says something to a person.

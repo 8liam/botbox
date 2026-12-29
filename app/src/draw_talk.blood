@@ -227,6 +227,7 @@ priv fn draw_fold(is_folded: bool, index: u64, kit: botbox.widgets.Kit, mut v: u
 /// What a tool did or is doing, in the words of a person.
 fn deed_words(tool: str, running: bool) -> (str, botbox.icons.Icon) {
     let (did, does, icon): (str, str, botbox.icons.Icon) = match tool {
+        "browser_do" => ("Used the browser", "Using the browser", .Globe)
         "browser_navigate" => ("Opened", "Opening", .Globe)
         "browser_navigate_back" => ("Went back", "Going back", .Globe)
         "browser_snapshot" => ("Read the page", "Reading the page", .Eye)
