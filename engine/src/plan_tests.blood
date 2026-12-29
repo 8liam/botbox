@@ -55,3 +55,17 @@ test "an answer about the limits is good for a while and no longer" {
     assert kept_windows(kept, 999, 60) is .None
     for broken in ["", "1000", "1000\n", "x\n{}", "1000\n{}"] { assert kept_windows(broken, 1_000, 60) is .None }
 }
+
+test "a talk that goes on counts only its new part" {
+    let one = "588ff8e6-521c-4680-b546-d845257b4b31"
+    assert worth_before("$one 1870000000", one) == .Some(1_870_000_000)
+    let others: Vec<str> = ["", one.clone(), "$one much", "another 5"]
+    for kept in others { assert worth_before(kept, one) == .None }
+    // The first run of a talk, the next one, and a program that begins again at nothing.
+    assert worth_since(240, .Some(0), 230) == 240
+    assert worth_since(410, .Some(240), 160) == 170
+    assert worth_since(30, .Some(410), 25) == 30
+    // Of a talk from before the line was kept, only what was counted on the way is known.
+    assert worth_since(1_870, .None, 30) == 30
+    assert worth_since(1_870, .None, 0) == 1_870
+}

@@ -79,3 +79,14 @@ test "the port gets more time only when all of its limits are known" {
     for (limit, longer) in PORT_LIMITS { assert patient.contains(longer) && !patient.contains(limit) }
     assert with_time(program.replace("480", "490")) is .None
 }
+
+test "the last start takes another port when the chosen one is taken" {
+    provide { std.sys.Net.Live } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let taken = std.sys.Net.local_port(listener)?
+        assert port_now(taken)? != taken
+        let free = free_port()?
+        assert port_now(free)? == free
+    }
+}

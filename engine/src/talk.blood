@@ -365,7 +365,10 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
                 if wrong_with_run(said, stand_in) is .Some(wrong) { return ending("wall", "The run was ended: $wrong.", LOST_WORTH) }
                 let id = text_at(said, "session_id")
                 if is_talk_name(id) { session = id.clone() }
-                if work.routine == "" && is_talk_name(id) { std.sys.Fs.write_atomic("$folder/$TALK_NAME_FILE", "$id\n")? }
+                if work.routine == "" && is_talk_name(id) {
+                    if setting(folder, TALK_NAME_FILE, "") != id { std.sys.Fs.write_atomic("$folder/$TALK_WORTH_FILE", "$id 0\n")? }
+                    std.sys.Fs.write_atomic("$folder/$TALK_NAME_FILE", "$id\n")?
+                }
             }
             "assistant" | "user" => {
                 if !reported { return ending("wall", "The run was ended: the agent program did not say which tools it has.", LOST_WORTH) }
@@ -380,7 +383,9 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
             "rate_limit_event" => if plan_is_over(said) { wanted = .Some(ending("limit", "The plan's limit is reached. The bot does not go on as paid use.", 0)) }
             "result" => {
                 let dollars = if said.get_view("total_cost_usd") is .Some(cost) { cost.as_f64() ?? 0.0 } else { 0.0 }
-                let worth = worth_of(dollars)
+                let total = worth_of(dollars)
+                let worth = if work.routine != "" { total } else { worth_since(total, worth_before(setting(folder, TALK_WORTH_FILE, ""), session), std.num.max(meter.counted, meter.before + meter.now)) }
+                if work.routine == "" && session != "" { std.sys.Fs.write_atomic("$folder/$TALK_WORTH_FILE", "$session $total\n")? }
                 if wanted is .Some(end) { return Ending { worth, ..end.clone() } }
                 return match text_at(said, "subtype") {
                     "success" => if flag_at(said, "is_error") { ending("broken", claude_gave_up(waiting, text_at(said, "result")), worth) } else { Ending { why: "done", text: "", worth, said: text_at(said, "result") } }
@@ -392,6 +397,23 @@ priv fn follow(mut child: std.sys.IoChild, mut reader: Reader, desk: Desk, bot: 
         }
     }
     ending("stopped", "", LOST_WORTH)
+}
+
+/// What the talk was worth before this run, from the kept line. None when the line is not about this talk.
+fn worth_before(kept: str, session: str) -> Option<u64> {
+    let words = kept.split(" ")
+    if session == "" || words.len() != 2 || words[0] != session { return .None }
+    let worth: Option<u64> = try std.text.parse_u64(words[1])
+    worth
+}
+
+/// What one run was worth, when the program tells the worth of the whole talk. Of a talk from before the
+/// line was kept nobody knows the earlier part, so what was counted on the way stands.
+fn worth_since(total: u64, before: Option<u64>, counted: u64) -> u64 {
+    match before {
+        .Some(earlier) => if total >= earlier { total - earlier } else { total }
+        .None => if counted > 0 { counted } else { total }
+    }
 }
 
 /// The name of a talk goes into a command line.

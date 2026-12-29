@@ -363,6 +363,14 @@ pub fn serve(bot: Bot, stand_in: Option<u16>)
     let _ = run(bot, .None, .Serve { stand_in }, signals)?
 }
 
+/// Whether nothing listens on this port here.
+priv fn is_port_free(port: u16) -> bool needs { std.sys.Net } {
+    let taken: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.listen(std.sys.SocketAddr.localhost(port), std.sys.ListenOptions {})
+    let .Ok(listener) = move taken else { return false }
+    std.sys.Net.close_quiet(move listener)
+    true
+}
+
 /// A port that nothing on this Mac listens on, at any address.
 priv fn free_port() -> u16 needs { std.sys.Net } fails { Problem } {
     try {
