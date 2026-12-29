@@ -147,7 +147,7 @@ A bot is a folder with a machine, ports, a list of sites, a browser profile and 
 ## The browser
 
 - The agent reads the accessibility tree and clicks what the tree names. [Bloodwright](https://github.com/Thimorrow/bloodwright) 0.1.3 steers the real Chrome, which keeps its own sandbox. The Mac brings the program along and puts it in the machine at each start, unless it is there already.
-- `engine/bloodwright/` has a change to it and the script that builds it. As released it opens local addresses only. It is young, and its mode for these tools is not documented, so the version is fixed.
+- `engine/bloodwright/` has a change to it and the script that builds it. As released it opens local addresses only. With Chrome 159 a step also failed after a minute and a half when the page opened a window by script: Chrome holds such a window, and the page behind it, while a program attaches to new targets automatically. Ours attaches by hand, and closes a window that stops the page with a dialog nobody can answer. It is young, and its mode for these tools is not documented, so the version is fixed.
 - Chrome runs with a window on a screen of its own, and its profile stays between runs. Without a window it calls itself headless, and five of six sites that were tried refused it. With one, two did.
 - A Chrome that is steered this way says so to every site that asks (`navigator.webdriver` is true), and botbox does not hide it. With a new profile Kogan, Harvey Norman, Big W and Bing Lee refused the browser or its searches in December 2026. Playwright, which steered Chrome before, was refused by the same four.
 - Up to four browsers run at once. Each takes the first free profile and keeps it, so a price watch comes back to a shop as the same visitor.

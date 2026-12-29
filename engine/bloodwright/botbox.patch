@@ -1,3 +1,201 @@
+diff --git a/agent.blood b/agent.blood
+index becee41..d32591a 100644
+--- a/agent.blood
++++ b/agent.blood
+@@ -194,6 +194,7 @@ priv fn Page.agent_attach(mut p: Page) -> (str, Vec<ReferenceTab>) needs { std.s
+         if std.json.Cursor.new(config).opt_field("context")? is .Some(settings) {
+             options = std.text.from_utf8_slice(settings.raw()?)?
+         }
++        p.attachment.by_hand = std.json.Cursor.new(config).bool_or("anySite", false)?
+     }
+     p.interactive = true
+     let reply = p.browser_command("browser.attach", options)?
+@@ -208,7 +209,7 @@ priv fn Page.agent_attach(mut p: Page) -> (str, Vec<ReferenceTab>) needs { std.s
+         pages.push(ReferenceTab { context: context.clone(), session, label: "default" })
+     }
+     p.session = ""
+-    let _ = p.call("Target.setAutoAttach", r#"{"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true,"filter":[{"type":"page"},{"exclude":true}]}"#)?
++    if !p.attachment.by_hand { let _ = p.call("Target.setAutoAttach", r#"{"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true,"filter":[{"type":"page"},{"exclude":true}]}"#)? }
+     if pages.is_empty() {
+         pages.push(ReferenceTab { context: context.clone(), session: p.new_page(context)?, label: "default" })
+     } else { p.select_page(context, pages[0].session)? }
+diff --git a/attach.blood b/attach.blood
+index f09717d..fc00181 100644
+--- a/attach.blood
++++ b/attach.blood
+@@ -21,6 +21,16 @@ struct BrowserSetup {
+ 
+ struct AttachedPage { session: str, target: str, url: str, context: str, opener: str = "", waiting: bool = false, probe: u64 = 0 }
+ 
++// A window that a page opened. Chrome answers nothing about it while it waits for a document.
++struct OpenedWindow {
++    session: str
++    waiting: bool
++    // The first question, until it is answered.
++    question: u64 = 0
++    // How often it was too slow for the list of tabs.
++    tries: u64 = 0
++}
++
+ struct Attachment {
+     // Chromium's own ID for the default context. Empty for an ordinary launch.
+     context: str = ""
+@@ -33,6 +43,10 @@ struct Attachment {
+     // Distinguishes the isolated worlds of clients of the same browser.
+     world: str = ""
+     persistent: bool = false
++    // Chrome 159 holds a window that a page opens, and that page with it, while the browser
++    // attaches to targets by itself, even when told not to pause them.
++    by_hand: bool = false
++    opened: Map<str, OpenedWindow> = Map.new<str, OpenedWindow>()
+     port_file: str = ""
+     port: str = ""
+     // The connected socket is open.
+@@ -524,6 +538,83 @@ fn Page.observe_late_page(mut p: Page, method: str, msg: std.json.Cursor) -> boo
+     false
+ }
+ 
++// Each one is offered by the event that its attachment sends.
++priv fn Page.attach_open_pages(mut p: Page) needs { std.sys.Clock, std.sys.Stdio }
++    fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
++    let reply = p.call("Target.getTargets", r#"{"filter":[{"type":"page"},{"exclude":true}]}"#)?
++    let targets = std.json.Cursor.new(reply).field("targetInfos")?
++    while targets.next_elem()? is .Some(info) {
++        let _ = p.call("Target.attachToTarget", "{\"targetId\":${std.json.encode(info.field("targetId")?.as_str()?)},\"flatten\":true}")?
++    }
++    let _ = p.call("Target.setDiscoverTargets", r#"{"discover":true,"filter":[{"type":"page"},{"exclude":true}]}"#)?
++}
++
++// A window shares the process of the page that opened it, so its dialog stops that page too. Only
++// a session that was there before the dialog can answer it, and this one is there for that.
++fn Page.observe_opened(mut p: Page, source: str, method: str, msg: std.json.Cursor) -> bool fails { std.sys.IoError, std.json.Bad } {
++    if !p.attachment.by_hand { return false }
++    if method == "Page.frameStartedNavigating" || method == "Page.frameStoppedLoading" {
++        let params = msg.field("params")?
++        let target = params.str_or("frameId", "")?
++        if p.attachment.opened.get_cloned(target) is .Some(window) && window.session == source {
++            window.waiting = method == "Page.frameStartedNavigating" && params.str_or("navigationType", "")? != "sameDocument"
++            p.attachment.opened.insert(target, window)
++        }
++        return false
++    }
++    if method == "Target.targetDestroyed" {
++        let _ = p.attachment.opened.remove(msg.field("params")?.str_or("targetId", "")?)
++        return true
++    }
++    if method != "Target.targetCreated" && method != "Target.attachedToTarget" && method != "Target.targetInfoChanged" { return false }
++    let params = msg.field("params")?
++    let info = params.field("targetInfo")?
++    if info.str_or("type", "")? != "page" || info.str_or("openerId", "")?.is_empty() { return false }
++    let target = info.field("targetId")?.as_str()?
++    if p.attachment.opened.get_cloned(target) is .Some(window) {
++        if method == "Target.targetInfoChanged" && !info.str_or("url", "")?.is_empty() {
++            window.waiting = false
++            p.attachment.opened.insert(target, window)
++        }
++    } else if method == "Target.targetCreated" {
++        p.send_quietly("", "Target.attachToTarget", "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?
++    } else if method == "Target.attachedToTarget" {
++        let session = params.field("sessionId")?.as_str()?
++        p.send_quietly(session, "Page.enable", "{}")?
++        p.attachment.opened.insert(target, OpenedWindow { session, waiting: info.str_or("url", "")?.is_empty(), question: p.id })
++    }
++    true
++}
++
++fn Page.opened_window_answered(mut p: Page, id: u64) {
++    let answered = ""
++    for target in p.attachment.opened.keys_view() {
++        if p.attachment.opened.get_view(target) is .Some(window) && window.question == id { answered = target.clone() }
++    }
++    if p.attachment.opened.get_cloned(answered) is .Some(window) {
++        window.question = 0
++        p.attachment.opened.insert(answered, window)
++    }
++}
++
++// Windows that have a document and did not answer yet.
++fn Page.silent_windows(p: Page) -> Vec<str> {
++    let silent: Vec<str> = []
++    for target in p.attachment.opened.keys_view() {
++        if p.attachment.opened.get_view(target) is .Some(window) && window.question != 0 && !window.waiting { silent.push(target.clone()) }
++    }
++    silent
++}
++
++// A dialog that was faster than the session cannot be seen or answered. When neither the window nor
++// the page behind it answers, only closing the window helps.
++fn Page.close_silent_windows(mut p: Page) fails { std.sys.IoError } {
++    for target in p.silent_windows() {
++        let _ = p.attachment.opened.remove(target)
++        p.send_quietly("", "Target.closeTarget", "{\"targetId\":${std.json.encode(target)}}")?
++    }
++}
++
+ priv fn Page.attach_default_context(mut p: Page, options: std.json.Cursor) -> str
+     needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
+     if !p.attachment.context.is_empty() { fail BrowserError { message: "The default context is already attached" } }
+@@ -561,7 +652,7 @@ priv fn Page.attach_default_context(mut p: Page, options: std.json.Cursor) -> st
+     p.configure_driver_context(context, options)?
+ 
+     p.attachment.enumerating = true
+-    let _ = p.call("Target.setAutoAttach", PAGE_AUTO_ATTACH)?
++    if p.attachment.by_hand { p.attach_open_pages()? } else { let _ = p.call("Target.setAutoAttach", PAGE_AUTO_ATTACH)? }
+     // The first window of a persistent profile can open after the pipe.
+     let deadline = std.sys.Clock.now() + 10000000000
+     while p.attachment.persistent && p.attachment.offered.is_empty() {
+diff --git a/browser.blood b/browser.blood
+index b083224..67e9c2b 100644
+--- a/browser.blood
++++ b/browser.blood
+@@ -6,6 +6,7 @@ pub struct BrowserError { message: str }
+ // Match ENGINE_TIMEOUT in engines.blood so concurrent browser cold starts
+ // do not abort prematurely on startup commands like browser.version.
+ priv const DEFAULT_CALL_TIMEOUT_NS: u64 = 30000000000
++priv const SILENT_WINDOW_NS: u64 = 8000000000
+ 
+ pub struct Page {
+     priv stdin_ch: Option<std.sync.Channel<str>> = .None
+@@ -516,6 +517,7 @@ fn Page.observe(mut p: Page, msg: std.json.Cursor) needs { std.sys.Clock, std.sy
+     if p.spare.waiting != 0 && msg.u64_or("id", 0)? == p.spare.waiting { return p.advance_spare(msg)? }
+     let id = msg.u64_or("id", 0)?
+     if p.quiet.remove(id) {
++        if !p.attachment.opened.is_empty() { p.opened_window_answered(id) }
+         if p.task_reply(msg)? { return }
+         p.record_clock_script(id, msg)?
+         p.preload_reply(source, msg)?
+@@ -542,6 +544,7 @@ fn Page.observe(mut p: Page, msg: std.json.Cursor) needs { std.sys.Clock, std.sy
+         return
+     }
+     if p.observe_transport(method, msg)? || p.observe_late_page(method, msg)? { return }
++    if p.observe_opened(source, method, msg)? { return }
+     if method == "Target.detachedFromTarget" {
+         let detached = msg.field("params")?.str_or("sessionId", "")?
+         if p.service_workers.contains(detached) { return p.sw_detach(detached)? }
+@@ -623,6 +626,7 @@ fn Page.call(mut p: Page, method: str, params: str, unless_after: Option<u64> =
+     let limit_ns = if p.call_timeout_ms > 0 { p.call_timeout_ms * 1000000 } else { DEFAULT_CALL_TIMEOUT_NS }
+     let started = std.sys.Clock.now()
+     let deadline = started + limit_ns
++    let asked_again = false
+     loop {
+         // The client dismisses an unanswered dialog after 30 seconds.
+         if !p.open_dialogs.is_empty() && p.call_timeout_ms == 0 { deadline = std.sys.Clock.now() + 40000000000 }
+@@ -630,8 +634,14 @@ fn Page.call(mut p: Page, method: str, params: str, unless_after: Option<u64> =
+             let _ = p.quiet.insert(expected)
+             fail BrowserError { message: "Execution context was destroyed" }
+         }
+-        let frame = try { p.receive(deadline)? } catch {
++        let patient = if p.attachment.opened.is_empty() || !p.mcp_modal_kind.is_empty() || asked_again || started + SILENT_WINDOW_NS > deadline { deadline } else { started + SILENT_WINDOW_NS }
++        let frame = try { p.receive(patient)? } catch {
+             BrowserError { message } => {
++                if patient < deadline && message == "Browser response timeout" {
++                    asked_again = true
++                    p.close_silent_windows()?
++                    continue
++                }
+                 if p.call_timeout_ms > 0 {
+                     let _ = p.quiet.insert(expected)
+                     fail BrowserError { message: "Timeout ${p.call_timeout_ms}ms exceeded" }
 diff --git a/downloads.blood b/downloads.blood
 index ef4478e..8de522d 100644
 --- a/downloads.blood
@@ -30,6 +228,19 @@ index a69c120..a4476cf 100644
  }
  var normalizedWhitespaceCache;
  function cacheNormalizedWhitespaces(){
+diff --git a/mcp_console.blood b/mcp_console.blood
+index 675c698..fbbbfc1 100644
+--- a/mcp_console.blood
++++ b/mcp_console.blood
+@@ -110,7 +110,7 @@ fn Page.worker_tabs(p: Page, script: str) -> Vec<str> {
+ fn Page.mcp_capture_enable(mut p: Page, lifecycle: bool) fails { std.sys.IoError } {
+     if p.engine != "chromium" || p.session.is_empty() { return }
+     let session = p.session.clone()
+-    if !p.console_store.attaching {
++    if !p.console_store.attaching && !p.attachment.by_hand {
+         p.console_store.attaching = true
+         p.send_quietly("", "Target.setAutoAttach", r#"{"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,"filter":[{"type":"service_worker"},{"exclude":true}]}"#)?
+     }
 diff --git a/mcp_form.blood b/mcp_form.blood
 index 0935183..34373c8 100644
 --- a/mcp_form.blood
@@ -44,18 +255,29 @@ index 0935183..34373c8 100644
          let value = field.field("value")?.as_str()?
          let toggle = kind == "checkbox" || kind == "radio"
 diff --git a/mcp_reference.blood b/mcp_reference.blood
-index 8165589..029d600 100644
+index 8165589..fa09fea 100644
 --- a/mcp_reference.blood
 +++ b/mcp_reference.blood
-@@ -1,3 +1,7 @@
+@@ -1,3 +1,9 @@
 +// Changed for Botbox: with `anySite` this mode opens every http and https address, waits
 +// `loadPatience` milliseconds for pages that never finish, and sees the tabs that a page or a
 +// person opens. Its downloads then come to the caller too. In injected.blood, a frame whose name
 +// has a line break in it no longer stops the snapshot. A form field needs no name.
++// No window that a page opens stops the steps: `by_hand` in attach.blood. A file dialog and a
++// question whether to leave a page do not hold up the next step.
  namespace playwright
  
  // The public loopback mode returns page text and URLs inline. The conformance
-@@ -173,6 +177,7 @@ priv fn Page.reference_sync(mut p: Page, mut state: AgentState, allow_empty: boo
+@@ -148,6 +154,8 @@ fn reference_call(mut p: Page, mut state: AgentState, params: std.json.Cursor) -
+         reference_result(reference_finish(std.json.Cursor.new(config), text)?, false)
+     } catch {
+         BrowserError { message } => reference_result(reference_safe_error(state.reference, message), true),
++        // A dialog that opens in the middle of a step leaves the step without its answer.
++        std.json.Bad { .. } if !p.mcp_modal_kind.is_empty() => reference_result(p.reference_modal_section(p.mcp_chooser), false),
+         std.json.Bad { .. } | std.Malformed { .. } => reference_result("### Error\nInvalid tool arguments or browser response", true),
+         std.sys.IoError { .. } => reference_result("### Error\nMCP I/O failed", true)
+     }
+@@ -173,6 +181,7 @@ priv fn Page.reference_sync(mut p: Page, mut state: AgentState, allow_empty: boo
          }
      }
      state.reference_tabs = remaining
@@ -63,7 +285,7 @@ index 8165589..029d600 100644
      if p.tabs.contains(p.session) { return "" }
      p.mcp_chooser = ""
      p.mcp_modal_kind = ""
-@@ -269,6 +274,9 @@ priv fn Page.reference_start(mut p: Page, mut state: AgentState) needs { std.sys
+@@ -269,6 +278,9 @@ priv fn Page.reference_start(mut p: Page, mut state: AgentState) needs { std.sys
          // A connected browser keeps its own downloads, viewport and navigator.
          if !p.attachment.connected && p.downloads.dirs.get_view(state.context).is_none() {
              p.setup_downloads(state.context, std.json.Cursor.new("{}"))?
@@ -73,7 +295,7 @@ index 8165589..029d600 100644
          }
          p.reference_intercept_files()?
          if !p.attachment.connected && config.opt_field("context")?.is_none() {
-@@ -699,7 +707,89 @@ priv fn Page.reference_pdf(mut p: Page, args: std.json.Cursor) -> str
+@@ -699,7 +711,116 @@ priv fn Page.reference_pdf(mut p: Page, args: std.json.Cursor) -> str
      reference_code("[Page as pdf]($name)", "await page.pdf({ path: ${reference_quote(name)} });")
  }
  
@@ -111,6 +333,9 @@ index 8165589..029d600 100644
 +    while targets.next_elem()? is .Some(info) {
 +        let target = info.field("targetId")?.as_str()?
 +        if info.str_or("browserContextId", "")? != context || known.contains(target) { continue }
++        // A window that was too slow for the list gets two more chances once it has answered.
++        let window = p.attachment.opened.get_cloned(target)
++        if window is .Some(found) && (found.waiting || found.tries > 2 || found.tries > 0 && found.question != 0) { continue }
 +        p.session = ""
 +        try {
 +            let attached = p.call("Target.attachToTarget", "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?
@@ -122,11 +347,29 @@ index 8165589..029d600 100644
 +            p.reference_equip()?
 +            state.reference_tabs.push(ReferenceTab { context: context.clone(), session, label: "default" })
 +        } catch {
-+            BrowserError { .. } => {},
-+            _ => ?
++            BrowserError { .. } => if p.attachment.opened.get_cloned(target) is .Some(slow) {
++                slow.tries += 1
++                p.attachment.opened.insert(target.clone(), slow)
++                let _ = p.tabs.remove(p.session)
++            },
++            e => if p.mcp_modal_kind.is_empty() { fail e }
++        }
++        // A dialog cut this short. The step after it takes the tab.
++        if !p.mcp_modal_kind.is_empty() {
++            let _ = p.tabs.remove(p.session)
++            state.reference_tabs.retain { tab => tab.session != p.session }
 +        }
 +        p.session = current.clone()
 +        p.loaded.clear()
++        if !p.mcp_modal_kind.is_empty() { return }
++        if !p.silent_windows().is_empty() && !current.is_empty() {
++            p.call_timeout_ms = 6000
++            defer { p.call_timeout_ms = 2000 }
++            try { let _ = p.call("Runtime.evaluate", r#"{"expression":"1"}"#)? } catch {
++                BrowserError { .. } => p.close_silent_windows()?,
++                _ => ?
++            }
++        }
 +    }
 +}
 +
@@ -136,19 +379,25 @@ index 8165589..029d600 100644
 +}
 +
 +// An action can lead to another page. Wait for its document, and `patience` milliseconds at most
-+// for the rest: a page with a tracker that hangs never finishes.
-+priv fn Page.reference_arrive(mut p: Page, before: u64, patience: u64)
++// for the rest: a page with a tracker that hangs never finishes. Until the document comes Chrome
++// answers nothing about the old page either, so after `limit` milliseconds the old page stays.
++priv fn Page.reference_arrive(mut p: Page, before: u64, patience: u64, limit: u64)
 +    needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
-+    let deadline = std.sys.Clock.now() + patience * 1000000
++    let started = std.sys.Clock.now()
 +    let moved = false
-+    while std.sys.Clock.now() < deadline && p.mcp_modal_kind.is_empty() {
++    while p.mcp_modal_kind.is_empty() {
 +        let waiting = false
 +        for entry in p.network_log.entries {
 +            if entry.serial < before || entry.session != p.session || entry.kind != "document" { continue }
 +            moved = true
 +            if entry.status == 0 && entry.failure.is_empty() { waiting = true }
 +        }
-+        if !moved { return }
++        let passed = (std.sys.Clock.now() - started) / 1000000
++        if !moved || !waiting && passed >= patience { return }
++        if waiting && passed >= limit {
++            let _ = p.call("Page.stopLoading", "{}")?
++            fail BrowserError { message: "The next page did not answer in ${limit / 1000} seconds. This page is still open." }
++        }
 +        let ready = !waiting && try { p.eval_string("document.readyState")? == "complete" } catch {
 +            // The old document can go while the question is on its way.
 +            BrowserError { .. } => false,
@@ -164,7 +413,19 @@ index 8165589..029d600 100644
      needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
      if p.engine != "chromium" { fail BrowserError { message: "Custom navigation deadlines require Chromium" } }
      let deadline = std.sys.Clock.now() + timeout * 1000000
-@@ -715,8 +805,10 @@ priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64)
+@@ -707,6 +828,11 @@ priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64)
+     let page = p.session.clone()
+     while response.starts_with("pending:") {
+         let id = response[8..response.len()].clone()
++        // The page asks whether to leave. The navigation waits for that answer.
++        if p.mcp_dialogs && !p.mcp_modal_kind.is_empty() {
++            let _ = p.poll_task(page, id, true)?
++            return
++        }
+         if std.sys.Clock.now() >= deadline {
+             let _ = p.poll_task(page, id, true)?
+             let _ = p.call("Page.stopLoading", "{}")?
+@@ -715,8 +841,10 @@ priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64)
          response = p.poll_task(page, id, false)?
      }
      let loader = response["navigation:".len()..response.len()].clone()
@@ -175,7 +436,7 @@ index 8165589..029d600 100644
          if std.sys.Clock.now() >= deadline {
              let _ = p.call("Page.stopLoading", "{}")?
              fail BrowserError { message: "Timeout ${timeout}ms exceeded." }
-@@ -736,7 +828,18 @@ priv fn Page.reference_snapshot(mut p: Page, config: std.json.Cursor, args: std.
+@@ -736,7 +864,18 @@ priv fn Page.reference_snapshot(mut p: Page, config: std.json.Cursor, args: std.
      let selector = if target.is_empty() { "body, frameset, :root:not(html) >> nth=0" } else { "aria-ref=$target" }
      let boxes = args.bool_or("boxes", config.bool_or("boxes", false)?)?
      let depth = if args.opt_field("depth")? is .Some(d) { ",\"depth\":${d.as_u64()?}" } else { "" }
@@ -195,7 +456,7 @@ index 8165589..029d600 100644
      if value.starts_with("~") {
          if !target.is_empty() { fail BrowserError { message: "Ref $target not found in the current page snapshot. Try capturing new snapshot." } }
          fail BrowserError { message: "Cannot snapshot $selector" }
-@@ -829,10 +932,10 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
+@@ -829,10 +968,10 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
              fail BrowserError { message: "Invalid isolated context name" }
          }
          let url = args.str_or("url", "about:blank")?
@@ -209,7 +470,7 @@ index 8165589..029d600 100644
          }
          let context = ""
          for tab in state.reference_tabs {
-@@ -848,9 +951,11 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
+@@ -848,9 +987,11 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
          let created = ""
          try {
              created = p.new_page(context, p.attachment.extension && args.bool_or("background", false)?)?
@@ -222,7 +483,35 @@ index 8165589..029d600 100644
          } catch {
              e => {
                  if fresh { p.close_context(context)? }
-@@ -935,6 +1040,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -916,13 +1057,26 @@ priv fn Page.reference_tab_lines(mut p: Page, tabs: Vec<ReferenceTab>) -> str
+     needs { std.sys.Clock, std.sys.Stdio }
+     fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
+     let lines: Vec<str> = []
++    // Chrome itself knows this, also about a page that does not answer.
++    let found: Map<str, str> = Map.new<str, str>()
++    if p.attachment.by_hand {
++        let infos = std.json.Cursor.new(p.call("Target.getTargets", r#"{"filter":[{"type":"page"},{"exclude":true}]}"#)?).field("targetInfos")?
++        while infos.next_elem()? is .Some(info) {
++            found.insert(info.field("targetId")?.as_str()?, "[${info.str_or("title", "")?}](${info.str_or("url", "")?})")
++        }
++    }
+     for i in 0..tabs.len() {
+         let tab = tabs[i]
+         let mark = if tab.session == p.session { "(current) " } else { "" }
+-        let info = p.eval_in_session(tab.session, "'['+document.title+']('+location.href+')'")?
++        let target = if p.tabs.get_view(tab.session) is .Some(known) { known.target.clone() } else { "" }
++        let info = found.get_cloned(target) ?? p.eval_in_session(tab.session, "'['+document.title+']('+location.href+')'")?
+         let tag = if tab.label == "default" { "" } else { " [isolatedContext: ${tab.label}]" }
+         lines.push("- $i: $mark$info$tag")
+     }
++    for target in p.attachment.opened.keys_view() {
++        let listed = for tab in tabs { if p.tabs.get_view(tab.session) is .Some(known) && known.target == target { break true } } else { false }
++        if !listed { lines.push("- A new window has not answered yet") }
++    }
+     std.text.join(lines, "\n")
+ }
+ 
+@@ -935,10 +1089,13 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
      let fence = "js"
      let http_status = ""
      let inline = name == "browser_snapshot"
@@ -230,7 +519,13 @@ index 8165589..029d600 100644
      let local = config.bool_or("inlineOnly", false)?
      if local && args.opt_field("filename")?.is_some() {
          fail BrowserError { message: "File output is disabled. Read the inline result instead." }
-@@ -1023,7 +1129,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+     }
++    // Whoever does not pick a file goes on without one.
++    if p.attachment.by_hand && name != "browser_file_upload" { p.mcp_chooser = "" }
+     if !local { p.reference_chooser_gate(name, p.mcp_chooser)? }
+     if !local && !p.mcp_modal_kind.is_empty() && name != "browser_handle_dialog" && name != "browser_close" {
+         return "${p.reference_modal_section(p.mcp_chooser)}"
+@@ -1023,7 +1180,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
              fail BrowserError { message: "Invalid arguments for tool \"$name\": Invalid input: expected string, received $kind at url" }
          }
          let url = args.field("url")?.as_str()?
@@ -239,7 +534,7 @@ index 8165589..029d600 100644
          if url.starts_with("localhost:") || url.starts_with("127.0.0.1:") { url = "http://$url" }
          // The public mode stays on its one origin.
          let version_page = !local && url == "chrome://version"
-@@ -1032,16 +1138,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1032,16 +1189,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
              fail BrowserError { message: "Error: Access to \"file:\" protocol is blocked. Attempted URL: \"$url\"" }
          }
          let proxy_fixture = !local && config.opt_field("context")? is .Some(settings) && settings.opt_field("proxy")?.is_some() && reference_proxy_url(url)
@@ -259,7 +554,7 @@ index 8165589..029d600 100644
          } catch {
              BrowserError { message } => {
                  if message.contains("Download is starting") {
-@@ -1098,7 +1204,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1098,7 +1255,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
          let message = ""
          if name == "browser_route" {
              if args.opt_str("upstream")? is .Some(url) && !reference_local_url(url) {
@@ -268,7 +563,7 @@ index 8165589..029d600 100644
              }
              let body = ""
              if args.opt_str("bodyFile")? is .Some(path) {
-@@ -1208,6 +1314,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1208,6 +1365,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
      } else if !inline {
          fail BrowserError { message: "Tool \"$name\" not found" }
      }
@@ -278,14 +573,14 @@ index 8165589..029d600 100644
 +            let until = std.sys.Clock.now() + 500000000
 +            while std.sys.Clock.now() < until && p.mcp_modal_kind.is_empty() { let _ = p.pump()? }
 +        }
-+        p.reference_arrive(asked, patience)?
++        p.reference_arrive(asked, patience, config.u64_or("navigationTimeout", 60000)? / 2)?
 +        http_status = p.reference_http_status(asked)
 +        p.reference_newcomers(mut session)?
 +    }
      if !local && (!p.mcp_modal_kind.is_empty() || !p.mcp_chooser.is_empty()) {
          let out = if code.is_empty() { "" } else { "### Ran Playwright code\n```$fence\n$code\n```\n" }
          return "${out}${p.reference_modal_section(p.mcp_chooser)}"
-@@ -1253,7 +1369,7 @@ priv fn reference_fill_args(config: std.json.Cursor, args: std.json.Cursor) -> s
+@@ -1253,7 +1420,7 @@ priv fn reference_fill_args(config: std.json.Cursor, args: std.json.Cursor) -> s
      let out: Vec<str> = []
      while fields.next_elem()? is .Some(field) {
          let parts: Vec<str> = []
