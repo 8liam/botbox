@@ -251,6 +251,7 @@ priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
 /// What the agent hears after its step.
 priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, answer: std.json.Value, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let (standing, address, changed) = settle_page(client, mut child, mut sitting)?
+    remember_page(folder, address, standing)?
     if standing == .Check || standing == .Blocked { note(folder, "page ${host_of(address)} is ${if standing == .Check { "a check" } else { "blocked" }}")? }
     // A step that went wrong stays wrong, also when the page behind it opened.
     let wrong = went_wrong(answer)
@@ -365,9 +366,17 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
     let key = key_of(request)
     let tool = ""
     let question: Option<str> = .None
+    let shut: Option<str> = .None
     if request.get_view("params") is .Some(params) {
         tool = text_at(params, "name")
-        if params.get_view("arguments") is .Some(arguments) { question = sending_question(tool, arguments) }
+        if params.get_view("arguments") is .Some(arguments) {
+            question = sending_question(tool, arguments)
+            if tool == "browser_navigate" { shut = known_refusal(bot.folder, text_at(arguments, "url"))? }
+        }
+    }
+    if shut is .Some(why) {
+        say_to_client(client, answer_text(key, why, false))?
+        return
     }
     for closed in CLOSED_TOOLS {
         if tool == closed {
