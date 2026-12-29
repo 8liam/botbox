@@ -15,7 +15,17 @@ fn state_of(phase: botbox.bots.Phase) -> (str, botbox.widgets.Tone) {
 }
 
 priv fn heading(kit: botbox.widgets.Kit, text: str, mut v: ui.View<Msg>) {
-    botbox.widgets.line(mut v, kit, "title", text, botbox.widgets.Line { text: .Small, color: kit.colors().dim })
+    botbox.widgets.line(mut v, kit, "title", text, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink })
+}
+
+/// How a part of the column stands in it.
+fn part_box(width: f32) -> ui.Box { ui.Box { w: .Fixed(width), h: .Hug, gap: SECTION_HEAD, pad: ui.Insets { left: 0.0, top: SECTION_ABOVE, right: 0.0, bottom: SECTION_BELOW } } }
+
+/// Between two parts of the column.
+fn part_line(kit: botbox.widgets.Kit, key: str, mut v: ui.View<Msg>) {
+    let style = v.style(ui.Style { bg: .Some(kit.colors().edge) })
+    v.rect(key, ui.Box { style, h: .Fixed(botbox.theme.HAIRLINE) })
+    v.decorative()
 }
 
 /// The first lines of a text that may be long.
@@ -29,7 +39,7 @@ priv fn clipped(kit: botbox.widgets.Kit, text: str, lines: f32, faint: bool, mut
 fn draw_facts(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let more = app.seen.more
-    v.col("facts", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+    v.col("facts", part_box(width)) { mut v =>
         v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v => heading(kit, ABOUT, mut v) }
         let mac = app.mac_of(bot.id)
         let (word, tone): (str, botbox.widgets.Tone) = if app.can_reach(bot.id) { state_of(bot.now.phase) } else { (NOT_KNOWN, .Quiet) }
@@ -41,8 +51,17 @@ fn draw_facts(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
         if plan != "" { fact(kit, "plan", "Your plan", plan, .Quiet, width, mut v) }
         fact(kit, "talk", "Last word", if bot.last == "" { "None yet" } else { age(bot.last_at, app.wall_ns) }, .Quiet, width, mut v)
     }
-    v.col("job", ui.Box { w: .Fixed(width), h: .Hug, gap: botbox.theme.GAP_1 }) { mut v =>
-        heading(kit, JOB_LABEL, mut v)
+}
+
+/// The standing instructions, and the way to change them.
+fn draw_job(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    v.col("job", part_box(width)) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v =>
+            heading(kit, JOB_LABEL, mut v)
+            v.spacer("space", .Fill, .Fixed(0.0))
+            botbox.widgets.icon_button(mut v, kit, "edit", botbox.widgets.IconButton { icon: if bot.job == "" { .Plus } else { .Pencil }, tip: .BelowEnd, disabled: !app.can_edit() }, EDIT, .Edit)
+        }
         clipped(kit, if bot.job == "" { NO_JOB } else { bot.job }, JOB_LINES, bot.job == "", mut v)
     }
 }
@@ -55,7 +74,7 @@ priv fn site_words(sites: Vec<str>) -> str {
 
 priv fn fact(kit: botbox.widgets.Kit, key: str, name: str, word: str, tone: botbox.widgets.Tone, width: f32, mut v: ui.View<Msg>) {
     let (ink, _) = tone.colors(kit.colors())
-    v.row(key, ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v =>
+    v.row(key, ui.Box { h: .Fixed(FACT), align: .Center }) { mut v =>
         botbox.widgets.line(mut v, kit, "name", name, botbox.widgets.Line { color: kit.colors().ink })
         v.spacer("space", .Fill, .Fixed(0.0))
         botbox.widgets.line(mut v, kit, "word", word, botbox.widgets.Line { color: ink, max_w: width * 0.6 })
@@ -67,13 +86,13 @@ fn draw_watches(app: App, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let watches = app.seen.more.watches
-    v.col("watches", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+    v.col("watches", part_box(width)) { mut v =>
         v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v =>
             heading(kit, WATCHES, mut v)
             v.spacer("space", .Fill, .Fixed(0.0))
             botbox.widgets.icon_button(mut v, kit, "new", botbox.widgets.IconButton { icon: .Plus, tip: .BelowEnd }, NEW_WATCH, .NewWatch)
         }
-        if watches.is_empty() { botbox.widgets.line(mut v, kit, "none", NO_WATCHES, botbox.widgets.Line { color: colors.dim, max_w: width }) }
+        if watches.is_empty() { botbox.widgets.paragraph(mut v, kit, "none", NO_WATCHES, botbox.widgets.Line { color: colors.dim }) }
         for watch in watches {
             let notes = watch_notes(watch)
             v.row(watch.name, ui.Box { h: .Fixed(WATCH_ROW + notes.len().to_f32() * kit.theme.line_height(.Small)), gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
@@ -98,7 +117,7 @@ fn draw_watches(app: App, width: f32, mut v: ui.View<Msg>) {
 /// What the bot wrote down for itself.
 fn draw_notes(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
-    v.col("notes", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+    v.col("notes", part_box(width)) { mut v =>
         v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v =>
             heading(kit, NOTES, mut v)
             v.spacer("space", .Fill, .Fixed(0.0))
@@ -112,7 +131,7 @@ fn draw_notes(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
 fn draw_old_talks(app: App, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
-    v.col("old-talks", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
+    v.col("old-talks", part_box(width)) { mut v =>
         v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v => heading(kit, OLD_TALKS, mut v) }
         for talk in app.seen.more.old {
             let bright = talk.name == app.old || v.hover_within(v.scope_id().child(talk.name))

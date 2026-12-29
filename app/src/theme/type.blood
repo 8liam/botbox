@@ -12,8 +12,6 @@ pub enum Text {
     Body
     /// Rows of cards that stay beside the conversation.
     Card
-    /// What the bots say in the list.
-    Script
     /// Messages.
     Prose
     Heading3
@@ -36,17 +34,16 @@ pub enum Weight {
 /// Size and line height.
 pub fn Text.measures(text: Text) -> (f32, f32) {
     match text {
-        .Micro => (10.0, 14.0)
-        .Tiny => (11.0, 16.0)
-        .Small => (12.0, 16.0)
-        .Body => (13.0, 20.0)
-        .Card => (13.0, 18.0)
-        .Script => (15.0, 22.0)
-        .Prose => (15.0, 24.0)
-        .Heading3 => (16.0, 21.0)
-        .Heading2 => (18.0, 24.0)
-        .Title => (20.0, 26.0)
-        .Display => (26.0, 34.0)
+        .Micro => (11.0, 14.0)
+        .Tiny => (12.0, 16.0)
+        .Small => (13.0, 18.0)
+        .Body => (14.0, 20.0)
+        .Card => (14.0, 20.0)
+        .Prose => (14.5, 21.0)
+        .Heading3 => (15.0, 21.0)
+        .Heading2 => (16.0, 22.0)
+        .Title => (18.0, 24.0)
+        .Display => (22.0, 28.0)
         .Code => (12.0, 18.0)
         .CodeSmall => (11.0, 16.0)
     }

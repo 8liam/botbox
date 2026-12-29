@@ -70,6 +70,8 @@ priv struct Pen {
     y: f32 = 0.0
     /// What the block before wants below it.
     after: f32 = 0.0
+    /// The block before is a heading, so this one stands close to it.
+    under_heading: bool = false
     /// Nothing stands yet where the next block goes, so it keeps no distance.
     fresh: bool = true
     /// Waits for the first line of its item.
@@ -86,7 +88,7 @@ priv struct Quote {
 pub fn page_of(markdown: str, theme: botbox.theme.Theme, width: f32, ink: Ink = .Plain) -> Page needs { Letters } {
     let page = Page {}
     let pen = Pen { theme, ink, right: width }
-    for block in blocks_of(markdown) { page.add(mut pen, block) }
+    for block in with_names(blocks_of(markdown)) { page.add(mut pen, block) }
     page.height = pen.y
     page.spoken = page.all_text()
     page
@@ -148,11 +150,12 @@ pub fn plain_line(line: str) -> str { line.replace("\t", "    ") }
 /// Begins a block, this far from the one before at least.
 priv fn Page.begin(mut page: Page, mut pen: Pen, before: f32) {
     if !pen.fresh {
-        pen.y += std.num.max(pen.after, before)
+        pen.y += if pen.under_heading { pen.after } else { std.num.max(pen.after, before) }
         page.before = if before > ITEM_GAP { "\n\n" } else { "\n" }
     }
     pen.after = 0.0
     pen.fresh = false
+    pen.under_heading = false
 }
 
 priv fn Page.add(mut page: Page, mut pen: Pen, block: Block) needs { Letters } {
@@ -162,6 +165,19 @@ priv fn Page.add(mut page: Page, mut pen: Pen, block: Block) needs { Letters } {
             page.begin(mut pen, HEADING_BEFORE)
             page.add_text(mut pen, words, look, .Semibold)
             pen.after = HEADING_AFTER
+            pen.under_heading = true
+        }
+        // A line that is bold from end to end is what a bot writes for a heading.
+        .Paragraph { words, tight: false } if words.len() == 1 && words[0].strong && !words[0].code && words[0].link.is_none() && pen.marker.is_none() => {
+            page.begin(mut pen, HEADING_BEFORE)
+            page.add_text(mut pen, [Words { strong: false, ..words[0].clone() }], .Heading3, .Semibold)
+            pen.after = HEADING_AFTER
+            pen.under_heading = true
+        }
+        .Named { rows } => {
+            page.begin(mut pen, BLOCK_GAP)
+            page.add_named(mut pen, rows)
+            pen.after = BLOCK_GAP
         }
         .Paragraph { words, tight } => {
             page.begin(mut pen, if tight { ITEM_GAP } else { BLOCK_GAP })
@@ -246,9 +262,10 @@ priv fn Page.add_text(mut page: Page, mut pen: Pen, words: Vec<Words>, look: bot
 priv fn Page.place_marker(mut page: Page, mut pen: Pen, height: f32) needs { Letters } {
     let .Some(marker) = pen.marker.take() else { return }
     let right = pen.left - MARKER_GAP
+    let dot = pen.left - BULLET_GAP
     match marker {
         .Bullet => page.shapes.push(Shape {
-            at: ui.Rect.new(right - BULLET_SIZE, pen.y + std.f32.round((height - BULLET_SIZE) / 2.0), BULLET_SIZE, BULLET_SIZE), kind: .Bullet
+            at: ui.Rect.new(dot - BULLET_SIZE, pen.y + std.f32.round((height - BULLET_SIZE) / 2.0), BULLET_SIZE, BULLET_SIZE), kind: .Bullet
         })
         .Task { done } => page.shapes.push(Shape {
             at: ui.Rect.new(pen.left - LIST_INDENT + 1.0, pen.y + std.f32.round((height - TASK_SIZE) / 2.0), TASK_SIZE, TASK_SIZE), kind: .Task { done }
@@ -257,10 +274,38 @@ priv fn Page.place_marker(mut page: Page, mut pen: Pen, height: f32) needs { Let
             let font = pen.theme.font(.Prose)
             let text = "$number."
             let ends = Letters.offsets(text, [text.len()], font)
-            page.texts.push(Written { text, at: ui.Rect.new(right - ends[0], pen.y, ends[0] + 1.0, height), font, ink: .Dim, quiet: true })
+            page.texts.push(Written { text, at: ui.Rect.new(right - ends[0], pen.y, ends[0] + 1.0, height), font, ink: .Plain, quiet: true })
         }
     }
 }
+
+/// Names at the left and what is said of each beside them. Where that gets too narrow, each is a paragraph.
+priv fn Page.add_named(mut page: Page, mut pen: Pen, rows: Vec<(Vec<Words>, Vec<Words>)>) needs { Letters } {
+    let height = pen.theme.line_height(.Prose)
+    let room = pen.right - pen.left
+    let column = NAMES_MIN
+    for row in rows { for line in break_lines(names_of(row, pen), UNBROKEN) { column = std.num.max(column, std.f32.ceil(line.width) + NAMES_GAP) } }
+    if room < NAMES_ROOM || column > room * NAMES_SHARE {
+        for at in 0..rows.len() {
+            if at > 0 { page.begin(mut pen, BLOCK_GAP) }
+            page.add_text(mut pen, as_sentence(rows[at]), .Prose, .Regular)
+            pen.after = BLOCK_GAP
+        }
+        return
+    }
+    for at in 0..rows.len() {
+        if at > 0 { page.begin(mut pen, NAMES_BETWEEN) }
+        page.height = pen.y
+        page.write(names_of(rows[at], pen), pen.left, column, height, .Left)
+        page.height = pen.y
+        // As it was written, when it is copied.
+        page.before = ": "
+        page.write([run_of(word, pen.theme, .Prose, .Regular, pen.ink) for word in rows[at].1], pen.left + column, room - column, height, .Left)
+        pen.y = page.height
+    }
+}
+
+priv fn names_of(row: (Vec<Words>, Vec<Words>), pen: Pen) -> Vec<Run> { [run_of(Words { strong: false, ..word.clone() }, pen.theme, .Prose, .Semibold, .Strong) for word in row.0] }
 
 priv fn run_of(words: Words, theme: botbox.theme.Theme, look: botbox.theme.Text, weight: botbox.theme.Weight, ink: Ink) -> Run {
     let plain = theme.font(look, if words.strong { .Bold } else { weight })

@@ -28,30 +28,11 @@ fn App.can_reach(app: App, id: str) -> bool {
     device == "" || app.device(device) is .Some(found) && found.contact == .Here
 }
 
-/// After the name of the bot and its Mac.
-const CUT_OFF: str = "cannot be reached now."
+/// Under the name of the bot and its Mac.
+const CUT_OFF: str = "Cannot be reached now."
 const LOST_DETAIL: str = "Its chat is on that Mac and comes back as soon as the Mac is on and connected to Tailscale."
 
 fn out_of_reach(mac: str) -> str { "$mac cannot be reached now." }
-
-/// The name of a bot in a sentence. Two Macs can have a bot with the same name.
-fn App.called(app: App, bot: botbox.bots.Bot) -> str {
-    let mac = app.mac_of(bot.id)
-    if mac != "" && app.seen.bots.any({ one => one.id != bot.id && one.name == bot.name }) { "${bot.name} on $mac" } else { bot.name.clone() }
-}
-
-/// The sentence about bots whose Macs cannot be reached, one part for each Mac.
-fn App.lost_words(app: App, bots: Vec<botbox.bots.Bot>) -> Vec<Phrase> {
-    let parts: Vec<Phrase> = []
-    for device in app.seen.devices {
-        let names = [Phrase.Name { id: bot.id.clone(), name: bot.name.clone() } for bot in bots if botbox.bots.device_of(bot.id) == device.id]
-        if names.is_empty() { continue }
-        if !parts.is_empty() { parts.push(.Words { text: " " }) }
-        parts.append_cloned(joined(names))
-        parts.push(.Words { text: "${if names.len() > 1 { " are" } else { " is" }} on ${device.name}, which cannot be reached now." })
-    }
-    parts
-}
 
 // Where a new bot can be.
 

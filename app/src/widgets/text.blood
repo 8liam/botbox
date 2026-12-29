@@ -48,6 +48,23 @@ pub fn fitted<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) ->
     "${text[0..low].trim_end()}$ELLIPSIS"
 }
 
+/// `text` on two lines of this width. The second one ends in three dots when there is more, and is empty
+/// when all of it fits on the first.
+pub fn in_two<Msg>(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> (str, str) {
+    let whole = std.text.join(std.text.split_whitespace(text), " ")
+    if v.measure_text(whole, font) <= width { return (whole, "") }
+    let first = ""
+    for word in whole.split(" ") {
+        let longer = if first == "" { word.clone() } else { "$first $word" }
+        if v.measure_text(longer, font) > width { break }
+        first = longer
+    }
+    // A word that is longer than a line, such as an address.
+    if first == "" { return (fitted(mut v, whole, font, width), "") }
+    let rest = whole[first.len()..].trim_start().clone()
+    (first, fitted(mut v, rest, font, width))
+}
+
 priv const NEAR_BYTES: u64 = 2
 
 priv fn boundary_before(text: str, at: u64) -> u64 {

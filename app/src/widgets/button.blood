@@ -85,7 +85,7 @@ priv fn button_measures(size: ButtonSize) -> (f32, f32) {
     match size {
         .Small => (botbox.theme.CONTROL_SMALL, 8.0)
         .Normal => (botbox.theme.CONTROL, 10.0)
-        .Large => (botbox.theme.CONTROL_LARGE, 12.0)
+        .Large => (botbox.theme.CONTROL_LARGE, 14.0)
     }
 }
 
@@ -96,7 +96,7 @@ priv fn button_paint(colors: botbox.theme.Colors, kind: ButtonKind) -> Paint {
             text: colors.on_primary, border: colors.primary
         }
         .Outline => Paint {
-            fill: colors.field, hover: colors.raised_hover, pressed: colors.raised_pressed
+            fill: colors.outline, hover: colors.raised_hover, pressed: colors.raised_pressed
             text: colors.ink, border: colors.field_edge
         }
         .Ghost => Paint {

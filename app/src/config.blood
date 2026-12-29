@@ -22,10 +22,13 @@ const USAGE: str = """
       steps, done in order: --open ID, --new, --new-group, --click XxY, --wheel XxYxDOWN, --drag XxYxXxY, --type TEXT, --press KEY, --wait SECONDS
     """
 
-const TOPBAR: f32 = 52.0
+/// The line with the name over the talk, and the one over the column at the right.
+const TOPBAR: f32 = 64.0
+/// The first line of the list. macOS puts the window buttons in its middle.
+const LIST_BAR: f32 = 52.0
 /// Taken by the window buttons at the left end of the window.
 const WINDOW_BUTTONS: f32 = 84.0
-const SIDEBAR: f32 = 264.0
+const SIDEBAR: f32 = 232.0
 /// The talk lies on a sheet of paper, with this much of the desk above, below and beside it.
 const PAPER_GAP: f32 = 8.0
 /// The narrowest sheet that still leaves room for the column at the right.
@@ -33,25 +36,35 @@ const PAPER_MIN: f32 = 352.0
 /// The sheet while the person has the mouse of the bot's browser.
 const PAPER_DRIVING: f32 = 368.0
 /// The column at the right, and what is free at both of its sides.
-const SIDE: f32 = 380.0
+const SIDE: f32 = 264.0
 const SIDE_GAP: f32 = 16.0
 /// Between the edge of the sheet and the text.
 const PAPER_PAD: f32 = 32.0
-const CHAT_MAX: f32 = 640.0
+const CHAT_MAX: f32 = 690.0
 
 // The list of bots.
-const EDGE_PAD: f32 = 8.0
-const LIST_TOP: f32 = 4.0
+const EDGE_PAD: f32 = 12.0
 const LINE_PAD: f32 = 12.0
-const LINE_PAD_Y: f32 = 8.0
-/// Between two bots, and between two parts of the list.
+const LINE_ROUND: f32 = 10.0
+const LINE_PAD_LEFT: f32 = 11.0
+const LINE_PAD_RIGHT: f32 = 10.0
+/// The character of a bot in the list, and two of a group.
+const LINE_FACE: f32 = 22.0
+const LINE_FACES: f32 = 17.0
+const LINE_FACES_STEP: f32 = 9.0
+/// Between the character and the words.
+const LINE_GAP: f32 = 11.0
+const LINE_WORDS_GAP: f32 = 2.0
+/// Between two bots.
 const LINE_SPACE: f32 = 4.0
-const PART_SPACE: f32 = 16.0
+/// The least of a name that shows beside the time.
+const LINE_NAME_MIN: f32 = 40.0
 const DOT: f32 = 6.0
-/// The line under a name that can be clicked.
-const FLOW_LINE: f32 = 2.0
-/// Letters can be a little wider than they were measured.
-const FLOW_SPARE: f32 = 2.0
+/// Under the list.
+const FOOT_PAD: f32 = 22.0
+const PLAN_BAR: f32 = 4.0
+const PLAN_GAP: f32 = 10.0
+const FOOT_GAP: f32 = 18.0
 /// A first sentence this short says nothing yet, such as "On it."
 const OPENER_WORDS: u64 = 2
 /// Sentences are taken for as long as all of them are shorter than this.
@@ -66,10 +79,14 @@ const WEEKDAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const INSET: f32 = 0.0
 const CHARACTER: f32 = 24.0
 /// The buttons beside the name of a bot, all of them.
-const BAR_BUTTONS: f32 = 188.0
-/// The job stands beside the name when it gets at least this much room.
-const JOB_MIN: f32 = 80.0
+const BAR_BUTTONS: f32 = 220.0
+/// The least of a name that shows, and of the members beside the name of a group.
+const NAME_MIN: f32 = 80.0
 const PART_GAP: f32 = 16.0
+const BAR_PAD: f32 = 22.0
+const BAR_GAP: f32 = 10.0
+/// The line before the last button.
+const BAR_LINE: f32 = 22.0
 
 // Groups.
 const LEAST_MEMBERS: u64 = 2
@@ -79,7 +96,7 @@ const FACE_STEP: f32 = 16.0
 /// The character above the words of a bot.
 const FACE: f32 = 20.0
 /// The buttons beside the name of a group, all of them.
-const GROUP_BUTTONS: f32 = 150.0
+const GROUP_BUTTONS: f32 = 180.0
 const MEMBER_ROW: f32 = 36.0
 /// The most of a row that a name takes.
 const MEMBER_NAME_SHARE: f32 = 0.6
@@ -89,23 +106,33 @@ const MENTIONS_MAX: f32 = 240.0
 
 const CHAT_TOP: f32 = 24.0
 const CHAT_BOTTOM: f32 = 24.0
-const BUBBLE_SHARE: f32 = 0.8
+const BUBBLE_SHARE: f32 = 0.82
 /// Beside a message that waits, for the words that say so.
 const WAITS_ROOM: f32 = 160.0
-const BUBBLE_PAD: f32 = 12.0
-const BUBBLE_PAD_Y: f32 = 8.0
+const BUBBLE_PAD: f32 = 16.0
+const BUBBLE_PAD_Y: f32 = 12.0
+/// One thing done, and the card around them.
 const DEED: f32 = 28.0
-const DEED_SIGNS: f32 = 56.0
+const DEEDS_HEAD: f32 = 40.0
+const DEEDS_PAD: f32 = 16.0
+const DEEDS_PAD_Y: f32 = 6.0
+/// From the edge of the card to the words of a deed.
+const DEED_WORDS: f32 = 42.0
+/// What a deed is about stands this far from its name, or further when a name is longer.
+const DEED_ABOUT: f32 = 142.0
+const DEED_ABOUT_MIN: f32 = 40.0
+const DEED_FAILED: f32 = 56.0
 /// Things done that show without a click: the last ones.
 const DEEDS_SHOWN: u64 = 3
 const NOTE_ROW: f32 = 20.0
 const ANSWER_PAD: f32 = 12.0
+const ANSWER_BELOW: f32 = 8.0
 const ANSWER_MAX: f32 = 220.0
 const SIGN_IN_ROOM: f32 = 10.0
 const FORGOT_ROW: f32 = 20.0
 const STEP_PAD: f32 = 16.0
 const STEP_GAP: f32 = 12.0
-const STEP_FOOTER: f32 = 32.0
+const STEP_FOOTER: f32 = 36.0
 /// A field of the card for a password, the row with the choice under it, and one with a host.
 const SECRET_ROW: f32 = 32.0
 const KEEP_ROW: f32 = 28.0
@@ -128,24 +155,28 @@ const BOX_MARGIN: f32 = 16.0
 const BOX_PAD_X: f32 = 16.0
 const BOX_PAD_TOP: f32 = 16.0
 const BOX_GAP: f32 = 8.0
-const BOX_BAR: f32 = 32.0
+const BOX_BAR: f32 = 36.0
 const BOX_BAR_PAD: f32 = 8.0
-const BOX_SHADOW: f32 = 32.0
+/// The sign on the button that stops, and how round it is.
+const STOP_SIGN: f32 = 12.0
+const STOP_ROUND: f32 = 3.0
 const BOX_ROWS_MIN: u64 = 1
 const BOX_ROWS_MAX: u64 = 10
 
 // The column at the right.
 const DETAIL: f32 = 28.0
-const SECTION_SPACE: f32 = 24.0
-/// Beside the words over the browser: one button, or two.
-const SIDE_BUTTON: f32 = 110.0
-const SIDE_BUTTONS: f32 = 230.0
-const ASKS_ROW: f32 = 40.0
+const FACT: f32 = 32.0
+/// Above the heading of a part, under it, and under the part.
+const SECTION_ABOVE: f32 = 18.0
+const SECTION_HEAD: f32 = 2.0
+const SECTION_BELOW: f32 = 16.0
+/// Beside the words over the browser.
+const SIDE_BUTTON: f32 = 108.0
 /// Of a message that was not sent yet. With less, its words fall under 4.5 to 1 in light.
 const WAITS_OPACITY: f32 = 0.75
 /// The place of the browser while there is none, as a share of its width.
-const NAP_SHARE: f32 = 0.66
-const NAP: f32 = 72.0
+const NAP_SHARE: f32 = 0.625
+const NAP: f32 = 56.0
 const JOB_LINES: f32 = 6.0
 
 /// Lines of the notes that show at first.
@@ -226,6 +257,11 @@ const FIND_ROOM: f32 = 24.0
 /// What a screen reader says before a message of the person.
 const YOU: str = "You"
 const NEW_BOT: str = "New bot"
+const BOTS: str = "Bots"
+/// In the list, of one that comes back by itself.
+const ASLEEP: str = "Asleep until then"
+/// The time of one that is at work.
+const NOW: str = "now"
 const NEEDS_INPUT: str = "Needs input"
 const FAILED: str = "Failed"
 const CLAUDE_PLAN: str = "Claude plan"
@@ -308,7 +344,7 @@ const DROP_LAST_HELP: str = "The bot cannot fill it in any more, and has no othe
 const ALL_SITES: str = "Every public site"
 const NO_SITES: str = "None"
 const MODEL_LABEL: str = "Model"
-const LOOK_LABEL: str = "Character"
+const LOOK_LABEL: str = "Colour"
 /// Its size in the form, and that of the button around it.
 const LOOK_SIZE: f32 = 28.0
 const LOOK_BUTTON: f32 = 44.0

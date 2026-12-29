@@ -11,7 +11,7 @@ enum Place {
     News
     /// It is at work, or will be in a moment.
     Busy
-    /// Done and read. These share one sentence.
+    /// Done and read, or on a Mac that does not answer.
     Away
 }
 
@@ -29,27 +29,27 @@ fn App.place_of(app: App, bot: botbox.bots.Bot) -> Place {
     if place == .Busy && silent && app.seen.groups.any({ group => group.last_by != .Nobody && group.members.contains(bot.id) }) { .Away } else { place }
 }
 
-/// The words after the name of a bot. Those of ours read on from the name.
+/// What the list says of a bot under its name.
 fn words_about(bot: botbox.bots.Bot) -> str {
     for browser in bot.now.browsers {
-        if browser.step is .Some(step) { return if step.site == "" { "wants to press a button on a page without an address." } else { "wants to press a button at ${botbox.bots.plain(step.site)}." } }
-        if browser.secret is .Some(card) { return if card.opens { "asks to open ${botbox.bots.plain(card.site)}." } else { "asks for your ${asked_words(card)} for ${botbox.bots.plain(card.site)}." } }
-        if browser.asked is .Some(site) { return "needs you at ${botbox.bots.plain(site)}." }
+        if browser.step is .Some(step) { return if step.site == "" { "Wants to press a button on a page without an address." } else { "Wants to press a button at ${botbox.bots.plain(step.site)}." } }
+        if browser.secret is .Some(card) { return if card.opens { "Asks to open ${botbox.bots.plain(card.site)}." } else { "Asks for your ${asked_words(card)} for ${botbox.bots.plain(card.site)}." } }
+        if browser.asked is .Some(site) { return "Needs you at ${botbox.bots.plain(site)}." }
     }
     let said = brief(botbox.bots.plain(bot.last))
     match bot.now.phase {
-        .Making => return "is getting its computer ready."
-        .Waiting => return if bot.now.ahead == 0 { "is next in line for a computer." } else { "waits for a computer, ${bot.now.ahead} before it." }
-        .Starting => return "is starting its computer."
-        .Failed => return "could not start its computer."
-        .Working => return if bot.last_by == .Bot { said } else if said == "" { "is at work." } else { "is at work on \"$said\"" }
+        .Making => return "Getting its computer ready."
+        .Waiting => return if bot.now.ahead == 0 { "Next in line for a computer." } else { "Waits for a computer, ${bot.now.ahead} before it." }
+        .Starting => return "Starting its computer."
+        .Failed => return "Its computer did not start."
+        .Working => return if bot.last_by == .Bot { said } else if said == "" { "At work." } else { "At work on \"$said\"" }
         .Resting | .Ready => {}
     }
-    if !bot.unsent.is_empty() { return "has your message." }
+    if !bot.unsent.is_empty() { return "Has your message." }
     match bot.last_by {
         .Bot => said
-        .Person => "stopped before it had an answer."
-        .Nobody => "waits for its first message."
+        .Person => "Stopped before it had an answer."
+        .Nobody => "Waits for its first message."
     }
 }
 
@@ -86,7 +86,7 @@ priv fn sentences(text: str) -> Vec<str> {
 
 priv fn words_in(text: str) -> u64 { text.split(" ").len() }
 
-/// When a bot comes back by itself, in words that follow "is back". Empty when nothing is planned.
+/// When a bot comes back by itself, in words that follow "back". Empty when nothing is planned.
 /// `ahead` is how many seconds the clock on the wall is ahead of universal time.
 fn back_words(next: Option<i64>, now: i64, ahead: i64) -> str {
     let .Some(at) = next else { return "" }
@@ -104,48 +104,31 @@ fn back_words(next: Option<i64>, now: i64, ahead: i64) -> str {
     "in $days days"
 }
 
-/// The sentence about the bots that are away, as names and the words between them. Bots that come back
-/// at the same time share it, and the first ones stand first.
-fn away_words(bots: Vec<botbox.bots.Bot>, now: i64, ahead: i64) -> Vec<Phrase> {
-    let sorted = [bot.clone() for bot in bots if bot.next is .Some(_)]
-    sorted.sort_by_key({ bot => bot.next ?? 0 })
-    let groups: Vec<(str, Vec<Phrase>)> = []
-    for bot in sorted {
-        let when = back_words(bot.next, now, ahead)
-        let name = Phrase.Name { id: bot.id.clone(), name: bot.name.clone() }
-        if groups.len() > 0 && groups[groups.len() - 1].0 == when { groups[groups.len() - 1].1.push(name) } else { groups.push((when, [name])) }
+/// The time beside a name: when the bot comes back by itself, or how old its last word is.
+fn App.time_of(app: App, bot: botbox.bots.Bot) -> str {
+    match app.place_of(bot) {
+        .Busy => if bot.now.phase == .Working { NOW } else { "" }
+        _ if !app.can_reach(bot.id) => ""
+        .Away if app.sleeps(bot) => {
+            let when = back_words(bot.next, app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead)
+            if when.starts_with("at ") || when.starts_with("on ") { when["at ".len()..].clone() } else { when }
+        }
+        _ => if bot.last_by == .Nobody { "" } else { age(bot.last_at, app.wall_ns) }
     }
-    let parts: Vec<Phrase> = []
-    for at in 0..groups.len() {
-        if at > 0 { parts.push(.Words { text: if at + 1 == groups.len() { " and " } else { ", " } }) }
-        let (when, names) = groups[at]
-        parts.append_cloned(joined(names))
-        parts.push(.Words { text: " ${if at > 0 { "" } else if names.len() > 1 { "are back " } else { "is back " }}$when" })
-    }
-    if !groups.is_empty() { parts.push(.Words { text: "." }) }
-    let rest = [Phrase.Name { id: bot.id.clone(), name: bot.name.clone() } for bot in bots if bot.next is .None]
-    if !rest.is_empty() {
-        if !parts.is_empty() { parts.push(.Words { text: " " }) }
-        parts.append_cloned(joined(rest))
-        parts.push(.Words { text: if rest.len() > 1 { " have nothing planned." } else { " has nothing planned." } })
-    }
-    parts
 }
 
-@derive(Eq, Show)
-enum Phrase {
-    Words { text: str }
-    /// Of a bot. A click opens it.
-    Name { id: str, name: str }
-}
+/// It has nothing to say, and comes back by itself.
+fn App.sleeps(app: App, bot: botbox.bots.Bot) -> bool { bot.next is .Some(_) && app.place_of(bot) == .Away && app.can_reach(bot.id) }
 
-fn joined(names: Vec<Phrase>) -> Vec<Phrase> {
-    let parts: Vec<Phrase> = []
-    for at in 0..names.len() {
-        if at > 0 { parts.push(.Words { text: if at + 1 == names.len() { " and " } else { ", " } }) }
-        parts.push(names[at].clone())
-    }
-    parts
+/// The bots that are away: first those that come back by themselves, the next one at the top, and last
+/// those on a Mac that does not answer.
+fn App.away(app: App) -> Vec<botbox.bots.Bot> {
+    let bots = app.bots_at(.Away)
+    let all = [bot.clone() for bot in bots if app.sleeps(bot)]
+    all.sort_by_key({ bot => bot.next ?? 0 })
+    all.append_cloned([bot.clone() for bot in bots if app.can_reach(bot.id) && !app.sleeps(bot)])
+    all.append_cloned([bot.clone() for bot in bots if !app.can_reach(bot.id)])
+    all
 }
 
 /// One character for each bot: the one that the person chose, and for the others one that nobody has,

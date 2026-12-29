@@ -4,7 +4,7 @@ namespace botbox
 /// In the list: the name in the colour of all words, because it belongs to no single bot.
 fn draw_group_line(app: App, group: botbox.bots.Group, mut v: ui.View<Msg>) {
     let sign = if app.asking_in(group) is .Some(_) { NEEDS_INPUT } else { "" }
-    let line = ListLine { id: group.id.clone(), name: botbox.bots.plain(group.name), hue: app.kit.colors().ink, mac: app.mac_of(group.id), words: app.words_about_group(group), bright: sign != "" || app.has_news(group), sign }
+    let line = ListLine { id: group.id.clone(), name: botbox.bots.plain(group.name), hue: app.kit.colors().ink, faces: app.bots_of(group), mac: app.mac_of(group.id), words: app.words_about_group(group), time: if !app.can_reach(group.id) { "" } else if !app.turns_on(group).is_empty() { NOW } else { age(group.last_at, app.wall_ns) }, bright: sign != "" || app.has_news(group), sign }
     draw_line(app, line, mut v)
 }
 
@@ -28,17 +28,17 @@ fn draw_group_bar(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.
     let kit = app.kit
     let bots = app.bots_of(group)
     let title = botbox.bots.plain(group.name)
-    v.row("bar", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(TOPBAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: PAPER_PAD, top: 0.0, right: PAPER_PAD / 2.0, bottom: 0.0 } }) { mut v =>
+    draw_top(layout, mut v) { mut v =>
         draw_faces(app, bots, mut v)
-        let room = layout.paper_w - 1.5 * PAPER_PAD - faces_width(std.num.min(bots.len(), FACES)) - GROUP_BUTTONS
+        let room = layout.paper_w - BAR_PAD - BAR_GAP - faces_width(std.num.min(bots.len(), FACES)) - if app.finding is .Some(_) { botbox.widgets.find_room(layout.paper_w) } else { GROUP_BUTTONS }
         let name = v.measure_text(title, kit.theme.font(.Body, .Semibold))
-        botbox.widgets.line(mut v, kit, "name", title, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, JOB_MIN) })
-        if room - name > JOB_MIN { botbox.widgets.line(mut v, kit, "members", app.member_names(group), botbox.widgets.Line { color: kit.colors().dim, max_w: room - name - botbox.theme.GAP_2 }) }
+        botbox.widgets.line(mut v, kit, "name", title, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, NAME_MIN) })
+        if room - name > NAME_MIN { botbox.widgets.line(mut v, kit, "members", app.member_names(group), botbox.widgets.Line { color: kit.colors().dim, max_w: room - name - BAR_GAP }) }
         v.spacer("space", .Fill, .Fixed(0.0))
         if app.old == "" && !app.seen.parts.is_empty() { botbox.widgets.icon_button(mut v, kit, "clear", botbox.widgets.IconButton { icon: .RotateCcw, tip: .BelowEnd }, CLEAR, .AskClear) }
         botbox.widgets.icon_button(mut v, kit, "edit", botbox.widgets.IconButton { icon: .Pencil, tip: .BelowEnd }, EDIT_GROUP, .Edit)
         botbox.widgets.icon_button(mut v, kit, "delete", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, DELETE_GROUP, .AskDelete)
-        botbox.widgets.icon_button(mut v, kit, "side", botbox.widgets.IconButton { icon: .PanelRight, tip: .BelowEnd }, if app.solo { SHOW_MEMBERS } else { HIDE_MEMBERS }, .Solo)
+        draw_side_button(app, HIDE_MEMBERS, SHOW_MEMBERS, mut v)
     }
 }
 
@@ -74,12 +74,12 @@ fn draw_members(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.Vi
     let colors = kit.colors()
     let width = layout.side_w
     botbox.widgets.at(mut v, "side-bar", layout.side_x, 0.0, width, TOPBAR) { mut v =>
-        v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(TOPBAR), align: .Center }) { mut v => botbox.widgets.line(mut v, kit, "words", MEMBERS, botbox.widgets.Line { color: colors.dim }) }
+        v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(TOPBAR), align: .Center }) { mut v => botbox.widgets.line(mut v, kit, "words", MEMBERS, botbox.widgets.Line { weight: .Semibold, color: colors.ink }) }
     }
     // The rows reach out by their padding, so that their words stand under the heading.
     let out = botbox.theme.GAP_2
     botbox.widgets.at(mut v, "side-place", layout.side_x - out, TOPBAR, width + 2.0 * out, app.size.h - TOPBAR) { mut v =>
-        v.scroll("side", ui.Box { w: .Fixed(width + 2.0 * out), h: .Fill, gap: LINE_SPACE, pad: ui.Insets { left: 0.0, top: botbox.theme.GAP_1, right: 0.0, bottom: SECTION_SPACE } }) { mut v =>
+        v.scroll("side", ui.Box { w: .Fixed(width + 2.0 * out), h: .Fill, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: SECTION_BELOW } }) { mut v =>
             for bot in app.bots_of(group) {
                 let (word, tone) = state_in(app, group, bot)
                 let (ink, _) = tone.colors(colors)
@@ -91,19 +91,25 @@ fn draw_members(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.Vi
                 }
                 v.describe(0, "${bot.name}: $word")
             }
-            v.col("help", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: out, right: out, bottom: 0.0 } }) { mut v =>
+            v.col("help", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: out, right: out, bottom: SECTION_BELOW } }) { mut v =>
                 botbox.widgets.paragraph(mut v, kit, "words", if group.members.is_empty() { NO_MEMBERS_HELP } else { MEMBERS_HELP }, botbox.widgets.Line { text: .Small, color: colors.dim })
             }
-            v.col("times-place", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: SECTION_SPACE - LINE_SPACE, right: out, bottom: 0.0 } }) { mut v => draw_times(app, width, mut v) }
-            if !app.seen.more.old.is_empty() {
-                v.col("old", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: SECTION_SPACE - LINE_SPACE, right: out, bottom: 0.0 } }) { mut v => draw_old_talks(app, width, mut v) }
+            v.col("times-place", ui.Box { h: .Hug, pad: ui.Insets.xy(out, 0.0) }) { mut v =>
+                part_line(kit, "before-times", mut v)
+                draw_times(app, width, mut v)
+                if !app.seen.more.old.is_empty() {
+                    part_line(kit, "before-old", mut v)
+                    draw_old_talks(app, width, mut v)
+                }
             }
             // The last, so nothing moves when the turn goes to another one.
             if app.live() is .Some((bot, browser)) {
-                v.col("live-place", ui.Box { h: .Hug, pad: ui.Insets { left: out, top: SECTION_SPACE - LINE_SPACE, right: out, bottom: 0.0 } }) { mut v =>
-                    heading(kit, "${botbox.bots.plain(bot.name)}'s browser", mut v)
-                    v.spacer("space", .Fixed(0.0), .Fixed(botbox.theme.GAP_2))
-                    draw_live(app, browser, width, mut v)
+                v.col("live-place", ui.Box { h: .Hug, pad: ui.Insets.xy(out, 0.0) }) { mut v =>
+                    part_line(kit, "before-live", mut v)
+                    v.col("live-part", part_box(width)) { mut v =>
+                        v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v => heading(kit, "${botbox.bots.plain(bot.name)}'s browser", mut v) }
+                        draw_live(app, bot.id, browser, width, mut v)
+                    }
                 }
             }
         }

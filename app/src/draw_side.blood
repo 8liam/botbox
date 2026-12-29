@@ -2,22 +2,33 @@
 namespace botbox
 
 fn draw_side(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
+    let kit = app.kit
     let width = layout.side_w
     botbox.widgets.at(mut v, "side-bar", layout.side_x, 0.0, width, TOPBAR) { mut v => draw_side_bar(app, bot, width, mut v) }
     // Wider than what is in it, or the ring of the keyboard would be cut at both sides.
     let out = botbox.theme.GAP_1
     botbox.widgets.at(mut v, "side-place", layout.side_x - out, TOPBAR, width + 2.0 * out, app.size.h - TOPBAR) { mut v =>
-        v.scroll("side", ui.Box { w: .Fixed(width + 2.0 * out), h: .Fill, gap: SECTION_SPACE, pad: ui.Insets { left: out, top: botbox.theme.GAP_1, right: out, bottom: SECTION_SPACE } }) { mut v =>
-            if app.browser() is .Some(browser) { draw_live(app, browser, width, mut v) } else { draw_nap(app, bot, width, mut v) }
+        v.scroll("side", ui.Box { w: .Fixed(width + 2.0 * out), h: .Fill, pad: ui.Insets { left: out, top: 0.0, right: out, bottom: SECTION_BELOW } }) { mut v =>
+            if app.browser() is .Some(browser) { draw_live(app, bot.id, browser, width, mut v) } else { draw_nap(app, bot, width, mut v) }
             // Whoever has the mouse looks at the page.
             if !app.control {
                 if bot.now.phase != .Making {
                     draw_times(app, width, mut v)
+                    part_line(kit, "after-times", mut v)
                     draw_watches(app, width, mut v)
+                    part_line(kit, "after-watches", mut v)
                 }
                 draw_facts(app, bot, width, mut v)
-                if app.seen.more.notes != "" { draw_notes(app, bot, width, mut v) }
-                if !app.seen.more.old.is_empty() { draw_old_talks(app, width, mut v) }
+                part_line(kit, "after-facts", mut v)
+                draw_job(app, bot, width, mut v)
+                if app.seen.more.notes != "" {
+                    part_line(kit, "after-job", mut v)
+                    draw_notes(app, bot, width, mut v)
+                }
+                if !app.seen.more.old.is_empty() {
+                    part_line(kit, "after-notes", mut v)
+                    draw_old_talks(app, width, mut v)
+                }
             }
         }
     }
@@ -29,24 +40,23 @@ priv fn draw_side_bar(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View
     let colors = kit.colors()
     v.row("bar", ui.Box { w: .Fixed(width), h: .Fixed(TOPBAR), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
         let .Some(browser) = app.browser() else {
-            botbox.widgets.line(mut v, kit, "words", "${bot.name}'s computer", botbox.widgets.Line { color: colors.dim, max_w: width })
+            botbox.widgets.line(mut v, kit, "words", "${bot.name}'s computer", botbox.widgets.Line { weight: .Semibold, color: colors.ink, max_w: width })
             return
         }
         let asked = browser.asked is .Some(_) && !app.control
         let words = if app.control { if browser.mine && !browser.busy { "You are driving. ${bot.name} waits." } else { "Yours in a moment" } } else if browser.asked is .Some(site) { botbox.bots.plain(site) } else if browser.installs != "" { "$INSTALLING ${botbox.bots.plain(browser.installs)}" } else { "${bot.name}'s ${if browser.shows == "" { "browser" } else { botbox.bots.plain(browser.shows) }}" }
-        botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { weight: if app.control { .Semibold } else { .Regular }, color: if app.control { colors.ink } else if asked { colors.info } else { colors.dim }, max_w: width - if asked { SIDE_BUTTONS } else { SIDE_BUTTON } })
+        botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { weight: .Semibold, color: if asked { colors.info } else { colors.ink }, max_w: width - SIDE_BUTTON })
         v.spacer("space", .Fill, .Fixed(0.0))
-        if asked { botbox.widgets.button(mut v, kit, "skip", botbox.widgets.Button { label: SKIP, kind: .Ghost }, .Skip { bot: bot.id.clone(), browser: browser.name.clone() }) }
-        if app.control { botbox.widgets.button(mut v, kit, "give", botbox.widgets.Button { label: GIVE_BACK, kind: .Primary }, .GiveBack) }
-        else { botbox.widgets.button(mut v, kit, "take", botbox.widgets.Button { label: TAKE_OVER }, .TakeOver) }
+        if app.control { botbox.widgets.button(mut v, kit, "give", botbox.widgets.Button { label: GIVE_BACK, kind: .Primary, size: .Large }, .GiveBack) }
+        else { botbox.widgets.button(mut v, kit, "take", botbox.widgets.Button { label: TAKE_OVER, size: .Large }, .TakeOver) }
     }
 }
 
 /// The browser as it is now. With the control, the mouse and the keyboard over it go to the machine.
-fn draw_live(app: App, browser: botbox.bots.Browser, width: f32, mut v: ui.View<Msg>) {
+fn draw_live(app: App, bot: str, browser: botbox.bots.Browser, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
-    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(colors.raised), border_w: botbox.theme.HAIRLINE, border: .Some(if app.control { colors.info } else { colors.raised_edge }), clip_children: true })
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(colors.raised), border_w: botbox.theme.HAIRLINE, border: .Some(if app.control { colors.info } else { colors.edge }), clip_children: true })
     v.col("live", ui.Box { style, w: .Fixed(width), h: .Hug }) { mut v =>
         // The picture of another browser is not shown under this name.
         let screen: Option<Shown> = if app.screen is .Some(shown) && shown.browser == browser.name { .Some(shown.clone()) } else { .None }
@@ -61,8 +71,9 @@ fn draw_live(app: App, browser: botbox.bots.Browser, width: f32, mut v: ui.View<
         v.describe(0, "The bot's browser")
         if app.control { v.on_input({ move event => hand_of(event, scale) }) }
         if browser.asked is .Some(_) {
-            v.row("asks", ui.Box { h: .Fixed(ASKS_ROW), align: .Center, pad: ui.Insets.xy(botbox.theme.GAP_3, 0.0) }) { mut v =>
-                botbox.widgets.line(mut v, kit, "words", if browser.shows == "" { ASKS_HERE } else { ASKS_IN_APP }, botbox.widgets.Line { text: .Small, color: colors.dim, max_w: width - 2.0 * botbox.theme.GAP_3 })
+            v.col("asks", ui.Box { h: .Hug, gap: botbox.theme.GAP_3, pad: ui.Insets.all(botbox.theme.GAP_3) }) { mut v =>
+                botbox.widgets.paragraph(mut v, kit, "words", if browser.shows == "" { ASKS_HERE } else { ASKS_IN_APP }, botbox.widgets.Line { text: .Small, color: colors.dim })
+                if !app.control { botbox.widgets.button(mut v, kit, "skip", botbox.widgets.Button { label: SKIP, wide: true }, .Skip { bot: bot.clone(), browser: browser.name.clone() }) }
             }
         }
     }
@@ -81,7 +92,7 @@ priv fn draw_nap(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>
         .Failed => "Its computer did not start"
         .Resting => if back == "" { "Its computer is off" } else { "Back $back" }
     } }
-    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(colors.nap), border_w: botbox.theme.HAIRLINE, border: .Some(colors.edge) })
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(colors.nap), border_w: botbox.theme.HAIRLINE, border: .Some(colors.edge) })
     v.col("nap", ui.Box { style, w: .Fixed(width), h: .Fixed(std.f32.round(width * NAP_SHARE)), gap: botbox.theme.GAP_3, align: .Center, justify: .Center }) { mut v =>
         botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), awake, NAP)
         botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { color: colors.dim })
