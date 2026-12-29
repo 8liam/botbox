@@ -134,9 +134,34 @@ priv const READER: str = r#"
       return named.get(one);
     };
     // The same words at many places are a badge, such as the name of a sale.
-    const often = new Map();
-    for (const one of roots.flatMap(root => [...root.querySelectorAll(naming)]).slice(0, 20000)) often.set(wordsOf(one), (often.get(wordsOf(one)) || 0) + 1);
-    const things = new Map();
+    const often = new Map(), ways = new Map();
+    const pathOf = one => one && typeof one.href === 'string' && isInside(one.href) ? new URL(one.href).pathname : '';
+    for (const one of roots.flatMap(root => [...root.querySelectorAll(naming)]).slice(0, 20000)) {
+      const words = wordsOf(one), path = pathOf(one.closest('a[href]') || one.querySelector('a[href]'));
+      often.set(words, (often.get(words) || 0) + 1);
+      if (path) ways.set(words, (ways.get(words) || new Set()).add(path));
+    }
+    // A row of things that turns shows each a few times. Its name always leads to the same page.
+    const isRepeated = words => (ways.get(words) || new Set()).size === 1;
+    const showsPrice = one => amountsIn(clean(live ? one.innerText || one.textContent : gather(one))).some(isPrice);
+    // Whether a box holds several things, each with a link and a price of its own. What such a box says
+    // belongs to no single one of them.
+    const crowds = new Map();
+    const isCrowd = box => {
+      if (!crowds.has(box)) {
+        const tiles = [];
+        for (const link of find(box, 'a[href]').slice(0, 60)) {
+          const path = pathOf(link);
+          if (!path || tiles.some(one => one.path === path)) continue;
+          let tile = link;
+          while (tile && tile !== box && !showsPrice(tile)) tile = above(tile);
+          if (tile && tile !== box) tiles.push({ path, tile });
+        }
+        crowds.set(box, tiles.some(one => tiles.some(other => !holds(one.tile, other.tile) && !holds(other.tile, one.tile))));
+      }
+      return crowds.get(box);
+    };
+    const things = new Map(), sales = new Set();
     const amounts = [];
     for (const root of roots) {
       const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -148,7 +173,7 @@ priv const READER: str = r#"
       let box = amount.parentElement;
       if (!box || box.closest(`script,style,noscript,template,${old}`) || live && !box.checkVisibility({ visibilityProperty: true })) continue;
       // The smallest box around the price that also names a thing.
-      let name = '', badge = '', plain = [];
+      let name = '', badge = '', plain = [], repeated = null;
       for (let steps = 0; box && box !== doc.body && steps < 12; steps++, box = above(box)) {
         const all = [box, ...find(box, naming).slice(0, 30)].filter(one => one !== box || box.matches('h1,h2,h3,h4,a[href]')).map(wordsOf);
         for (const words of all) {
@@ -158,8 +183,13 @@ priv const READER: str = r#"
         // No other name before the next one of its kind: a thing in many colours, and no badge.
         if (!name && badge && all.filter(words => words === badge).length > 1) name = badge;
         if (name) break;
+        if (!repeated && all.some(isRepeated)) repeated = { box, name: all.filter(isRepeated).reduce((long, words) => words.length > long.length ? words : long, '') };
       }
-      if (!name || used.test(name)) continue;
+      const lost = !name || !box || box === doc.body || isCrowd(box);
+      // Rather no thing than the name of one with the price of its neighbour.
+      if (lost && (!repeated || isCrowd(repeated.box))) continue;
+      if (lost) { box = repeated.box; name = repeated.name; plain = [name]; }
+      if (used.test(name)) continue;
       // A link around the whole box begins with the name and goes on with all else in it.
       name = plain.filter(words => name.startsWith(words)).reduce((short, words) => words.length < short.length ? words : short, name);
       const text = textOf(box);
@@ -175,12 +205,16 @@ priv const READER: str = r#"
       const cents = least ? centsOf(least.one) : NaN;
       const key = name.slice(0, 160), known = things.get(key);
       // The address of a link within a drawing is no text.
-      const links = [box.closest('a[href]'), ...find(box, 'a[href]')].filter(one => one && typeof one.href === 'string'), to = links.find(isInside) || links[0];
+      const links = [box.closest('a[href]'), ...find(box, 'a[href]')].filter(one => one && typeof one.href === 'string');
+      // The link with the name on it, and not the one to a brand or to a way to pay.
+      const to = links.find(one => isInside(one) && wordsOf(one).startsWith(name)) || links.find(isInside) || links[0];
       // In a search over many shops the name of the shop stands in the line below the price.
       const lines = to && !isInside(to) ? said(box).split('\n').map(clean).filter(Boolean) : [];
       const below = lines[lines.findIndex(line => amountsIn(line).some(({ one }) => centsOf(one) === cents)) + 1] || '';
       const seller = /^[\p{L}\d][\p{L}\d .&'_-]{1,39}$/u.test(below) && !/shipping|delivery|stock|sale|\boff\b|return/i.test(below) ? below : '';
-      if (Number.isFinite(cents) && (!known || cents < known.cents)) {
+      // The same words over two prices are the name of a sale.
+      if (lost && known && known.cents !== cents) { things.delete(key); sales.add(key); }
+      if (Number.isFinite(cents) && !sales.has(key) && (!known || cents < known.cents)) {
         const was = Math.max(0, ...past);
         things.set(key, { name: key, cents, from: isLeast(least), was: was > cents ? was : 0, currency: moneyOf(text), stock: stockIn(text), link: to ? linkOf(to.getAttribute('href')) : '', text: text.slice(0, 200), shop: seller });
       }
@@ -206,7 +240,7 @@ priv const READER: str = r#"
     }
     const done = new Map();
     for (const one of things) {
-      const inside = one.to && isInside(one.to.href) && one.to.pathname !== location.pathname;
+      const inside = one.to && !one.isOwn && isInside(one.to.href) && one.to.pathname !== location.pathname;
       const keys = one.to ? [...one.to.searchParams].filter(([key, value]) => numbers.test(key) && value && value.length <= 40).map(pair => pair.join('=')).sort() : [];
       const shared = one.to && names.get(one.to.pathname).size > 3;
       const plain = one.name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().slice(0, 120);
@@ -226,7 +260,29 @@ priv const READER: str = r#"
     }
     return [...done.values()].filter(one => one.name && one.cents > 0 && Number.isSafeInteger(one.cents)).map(one => [one.id, one.name.slice(0, 160), one.cents, one.was > one.cents ? one.was : 0, one.currency.slice(0, 3), one.stock, one.shop.slice(0, 60), one.link, (one.text || '').slice(0, 200)]);
   };
-  const thingsOf = (doc, live) => { begin(); return finished([...ldThings(doc).map(one => ({ ...one, kind: 1 })), ...microThings(doc).map(one => ({ ...one, kind: 2 })), ...textThings(doc, live).map(one => ({ ...one, kind: 3 }))], doc); };
+  // The name of the one thing that a page is about, when its data names exactly one such thing.
+  const ownName = (things, title) => {
+    const path = location.pathname.replace(/\/$/, '');
+    const isHere = one => { try { return new URL(one.link).pathname.replace(/\/$/, '') === path; } catch { return true; } };
+    const own = path ? things.filter(one => one.kind < 3 && (one.name === title || isHere(one))) : [], names = new Set(own.map(one => one.name));
+    return names.size === 1 ? own[0].name : names.has(title) ? title : '';
+  };
+  // Beside the thing of the page only those count that have a page of their own. All else on it, such as
+  // a warranty or a way to pay, is no thing. Its price is the one in the data.
+  const withOwn = (things, title) => {
+    const own = ownName(things, title);
+    if (!own) return things;
+    const itself = things.find(one => one.kind < 3 && one.name === own);
+    const others = things.filter(one => { try { return one.name !== own && one.name !== own.slice(0, 160) && isInside(one.link) && new URL(one.link).pathname !== location.pathname; } catch { return false; } });
+    const said = things.find(one => one.kind === 3 && one.was > itself.cents && one.cents === itself.cents && one.name === own.slice(0, 160));
+    return [{ ...itself, isOwn: true, was: itself.was || (said ? said.was : 0), link: location.href.split('#')[0] }, ...others];
+  };
+  const thingsOf = (doc, live) => {
+    begin();
+    const things = [...ldThings(doc).map(one => ({ ...one, kind: 1 })), ...microThings(doc).map(one => ({ ...one, kind: 2 })), ...textThings(doc, live).map(one => ({ ...one, kind: 3 }))];
+    const title = live && doc.querySelector('h1');
+    return finished(live ? withOwn(things, title ? clean(title.innerText) : '') : things, doc);
+  };
 
   // The address of the next page, when the page has a link to it.
   const pageKey = /^(page|p|pg|paged|page_?no|page_?number|pagenum|currentpage)$/i;
