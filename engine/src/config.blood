@@ -81,8 +81,11 @@ pub const DRIVER_NAME: str = "botbox-bloodwright"
 pub const GUEST_DRIVER: str = "/usr/local/bin/botbox-bloodwright"
 pub const MAX_DRIVER_BYTES: u64 = 64000000
 /// How long a site may take to send its page, and how long the rest of a page is waited for after that.
+/// Shops never finish, and the desk looks for itself when a page stands still. After each call the server
+/// rests for others that use the same Chrome, and here is nobody else.
 pub const NAVIGATION_LIMIT_MS: u64 = 60000
 pub const LOAD_PATIENCE_MS: u64 = 1000
+pub const SETTLE_MS: u64 = 10
 /// Width and height of the screen that a browser has for itself, and its pictures in a second.
 pub const SCREEN_WIDTH: u64 = 1440
 pub const SCREEN_HEIGHT: u64 = 1000
@@ -292,9 +295,11 @@ pub const PAGE_RELOAD_NS: u64 = 15 * SECOND_NS
 pub const PAGE_LIMIT_NS: u64 = 45 * SECOND_NS
 /// How long the browser may take to answer the desk's own question.
 pub const QUESTION_LIMIT_NS: u64 = 60 * SECOND_NS
-/// A page is read once it stood still this long, and at the latest after the other time.
+/// A page is read once it stood still this long, and at the latest after the second time. One that still
+/// loads gets twice as long, until it is as old as the third.
 pub const PAGE_QUIET_MS: u64 = 300
 pub const PAGE_READ_MS: u64 = 6000
+pub const PAGE_OLD_MS: u64 = 3000
 /// How much of a page one answer holds, in bytes: of a page alone, and of each of several.
 pub const PAGE_ROOM: u64 = 8000
 pub const SHARED_PAGE_ROOM: u64 = 4500

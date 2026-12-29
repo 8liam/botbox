@@ -44,7 +44,7 @@ priv const BROWSER_PROGRAM: str = """
     read -r -t 10 -u 8 number || exit 1
     export DISPLAY=":$$number" CHROMIUM=$GUEST_CHROME BLOOD_AGENT=mcp BLOOD_DRIVER_MODE=1
     export BLOOD_BROWSER_SETUP='{"node":"$GUEST_BROWSER","transport":"$CHROME_WORD"}'
-    export BLOOD_MCP_REFERENCE='{"anySite":true,"navigationTimeout":$NAVIGATION_LIMIT_MS,"loadPatience":$LOAD_PATIENCE_MS,"imageResponses":"omit","snapshot":"none","codegen":"none","webmcp":false}'
+    export BLOOD_MCP_REFERENCE='{"anySite":true,"navigationTimeout":$NAVIGATION_LIMIT_MS,"loadPatience":$LOAD_PATIENCE_MS,"settleTimeout":$SETTLE_MS,"imageResponses":"omit","snapshot":"none","codegen":"none","webmcp":false}'
     $GUEST_DRIVER
 
     """

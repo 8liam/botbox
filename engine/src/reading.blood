@@ -105,7 +105,7 @@ async () => {
   for (;;) {
     const now = performance.now(), here = size();
     if (here !== last) { last = here; still = now; }
-    const quiet = now - still, done = doc.readyState === 'complete';
+    const quiet = now - still, done = doc.readyState === 'complete' || now > given.old;
     const wanted = leaving() ? (given.left ? 1e9 : 1500) : busy() ? 1500 : done ? given.quiet : given.quiet * 2;
     if (doc.readyState !== 'loading' && quiet >= wanted || now - began > given.most) break;
     await wait(50);
@@ -450,7 +450,7 @@ priv fn go_script(address: str, text: str) -> str { "() => { location.href = ${q
 
 priv fn read_script(wanted: Wish) -> str {
     let find = if wanted.text == "" && wanted.regex == "" { "null" } else { "{\"text\":${quote(wanted.text)},\"regex\":${quote(wanted.regex)}}" }
-    let given = "{\"quiet\":$PAGE_QUIET_MS,\"most\":$PAGE_READ_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"all\":${wanted.all},\"refs\":${wanted.refs},\"find\":$find}"
+    let given = "{\"quiet\":$PAGE_QUIET_MS,\"most\":$PAGE_READ_MS,\"old\":$PAGE_OLD_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"all\":${wanted.all},\"refs\":${wanted.refs},\"find\":$find}"
     READ_SCRIPT.replace("WAYS", WAYS).replace("PAGE", PAGE_QUESTION).replace("GIVEN", given)
 }
 
