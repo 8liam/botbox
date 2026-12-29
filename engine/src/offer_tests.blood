@@ -10,5 +10,7 @@ test "an offer says all that the person has to know" {
     assert !offered(WATCH_TOOL, "{\"name\":\"\",\"page\":\"https://shop.example/\"}")
     assert !offered(WATCH_TOOL, "{\"name\":\"a\",\"page\":\"file:///etc/hosts\"}")
     assert offered(MESSAGE_TOOL, "{\"text\":\"Any price errors?\",\"time\":\"08:30\"}")
+    assert offered(WATCH_TOOL, "{\"name\":\"a\",\"page\":\"https://shop.example/\",\"hours\":6,\"under\":179.95,\"words\":\"philips 27 4k\"}")
+    for wrong in ["0", "-5", "\"cheap\""] { assert !offered(WATCH_TOOL, "{\"name\":\"a\",\"page\":\"https://shop.example/\",\"under\":$wrong}") }
     for time in ["8:30", "24:00", "08:60", "aa:bb", ""] { assert !offered(MESSAGE_TOOL, "{\"text\":\"a\",\"time\":\"$time\"}") }
 }

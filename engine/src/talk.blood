@@ -38,6 +38,16 @@ pub struct Errand {
     working: bool = false
     /// The answer, or what went wrong.
     outcome: Option<Result<str, str>> = .None
+    /// The line of the talk over the agent's answer. It is written when the agent begins.
+    heading: Vec<(str, str)> = []
+    /// Words for the talk that need no agent.
+    news: Vec<News> = []
+}
+
+/// Words of a routine for the talk, and the line over them.
+priv struct News {
+    heading: Vec<(str, str)>
+    text: str
 }
 
 /// One run of the agent program: a message of the person, or the errand of a routine. An errand is
@@ -45,6 +55,8 @@ pub struct Errand {
 priv struct Work {
     message: str
     routine: str = ""
+    /// The line of the talk that says which routine it is.
+    heading: Vec<(str, str)> = []
     room: Room = Room {}
 }
 
@@ -602,30 +614,52 @@ priv fn next_work(talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) ->
     std.sync.Mutex.with(errand) { mut now => 
         let .Some(message) = now.waiting.take() else { return .None }
         now.working = true
-        .Some(Work { message: message.clone(), routine: now.routine.clone() })
+        .Some(Work { message: message.clone(), routine: now.routine.clone(), heading: now.heading.clone() })
     }
 }
+
+/// In the end of a routine, so that nobody takes it for the end of an answer to the person.
+priv const OF_ROUTINE: (str, str) = ("of", "routine")
 
 /// The turn of a room is over when its name stands in such a line.
 priv fn record_end(bot: Bot, work: Work, end: Ending) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let fields: Vec<(str, str)> = [("why", end.why.clone()), ("text", end.text.clone()), ("worth", dollars(end.worth))]
     if work.room.id != "" { fields.push(("id", work.room.turn.clone())) }
+    if work.routine != "" { fields.push(OF_ROUTINE.clone()) }
     record(folder_of(bot, work), "end", fields)?
 }
 
 /// Whether the person wrote something in it. In a group the words of other bots can come alone.
 priv fn is_from_person(work: Work) -> bool { work.routine == "" && (work.room.id == "" || work.message.lines().any({ line => line.starts_with(PERSON_LINE) })) }
 
+/// Writes down what routines have to say, with the line that says which one it is.
+priv fn write_news(bot: Bot, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let all = std.sync.Mutex.with(errand) { mut now => std.mem.take(mut now.news) }
+    for news in all {
+        let kept: Result<(), std.sys.IoError> = try {
+            record(bot.folder, "routine", news.heading)?
+            record(bot.folder, "bot", [("text", news.text.clone())])?
+            record(bot.folder, "end", [("why", "done"), OF_ROUTINE.clone()])?
+        }
+        if kept is .Err(_) { std.sys.Stdio.eprintln("botbox: the talk cannot be written down") }
+    }
+}
+
 /// Answers the person, and between two messages the routines, one after the other.
 priv fn serve_talk(desk: Desk, codex: Codex, bot: Bot, talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>, vault: std.sync.Mutex<Vault>) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
     let till = std.sync.Mutex.new(false)
     defer { let _ = std.sync.Mutex.into_inner(move till) }
+    // The file of the routine has them too, but the person reads the talk.
+    defer write_news(bot, errand)
     while !std.tasks.scope_cancelled() {
+        write_news(bot, errand)
         let .Some(work) = next_work(talk, errand) else {
             std.sys.Clock.sleep(std.time.millis(DESK_PAUSE_MS))
             continue
         }
         if is_from_person(work) { hear_the_person(vault, std.sys.Clock.now()) }
+        // Not before: a heading in the middle of an answer to the person would stand over that answer.
+        if work.routine != "" { let _: Option<()> = try record(bot.folder, "routine", work.heading) }
         let answered: Result<Ending, Problem> = try do_work(desk, codex, bot, work, talk, till)
         let end = match answered {
             .Ok(known) => known.clone()
@@ -652,6 +686,14 @@ priv fn is_at(room: str, talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Erra
 /// The room of the message that is worked on now, or a sign that is no room.
 priv fn room_at_work(talk: std.sync.Mutex<Talk>) -> str {
     std.sync.Mutex.with(talk) { mut now => if now.busy && now.room != "" { now.room.clone() } else { NO_ROOM_SIGN } }
+}
+
+/// The same for whoever shows the bot: while only a routine looks at a page, and its agent has not begun,
+/// the bot is not busy with an answer.
+priv fn room_shown(talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) -> str {
+    let talks = std.sync.Mutex.with(talk) { mut now => now.busy || !now.waiting.is_empty() }
+    let looks = std.sync.Mutex.with(errand) { mut now => now.routine != "" && !now.working && now.waiting is .None }
+    if !talks && looks { WATCH_SIGN } else { room_at_work(talk) }
 }
 
 /// Puts a message in line. Who sends it can miss the answer and send it again. All orders come one
@@ -734,7 +776,7 @@ priv fn obey_person(order: std.json.Value, bot: Bot, talk: std.sync.Mutex<Talk>,
             "forgotten"
         }
         "state" => if is_busy(talk, errand) { "busy" } else { "idle" }
-        "room" => room_at_work(talk)
+        "room" => room_shown(talk, errand)
         _ => "unknown"
     }
 }

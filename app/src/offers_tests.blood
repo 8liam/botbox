@@ -18,7 +18,7 @@ test "an offer of a bot fills in the form, and only saving it sets it up" {
         assert app.page is .Watch && app.watch_page.text() == "https://shop.example/search?q=mouse" && app.orders.is_empty()
         app.inbox.push(.SaveForm)
         app.turn(2, 2)
-        assert app.orders == [.Watch { id: "one", name: "mouse-prices", address: "https://shop.example/search?q=mouse", minutes: 180 }]
+        assert app.orders == [.Watch { id: "one", was: "", wish: botbox.bots.WatchWish { name: "mouse-prices", address: "https://shop.example/search?q=mouse", minutes: 180 } }]
         app.orders.clear()
         app.inbox.push(.TakeOffer { offer: offers[1].clone() })
         app.inbox.push(.SaveForm)
@@ -29,6 +29,94 @@ test "an offer of a bot fills in the form, and only saving it sets it up" {
         app.seen.more.times = [botbox.bots.Timed { name: "1", text: "Any price errors?", minute: 600, days: [true; 7].to_vec(), offer: "b" }]
         assert app.has_taken(offers[1])
     }
+}
+
+test "an offer with a limit says it, and changes the watch that is there" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.turn(0, 0)
+        let parts = botbox.bots.parts_of(WATCH_STEP.replace("\\\"hours\\\":3", "\\\"hours\\\":6,\\\"under\\\":179.95,\\\"words\\\":\\\"arden mouse\\\""))
+        assert parts.len() == 1
+        let offers = [offer.clone() for part in parts if part.piece is .Offers { offer, .. }]
+        assert offer_words(offers[0]) == "Watch prices: Mouse prices. Tells you at 179.95 or less for \"arden mouse\". Every 6 hours, on https://shop.example/search?q=mouse"
+        let there = botbox.bots.Watch { name: "mice", address: "https://shop.example/search?q=mouse", next: 0, failures: 0, minutes: 60 }
+        app.seen.more.watches = [there.clone()]
+        assert !app.has_taken(offers[0])
+        app.inbox.push(.TakeOffer { offer: offers[0].clone() })
+        app.turn(1, 1)
+        assert app.watched == "mice" && app.watch_name.text() == "mice" && app.watch_limit.text() == "179.95" && app.watch_words.text() == "arden mouse" && EVERY[app.every].0 == 360
+        app.inbox.push(.SaveForm)
+        app.turn(2, 2)
+        assert app.orders == [.Watch { id: "one", was: "mice", wish: botbox.bots.WatchWish { name: "mice", address: "https://shop.example/search?q=mouse", minutes: 360, limit: "179.95", words: "arden mouse" } }]
+        there.limit = 17_995
+        there.words = "arden mouse"
+        app.seen.more.watches = [there]
+        assert app.has_taken(offers[0])
+    }
+}
+
+test "a limit is typed as a person writes it" {
+    for (typed, limit) in [("", ""), (" ", ""), ("180", "180"), ("$$180", "180"), ("AU$$1,299.50", "1299.50"), ("179,95 \u{20ac}", "179.95"), ("1,299", "1299"), ("180 AUD", "180"), ("180aud", "180"), ("A$$ 180", "180"), ("180 dollars", "180")] { assert limit_in(typed) == .Some(limit.clone()) }
+    for wrong in ["cheap", "-5", "1.234", "1.2.3", "5%", ".", "2k", "180 or 200", "180 200", "AUD"] { assert limit_in(wrong) is .None }
+}
+
+test "a click on a watch opens its form, and its end is asked for first" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.turn(0, 0)
+        app.seen.more.watches = [botbox.bots.Watch { name: "lamps", address: "https://shop.example/lamps", next: 0, failures: 0, minutes: 720, limit: 4_000, words: "desk lamp" }, botbox.bots.Watch { name: "chairs", address: "https://shop.example/chairs", next: 0, failures: 0, minutes: 60 }]
+        app.inbox.push(.EditWatch { name: "lamps" })
+        app.turn(1, 1)
+        assert app.page is .Watch && app.watch_page.text() == "https://shop.example/lamps" && app.watch_limit.text() == "40" && app.watch_words.text() == "desk lamp" && EVERY[app.every].0 == 720
+        // The name of another one is taken, and its own is not.
+        app.watch_name.set_text("Chairs")
+        app.inbox.push(.SaveForm)
+        app.turn(2, 2)
+        assert app.orders.is_empty() && app.page is .Watch
+        app.watch_limit.set_text("cheap")
+        assert !app.can_save()
+        app.inbox.push(.ClosePage)
+        app.inbox.push(.AskUnwatch { name: "lamps" })
+        app.turn(3, 3)
+        assert app.orders.is_empty() && app.is_asked() && app.message_of(.NewBot) is .None
+        app.inbox.push(.CloseDialog)
+        app.turn(4, 4)
+        assert app.orders.is_empty() && !app.is_asked()
+        app.inbox.push(.AskUnwatch { name: "lamps" })
+        app.inbox.push(.Unwatch { name: "lamps" })
+        app.turn(5, 5)
+        assert app.orders == [.Unwatch { id: "one", name: "lamps" }] && !app.is_asked()
+    }
+}
+
+test "the row of a watch says what it reads, what fits, and why it failed" {
+    let watch = botbox.bots.Watch { name: "a", address: "https://shop.example/", next: 7_200, failures: 0, read: 38, currency: "AUD", limit: 18_000 }
+    assert watch_notes(watch) == [NEEDS_WORDS].to_vec()
+    watch.words = "philips 27"
+    assert watch_words(watch, 0, 0) == "None of 38 fits, looks at 2:00" && watch_notes(watch) == ["Tells you at 180.00 or less"].to_vec()
+    watch.fits = 2
+    watch.least = 19_900
+    assert watch_words(watch, 0, 0) == "2 of 38 fit, from 199.00 AUD, looks at 2:00"
+    watch.pages = 3
+    watch.more = true
+    assert watch_notes(watch)[1] == "Reads 3 pages, the list goes on"
+    watch.pages = 1
+    watch.closed = true
+    assert watch_notes(watch)[1] == "The shop lets it read the first page only"
+    watch.failures = 2
+    watch.why = "the shop refused"
+    assert watch_words(watch, 0, 0) == "The shop refused, looks at 2:00"
+    // The page of one product is no list.
+    watch.own = 19_900
+    assert watch_notes(watch).len() == 1
+}
+
+test "the line over the news of a watch says what kind it is" {
+    assert watch_heading("lamps", "1", "") == "The price watch \"lamps\" saw a new offer." && watch_heading("lamps", "2", "") == "The price watch \"lamps\" saw 2 new offers."
+    assert watch_heading("lamps", "1", "limit").contains("found a price at your limit") && watch_heading("lamps", "1", "fall").contains("saw the price fall")
+    assert page_help("https://www.shop.example/a/very/long/way") == "This page is on shop.example" && page_help("shop") == ""
 }
 
 test "of four offers with the same words only the one that was set up is done" {

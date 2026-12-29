@@ -344,22 +344,25 @@ priv fn delete_bot(home: Home, id: str) needs { std.sys.Fs, std.sys.Process, std
     std.sys.Fs.remove("$folder/$GONE_FILE")?
 }
 
+/// What the engine writes into the end of a price watch.
+priv const OF_ROUTINE: str = "routine"
+
 /// Whether a message of the person has no end after it. A bot works on one thing after the other, in the
 /// order of the lines, and a stop ends all of them.
 fn is_unanswered(talk: str) -> bool {
-    let open: Vec<bool> = []
+    let open: u64 = 0
     for line in talk.lines() {
-        if !(line.contains("\"kind\":\"person\"") || line.contains("\"kind\":\"routine\"") || line.contains("\"kind\":\"end\"")) { continue }
+        if !(line.contains("\"kind\":\"person\"") || line.contains("\"kind\":\"end\"")) { continue }
         let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
         let .Some(value) = parsed else { continue }
         match text_at(value, "kind") {
-            "person" => open.push(true)
-            "routine" => open.push(false)
-            "end" => if text_at(value, "why") == WHY_STOPPED || text_at(value, "why") == WHY_BROKEN && text_at(value, "text") == LOST_ANSWER { open = [] } else { let _: Option<bool> = try open.remove(0) }
+            "person" => open += 1
+            // A price watch says so at its own end.
+            "end" => if text_at(value, "of") == OF_ROUTINE { } else if text_at(value, "why") == WHY_STOPPED || text_at(value, "why") == WHY_BROKEN && text_at(value, "text") == LOST_ANSWER { open = 0 } else { open -= std.num.min(open, 1) }
             _ => {}
         }
     }
-    open.contains(true)
+    open > 0
 }
 
 /// Whether the talk has this message from an earlier try.
@@ -374,11 +377,17 @@ priv fn was_handed(folder: str, name: str, text: str) -> bool needs { std.sys.Fs
     false
 }
 
+/// What the engine says in the place of a room while only a price watch looks at a page.
+priv const WATCH_ROOM: str = ":"
+
+/// While only a price watch looks, nobody waits for an answer, and the chat says nothing of it.
+fn is_answering(busy: bool, room: str) -> bool { busy && room != WATCH_ROOM }
+
 /// Writes the word on a bot down when it is a new one.
 priv fn tell(home: Home, mut one: Kept, facts: Facts, next: Move, browsers: Vec<Browser>, why: str) needs { std.sys.Fs } {
-    let phase: Phase = if one.leaving > 0 { .Resting } else if one.started > 0 { .Starting } else if facts.ready { if facts.busy { .Working } else { .Ready } } else if facts.awake { .Starting }
+    let phase: Phase = if one.leaving > 0 { .Resting } else if one.started > 0 { .Starting } else if facts.ready { if is_answering(facts.busy, one.room) { .Working } else { .Ready } } else if facts.awake { .Starting }
         else if next == .Wait { .Waiting } else if one.note != "" && facts.due { .Failed } else { .Resting }
-    let room = if one.room == ENGINE_IS_OLD { "" } else { one.room.clone() }
+    let room = if one.room == ENGINE_IS_OLD || one.room == WATCH_ROOM { "" } else { one.room.clone() }
     // In a group the browser of a price watch would pass for the one of the turn.
     let shown = [browser.clone() for browser in browsers if !browser.watch || browser.asks() || room == "" || room == OWN_ROOM]
     let note = if phase == .Failed { one.note.clone() } else if phase == .Waiting { why.clone() } else { "" }

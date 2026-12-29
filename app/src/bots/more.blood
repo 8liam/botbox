@@ -11,16 +11,46 @@ pub struct Watch {
     pub next: i64
     /// Looks in a row that did not work.
     pub failures: u64
-    /// Offers it has seen, each once.
-    pub known: u64
-    /// The lowest price of them, in hundredths.
-    pub lowest: u64 = 0
     /// Three letters, or nothing when the page does not say.
     pub currency: str = ""
     /// The price of the product that the page is about, or 0 for a page with a list.
     pub own: u64 = 0
     /// Seconds since 1970 when the look began that still goes on, or 0.
     pub began: i64 = 0
+    pub minutes: u64 = 0
+    /// How many prices the last look read that worked. 0 before the first one.
+    pub read: u64 = 0
+    /// In hundredths. The person hears of a price at or under it. 0 without a limit.
+    pub limit: u64 = 0
+    /// In a list only things with all of these words in their name count for it.
+    pub words: str = ""
+    /// How many things of the last look had these words, and the lowest price of them.
+    pub fits: u64 = 0
+    pub least: u64 = 0
+    /// How many pages the last look read, whether the list goes on, and whether the shop closes the rest.
+    pub pages: u64 = 0
+    pub more: bool = false
+    pub closed: bool = false
+    /// Why the last look failed, in a few words of the engine, or nothing.
+    pub why: str = ""
+}
+
+/// What the person wants of a price watch.
+@derive(Eq, Show)
+pub struct WatchWish {
+    pub name: str
+    pub address: str
+    pub minutes: u64
+    /// Such as 180 or 179.95, or nothing.
+    pub limit: str = ""
+    pub words: str = ""
+}
+
+/// The order to the engine for it. `was` is the name that the watch has now, or nothing for a new one.
+fn WatchWish.order(wish: WatchWish, was: str) -> Vec<str> {
+    let words: Vec<str> = if was == "" { ["routine", "add"] } else { ["routine", "change", was.clone()] }
+    words.append_cloned([wish.name.clone(), "${wish.minutes}", wish.address.clone(), if wish.limit == "" { "0" } else { wish.limit.clone() }, wish.words.clone()].to_vec())
+    words
 }
 
 /// A limit of the person's plan, as the engine last heard of it.
@@ -120,17 +150,11 @@ pub struct More {
 pub fn watch_in(name: str, text: str) -> Option<Watch> {
     let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
     let .Some(value) = parsed else { return .None }
-    let known: u64 = 0
-    let lowest: Option<u64> = .None
-    if value.get_view("seen") is .Some(seen) {
-        known = seen.len()
-        for at in 0..known {
-            let .Some(offer) = seen.at_view(at) else { continue }
-            let .Some(price) = offer.at_view(1) else { continue }
-            if price.as_u64() is .Some(cents) { lowest = .Some(std.num.min(lowest ?? cents, cents)) }
-        }
-    }
-    .Some(Watch { name: name.clone(), address: text_at(value, "address"), next: number_at(value, "next").to_i64(), failures: number_at(value, "failures"), known, lowest: lowest ?? 0, currency: text_at(value, "currency"), own: number_at(value, "own"), began: number_at(value, "began").to_i64() })
+    .Some(Watch {
+        name: name.clone(), address: text_at(value, "address"), next: number_at(value, "next").to_i64(), failures: number_at(value, "failures"), currency: text_at(value, "currency"), own: number_at(value, "own"), began: number_at(value, "began").to_i64()
+        minutes: number_at(value, "rest") / 60, read: number_at(value, "read"), limit: number_at(value, "limit"), words: text_at(value, "words"), fits: number_at(value, "fits"), least: number_at(value, "least")
+        pages: number_at(value, "pages"), more: flag_at(value, "more"), closed: flag_at(value, "closed"), why: text_at(value, "why")
+    })
 }
 
 /// The day and the amount stand in one line. Another day than today counts for nothing.

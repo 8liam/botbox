@@ -127,25 +127,72 @@ test "a look ends in time with what it has" {
 
 test "a bot check ends the second looks, and there is a pause before each" {
     provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
-        let odd: Vec<Odd> = []
+        let looked: Vec<Thing> = []
         for name in ["one", "closed", "two", "three"] {
             let one = thing(name, 4_900)
             one.link = "https://shop.example/p/$name"
-            odd.push(Odd { thing: one, score: 95, usual: 49_000, reasons: [] })
+            looked.push(one)
         }
         let haul = Haul { things: [], pages: 1, next: 1, place: "https://shop.example/", rules: .Some("User-agent: *\nDisallow: /p/closed"), refused: false }
         let (near, far) = socket_pair()?
         defer std.sys.Net.close_quiet(move far)
         let (seconds, calls) = scope {
             let desk = fork { play_desk(far, [OPEN, "{\"at\":\"https://shop.example/p/one\",\"data\":[[4900,1,\"AUD\"]],\"shown\":[]}", GUARDED])? }
-            let looked: Result<Vec<Second>, std.sys.IoError> = try {
+            let known: Result<Vec<Second>, std.sys.IoError> = try {
                 let visit = begin_reading(near)?
-                look_at_each(near, mut visit, haul, odd)?
+                look_at_each(near, mut visit, haul, looked)?
             }
             std.sys.Net.close_quiet(move near)
-            (looked, std.tasks.Task.join(move desk))
+            (known, std.tasks.Task.join(move desk))
         }
         assert seconds? == [Second.Stands, .Unread, .Refused, .Refused].to_vec()
         assert std.text.join(calls?, " ") == "open askOwn open" && Dials.rests() == 2
+    }
+}
+
+test "the page of the watch itself is read again for the thing that it is about" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
+        let own = Thing { id: "~shop~lamp", link: "", ..thing("Lamp", 4_900) }
+        // The person named this page, so it is read also when robots.txt closes it.
+        let haul = Haul { things: [own.clone()], pages: 1, next: 1, place: "https://shop.example/p/lamp", rules: .Some("User-agent: *\nDisallow: /p/"), refused: false }
+        for (at, second) in [("https://shop.example/p/lamp?from=1", Second.Other { cents: 49_000 }), ("https://shop.example/", Second.Unread)] {
+            let (near, far) = socket_pair()?
+            defer std.sys.Net.close_quiet(move far)
+            let seconds = scope {
+                let desk = fork { play_desk(far, [OPEN, "{\"at\":\"$at\",\"data\":[[49000,1,\"AUD\"]],\"shown\":[]}"])? }
+                let known: Result<Vec<Second>, std.sys.IoError> = try {
+                    let visit = begin_reading(near)?
+                    look_at_each(near, mut visit, haul, [own.clone()])?
+                }
+                std.sys.Net.close_quiet(move near)
+                let _ = std.tasks.Task.join(move desk)
+                known
+            }
+            assert seconds? == [second].to_vec()
+        }
+    }
+}
+
+test "a look says that it has not seen the rest of a list" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
+        let front = a_page("shop.example/", "\"next\":\"https://shop.example/?page=2\"", "one")
+        let (closed, _) = look_with([OPEN, front.clone(), "{\"status\":200,\"rules\":\"User-agent: *\\nDisallow: /?page\"}", front.clone()])?
+        assert closed is .Ok(read) && read.closed && read.more && read.pages == 1
+        // Without an answer for robots.txt nobody knows whether the shop closes them.
+        let (unknown, _) = look_with([OPEN, front.clone(), "{\"status\":503,\"rules\":\"\"}", front])?
+        assert unknown is .Ok(read) && !read.closed && read.more
+        let last = a_page("shop.example/", "\"next\":\"\"", "one")
+        let (whole, _) = look_with([OPEN, last.clone(), NO_RULES, last])?
+        assert whole is .Ok(read) && !read.closed && !read.more
+    }
+}
+
+test "a look that fails says why in a few words" {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, NewDial, DialClock, std.tasks.PoolTasks } {
+        let (refused, _) = look_with([GUARDED])?
+        assert refused is .Err(problem) && problem.text == "the shop refused"
+        let empty = "{\"at\":\"https://shop.example/\",\"things\":[],\"next\":\"\"}"
+        let (bare, _) = look_with([OPEN, empty.clone(), NO_RULES, empty])?
+        assert bare is .Err(problem) && problem.text == "no prices on the page"
     }
 }

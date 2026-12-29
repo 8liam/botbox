@@ -4,8 +4,8 @@ namespace botbox.bots
 
 @derive(Eq, Show)
 pub enum Offer {
-    /// A price watch.
-    Watch { name: str, page: str, hours: u64 }
+    /// A price watch. `under` is its limit in hundredths, or 0.
+    Watch { name: str, page: str, hours: u64, under: u64, words: str }
     /// A message at a set time.
     Message { timed: Timed }
 }
@@ -17,6 +17,8 @@ priv const DAY_NAMES: [str; 7] = ["monday", "tuesday", "wednesday", "thursday", 
 /// How often a watch looks when the bot does not say.
 priv const OFFERED_HOURS: u64 = 3
 priv const NOON: u64 = 720
+/// A limit above ten million is a slip.
+priv const MOST_OFFERED_CENTS: f64 = 1_000_000_000.0
 
 priv fn is_offer(tool: str) -> bool { tool == WATCH_TOOL || tool == MESSAGE_TOOL }
 
@@ -29,11 +31,18 @@ priv fn offer_in(tool: str, text: str, id: str) -> Option<Offer> {
         let page = text_at(value, "page").trim()
         if name == "" || !page.starts_with("https://") { return .None }
         let hours: Option<u64> = if value.get_view("hours") is .Some(said) { said.as_u64() } else { .None }
-        return .Some(.Watch { name: name.clone(), page: page.clone(), hours: hours ?? OFFERED_HOURS })
+        return .Some(.Watch { name: name.clone(), page: page.clone(), hours: hours ?? OFFERED_HOURS, under: cents_in(value), words: text_at(value, "words").trim() })
     }
     let words = text_at(value, "text").trim()
     if words == "" { return .None }
     .Some(.Message { timed: Timed { text: words.clone(), minute: clock_in(text_at(value, "time")) ?? NOON, days: days_in(value), offer: id.clone() } })
+}
+
+/// The limit of a watch in hundredths. 0 when the bot named none.
+priv fn cents_in(value: std.json.Value) -> u64 {
+    let amount: Option<f64> = if value.get_view("under") is .Some(said) { said.as_f64() } else { .None }
+    let cents = (amount ?? 0.0) * 100.0
+    if cents > 0.0 && cents < MOST_OFFERED_CENTS { cents.round().to_u64() } else { 0 }
 }
 
 /// Minutes after midnight in 08:30.

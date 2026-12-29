@@ -99,6 +99,9 @@ pub fn Field.set_text(mut field: Field, text: str) needs { Glyphs } {
     field.origin = origin
 }
 
+/// Puts the caret before the text, so that a long one shows its beginning.
+pub fn Field.show_start(mut field: Field) needs { Glyphs } { let _ = move_caret(mut field, .TextStart, false) }
+
 /// Another width, font or height. Call it when the window or the design changes.
 pub fn Field.set_shape(mut field: Field, shape: Shape) needs { Glyphs } {
     if shape.width != field.rows.width || shape.zoom != field.rows.zoom { field.rows = Rows.new(field.content.text, shape.width, shape.zoom) }

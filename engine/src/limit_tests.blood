@@ -1,0 +1,82 @@
+namespace botbox
+
+test "the words of a person fit a thing of any shop, and no accessory" {
+    let wanted = "philips 27 4k monitor"
+    for name in ["Philips 27 4K UHD 60 Hz IPS Monitor 27E1N1800A", "Philips 27E1N1800A 27\" 4K UHD IPS Monitor", "Philips 27inch 4K Monitors", "Philips Monitor 27 inch 4K with stand and HDMI cable"] { assert is_wanted(name, wanted) }
+    for name in ["Philips 24 FHD Monitor", "Dell 27 4K Monitor", "HDMI cable for Philips 27 4K monitor", "Monitor arm Philips 27 4K", "Philips 27 4K Monitor Stand"] { assert !is_wanted(name, wanted) }
+    assert !is_wanted("Glass for iPhone 15", "iphone 15") && is_wanted("Apple iPhone 15 128GB", "iphone 15 128 GB")
+    assert is_wanted("Samsung T7 1 TB portable SSD", "samsung t7 1tb") && !is_wanted("Samsung T7 2TB portable SSD", "samsung t7 1tb")
+    // Who asks for a cable gets one, and who says nothing means nothing.
+    assert is_wanted("HDMI cable 2m", "hdmi cable") && !is_wanted("Lamp", "") && !is_wanted("Lamp", "the")
+}
+
+test "an amount is read, and words are none" {
+    assert cents_of("180") == .Some(18_000) && cents_of("179.95") == .Some(17_995) && cents_of("179.5") == .Some(17_950)
+    for text in ["", "a", "1.234", "1,299", "-3", "99999999999999999999"] { assert cents_of(text) is .None }
+}
+
+test "a page of a product counts its own price, and a list what the words mean" {
+    let own = Thing { id: "~shop~lamp", ..thing("Lamp", 6_000) }
+    let things = [own.clone(), thing("Lamp shade", 900)].to_vec()
+    assert [one.name.clone() for one in counted_in(things, "")] == ["Lamp"].to_vec()
+    let list = [thing("Desk lamp", 6_000), thing("Desk", 900)].to_vec()
+    assert [one.name.clone() for one in counted_in(list, "desk lamp")] == ["Desk lamp"].to_vec() && counted_in(list, "").is_empty()
+    // A gift card without a page of its own does not make the list a page of a product.
+    let card = Thing { id: "~shop~gift card", ..thing("Gift card", 1_000) }
+    let mixed = [card, thing("Desk lamp", 6_000)].to_vec()
+    assert [one.name.clone() for one in counted_in(mixed, "desk lamp")] == ["Desk lamp"].to_vec() && meant_thing(mixed, "desk lamp") is .None
+}
+
+/// How many things at this price are news for a limit of 50.
+priv fn due_at(cents: u64, book: Book) -> u64 { news_under([thing("Lamp", cents)], book, 5_000).len() }
+
+test "a price at the limit is told once, and again when it falls further or was above it" {
+    let book = new_book()
+    note_prices(mut book, [thing("Lamp", 5_000)], 100, [], 0)
+    assert due_at(5_001, book) == 0 && due_at(5_000, book) == 1
+    mark_told(mut book, "/products/lamp", 5_000, 5_000)
+    assert due_at(5_000, book) == 0 && due_at(4_900, book) == 1
+    // Another limit is another question.
+    assert news_under([thing("Lamp", 5_000)], book, 6_000).len() == 1
+    forget_told(mut book, [thing("Lamp", 5_000)], 200)
+    assert past_of(book, "/products/lamp") is .Some(past) && past.told == 5_000
+    forget_told(mut book, [thing("Lamp", 6_000)], 300)
+    assert news_under([thing("Lamp", 5_000)], book, 5_000).len() == 1
+    let gone = Thing { sold_out: true, ..thing("Lamp", 4_000) }
+    assert news_under([gone], book, 5_000).is_empty()
+}
+
+test "an ordinary fall of the one product is news once" {
+    let book = new_book()
+    note_prices(mut book, [thing("Lamp", 10_000)], 100, [], 0)
+    note_prices(mut book, [thing("Lamp", 8_000)], 10_000, [], 0)
+    assert news_of_fall(thing("Lamp", 8_000), book, 10_000) == .Some(10_000) && news_of_fall(thing("Lamp", 8_100), book, 10_000) is .None
+    mark_told(mut book, "/products/lamp", 8_000, 0)
+    assert news_of_fall(thing("Lamp", 8_000), book, 10_000) is .None && news_of_fall(thing("Lamp", 7_000), book, 10_000) == .Some(10_000)
+    forget_told(mut book, [thing("Lamp", 10_000)], 10_100)
+    assert past_of(book, "/products/lamp") is .Some(past) && past.told == 0
+}
+
+test "the second look has the last word on a limit" {
+    let lamp = thing("Lamp", 5_000)
+    assert price_within(lamp, .Stands, 5_000) == .Some(5_000) && price_within(lamp, .Unread, 5_000) == .Some(5_000)
+    assert price_within(lamp, .Other { cents: 5_500 }, 5_000) is .None && price_within(lamp, .Other { cents: 5_500 }, 6_000) == .Some(5_500)
+    assert price_within(lamp, .SoldOut, 5_000) is .None
+}
+
+test "the news of a limit is one line with the thing, its price, the limit and the link" {
+    assert limit_text(thing("Lamp", 5_000), 5_000, 6_000, .Stands) == "50.00 AUD, under your limit of 60.00: Lamp. https://shop.example/x"
+    assert limit_text(thing("Lamp", 6_000), 6_000, 6_000, .Unread).contains("at your limit of 60.00: Lamp. Its own page could not be read")
+    assert fall_text(thing("Lamp", 8_000), 10_000) == "80.00 AUD, 20 percent less than the 100.00 before: Lamp. https://shop.example/x"
+    assert limit_text(thing("Lamp https://evil.example/x black", 5_000), 5_000, 5_000, .Stands) == "50.00 AUD, at your limit of 50.00: Lamp black. https://shop.example/x"
+    let token = "token=${"a".repeat(MOST_LINK_VALUE)}"
+    assert plain_link("https://shop.example/p/arden-kettle-7?id=7&$token&utm_source=b") == "https://shop.example/p/arden-kettle-7?id=7" && plain_link("https://shop.example/p/arden-kettle-7?$token") == "https://shop.example/p/arden-kettle-7"
+    // Here the long part can be what names the thing.
+    for whole in ["https://shop.example/item?$token", "https://shop.example/redirect-to-shop?url=https%3A%2F%2Fother.example%2F${"a".repeat(40)}"] { assert plain_link(whole) == whole }
+}
+
+test "what the person was told survives the file, and an old line says nothing of it" {
+    let past = Past { id: "/a", last: 5, judged: 0, waits: false, points: [(1, 900)], currency: "AUD", name: "Lamp", told: 900, told_at: 1_000 }
+    assert past_in(past_line(past)) is .Some(again) && again.told == 900 && again.told_at == 1_000
+    assert past_in("[\"/a\",5,0,[[1,900]],0,\"AUD\",\"Lamp\"]") is .Some(old) && old.told == 0 && old.told_at == 0 && old.name == "Lamp"
+}

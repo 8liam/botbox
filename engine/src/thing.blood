@@ -34,6 +34,10 @@ pub struct Past {
     pub currency: str = ""
     /// Its name, by which it is found again when the shop changes its address.
     pub name: str = ""
+    /// The price that the person was told, or 0. They hear of it again when it falls further.
+    pub told: u64 = 0
+    /// The limit that this price was under, or 0 when they heard of a fall.
+    pub told_at: u64 = 0
 }
 
 /// The history of a routine.
@@ -44,6 +48,8 @@ pub struct Book {
 }
 
 priv const HISTORY_END: str = ".prices"
+/// The file with what a routine found, for the person.
+priv const FINDINGS_END: str = ".txt"
 /// How the page says that a thing is sold out.
 priv const SOLD_OUT: u64 = 2
 /// Stands between a product and one of its kinds.
@@ -99,7 +105,7 @@ pub fn past_of(book: Book, id: str) -> Option<Past> {
 priv fn past_line(past: Past) -> str {
     let points: Vec<str> = []
     for (since, cents) in past.points { points.push("[$since,$cents]") }
-    "[${quote(past.id)},${past.last},${past.judged},[${std.text.join(points, ",")}],${if past.waits { "1" } else { "0" }},${quote(past.currency)},${quote(past.name)}]"
+    "[${quote(past.id)},${past.last},${past.judged},[${std.text.join(points, ",")}],${if past.waits { "1" } else { "0" }},${quote(past.currency)},${quote(past.name)},${past.told},${past.told_at}]"
 }
 
 priv fn past_in(line: str) -> Option<Past> {
@@ -112,7 +118,7 @@ priv fn past_in(line: str) -> Option<Past> {
         if count_at(point, 1) > 0 { points.push((count_at(point, 0), count_at(point, 1))) }
     }
     if words_at(value, 0) == "" || points.is_empty() { return .None }
-    .Some(Past { id: words_at(value, 0), last: count_at(value, 1), judged: count_at(value, 2), waits: count_at(value, 4) == 1, points, currency: words_at(value, 5), name: words_at(value, 6) })
+    .Some(Past { id: words_at(value, 0), last: count_at(value, 1), judged: count_at(value, 2), waits: count_at(value, 4) == 1, points, currency: words_at(value, 5), name: words_at(value, 6), told: count_at(value, 7), told_at: count_at(value, 8) })
 }
 
 priv fn put_past(mut book: Book, past: Past) {

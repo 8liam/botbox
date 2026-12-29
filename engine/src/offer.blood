@@ -16,6 +16,8 @@ fn wrong_with_offer(tool: str, arguments: std.json.Value) -> Option<str> {
         let name = text_at(arguments, "name").trim()
         if name == "" || name.len() > MOST_OFFER_NAME_BYTES { return .Some("Give it a short name.") }
         if !text_at(arguments, "page").starts_with("https://") { return .Some("The page needs its whole address with https.") }
+        if arguments.get_view("under") is .Some(limit) && (limit.as_f64() ?? 0.0) <= 0.0 { return .Some("\"under\" is an amount above 0.") }
+        if text_at(arguments, "words").len() > MOST_WATCH_WORDS_BYTES { return .Some("Give fewer words.") }
         return .None
     }
     if text_at(arguments, "text").trim() == "" { return .Some("The message has no text.") }

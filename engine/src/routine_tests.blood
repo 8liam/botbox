@@ -83,12 +83,78 @@ test "the counts of the last look survive the file too, and the window finds the
 test "a routine is added once and with sense" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/bot")?
-        add_routine("/bot", "lamps", "60", "https://shop.example/lamps")?
+        add_routine("/bot", "lamps", WatchWish { minutes: "60", address: "https://shop.example/lamps" })?
         assert routine_names("/bot") == ["lamps"]
         assert load_routine("/bot", "lamps")?.rest == 3600
         for (name, minutes, address) in [("lamps", "60", "https://shop.example"), ("a/b", "60", "https://shop.example"), ("a", "1", "https://shop.example"), ("a", "x", "https://shop.example"), ("a", "60", "http://shop.example"), ("a", "60", "https://")] {
-            let added: Result<(), Problem> = try add_routine("/bot", name, minutes, address)
+            let added: Result<(), Problem> = try add_routine("/bot", name, WatchWish { minutes: minutes.clone(), address: address.clone() })
             assert added.is_err()
         }
+    }
+}
+
+priv fn a_wish(address: str, limit: str, words: str) -> WatchWish { WatchWish { minutes: "60", address: address.clone(), limit: limit.clone(), words: words.clone() } }
+
+test "a limit and its words survive the file, and an old file has none" {
+    let kept = Routine { limit: 18_000, words: "philips \"27\" 4k", fits: 3, least: 17_900, pages: 2, more: true, closed: true, why: "the shop refused", ..routine_with(900, 5) }
+    let read = routine_in(routine_text(kept))
+    assert read is .Some(again) && again.limit == 18_000 && again.words == "philips \"27\" 4k" && again.fits == 3 && again.least == 17_900 && again.pages == 2 && again.more && again.closed && again.why == "the shop refused"
+    let old = routine_in("{\"address\":\"https://a.example/x\",\"rest\":900,\"next\":5,\"failures\":1,\"seen\":[]}")
+    assert old is .Some(before) && before.limit == 0 && before.words == "" && before.why == "" && !before.more
+}
+
+test "a limit is an amount" {
+    provide { std.sys.MemFs } {
+        for (limit, cents) in [("", 0u64), ("0", 0), ("180", 18_000), ("179.95", 17_995)] {
+            add_routine("/bot", "a$cents${limit.len()}", a_wish("https://shop.example/a", limit, ""))?
+            assert load_routine("/bot", "a$cents${limit.len()}")?.limit == cents
+        }
+        for limit in ["cheap", "-5", "1.234", "1.2.3"] {
+            let added: Result<(), Problem> = try add_routine("/bot", "b", a_wish("https://shop.example/a", limit, ""))
+            assert added.is_err()
+        }
+    }
+}
+
+test "a changed routine keeps what it knows, unless its page is one of another shop" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        add_routine("/bot", "lamps", a_wish("https://shop.example/lamps", "", ""))?
+        let looked = load_routine("/bot", "lamps")?
+        looked.next = 77
+        looked.looked = 9
+        keep_routine("/bot", "lamps", looked)?
+        let book = new_book()
+        note_prices(mut book, [thing("Lamp", 5_000)], 100, [], 0)
+        keep_book("/bot", "lamps", book)?
+        // Another time only: the next look stays where it is.
+        change_routine("/bot", "lamps", "lamps", WatchWish { minutes: "180", ..a_wish("https://shop.example/lamps", "", "") })?
+        let later = load_routine("/bot", "lamps")?
+        assert later.rest == 10_800 && later.next == 77 && later.looked == 9
+        // Another name and a limit: it looks at once, and the prices come along.
+        change_routine("/bot", "lamps", "desk-lamps", a_wish("https://shop.example/lamps", "40", "desk lamp"))?
+        assert routine_names("/bot") == ["desk-lamps"]
+        let named = load_routine("/bot", "desk-lamps")?
+        assert named.limit == 4_000 && named.words == "desk lamp" && named.next == 0
+        assert past_of(load_book("/bot", "desk-lamps"), "/products/lamp") is .Some(_)
+        change_routine("/bot", "desk-lamps", "desk-lamps", a_wish("https://other.example/lamps", "40", ""))?
+        assert past_of(load_book("/bot", "desk-lamps"), "/products/lamp") is .None
+        add_routine("/bot", "chairs", a_wish("https://shop.example/chairs", "", ""))?
+        let taken: Result<(), Problem> = try change_routine("/bot", "chairs", "desk-lamps", a_wish("https://shop.example/chairs", "", ""))
+        assert taken.is_err() && routine_names("/bot").len() == 2
+        // A shorter rest does not wait for the end of the long one, and a look that is cut off by
+        // another name is no failure.
+        let far = load_routine("/bot", "chairs")?
+        far.next = seconds_now() + 80_000
+        keep_routine("/bot", "chairs", far)?
+        change_routine("/bot", "chairs", "chairs", WatchWish { minutes: "60", ..a_wish("https://shop.example/chairs", "", "") })?
+        let near = load_routine("/bot", "chairs")?
+        assert near.next > 0 && near.next <= seconds_now() + 3_600
+        near.began = seconds_now()
+        near.failures = 1
+        near.why = CUT_OFF
+        keep_routine("/bot", "chairs", near)?
+        change_routine("/bot", "chairs", "stools", a_wish("https://shop.example/chairs", "", ""))?
+        let begun = load_routine("/bot", "stools")?
+        assert begun.next == 0 && begun.failures == 0 && begun.why == "" && begun.began == 0
     }
 }

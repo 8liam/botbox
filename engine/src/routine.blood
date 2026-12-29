@@ -29,6 +29,20 @@ pub struct Routine {
     pub page: u64 = 1
     /// After an agent that could not finish, no other one starts before this time.
     pub ask_from: u64 = 0
+    /// The person hears of a price at or under this. 0 without a limit.
+    pub limit: u64 = 0
+    /// In a list only things whose names have all of these words count for it.
+    pub words: str = ""
+    /// How many things of the last look had these words, and the lowest price of them.
+    pub fits: u64 = 0
+    pub least: u64 = 0
+    /// How many pages the last look read, whether the list went on behind them, and whether the shop
+    /// closes its further pages to programs.
+    pub pages: u64 = 0
+    pub more: bool = false
+    pub closed: bool = false
+    /// Why the last look failed, in a few words, or nothing.
+    pub why: str = ""
 }
 
 priv fn routine_place(folder: str, name: str) -> str { "$folder/$ROUTINES_FOLDER/$name.json" }
@@ -42,7 +56,7 @@ pub fn is_routine_name(name: str) -> bool {
 priv fn routine_text(routine: Routine) -> str {
     let seen: Vec<str> = []
     for (name, cents) in routine.seen { seen.push("[${quote(name)},$cents]") }
-    "{\"address\":${quote(routine.address)},\"rest\":${routine.rest},\"next\":${routine.next},\"failures\":${routine.failures},\"looked\":${routine.looked},\"read\":${routine.read},\"odd\":${routine.odd},\"known\":${routine.known},\"currency\":${quote(routine.currency)},\"own\":${routine.own},\"began\":${routine.began},\"page\":${routine.page},\"ask_from\":${routine.ask_from},\"seen\":[${std.text.join(seen, ",")}]}"
+    "{\"address\":${quote(routine.address)},\"rest\":${routine.rest},\"next\":${routine.next},\"failures\":${routine.failures},\"looked\":${routine.looked},\"read\":${routine.read},\"odd\":${routine.odd},\"known\":${routine.known},\"currency\":${quote(routine.currency)},\"own\":${routine.own},\"began\":${routine.began},\"page\":${routine.page},\"ask_from\":${routine.ask_from},\"limit\":${routine.limit},\"words\":${quote(routine.words)},\"fits\":${routine.fits},\"least\":${routine.least},\"pages\":${routine.pages},\"more\":${routine.more},\"closed\":${routine.closed},\"why\":${quote(routine.why)},\"seen\":[${std.text.join(seen, ",")}]}"
 }
 
 priv fn routine_in(text: str) -> Option<Routine> {
@@ -55,7 +69,7 @@ priv fn routine_in(text: str) -> Option<Routine> {
         let (.Some(name), .Some(cents)) = (one.at_view(0), one.at_view(1)) else { return .None }
         seen.push(((name.as_str() ?? "").clone(), cents.as_u64() ?? 0))
     }
-    let routine = Routine { address: text_at(value, "address"), rest: number_at(value, "rest"), next: number_at(value, "next"), failures: number_at(value, "failures"), seen, looked: number_at(value, "looked"), read: number_at(value, "read"), odd: number_at(value, "odd"), known: number_at(value, "known"), currency: text_at(value, "currency"), own: number_at(value, "own"), began: number_at(value, "began"), page: std.num.max(number_at(value, "page"), 1), ask_from: number_at(value, "ask_from") }
+    let routine = Routine { address: text_at(value, "address"), rest: number_at(value, "rest"), next: number_at(value, "next"), failures: number_at(value, "failures"), seen, looked: number_at(value, "looked"), read: number_at(value, "read"), odd: number_at(value, "odd"), known: number_at(value, "known"), currency: text_at(value, "currency"), own: number_at(value, "own"), began: number_at(value, "began"), page: std.num.max(number_at(value, "page"), 1), ask_from: number_at(value, "ask_from"), limit: number_at(value, "limit"), words: text_at(value, "words"), fits: number_at(value, "fits"), least: number_at(value, "least"), pages: number_at(value, "pages"), more: flag_at(value, "more"), closed: flag_at(value, "closed"), why: text_at(value, "why") }
     if host_of(routine.address) == "" || routine.rest == 0 { return .None }
     .Some(routine)
 }
@@ -84,19 +98,73 @@ pub fn routine_names(folder: str) -> Vec<str> needs { std.sys.Fs } {
     names
 }
 
-pub fn add_routine(folder: str, name: str, minutes: str, address: str) needs { std.sys.Fs } fails { Problem } {
-    if !is_routine_name(name) { fail Problem { text: "a name has letters, digits and dashes, $MAX_NAME_BYTES at most" } }
-    let rest: Option<u64> = try std.text.parse_u64(minutes)
-    let .Some(wait) = rest else { fail Problem { text: "$minutes is no number of minutes" } }
+/// What a person can choose for a routine.
+pub struct WatchWish {
+    pub minutes: str
+    pub address: str
+    /// Such as 180 or 179.95. Nothing or 0 is no limit.
+    pub limit: str = ""
+    pub words: str = ""
+}
+
+/// The routine that a person wants, before its first look.
+priv fn routine_of(wish: WatchWish) -> Routine fails { Problem } {
+    let rest: Option<u64> = try std.text.parse_u64(wish.minutes)
+    let .Some(wait) = rest else { fail Problem { text: "${wish.minutes} is no number of minutes" } }
     if wait < LEAST_MINUTES || wait > MOST_MINUTES { fail Problem { text: "a routine rests for $LEAST_MINUTES to $MOST_MINUTES minutes" } }
-    if !address.starts_with("https://") || host_of(address) == "" { fail Problem { text: "$address is no address of a page that starts with https://" } }
+    if !wish.address.starts_with("https://") || host_of(wish.address) == "" { fail Problem { text: "${wish.address} is no address of a page that starts with https://" } }
+    let .Some(limit) = cents_of(if wish.limit == "" { "0" } else { wish.limit }) else { fail Problem { text: "${wish.limit} is no price" } }
+    if wish.words.len() > MOST_WATCH_WORDS_BYTES { fail Problem { text: "these are too many words" } }
+    Routine { address: wish.address.clone(), rest: wait * 60, next: 0, failures: 0, seen: [], limit, words: wish.words.trim() }
+}
+
+pub fn add_routine(folder: str, name: str, wish: WatchWish) needs { std.sys.Fs } fails { Problem } {
+    let routine = routine_of(wish)?
     let names = routine_names(folder)
-    if names.contains(name) { fail Problem { text: "there is a routine $name already" } }
+    must_be_free(names, name)?
     if names.len() >= MOST_ROUTINES { fail Problem { text: "there are $MOST_ROUTINES routines already" } }
     try { std.sys.Fs.make_dir_all("$folder/$ROUTINES_FOLDER")? } catch { error => fail problem_of("the routines", error) }
     // An older routine with this name can have left its prices behind.
     drop_book(folder, name)
-    keep_routine(folder, name, Routine { address: address.clone(), rest: wait * 60, next: 0, failures: 0, seen: [] })?
+    keep_routine(folder, name, routine)?
+}
+
+priv fn must_be_free(names: Vec<str>, name: str) fails { Problem } {
+    if !is_routine_name(name) { fail Problem { text: "a name has letters, digits and dashes, $MAX_NAME_BYTES at most" } }
+    if names.contains(name) { fail Problem { text: "there is a routine $name already" } }
+}
+
+/// Gives a routine another name, page, time or limit. What it knows of the prices stays, unless the page
+/// is one of another shop.
+pub fn change_routine(folder: str, name: str, other: str, wish: WatchWish) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
+    let before = load_routine(folder, name)?
+    let wanted = routine_of(wish)?
+    if other != name { must_be_free(routine_names(folder), other)? }
+    let moved = wanted.address != before.address
+    let next = if moved { wanted.clone() } else { Routine { rest: wanted.rest, limit: wanted.limit, words: wanted.words.clone(), ..before.clone() } }
+    // A shorter rest counts from now on.
+    next.next = std.num.min(next.next, seconds_now() + next.rest)
+    // A look that still goes on writes into the file of the old name or page, and that is gone. So it
+    // does not count as a failed one, and another one begins at once.
+    if before.began > 0 && (other != name || moved) {
+        next.began = 0
+        next.failures -= std.num.min(next.failures, 1)
+        next.why = ""
+        next.next = 0
+    }
+    if moved || wanted.limit != before.limit || wanted.words != before.words {
+        next.next = 0
+        next.fits = 0
+        next.least = 0
+    }
+    if moved && plain_host(wanted.address) != plain_host(before.address) { drop_book(folder, name) }
+    keep_routine(folder, other, next)?
+    if other == name { return }
+    for end in [HISTORY_END, FINDINGS_END] {
+        // There may be none.
+        let _: Result<(), std.sys.IoError> = try std.sys.Fs.rename("$folder/$ROUTINES_FOLDER/$name$end", "$folder/$ROUTINES_FOLDER/$other$end")
+    }
+    try { std.sys.Fs.remove(routine_place(folder, name))? } catch { error => fail problem_of("the routine", error) }
 }
 
 /// Whether its agent may start. A clock that was set back does not hold it for years.

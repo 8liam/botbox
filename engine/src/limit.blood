@@ -1,0 +1,161 @@
+// What a person wants to hear from a price watch besides mistakes: that a price is at their limit, and
+// that the one product of a page got cheaper. Plain rules, no model.
+namespace botbox
+
+/// Words that say nothing about a thing, or that shops leave out.
+priv const UNSAID: [str; 6] = ["inch", "inches", "the", "under", "or", "and"]
+/// What stands behind these comes with a thing, and does not make it an accessory.
+priv const COMES_WITH: [str; 4] = ["with", "plus", "includes", "including"]
+/// In a line for the person. The names of some shops are whole descriptions.
+priv const MOST_NAME_IN_LINE: u64 = 90
+
+/// A word without what one shop writes and the next one does not: 27inch is 27, and monitors are monitor.
+priv fn plain_word(word: str) -> str {
+    for end in ["inches", "inch"] {
+        if word.ends_with(end) && word.len() > end.len() && has_digit(word[0..word.len() - end.len()].clone()) { return word[0..word.len() - end.len()].clone() }
+    }
+    if word.len() > LEAST_MODEL_BYTES - 1 && word.ends_with("s") && !word.ends_with("ss") && !has_digit(word) { word[0..word.len() - 1].clone() } else { word.clone() }
+}
+
+/// The words of a name up to the first one of this list.
+priv fn words_before(words: Vec<str>, list: [str]) -> Vec<str> {
+    let first: Vec<str> = []
+    for word in words {
+        if is_among(word, list) { break }
+        first.push(word.clone())
+    }
+    first
+}
+
+/// Whether a word is there, also when one of the two writes it as two: 1 TB and 1TB.
+priv fn says_word(words: Vec<str>, asked: Vec<str>, at: u64) -> bool {
+    if words.contains(asked[at]) { return true }
+    for next in 1..words.len() { if "${words[next - 1]}${words[next]}" == asked[at] { return true } }
+    at + 1 < asked.len() && words.contains("${asked[at]}${asked[at + 1]}") || at > 0 && words.contains("${asked[at - 1]}${asked[at]}")
+}
+
+/// Whether a person who writes these words means the thing with this name: it has all of them, and is
+/// neither an accessory nor something that only fits the thing.
+pub fn is_wanted(name: str, wanted: str) -> bool {
+    let asked = [plain_word(word) for word in words_of(wanted) if !is_among(word, UNSAID)]
+    if asked.is_empty() { return false }
+    let whole = words_of(name)
+    let words = [plain_word(word) for word in whole]
+    for at in 0..asked.len() { if !says_word(words, asked, at) { return false } }
+    let itself = words_before(whole, FITS)
+    let core = words_before(itself, COMES_WITH)
+    if core.any({ word => is_among(word, LESSER) && !asked.contains(plain_word(word)) }) { return false }
+    // "Glass for iPhone 15" is no iPhone 15.
+    let own = [plain_word(word) for word in itself]
+    let there: u64 = 0
+    for at in 0..asked.len() { if says_word(own, asked, at) { there += 1 } }
+    there * 2 >= asked.len()
+}
+
+/// The thing that a page is about. None for a page with a list.
+pub fn own_thing(things: Vec<Thing>) -> Option<Thing> {
+    if own_price(things) == 0 { return .None }
+    if things.find({ thing => !has_page(thing) }) is .Some(own) { .Some(own.clone()) } else { .None }
+}
+
+/// The same for a watch with these words. A list can have one thing without a page of its own too, such
+/// as a gift card, and that is not what the person means.
+pub fn meant_thing(things: Vec<Thing>, words: str) -> Option<Thing> {
+    if own_thing(things) is .Some(own) && (words == "" || is_wanted(own.name, words)) { .Some(own.clone()) } else { .None }
+}
+
+/// What the limit of a watch counts: the thing of the page, or in a list those that its words mean.
+pub fn counted_in(things: Vec<Thing>, words: str) -> Vec<Thing> {
+    if meant_thing(things, words) is .Some(own) { return [own.clone()] }
+    things.filter({ thing => is_wanted(thing.name, words) })
+}
+
+/// Hundredths of an amount such as 180 or 179.95. None when it is no amount.
+pub fn cents_of(text: str) -> Option<u64> {
+    let parts = text.trim().split(".")
+    if parts.len() > 2 || parts[0] == "" { return .None }
+    let whole: Option<u64> = try std.text.parse_u64(parts[0])
+    let rest = if parts.len() == 1 { "00" } else if parts[1].len() == 1 { "${parts[1]}0" } else { parts[1].clone() }
+    let cents: Option<u64> = if rest.len() == 2 { try std.text.parse_u64(rest) } else { .None }
+    let (.Some(amount), .Some(small)) = (whole, cents) else { return .None }
+    if amount > MOST_CENTS / 100 { .None } else { .Some(amount * 100 + small) }
+}
+
+/// Those at the limit that the person has not heard of, the cheapest first.
+pub fn news_under(counted: Vec<Thing>, book: Book, limit: u64) -> Vec<Thing> {
+    let due = counted.filter({ thing =>
+        let told = if past_of(book, thing.id) is .Some(past) && past.told_at == limit { past.told } else { 0 }
+        !thing.sold_out && thing.cents <= limit && (told == 0 || thing.cents < told)
+    })
+    due.sort_by({ one, other => one.cents.cmp(other.cents) })
+    due
+}
+
+/// The price before the fall of the thing that a page is about, when it fell far enough and nobody has
+/// heard of it. A price that was judged already is no news either.
+pub fn news_of_fall(own: Thing, book: Book, now: u64) -> Option<u64> {
+    let .Some(past) = past_of(book, own.id) else { return .None }
+    let usual = usual_price(past, now)
+    if own.sold_out || under(own.cents, usual) < FALL_PERCENT { return .None }
+    let heard = std.num.max(past.judged, if past.told_at == 0 { past.told } else { 0 })
+    if heard > 0 && own.cents * 100 >= heard * 90 { .None } else { .Some(usual) }
+}
+
+/// The person has heard of this price, and `limit` says of which limit, or 0 of a fall.
+pub fn mark_told(mut book: Book, id: str, cents: u64, limit: u64) {
+    if book.places.lookup_str(id) is .Some(at) {
+        book.pasts[at].told = cents
+        book.pasts[at].told_at = limit
+    }
+}
+
+/// A price that is above the limit again, or back at its usual one, is news the next time it falls.
+pub fn forget_told(mut book: Book, things: Vec<Thing>, now: u64) {
+    for thing in things {
+        let .Some(at) = book.places.lookup_str(thing.id) else { continue }
+        let past = book.pasts[at].clone()
+        if past.told > 0 && (if past.told_at > 0 { thing.cents > past.told_at } else { under(thing.cents, usual_price(past, now)) < FALL_PERCENT && thing.cents > past.told }) { mark_told(mut book, thing.id, 0, 0) }
+    }
+}
+
+/// What the thing costs after a second look, when that is still within the limit. The dearer of the two
+/// prices counts. None when its page shows more, or when it is sold out.
+pub fn price_within(thing: Thing, second: Second, limit: u64) -> Option<u64> {
+    match second {
+        .SoldOut => .None
+        .Other(cents) => if cents > limit { .None } else { .Some(std.num.max(cents, thing.cents)) }
+        .Stands | .Unread | .Refused => .Some(thing.cents)
+    }
+}
+
+/// Without addresses, for the only link of a line is the one to the thing.
+priv fn name_in_line(name: str) -> str {
+    let plain = std.text.join([word.clone() for word in name.split(" ") if !word.contains("://")], " ")
+    if plain.len() <= MOST_NAME_IN_LINE { plain } else { "${plain[0..plain.floor_char_boundary(MOST_NAME_IN_LINE)].trim()}..." }
+}
+
+/// What a shop hangs on its links to follow a visitor is longer than any number of a product.
+priv const MOST_LINK_VALUE: u64 = 40
+
+/// The least of a path that names a thing by itself.
+priv const LEAST_NAMING_PATH: u64 = 12
+
+/// A link as a person can read it. It leads to the same page, so one stays whole whose path names no
+/// thing, or that carries another address.
+pub fn plain_link(link: str) -> str {
+    let parts = link.split("?")
+    let way = parts[0].split("/")
+    if parts.len() != 2 || way[way.len() - 1].len() < LEAST_NAMING_PATH || parts[1].contains("http") { return link.clone() }
+    let kept = parts[1].split("&").filter({ pair => pair.len() <= MOST_LINK_VALUE && !pair.starts_with("utm_") })
+    if kept.is_empty() { parts[0].clone() } else { "${parts[0]}?${std.text.join(kept, "&")}" }
+}
+
+/// One line: price, limit, thing, link. The price stands first, for a narrow list cuts the end off.
+pub fn limit_text(thing: Thing, cents: u64, limit: u64, second: Second) -> str {
+    let unsure = if second is .Unread | .Refused { " Its own page could not be read, so look before you buy." } else { "" }
+    "${price_in(cents, thing.currency)}, ${if cents == limit { "at" } else { "under" }} your limit of ${price_text(limit)}: ${name_in_line(thing.name)}.$unsure ${plain_link(thing.link)}"
+}
+
+pub fn fall_text(own: Thing, usual: u64) -> str {
+    "${price_in(own.cents, own.currency)}, ${under(own.cents, usual)} percent less than the ${price_text(usual)} before: ${name_in_line(own.name)}. ${plain_link(own.link)}"
+}

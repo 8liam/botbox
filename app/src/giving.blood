@@ -10,7 +10,7 @@ priv const BYTE_ORDER_MARK: str = "\u{feff}"
 priv const FENCE: str = "```"
 
 /// Files go into the message box, so it has to be there.
-fn App.can_take_file(app: App) -> bool { app.page == .Talk && app.old == "" && !app.deleting && !app.clearing && app.open != "" && app.exists(app.open) }
+fn App.can_take_file(app: App) -> bool { app.page == .Talk && app.old == "" && !app.is_asked() && app.open != "" && app.exists(app.open) }
 
 /// Asks for a file when the person wants that, and takes what was given. True when there was something.
 fn take_given(mut app: App) -> bool needs { native.GivenSys, botbox.input.Glyphs } {

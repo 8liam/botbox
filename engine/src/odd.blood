@@ -9,6 +9,8 @@ pub struct Odd {
     /// What it cost most of the time before, or what things like it cost, or 0 when nobody knows.
     pub usual: u64
     pub reasons: Vec<str>
+    /// How many percent it fell under its own usual price here. 0 when nobody knows that, or in a sale.
+    pub fall: u64 = 0
 }
 
 /// How many percent under, and how odd that is.
@@ -49,10 +51,10 @@ priv const MOST_HOLDERS: u64 = 400
 priv const LEAST_PART_WORDS: u64 = 2
 
 /// What belongs to a thing, or is not a new thing to keep, costs far less, and that is no mistake.
-priv const LESSER: [str; 58] = [
+priv const LESSER: [str; 64] = [
     "case", "cases", "cover", "covers", "cable", "cables", "adapter", "adaptor", "strap", "band", "protector", "protectors", "protection", "skin", "skins", "sleeve", "stand", "mount", "bracket", "holder", "dock",
     "charger", "battery", "batteries", "filter", "filters", "refill", "refills", "bag", "bags", "spare", "replacement", "part", "parts", "remote", "tips", "pads", "cushions", "accessory", "accessories", "hire", "rental",
-    "deposit", "sample", "voucher", "gift", "warranty", "insurance", "installation", "service", "used", "refurbished", "renewed", "damaged", "demo", "openbox", "preowned", "dummy",
+    "deposit", "sample", "voucher", "gift", "warranty", "insurance", "installation", "service", "used", "refurbished", "renewed", "damaged", "demo", "openbox", "preowned", "dummy", "arm", "arms", "riser", "hub", "docking", "tray",
 ]
 priv const TOGETHER: [str; 9] = ["bundle", "bundles", "pack", "kit", "combo", "set", "twin", "with", "plus"]
 /// What stands behind these is what a thing fits, and not what it is.
@@ -281,7 +283,7 @@ pub fn odd_things(things: Vec<Thing>, book: Book, now: u64) -> Vec<Odd> {
         if signs.is_empty() || worth < thing.cents + LEAST_SAVED { continue }
         signs.sort_by({ one, other => other.0.cmp(one.0) })
         let score = std.num.min(signs[0].0 + (signs.len() - 1) * AGREES, 100)
-        if score >= ODD_SCORE { found.push(Odd { thing: thing.clone(), score, usual: if usual > 0 { usual } else { worth }, reasons: [sign.1.clone() for sign in signs] }) }
+        if score >= ODD_SCORE { found.push(Odd { thing: thing.clone(), score, usual: if usual > 0 { usual } else { worth }, reasons: [sign.1.clone() for sign in signs], fall: if is_sale(falls, falls[at]) { 0 } else { falls[at] } }) }
     }
     found.sort_by({ one, other => (other.score, other.usual - other.thing.cents).cmp((one.score, one.usual - one.thing.cents)) })
     found

@@ -7,7 +7,10 @@ const OFFER_TAKEN: str = "Done"
 /// All that the person would say yes to.
 fn offer_words(offer: botbox.bots.Offer) -> str {
     match offer {
-        .Watch { name, page, hours } => "Watch prices: ${botbox.bots.plain(name)}. ${EVERY[every_of(hours)].1}, on ${botbox.bots.plain(page)}"
+        .Watch { name, page, hours, under, words } => {
+            let limit = if under == 0 { "" } else { " Tells you at ${cents_words(under)} or less${if words == "" { "" } else { " for \"${botbox.bots.plain(words)}\"" }}." }
+            "Watch prices: ${botbox.bots.plain(name)}.$limit ${EVERY[every_of(hours)].1}, on ${botbox.bots.plain(page)}"
+        }
         .Message(timed) => "${timed_words(timed)}: \"${botbox.bots.plain(timed.text)}\""
     }
 }
@@ -21,7 +24,8 @@ priv fn every_of(hours: u64) -> u64 {
 /// Whether the bot does that already. Offers with the same words at other times are others.
 fn App.has_taken(app: App, offer: botbox.bots.Offer) -> bool {
     match offer {
-        .Watch { page, .. } => app.seen.more.watches.any({ watch => watch.address == page })
+        // One with another limit is a change that the person can still make.
+        .Watch { page, under, words, .. } => app.seen.more.watches.any({ watch => watch.address == page && (under == 0 || watch.limit == under && watch.words == words) })
         .Message(timed) => app.seen.more.times.any({ one => one.offer != "" && one.offer == timed.offer || one.text == timed.text && one.minute == timed.minute && one.days == timed.days })
     }
 }
@@ -29,18 +33,76 @@ fn App.has_taken(app: App, offer: botbox.bots.Offer) -> bool {
 /// Opens the form with what the bot wrote in it. Saving is the person's.
 fn App.take_offer(mut app: App, offer: botbox.bots.Offer) needs { botbox.input.Glyphs } {
     match offer {
-        .Watch { name, page, hours } => {
-            app.open_watch(name, page)
-            app.every = every_of(hours)
+        .Watch { name, page, hours, under, words } => {
+            // Two watches on one page would tell everything twice.
+            let known = app.seen.more.watches.find({ watch => watch.address == page })
+            app.open_watch(if known is .Some(watch) { watch.name.clone() } else { "" }, botbox.bots.WatchWish { name: if known is .Some(watch) { watch.name.clone() } else { name.clone() }, address: page.clone(), minutes: hours * 60, limit: limit_words(under), words: words.clone() })
         }
         .Message(timed) => app.open_timed(.Some(timed.clone()))
     }
 }
 
-/// Opens the form of a price watch.
-fn App.open_watch(mut app: App, name: str, page: str) needs { botbox.input.Glyphs } {
+/// Opens the form of a price watch. `was` is the name of the one that it changes, or nothing for a new one.
+fn App.open_watch(mut app: App, was: str, wish: botbox.bots.WatchWish) needs { botbox.input.Glyphs } {
     app.page = .Watch
-    app.watch_name.set_text(name)
-    app.watch_page.set_text(page)
+    app.watched = was.clone()
+    app.watch_name.set_text(wish.name)
+    app.watch_page.set_text(wish.address)
+    app.watch_page.show_start()
+    app.watch_limit.set_text(wish.limit)
+    app.watch_words.set_text(wish.words)
+    app.every = every_of(wish.minutes / 60)
     app.focus = .Some(name_id())
+}
+
+/// Opens the form with what the watch does now.
+fn App.edit_watch(mut app: App, name: str) needs { botbox.input.Glyphs } {
+    let .Some(watch) = app.seen.more.watches.find({ one => one.name == name }) else { return }
+    app.open_watch(name, botbox.bots.WatchWish { name: name.clone(), address: watch.address.clone(), minutes: watch.minutes, limit: limit_words(watch.limit), words: watch.words.clone() })
+}
+
+/// What the form says. None while it cannot be saved.
+fn App.watch_in_form(app: App) -> Option<botbox.bots.WatchWish> {
+    let name = plain_name(app.watch_name.text().to_owned())
+    let address = app.watch_page.text().trim()
+    let .Some(limit) = limit_in(app.watch_limit.text().to_owned()) else { return .None }
+    if name == "" || address == "" { return .None }
+    .Some(botbox.bots.WatchWish { name, address, minutes: EVERY[app.every].0, limit, words: app.watch_words.text().trim() })
+}
+
+/// An amount for its field: 180 or 179.95. Empty without one.
+priv fn limit_words(cents: u64) -> str { if cents == 0 { "" } else if cents % 100 == 0 { "${cents / 100}" } else { cents_words(cents) } }
+
+/// Hundredths in the last part of an amount.
+priv const MOST_DECIMALS: u64 = 2
+
+priv fn is_money(letter: std.text.Char) -> bool {
+    let sign = ""
+    sign.push_char(letter)
+    MONEY_SIGNS.any({ one => one == sign })
+}
+
+/// What a person types as an amount, as the engine takes it: "$$1,299.50" is 1299.50. Empty without one,
+/// and None when it is no amount.
+fn limit_in(text: str) -> Option<str> {
+    // Apart where letters and digits meet, so that A$$180 and 180AUD are two words each, and 2k too.
+    let spaced = ""
+    let was_letter = false
+    for letter in text.lower().chars() {
+        let is_letter = std.text.is_alphabetic(letter)
+        if is_letter != was_letter || is_money(letter) { spaced.push(" ") }
+        if !is_money(letter) { spaced.push_char(letter) }
+        was_letter = is_letter
+    }
+    let words = [word.clone() for word in spaced.split(" ") if word != "" && !MONEY_WORDS.any({ one => one == word })]
+    if words.is_empty() { return if text.trim() == "" { .Some("") } else { .None } }
+    if words.len() > 1 { return .None }
+    for letter in words[0].chars() { if !(letter >= '0' && letter <= '9' || letter == '.' || letter == ',') { return .None } }
+    let digits = words[0].clone()
+    let groups = digits.split(",")
+    // A comma before two digits at the end is a point in many countries. All others part thousands.
+    let plain = if !digits.contains(".") && groups.len() == 2 && groups[1].len() <= MOST_DECIMALS { digits.replace(",", ".") } else { digits.replace(",", "") }
+    let parts = plain.split(".")
+    if parts[0] == "" || parts.len() > 2 || parts.len() == 2 && (parts[1] == "" || parts[1].len() > MOST_DECIMALS) { return .None }
+    .Some(plain)
 }

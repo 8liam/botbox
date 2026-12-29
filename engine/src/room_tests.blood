@@ -71,6 +71,34 @@ test "which room is worked on" {
     assert room_at_work(talk) == NO_ROOM_SIGN
 }
 
+test "a look of a routine is no work on an answer" {
+    let talk = std.sync.Mutex.new(Talk { waiting: [], stop: false, busy: false })
+    defer { let _ = std.sync.Mutex.into_inner(move talk) }
+    let errand = std.sync.Mutex.new(Errand { routine: "lamps" })
+    defer { let _ = std.sync.Mutex.into_inner(move errand) }
+    assert room_shown(talk, errand) == WATCH_SIGN && !is_room_name(WATCH_SIGN)
+    // Its agent writes into the talk, and so does the person.
+    std.sync.Mutex.with(errand) { mut now => now.working = true }
+    assert room_shown(talk, errand) == NO_ROOM_SIGN
+    std.sync.Mutex.with(errand) { mut now => now.working = false }
+    std.sync.Mutex.with(talk) { mut now => now.busy = true }
+    assert room_shown(talk, errand) == NO_ROOM_SIGN
+}
+
+test "the news of a routine stands under the line that names it" {
+    provide { std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let errand = std.sync.Mutex.new(Errand {})
+        defer { let _ = std.sync.Mutex.into_inner(move errand) }
+        show_news("lamps", "https://shop.example/a", 1, NEWS_LIMIT, "Lamp: 50.00", errand)
+        let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "", purse: "/bot" }
+        write_news(bot, errand)
+        write_news(bot, errand)
+        let lines = std.sys.Fs.read_text("/bot/$TALK_FILE")?.trim().split("\n")
+        assert lines.len() == 3 && lines[0].contains("\"lamps\"") && lines[0].contains("\"limit\"") && lines[1].contains("Lamp: 50.00") && lines[2].contains("done")
+    }
+}
+
 test "a line of the talk that was cut short does not swallow the next one" {
     provide { std.sys.Clock.Live, std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/bot")?
