@@ -1,9 +1,13 @@
 // Pages as real sites served them in December 2026, without their names, addresses and numbers.
 namespace botbox
 
-priv fn standing(title: str, status: u64, text: str, inner: str, sources: Vec<str>) -> Standing {
-    standing_of(Page { address: "https://shop.example/", title: title.clone(), status, text: text.clone(), length: text.len(), inner: inner.clone(), sources: sources.clone() })
+priv fn plain_page(title: str, status: u64, text: str, inner: str, sources: Vec<str>) -> Page {
+    // The page's own program tidies its text, and here this does.
+    let small = std.text.ascii_lower_str(text)
+    Page { address: "https://shop.example/", title: std.text.ascii_lower_str(title), status, text: small, length: text.len(), inner: std.text.ascii_lower_str(inner), sources: sources.clone(), links: 0, age: 1, asks: false, buttons: 0 }
 }
+
+priv fn standing(title: str, status: u64, text: str, inner: str, sources: Vec<str>) -> Standing { standing_of(plain_page(title, status, text, inner, sources)) }
 
 priv const VERIFYING: str = "shop.example Performing security verification This website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot."
 priv const PUZZLE: str = "All Images Videos News Maps Settings Homepage Themes. Unfortunately, bots use us too. Please complete the following challenge to confirm this search was made by a human. Select all squares containing a duck: Submit"
@@ -34,6 +38,43 @@ test "a flat refusal is blocked" {
     assert standing("", 403, "", "Access denied Error 15 This request was blocked by our security service", ["https://shop.example/_Incapsula_Resource?SWJIYLWA=1"]) == .Blocked
     assert standing("shop.example", 403, "", "", ["https://geo.captcha-delivery.com/captcha/?cid=1&t=bv"]) == .Blocked
     assert standing("Too many", 429, "Slow down", "", []) == .Blocked
+}
+
+test "a check that lasts too long is a question or a refusal" {
+    let page = plain_page("", 200, "Just a moment... We're checking your browser. This page will load automatically.", "", ["https://shop.example/1/2/ips.js?KP_UIDz=0"])
+    assert standing_of(page) == .Checking
+    page.age = CHECKING_PATIENCE_SEC
+    assert standing_of(page) == .Blocked
+    page.asks = true
+    assert standing_of(page) == .Check
+}
+
+test "guards in other languages are known" {
+    assert standing("just a moment...", 403, "Vérification de l'appareil ... Le contenu demandé sera disponible après vérification.", "", []) == .Checking
+    assert standing("", 200, "Проверяем ваш браузер".replace("П", "п"), "", []) == .Checking
+    assert standing("", 200, "Bitte bestätigen Sie, dass Sie kein Roboter sind", "", []) == .Check
+    assert standing("", 200, "Zugriff verweigert", "", []) == .Blocked
+}
+
+test "words of a guard on a page with links or a form are only words" {
+    let page = plain_page("Contact", 200, "Write to us, and prove you are human.", "", [])
+    assert standing_of(page) == .Check
+    page.links = 40
+    assert standing_of(page) == .Clear
+    page.links = 2
+    page.buttons = 5
+    assert standing_of(page) == .Clear
+}
+
+test "a refusal with a puzzle is for a person" {
+    assert standing("Antibot Captcha", 403, "Slide the slider to fit the puzzle piece", "", ["https://cdn.shop.example/abt/captcha_v15.js"]) == .Check
+    assert standing("Let's confirm you are human", 405, "Complete the security check before continuing.", "", ["https://1.token.awswaf.com/1/challenge.js", "https://1.captcha.awswaf.com/1/captcha.js"]) == .Check
+    let moved = plain_page("Shop", 200, "Need help? Please try again later.", "", [])
+    assert standing_of(moved) == .Clear
+    moved.address = "https://shop.example/verify/captcha?next=1"
+    assert standing_of(moved) == .Check
+    // This guard loads a script from a site with the word in its name before it knows.
+    assert standing("shop.example", 403, "", "", ["https://ct.captcha-delivery.com/c.js"]) == .Blocked
 }
 
 test "a host is read from an address and nothing else is" {

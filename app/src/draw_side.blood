@@ -4,8 +4,10 @@ namespace botbox
 fn draw_side(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<Msg>) {
     let width = layout.side_w
     botbox.widgets.at(mut v, "side-bar", layout.side_x, 0.0, width, TOPBAR) { mut v => draw_side_bar(app, bot, width, mut v) }
-    botbox.widgets.at(mut v, "side-place", layout.side_x, TOPBAR, width, app.size.h - TOPBAR) { mut v =>
-        v.scroll("side", ui.Box { w: .Fixed(width), h: .Fill, gap: SECTION_SPACE, pad: ui.Insets { left: 0.0, top: botbox.theme.GAP_1, right: 0.0, bottom: SECTION_SPACE } }) { mut v =>
+    // Wider than what is in it, or the ring of the keyboard would be cut at both sides.
+    let out = botbox.theme.GAP_1
+    botbox.widgets.at(mut v, "side-place", layout.side_x - out, TOPBAR, width + 2.0 * out, app.size.h - TOPBAR) { mut v =>
+        v.scroll("side", ui.Box { w: .Fixed(width + 2.0 * out), h: .Fill, gap: SECTION_SPACE, pad: ui.Insets { left: out, top: botbox.theme.GAP_1, right: out, bottom: SECTION_SPACE } }) { mut v =>
             if app.browser() is .Some(browser) { draw_live(app, browser, width, mut v) } else { draw_nap(app, bot, width, mut v) }
             // Whoever has the mouse looks at the page.
             if !app.control {
@@ -31,7 +33,7 @@ priv fn draw_side_bar(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View
             return
         }
         let asked = browser.asked is .Some(_) && !app.control
-        let words = if app.control { if browser.mine && !browser.busy { "You are driving. ${bot.name} waits." } else { "Yours in a moment" } } else if browser.asked is .Some(site) { "${botbox.bots.plain(site)} asks for you" } else { "${bot.name}'s browser" }
+        let words = if app.control { if browser.mine && !browser.busy { "You are driving. ${bot.name} waits." } else { "Yours in a moment" } } else if browser.asked is .Some(site) { botbox.bots.plain(site) } else { "${bot.name}'s browser" }
         botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { weight: if app.control { .Semibold } else { .Regular }, color: if app.control { colors.ink } else if asked { colors.info } else { colors.dim }, max_w: width - if asked { SIDE_BUTTONS } else { SIDE_BUTTON } })
         v.spacer("space", .Fill, .Fixed(0.0))
         if asked { botbox.widgets.button(mut v, kit, "skip", botbox.widgets.Button { label: SKIP, kind: .Ghost }, .Skip { bot: bot.id.clone(), browser: browser.name.clone() }) }

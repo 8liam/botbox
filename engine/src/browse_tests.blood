@@ -12,16 +12,17 @@ priv const FAKE_BROWSER: str = """
         if name == "browser_evaluate":
             said = "### Result\\n" + (pages.pop(0) if len(pages) > 1 else pages[0]) + "\\n### Page\\n"
         else:
-            said = {"browser_navigate": "went there", "browser_snapshot": "the tree"}.get(name, "")
+            said = {"browser_navigate": "### Page\\n- Page URL: x\\n### Events\\n- went there", "browser_snapshot": "the tree"}.get(name, "")
+            if name == "browser_click": said = "clicked " + asked["params"]["arguments"].get("target", "")
         result = {"content": [{"type": "text", "text": said}], "isError": name == "browser_click"}
         if asked["method"] == "tools/list":
-            result = {"tools": [{"name": "browser_click"}, {"name": "browser_take_screenshot"}]}
+            result = {"tools": [{"name": "browser_click"}, {"name": "browser_find", "old": 1}, {"name": "browser_take_screenshot"}]}
         print(json.dumps({"jsonrpc": "2.0", "id": asked["id"], "result": result}), flush=True)
 
     """
 
 priv fn page_words(status: u64, length: u64, sources: str) -> str {
-    "{\"address\":\"https://shop.example/a\",\"title\":\"\",\"status\":$status,\"text\":\"\",\"length\":$length,\"inner\":$sources,\"sources\":$sources}"
+    "{\"address\":\"https://shop.example/a\",\"title\":\"\",\"status\":$status,\"text\":\"\",\"length\":$length,\"inner\":$sources,\"sources\":$sources,\"lines\":[\"\\ue0000\\ue001 Arden Kettle | $$20\"],\"marks\":[[\"#kettle\",\"A /p/1 Arden Kettle\"]]}"
 }
 
 priv fn serve_one(client: std.os.Fd, pages: Vec<str>, asked: Vec<str>)
@@ -67,10 +68,12 @@ priv fn agent_hears(request: str, pages: Vec<str>, asked: Vec<str>) -> str
 
 priv fn step(tool: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"$tool\",\"arguments\":{}}}" }
 
-test "an open page reaches the agent as it is" {
+test "an open page reaches the agent as text" {
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let said = agent_hears(step("browser_navigate"), [page_words(200, 9000, "[]")], [])?
         assert said.contains("went there")
+        assert !said.contains("Page URL")
+        assert said.contains("[r1] Arden Kettle | $$20")
         assert !said.contains("State of the site")
     }
 }
@@ -78,7 +81,7 @@ test "an open page reaches the agent as it is" {
 test "a site that refuses once and opens after a reload is no news" {
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let said = agent_hears(step("browser_navigate"), [page_words(403, 0, "[]"), page_words(200, 9000, "[]")], [])?
-        assert said.contains("the tree")
+        assert said.contains("[r1] Arden Kettle")
         assert !said.contains("State of the site")
     }
 }
@@ -110,6 +113,9 @@ test "the agent gets no screenshots" {
         assert list.contains("browser_ask_person")
         assert list.contains("browser_click")
         assert !list.contains("browser_take_screenshot")
+        // The desk reads pages by itself, so its own words describe these tools.
+        assert list.contains("browser_search_sites")
+        assert !list.contains("\"old\"")
         let said = agent_hears(step("browser_take_screenshot"), [""], [])?
         assert said.contains("This tool is closed")
     }
@@ -118,7 +124,7 @@ test "the agent gets no screenshots" {
 test "a step that went wrong stays wrong when the page behind it opens" {
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let said = agent_hears(click(), [button_words("Next page", "[]"), page_words(403, 0, "[]"), page_words(200, 9000, "[]")], [])?
-        assert said.contains("the tree")
+        assert said.contains("[r1] Arden Kettle")
         assert said.contains("\"isError\":true")
     }
 }
@@ -160,7 +166,7 @@ test "a filled form does not go out before a person says so" {
         let id = if sending is .Some(known) { hex(digest_of(sending_text(known))) } else { "" }
         let said = agent_hears(click(), [words, page_words(200, 9000, "[]")], [id])?
         assert said.contains("Nothing was done")
-        assert !said.contains("the tree")
+        assert !said.contains("clicked")
     }
 }
 
@@ -177,5 +183,44 @@ test "an agent that floods the desk is cut off" {
         for _ in 0..MOST_WAITING + 1 { many.push("${step("browser_snapshot")}\n") }
         let heard: Result<str, std.sys.IoError> = try agent_hears(many, [page_words(200, 9000, "[]")], [])
         assert heard.is_err()
+    }
+}
+
+test "a ref becomes the way to its element, and the person's question is about that one" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let page = page_words(200, 9000, "[]")
+        let steps = "${step("browser_navigate")}\n${click().replace("e5", "r1")}"
+        let said = agent_hears(steps, [page.clone(), "{\"paths\":[\"#kettle\"]}", button_words("Next page", "[]"), page.clone()], [])?
+        assert said.contains("clicked #kettle")
+        let words = button_words("Delete everything", "[]")
+        let sending = sending_of(std.json.Value.parse(words) ?? std.json.Value.Null)
+        let id = if sending is .Some(known) { hex(digest_of(sending_text(known))) } else { "" }
+        let held = agent_hears(steps, [page.clone(), "{\"paths\":[\"#kettle\"]}", words, page.clone()], [id])?
+        assert held.contains("Nothing was done")
+        assert !held.contains("clicked")
+    }
+}
+
+test "a ref that was never given, or whose element is gone, clicks nothing" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let page = page_words(200, 9000, "[]")
+        let never = agent_hears(click().replace("e5", "r1"), [page.clone()], [])?
+        assert never.contains("not on the page any more")
+        assert !never.contains("clicked")
+        let gone = agent_hears("${step("browser_navigate")}\n${click().replace("e5", "r1")}", [page.clone(), "{\"paths\":[\"\"]}", page.clone()], [])?
+        assert gone.contains("not on the page any more")
+        assert !gone.contains("clicked")
+    }
+}
+
+test "only web addresses are opened side by side" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        for address in ["file:///etc/passwd", "chrome://settings", "javascript:alert(1)", "shop.example", ""] {
+            let said = agent_hears(step("browser_read_pages").replace("\"arguments\":{}", "\"arguments\":{\"urls\":[\"https://shop.example/a\",${quote(address)}]}"), [page_words(200, 9000, "[]")], [])?
+            assert said.contains("whole addresses")
+        }
+        let read = agent_hears(step("browser_read_pages").replace("\"arguments\":{}", "\"arguments\":{\"urls\":[\"https://shop.example/a\"]}"), [page_words(200, 9000, "[]")], [])?
+        assert read.contains("== 1.")
+        assert read.contains("Arden Kettle | $$20")
     }
 }
