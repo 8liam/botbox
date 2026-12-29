@@ -1,0 +1,37 @@
+# Builds the program that steers Chrome in the machine and puts it in a release of that name.
+# The name and the checksum then go into scripts/get-bloodwright.sh.
+name: Bloodwright
+
+on:
+  workflow_dispatch:
+    inputs:
+      name:
+        description: Name of the release, such as bloodwright-0.1.3-1
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04-arm
+    # Its clang is the one of the machine, so a build there gives the same bytes.
+    container: ubuntu:26.04
+    timeout-minutes: 15
+    steps:
+      - name: Install the tools
+        run: apt-get update -qq && apt-get install -qq --yes --no-install-recommends ca-certificates clang curl gh git libc6-dev lld >/dev/null
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: bash engine/bloodwright/build.sh "$RUNNER_TEMP"
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.name }}
+        run: |
+          gh release create "$NAME" "$RUNNER_TEMP/bloodwright-linux-arm64.tar.gz" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title "$NAME" \
+            --notes "The program that steers Chrome in a bot's machine, built by engine/bloodwright/build.sh. The app fetches it by itself."
