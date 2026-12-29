@@ -1,0 +1,77 @@
+# Checks each pull request and each push to main, and keeps the app that it built for a few days.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The same version as in engine/package.blood and app/workspace.blood.
+  BLOOD_VERSION: 0.0.26
+  BLOOD_SHA256: d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
+
+jobs:
+  diff:
+    name: Nothing private in the diff
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Look at the added lines and files
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A new or rewritten branch has no commit to compare with.
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || BASE=$(git rev-parse HEAD^)
+          bash scripts/check-diff.sh "$BASE"
+
+  app:
+    name: Check, test and bundle
+    # Apple silicon, and the oldest macOS that the app runs on.
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # No caches: the download takes seconds, and a build from nothing is quicker than restoring one.
+      - name: Get Blood
+        run: |
+          archive="blood-$BLOOD_VERSION-macos-arm64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl --fail --silent --show-error --location --retry 3 --output "$archive" \
+            "https://github.com/anomalyco/blood/releases/download/v$BLOOD_VERSION/$archive"
+          echo "$BLOOD_SHA256  $archive" | shasum -a 256 --check --strict
+          mkdir blood
+          tar -xzf "$archive" -C blood
+          echo "$PWD/blood" >>"$GITHUB_PATH"
+
+      - name: Check, lint and test
+        run: bash scripts/check.sh
+
+      - name: Make the bundle
+        run: |
+          bash scripts/bundle-macos.sh
+          # An artifact loses the right to run a file, so the app goes in as a zip.
+          ditto -c -k --keepParent build/Botbox.app build/Botbox.zip
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Botbox-${{ github.sha }}
+          path: build/Botbox.zip
+          compression-level: 0
+          retention-days: 5
+          if-no-files-found: error
