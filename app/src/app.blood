@@ -690,5 +690,5 @@ fn age(at: i64, now: i64) -> str {
 
 fn took(since: i64, now: i64) -> str {
     let seconds = std.num.max(now - since, 0) / 1_000_000_000
-    if seconds < 60 { "${seconds}s" } else { "${seconds / 60}m ${seconds % 60}s" }
+    if seconds < 60 { "${seconds}s" } else if seconds >= 3_600 { "${seconds / 3_600}h ${seconds % 3_600 / 60}m" } else { "${seconds / 60}m ${seconds % 60}s" }
 }
