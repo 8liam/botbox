@@ -24,8 +24,7 @@ priv fn owner_of(host: str) -> str {
     let numbers = true
     for byte in bytes { numbers = numbers && (std.text.is_ascii_digit(byte) || byte == '.' || byte == ':') }
     if numbers { return host.clone() }
-    let names = host.split(":")[0].split(".")
-    if names.len() < 2 { host.clone() } else { "${names[names.len() - 2]}.${names[names.len() - 1]}" }
+    if host.contains(".") { family_of(host.split(":")[0]) } else { host.clone() }
 }
 
 /// Scripts, styles and pictures bring no text by themselves, and the page is asked about its scripts.

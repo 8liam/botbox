@@ -168,6 +168,9 @@ priv fn shows_places(lines: Vec<str>) -> bool {
 /// Whether the reader told a list of boxes to tick in this one line.
 priv fn is_boxes(line: str) -> bool { line.starts_with("(") && line.contains(" boxes to tick") }
 
+/// Whether this line has something that can be filled in or chosen.
+priv fn is_filled_in(line: str) -> bool { line.contains(" field \"") || line.contains(" choice \"") }
+
 /// The lines that fit the question best, and how many were left out. The order is that of the page,
 /// but things with a price stand last, the best and cheapest first. None when no line fits.
 priv fn best_lines(sheet: Sheet, about: str, room: u64) -> Option<(Vec<u64>, u64)> {
@@ -178,7 +181,7 @@ priv fn best_lines(sheet: Sheet, about: str, room: u64) -> Option<(Vec<u64>, u64
         let is_thing = line.starts_with("- ")
         let score = if is_thing { score_of(line, wants) } else { paragraph_score(line, wants) }
         // What can be filled in or chosen, and the ends of a column that was asked for, are part of every answer.
-        let is_field = sheet.lines[at].contains(" field \"") || sheet.lines[at].contains(" choice \"") || line.starts_with(COLUMN_WORDS)
+        let is_field = is_filled_in(sheet.lines[at]) || line.starts_with(COLUMN_WORDS)
         if score == 0 && !is_field { continue }
         picks.push(Pick { at, score: if score == 0 { 1 } else { score }, cents: if is_thing { sheet.prices[at] } else { 0 }, gone: is_thing && is_sold_out(line) })
     }
@@ -187,6 +190,13 @@ priv fn best_lines(sheet: Sheet, about: str, room: u64) -> Option<(Vec<u64>, u64
     let size: u64 = 0
     let kept: Vec<Pick> = []
     for pick in picks {
+        let bytes = with_places(bare_line(sheet.lines[pick.at]), false).len() + 1
+        if !is_filled_in(sheet.lines[pick.at]) || size + bytes > std.num.min(FIELDS_ROOM, room) { continue }
+        size += bytes
+        kept.push(pick)
+    }
+    for pick in picks {
+        if kept.any({ one => one.at == pick.at }) { continue }
         size += with_places(bare_line(sheet.lines[pick.at]), false).len() + 1
         if !kept.is_empty() && size > room { break }
         kept.push(pick)
@@ -216,6 +226,26 @@ priv fn best_lines(sheet: Sheet, about: str, room: u64) -> Option<(Vec<u64>, u64
     .Some((all, left))
 }
 
+/// Where the lines behind a window over the page begin, or 0 without one, and the room for that window. It gets
+/// little when it can hardly be what the agent is at: a notice about cookies, or one that wants a mail address.
+priv fn behind_front(sheet: Sheet, wants: Vec<Want>) -> (u64, u64) {
+    if sheet.lines.is_empty() || !sheet.lines[0].starts_with(FRONT_WORDS) { return (0, 0) }
+    let has_field = false
+    let said: Vec<str> = []
+    for at in 1..sheet.lines.len() {
+        let line = sheet.lines[at]
+        if line == BEHIND_WORDS {
+            let words = plain_words(std.text.join(said, " "))
+            let found: u64 = 0
+            for want in wants { if has_word(words, want.word, want.exact) { found += 1 } }
+            return (at, if has_field || found >= FRONT_LEAST_WORDS { FRONT_ROOM } else { FRONT_LEAST_ROOM })
+        }
+        has_field = has_field || is_filled_in(line) && !std.text.lower(line).contains("mail")
+        said.push(with_places(bare_line(line), false))
+    }
+    (0, 0)
+}
+
 /// What the agent hears of a page when it said what it wants to know. A page that is short anyway comes
 /// whole.
 priv fn answer_about(mut view: View, sheet: Sheet, about: str, room: u64) -> str {
@@ -223,6 +253,13 @@ priv fn answer_about(mut view: View, sheet: Sheet, about: str, room: u64) -> str
     for line in sheet.lines { size += line.len() }
     if about.trim() == "" || size <= SMALL_PAGE_BYTES { return lines_text(mut view, sheet, 0, PAGE_ROOM, PAGE_REST) }
     let wants = weighed(sheet.lines, about)
+    let (behind, front_room) = behind_front(sheet, wants)
+    if behind > 0 {
+        let front = Sheet { lines: sheet.lines[0..behind].to_vec(), prices: sheet.prices[0..behind].to_vec(), ..sheet.clone() }
+        let rest = Sheet { lines: sheet.lines[behind + 1..].to_vec(), prices: sheet.prices[behind + 1..].to_vec(), ..sheet.clone() }
+        let first = lines_text(mut view, front, 0, front_room, PAGE_REST)
+        return "$first\n$BEHIND_WORDS\n${answer_about(mut view, rest, about, std.num.max(room.saturating_sub(first.len()), FIELDS_ROOM))}"
+    }
     let told = Sheet { lines: [told_part(line, wants) for line in sheet.lines], ..sheet.clone() }
     let .Some((chosen, left)) = best_lines(told, about, room) else { return "(No line has these words. The page begins like this:)\n${lines_text(mut view, sheet, 0, room, PAGE_REST)}" }
     let lines: Vec<str> = [told.lines[at].clone() for at in chosen]

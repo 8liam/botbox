@@ -438,6 +438,28 @@ pub const DETAIL_ROW_LETTERS: u64 = 60
 /// have that name.
 pub const NAMED_LIMIT_NS: u64 = SECOND_NS
 pub const MAX_CHOICE_BYTES: u64 = 200
+/// What the browser server says when a field takes no text, when something else lies over an element, and
+/// when a click was done after all.
+pub const NOT_EDITABLE_WORDS: str = "not editable"
+pub const COVERED_WORDS: str = "intercepts pointer events"
+pub const CLICKED_WORDS: str = "click action done"
+pub const DISABLED_WORDS: str = ": disabled after"
+pub const CLOSE_KEY: str = "Escape"
+/// How long a page gets to open a field or a calendar, to page it, or to close it.
+pub const OPEN_LIMIT_NS: u64 = 3 * SECOND_NS
+/// How long one choice of a day may page a calendar.
+pub const DATE_LIMIT_NS: u64 = 60 * SECOND_NS
+/// How often a calendar is paged for one day at most.
+pub const MOST_DATE_PAGES: u64 = 24
+pub const MONTH_NAMES: [str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
+pub const MONTH_DAYS: [u64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+pub const YEAR_DAYS: u64 = 365
+/// How many digits the parts of a date have in a field of the browser itself.
+pub const DATE_SHAPE: [u64; 3] = [4, 2, 2]
+pub const DAY_NAMES: [str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+/// The name of a month or a day can be cut to this many letters, and a year has no less than four digits.
+pub const LEAST_NAME_LETTERS: u64 = 3
+pub const LEAST_YEAR: u64 = 1000
 pub const PAGE_OLD_MS: u64 = 3000
 /// How much of a page one answer holds, in bytes: of a page alone, and of each of several.
 pub const PAGE_ROOM: u64 = 8000
@@ -445,6 +467,14 @@ pub const SHARED_PAGE_ROOM: u64 = 4500
 /// The same for an answer to a question, and the size of a page that comes whole all the same.
 pub const ABOUT_ROOM: u64 = 2400
 pub const SHARED_ABOUT_ROOM: u64 = 1400
+/// So much of that is for the fields of the page first, for long prose with the same words fills the rest.
+pub const FIELDS_ROOM: u64 = 600
+/// So much of it is for a window that lies over the page, for nothing behind it can be used.
+pub const FRONT_ROOM: u64 = 1500
+/// And so much when it seems to have nothing to do with the question, such as a notice about cookies.
+pub const FRONT_LEAST_ROOM: u64 = 300
+/// So many of the words have to stand in a window before it counts as what was asked for.
+pub const FRONT_LEAST_WORDS: u64 = 2
 /// So much of a page is told when the search of its site gave nothing.
 pub const LOST_PAGE_ROOM: u64 = 700
 pub const SMALL_PAGE_BYTES: u64 = 2000
@@ -480,6 +510,22 @@ pub const SEARCH_WAIT_MS: u64 = 6000
 /// Sites whose search is remembered, and the longest address of one.
 pub const MOST_WAYS: u64 = 200
 pub const LONGEST_WAY: u64 = 500
+/// Forms whose way to the answer a bot keeps, and how many of them it hears of when it opens a site.
+pub const MOST_FORM_WAYS: u64 = 50
+pub const MOST_FORM_HINTS: u64 = 2
+/// What was entered in such a form: how many things, and how long one may be. Anything longer is a message.
+pub const MOST_ENTRIES: u64 = 10
+pub const MOST_CLICKED: u64 = 20
+/// Airports and cities have codes of so many letters.
+pub const CODE_LETTERS: u64 = 3
+pub const LONGEST_ENTRY: u64 = 60
+pub const SHORTEST_ENTRY: u64 = 3
+/// So many digits that are no day can be a phone number.
+pub const PHONE_DIGITS: u64 = 8
+/// In an address, so many digits in a row are a time or a number of a visit, and a run of letters and
+/// digits this long is a mark that a site made up.
+pub const STAMP_DIGITS: u64 = 13
+pub const OPAQUE_BYTES: u64 = 6
 /// How long the same site does not ask again, and how many sites may ask in that time. The machine
 /// cannot flood the person.
 pub const ASK_REST_NS: u64 = 3600 * SECOND_NS

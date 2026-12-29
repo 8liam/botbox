@@ -244,3 +244,22 @@ test "a list goes on only when there is another page after the last one that was
         assert goes.contains("the list goes on after them")
     }
 }
+
+test "suggestions that all fit are told by their full words" {
+    provide { std.sys.SystemProcess } {
+        let page = "for (const [id, words, label] of [['one', 'Sydney Airport SYD', ''], ['two', 'Sydney Central, New South Wales', ''], ['three', 'Sydney', 'Sydney, Nova Scotia, Canada']]) { const one = make('li', { id, role: 'option', ...(label ? { 'aria-label': label } : {}) }, words); body.children.push(one); one.parentElement = body; }"
+        // By name of the choice, and by a click on its words.
+        for (kind, words) in [(OFFER_KIND, "syd"), (LINK_KIND, "syd")] {
+            let answer = found_by(page, kind, words)?
+            assert number_at(answer, "count") == 3
+            assert all_words(answer, "names") == ["Sydney Airport SYD", "Sydney Central, New South Wales", "Sydney (Sydney, Nova Scotia, Canada)"]
+        }
+    }
+}
+
+test "a ref with the words behind it is still that ref" {
+    let .Ok(deed) = deed_from("{\"do\":\"click\",\"on\":\"[r12] Search flights\"}")? else { fail Problem { text: "no step" } }
+    assert deed.words == "" && deed.arguments.contains("\"r12\"")
+    let .Ok(named) = deed_from("{\"do\":\"click\",\"on\":\"[Sale] Search\"}")? else { fail Problem { text: "no step" } }
+    assert named.words == "[Sale] Search"
+}

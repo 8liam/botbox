@@ -117,6 +117,17 @@ priv const WAYS: str = r#"
   };
   // A page can lay a copy of a field over the field while it is filled in, and then the copy is meant.
   const uppermost = list => { if (list.length < 2 || !list.every(isTyped)) return list; const free = list.filter(one => !isCovered(one)); return free.length === 1 ? free : list; };
+  // A window of the page that shuts all behind it, such as the form of a booking, is what the page is about.
+  const deep = (root, what, found = []) => { for (const one of root.querySelectorAll('*')) { if (one.matches(what)) found.push(one); if (one.shadowRoot) deep(one.shadowRoot, what, found); } return found; };
+  const isUpper = one => {
+    const box = one.getBoundingClientRect(), x = (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2, y = (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) / 2;
+    if (!canBeSeen(one) || box.width < 200 || box.height < 100) return false;
+    let hit = document.elementFromPoint(x, y);
+    while (hit && hit.shadowRoot && hit.shadowRoot.elementFromPoint(x, y) && hit.shadowRoot.elementFromPoint(x, y) !== hit) hit = hit.shadowRoot.elementFromPoint(x, y);
+    for (let at = hit; at; at = at.assignedSlot || at.parentElement || at.getRootNode().host) if (at === one) return true;
+    return false;
+  };
+  const overPage = () => deep(doc, '[aria-modal=true],dialog:modal').filter(isUpper).pop() || null;
   // A dialog that shuts all that lies behind it.
   let modal;
   // The part of the page around it that takes no clicks and no keys now, or null.
@@ -287,8 +298,11 @@ async () => {
     return number ? `${number[1]} stars` : word && !/\d/.test(said) ? `${['one', 'two', 'three', 'four', 'five'].indexOf(word[0].toLowerCase()) + 1} stars` : said;
   };
 
+  const over = given.all || isFile ? null : overPage();
+
   // What a place says, in one piece. `out` gets texts and breaks.
   const say = (node, out, way) => {
+    if (node === over && !way.over) return;
     if (node.nodeType === 3) {
       const text = node.data.replace(/[\s\u00a0\u202f\u200b\ue000-\ue004]+/g, ' ');
       if (text) out.push(way.struck && text.trim() ? { struck: text.trim() } : text);
@@ -410,22 +424,27 @@ async () => {
   // One of several boxes of the same make, such as the things in a shop. It becomes one line.
   const makes = new Map();
   const makeOf = one => one.tagName + '.' + [...one.classList].slice(0, 2).join('.');
+  // How much a box says, with the parts that a page keeps in a tree of their own, such as a whole form.
+  const saysIn = one => clean(one.innerText).length + [one, ...one.querySelectorAll('*')].filter(host => host.shadowRoot).flatMap(host => [...host.shadowRoot.children]).filter(kid => !/^(STYLE|SCRIPT|LINK|TEMPLATE)$/.test(kid.tagName) && isShown(kid)).reduce((sum, kid) => sum + saysIn(kid), 0);
   const isItem = one => {
     const near = one.parentElement;
     if (!near || one.tagName === 'P' || one.tagName === 'SECTION' && !one.querySelector('a[href]')) return false;
-    if (one.tagName === 'LI' || one.tagName === 'ARTICLE') return clean(one.innerText).length < 700 && !one.querySelector('li li,table');
+    if (one.tagName === 'LI' || one.tagName === 'ARTICLE') return saysIn(one) < 700 && !one.querySelector('li li,table');
     if (!makes.has(near)) {
       const all = new Map();
       for (const kid of near.children) if (isShown(kid)) all.set(makeOf(kid), (all.get(makeOf(kid)) || 0) + 1);
       makes.set(near, all);
     }
     if ((makes.get(near).get(makeOf(one)) || 0) < 3) return false;
-    const text = clean(one.innerText);
-    return text.length > 0 && text.length < 700 && !!one.querySelector('a[href],button') && linksIn(one).length < 12;
+    const count = saysIn(one);
+    return count > 0 && count < 700 && !!one.querySelector('a[href],button') && linksIn(one).length < 12;
   };
 
   const all = [];
-  if (isFile) all.push(...(await fileLines()).flatMap(line => [line, BREAK])); else if (doc.body) say(doc.body, all, {});
+  if (isFile) all.push(...(await fileLines()).flatMap(line => [line, BREAK])); else if (doc.body) {
+    if (over) { all.push(BREAK, { desk: `FRONT_WORDS${over.getAttribute('aria-label') || namedBy(over) ? ': ' + clean(over.getAttribute('aria-label') || namedBy(over)).slice(0, 80) : ''}` }, BREAK); say(over, all, { over: true, inMain: true }); all.push(BREAK, { desk: 'BEHIND_WORDS' }, BREAK); }
+    say(doc.body, all, {});
+  }
   // From here on it is about lines: texts between two breaks.
   const rows = [[]];
   for (const part of all) if (part === BREAK) { if (rows[rows.length - 1].length) rows.push([]); } else rows[rows.length - 1].push(part);
@@ -440,11 +459,13 @@ async () => {
   const samePage = href => href.includes('#') && href.split('#')[0] === location.href.split('#')[0];
   let inText = 0;
   for (const row of rows) {
+    if (row[0] && row[0].desk) { lines.push('\ue005' + row[0].desk); continue; }
     let text = '';
     const isList = row[0] === '- ', places = new Map(), links = row.filter(part => part.goes);
     const plain = row.filter(part => typeof part === 'string' || part.struck).map(part => part.struck || part).join('').trim();
     const linked = links.map(part => part.words).join('');
     const isProse = !isList && plain.length > 60 && plain.length > linked.length;
+    const months = isList ? row.map(part => part.button && /^\d{1,2}(\D|$)/.test(part.words) && (clean(part.button.getAttribute('aria-label')).match(/\p{L}{3,}\.? [12]\d{3}\b/u) || [''])[0]).filter(Boolean) : [], calendars = new Set(months.length < 7 ? [] : months);
     const isMany = links.length > 5 && linked.length > plain.length * 3 && !money.test(linked);
     // Of several links to one place in a thing, the one with the most words speaks for all.
     for (const part of links) { const to = part.goes.href; if (!places.has(to) || places.get(to).words.length < part.words.length) places.set(to, part); }
@@ -469,7 +490,8 @@ async () => {
     text = row[0] && row[0].row ? text.split('\ue004').map(cell => tidy(cell) || '-').join(' | ') : tidy(text.replace(/^- /, ''));
     if (!text || /^[#_\s]+$/.test(text)) continue;
     if (/^[$\u00a3\u20ac]$/.test(lines[lines.length - 1] || '') && /^\d/.test(text)) lines[lines.length - 1] += text;
-    else lines.push((isList ? '- ' : '') + text);
+    // The days of a month say nothing without it, and its heading can stand somewhere else.
+    else lines.push((isList ? '- ' : '') + (calendars.size === 1 ? `${[...calendars][0]}: ` : '') + text.replaceAll('\ue005', ' '));
   }
   // Many short lines of the same kind become one: the names of a list, and boxes to tick.
   const short = line => {
@@ -492,6 +514,8 @@ async () => {
   if (leftOut.length) joinedLines.push(`(Left out: ${leftOut.slice(0, 6).join('; ')}. Only the tree shows them.)`);
   // A line has a length too.
   let shown = joinedLines.filter((line, at) => line !== joinedLines[at - 1]).flatMap(line => line.length <= 1500 ? [line] : line.match(/[^]{1,1400}(?=\s|$)|[^]{1,1400}/g).map(part => part.trim()));
+  // A heading of the page can have the words that only this reader may begin a line with.
+  shown = shown.map(line => line[0] === '\ue005' ? line.slice(1) : line.replace(/^(?:- )?(?:FRONT_WORDS|BEHIND_WORDS$)/, 'A heading of the page: $&'));
   if (given.find) {
     const words = clean(given.find.text || '').toLowerCase().split(' ').filter(Boolean), found = (given.find.regex || '').match(/^\/(.*)\/([a-z]*)$/);
     const pattern = given.find.regex ? new RegExp(found ? found[1] : given.find.regex, found ? found[2].replace(/[gy]/g, '') : 'i') : null;
@@ -620,7 +644,7 @@ priv fn go_script(address: str, text: str) -> str { "() => { location.href = ${q
 priv fn read_script(wanted: Wish) -> str {
     let find = if wanted.text == "" && wanted.regex == "" { "null" } else { "{\"text\":${quote(wanted.text)},\"regex\":${quote(wanted.regex)}}" }
     let given = "{\"quiet\":${if wanted.calm { PAGE_CALM_MS } else { PAGE_QUIET_MS }},\"most\":$PAGE_READ_MS,\"old\":$PAGE_OLD_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"links\":${wanted.links},\"calm\":${wanted.calm},\"others\":$PAGE_OTHERS_MS,\"enough\":$PAGE_ENOUGH_MS,\"file\":$PDF_LIMIT_MS,\"young\":${if wanted.calm { PAGE_YOUNG_MS } else { 0 }},\"about\":${quote(wanted.about)},\"all\":${wanted.all},\"refs\":${wanted.refs},\"lines\":$MOST_PAGE_LINES,\"find\":$find}"
-    READ_SCRIPT.replace("WAYS", WAYS).replace("CONTENT", CONTENT_SCRIPT).replace("COSTS", COSTS_SCRIPT).replace("PAGE", PAGE_QUESTION).replace("GIVEN", given)
+    READ_SCRIPT.replace("FRONT_WORDS", FRONT_WORDS).replace("BEHIND_WORDS", BEHIND_WORDS).replace("WAYS", WAYS).replace("CONTENT", CONTENT_SCRIPT).replace("COSTS", COSTS_SCRIPT).replace("PAGE", PAGE_QUESTION).replace("GIVEN", given)
 }
 
 /// A line of a page can hold everything but the start of a new line, of a word of the desk, and of a ref.
@@ -717,6 +741,10 @@ priv fn line_with_refs(mut view: View, sheet: Sheet, line: str) -> str {
     }
     text
 }
+
+/// How the reader begins what lies over the page, and what lies behind that.
+priv const FRONT_WORDS: str = "## Over the page, and to be used or closed first"
+priv const BEHIND_WORDS: str = "## Behind it"
 
 priv const PAGE_REST: str = "They begin at line AT. $CHAIN_TOOL with about and without steps finds lines by their words."
 
