@@ -446,8 +446,10 @@ async () => {
     heads.forEach((head, at) => {
       const name = head.toLowerCase();
       if (!at || name.length < 2 || !wants.some(word => word.startsWith(name) && name.length > 2 || name.split(' ').some(part => part.startsWith(word)))) return;
-      const all = rows.slice(1).filter(row => row.length === heads.length && /^[^\d-]{0,3}-?\d[\d,]*(\.\d+)?\D{0,6}$/.test(row[at])).map(row => [parseFloat(row[at].replace(/[^\d.-]/g, '')), `${row[0]} ${row[at]}`]).sort((one, other) => other[0] - one[0]);
-      if (all.length > rows.length / 2) facts.push(`(Column ${head} of the table, highest: ${all.slice(0, 3).map(one => one[1]).join(', ')}; lowest: ${all.slice(-3).reverse().map(one => one[1]).join(', ')}.)`);
+      const all = rows.slice(1).filter(row => row.length === heads.length && /^[^\d-]{0,3}-?\d[\d,]*(\.\d+)?\D{0,6}$/.test(row[at])).map(row => [parseFloat(row[at].replace(/[^\d.-]/g, '')), `${row[0]} ${row[at]}`, row[at].replace(/[\d.,\s-]/g, '')]).sort((one, other) => other[0] - one[0]);
+      // 500 ms are less than 1 s, so numbers with different units are left alone.
+      const units = new Set(all.map(one => one[2]));
+      if (units.size < 2 && all.length > rows.length / 2) facts.push(`(Column ${head} of the table, highest: ${all.slice(0, 3).map(one => one[1]).join(', ')}; lowest: ${all.slice(-3).reverse().map(one => one[1]).join(', ')}.)`);
     });
   }
   return { ...(PAGE)(), name: doc.title.slice(0, 300), lines: [...facts, ...shown], prices: [...facts, ...shown].map(costs), marks: kept, lowest };

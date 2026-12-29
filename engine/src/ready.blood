@@ -28,8 +28,6 @@ priv fn owner_of(host: str) -> str {
     if names.len() < 2 { host.clone() } else { "${names[names.len() - 2]}.${names[names.len() - 1]}" }
 }
 
-/// Reads the list of requests: `12. [GET] https://shop.example/prices => [200] OK`. One without an
-/// answer has no arrow.
 /// Scripts, styles and pictures bring no text by themselves, and the page is asked about its scripts.
 priv const QUIET_ENDS: [str; 12] = [".js", ".mjs", ".css", ".gif", ".png", ".jpg", ".jpeg", ".webp", ".avif", ".svg", ".woff2", ".woff"]
 
@@ -41,6 +39,8 @@ priv fn is_quiet_kind(line: str) -> bool {
     QUIET_ENDS.any({ end => path.ends_with(end) })
 }
 
+/// Reads the list of requests: `12. [GET] https://shop.example/prices => [200] OK`. One without an
+/// answer has no arrow.
 priv fn on_the_way(list: str, address: str) -> OnTheWay {
     let mine: Vec<str> = []
     let others: Vec<str> = []

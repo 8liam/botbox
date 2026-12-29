@@ -7,6 +7,7 @@ pub const CHAIN_TOOL: str = "browser_do"
 priv const DEEDS: [str; 15] = ["open", "click", "type", "choose", "key", "hover", "back", "wait", "script", "yes", "no", "tab", "requests", "request", "tree"]
 /// It works, but the list does not tell of it. A model that knows it waits after each step for nothing.
 priv const UNTOLD_DEED: str = "wait"
+priv const PERSON_BETWEEN: str = "a person used the browser meanwhile"
 priv const LINK_KIND: str = "press"
 priv const FIELD_KIND: str = "field"
 priv const LIST_KIND: str = "list"
@@ -312,6 +313,18 @@ priv fn lists_things(sheet: Sheet) -> bool {
     count >= LEAST_PRICED
 }
 
+/// What a person does between two steps of a chain.
+priv enum Between { Nobody, Person, Off }
+
+/// Lets a person who took control go before the next step, for a chain can be long. The agent can have
+/// called it off meanwhile, too.
+priv fn leave_gap(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, windows: std.sync.Mutex<Vec<Window>>) -> Between needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    if sitting.cancelled.contains(key) { return .Off }
+    end_step(windows, sitting.window)
+    if begin_step(windows, sitting.window, std.sys.Clock.now()) { return .Nobody }
+    if await_turn(client, mut child, mut sitting, key, windows)? { .Person } else { .Off }
+}
+
 /// Reads further pages of a list into the sheet: by the link to the next one, or by the button that
 /// brings more.
 priv fn read_further(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, mut sheet: Sheet, count: u64, about: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> str
@@ -324,9 +337,21 @@ priv fn read_further(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
             why = "the time is up"
             break
         }
+        match leave_gap(client, mut child, mut sitting, key, windows)? {
+            .Off => return ""
+            .Person => {
+                why = PERSON_BETWEEN.clone()
+                break
+            }
+            .Nobody => {}
+        }
         let ListWays { next, button, .. } = list_ways(client, mut child, mut sitting)?
         if next == "" && button == "" {
             why = "that is all of the list"
+            break
+        }
+        if next != "" && known_refusal(bot.folder, next)? is .Some(_) {
+            why = "the next page did not open"
             break
         }
         let deed = if next != "" { Deed { tool: "browser_navigate", arguments: "{\"url\":${quote(next)}}" } } else { Deed { tool: "browser_click", arguments: "{\"element\":\"more things\",\"target\":${quote(button)}}" } }
@@ -381,6 +406,20 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
     let wish = Wish { about: about.clone(), ..whole_page() }
     for at in 0..deeds.len() {
         let deed = deeds[at].clone()
+        if at > 0 {
+            match leave_gap(client, mut child, mut sitting, key, windows)? {
+                .Off => return .None
+                .Person => {
+                    // The page is no longer the one that the steps were made for.
+                    tale.page = .None
+                    tale.told = false
+                    tale.broken = PERSON_BETWEEN.clone()
+                    tale.parts.push("Step ${at + 1} of ${deeds.len()} was not done: $PERSON_BETWEEN. The steps before it are done.")
+                    break
+                }
+                .Nobody => {}
+            }
+        }
         // A page that was only opened is one that the agent wants to read, also when the next step leaves it.
         if at > 0 && deed.tool == "browser_navigate" && deeds[at - 1].tool == "browser_navigate" && tale.page is .Some(left) && left.standing != .Unread {
             let sheet = sheet_of(left.answer)
@@ -399,7 +438,7 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
             break
         }
     }
-    if tale.told && tale.page is .None { return .Some(answer_text(key, std.text.join(tale.parts, "\n"), tale.broken != "")) }
+    if tale.told && tale.page is .None && (tale.broken != "" || number_at(arguments, "more") == 0) { return .Some(answer_text(key, std.text.join(tale.parts, "\n"), tale.broken != "")) }
     let found = if tale.page is .Some(known) { known.clone() } else { read_ready(client, mut child, mut sitting, wish)? }
     if found.standing == .Unread {
         tale.parts.push(UNREAD_NOTE.clone())
