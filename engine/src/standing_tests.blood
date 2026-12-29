@@ -28,6 +28,12 @@ test "a site that is down for everybody is read, and a guard with the same statu
     assert standing("Shop", 200, "To continue, please click the “Continue shopping” button below.", "", []) == .Check
 }
 
+test "the number of a guard tells its refusal, whatever the shop writes around it" {
+    let sorry = "Oops! You have landed here by mistake. Reference Number: NUMBER Thanks for your patience."
+    assert standing("Processing", 0, sorry.replace("NUMBER", "0.3da82d17.1798547226.57174741"), "", []) == .Blocked
+    for other in ["1.2.3.4", "0.12345678.2027.12345678", "192.168.10.200", "0.3da82d17.1798547226"] { assert standing("Shop", 200, sorry.replace("NUMBER", other), "", []) == .Clear }
+}
+
 test "a page that looks at the browser is checking" {
     assert standing("Just a moment...", 403, VERIFYING, "", ["https://shop.example/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=1"]) == .Checking
     assert standing("", 200, "", "", ["https://shop.example/_Incapsula_Resource?SWJIYLWA=1"]) == .Checking

@@ -368,6 +368,11 @@ pub const GUARD_PAGE_LENGTH: u64 = 1500
 pub const DOWN_STATUS: u64 = 503
 pub const GUARD_PAGE_LINKS: u64 = 10
 pub const GUARD_PAGE_BUTTONS: u64 = 3
+/// The number under the refusal of a guard: how many parts it has, the fewest letters of its parts, and the
+/// digits of its time.
+pub const GUARD_NUMBER_PARTS: u64 = 4
+pub const GUARD_HEX_LETTERS: u64 = 5
+pub const GUARD_TIME_DIGITS: u64 = 10
 /// A page that still checks the browser after so long does not open by itself.
 pub const CHECKING_PATIENCE_SEC: u64 = 10
 /// Sites that refused. The first time a site is left alone for so long, and each further time for longer.
@@ -728,6 +733,8 @@ pub const APP_MEMORY_MB: u64 = 250
 pub const MOST_APP_CHOICES: u64 = 30
 /// The cells of a table that the agent hears of when they did not take what was typed.
 pub const MOST_CELLS_NAMED: u64 = 5
+/// How many lines of a page that a person opened go with one that the agent looked for.
+pub const HAND_LINES_NEAR: u64 = 10
 /// How near an app is whose name was given with what it is for. Lower numbers have the name itself.
 pub const MEANT_RANK: u64 = 2
 /// The parts of one field that a person sees before a step in an app, in letters.

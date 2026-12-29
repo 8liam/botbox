@@ -4,7 +4,7 @@ namespace botbox
 /// has no such tree. A part is a list: role, name, states, parts, and it knows what it lies in.
 priv const TRY_APPS: str = r#"
 import ast, hashlib, itertools, re, sys, time, types
-wanted = {"LONGEST", "EXACT", "GROWN", "PAGES", "SEARCHED", "ABOVE", "PRESSED", "WRITTEN", "CHOICES", "offices", "LISTED", "STARTS"}
+wanted = {"LONGEST", "EXACT", "GROWN", "PAGES", "SEARCHED", "ABOVE", "PRESSED", "WRITTEN", "CHOICES", "offices", "LISTED", "STARTS", "HAND_LINES", "HAND_DEPTH", "HAND_PARTS"}
 names = lambda one: {part.id for target in one.targets for part in ast.walk(target) if isinstance(part, ast.Name)}
 tree = ast.parse(sys.argv[1])
 tree.body = [one for one in tree.body if isinstance(one, ast.FunctionDef) or isinstance(one, ast.Assign) and names(one) & wanted]
@@ -16,6 +16,7 @@ class Part:
         for one in parts: one.above = self
         self.text, self.caret, self.marked, self.box = "", 0, 0, None
     def get_parent(self): return self.above
+    def get_name(self): return self.name
     def get_index_in_parent(self): return self.above.parts.index(self)
     def grab_focus(self): return False
     def clear_cache(self): pass
@@ -27,6 +28,7 @@ name_of = called
 def states_of(one): return True, one.states
 def children(one, most=600): return list(one.parts)[:most]
 def is_shown(one): return True
+def is_drawn(one): return "h" not in one.states
 def is_there(one): return True
 
 # The name of an app, alone or with what it is for.
@@ -200,6 +202,16 @@ assert goes_on(note) == ["more"]
 name = Part("entry", "Name", "fe")
 name.text = "a.csv"
 assert goes_on(name) == ["ctrl+a", "more"]
+# A page that a person opened by hand: a line for each block, and nothing out of a field.
+said = lambda text: Part("static", text)
+shop = Part("document web", "Shop", "", Part("heading", "Kettles", "", said("Kettles")),
+    Part("list item", "", "", said("Arden  "), Part("link", "Kettle", "", said("Kettle")), said("$"), said("12"), said(".99")), Part("link", "Basket"), Part("image", "a cat"),
+    Part("entry", "Search", "", said("typed by hand")), Part("combo box", "Size", "", said("XL")), Part("password text", "", "", said("hunter2")), Part("section", "", "e", said("a letter")), Part("section", "", "h", said("hidden")),
+    Part("table", "", "", Part("table row", "", "", Part("table cell", "", "", said("Red")), Part("table cell", "", "", said("$5")))),
+    Part("internal frame", "", "", Part("document web", "", "", Part("paragraph", "", "", said("In a frame")))))
+until = time.monotonic() + 20
+assert page_lines(shop) == (["Kettles", "Arden Kettle $12.99", "Basket", "Red", "$5", "In a frame"], True), page_lines(shop)
+assert page_lines(Part("document web", "", "", *[Part("paragraph", "", "", said(str(at))) for at in range(HAND_LINES + 1)]))[1] is False
 print("right")
 "#
 

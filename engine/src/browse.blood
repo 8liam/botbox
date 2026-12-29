@@ -29,7 +29,8 @@ priv const CHECK_NOTE: str = "\n$STATE_WORDS check\nThis page asks something tha
 /// How the browser server begins when a page asks something in a dialog.
 priv const DIALOG_WORDS: str = "### Modal state"
 priv const UNREAD_NOTE: str = "The page cannot be read. A dialog may be open: the steps yes and no of $CHAIN_TOOL answer it."
-priv const BLOCKED_NOTE: str = "\n$STATE_WORDS blocked\nThe site refused this browser, also after a reload. A person cannot change that. Take another route: a public interface or feed of the site, or another site that has the same. What a search engine says about this site is no such route. Say in the answer that this site refused."
+priv const BLOCKED_NOTE: str = "\n$STATE_WORDS blocked\nThe site refused this browser, also after a reload. Take another route: a public interface or feed of the site, or another site that has the same. What a search engine says about this site is no such route. If the task is about this very site, or no route gives what it needs, call $PERSON_TOOL with the address where the answer stands, such as the search of the site for the thing: the person can open it by hand, and you get its text. You may do so once after each message of the person, also when they opened one before. Else say in the answer that this site refused."
+priv const NOT_AGAIN: str = "Do not ask again. Take another route, or leave this site out and say so."
 
 priv const SIGN_IN_NOTE: str = "\n$STATE_WORDS sign-in\nThis page wants a user name and a password in the browser's own sign-in window. Botbox cannot fill in that window yet. This is no block: other pages of the site may open. Do not ask for the password, for it could not be used, not even from a card. Take another route, or tell the person that this page needs such a sign-in."
 
@@ -70,6 +71,8 @@ priv struct Sitting {
     typed: Vec<Typed> = []
     /// How many tabs there were after the last step, or 0 when nobody knows.
     tabs: u64 = 0
+    /// What the person opened by hand in place of the page that the browser shows.
+    copy: Option<HandCopy> = .None
 }
 
 priv fn new_sitting(window: str) -> Sitting {
@@ -621,9 +624,19 @@ priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     .Some("Nothing was done: the page changed after the person had said yes. Take a new snapshot.")
 }
 
-/// Asks the person and waits until the page opens, the person says no, or nobody comes.
-priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> str
+priv fn not_opened(declined: bool) -> str { "${if declined { "The person does not want to do this" } else { "Nobody answered" }}. $NOT_AGAIN" }
+
+/// Asks the person and waits until the page opens, the person says no, or nobody comes. A page that
+/// refuses this browser they can open in another one.
+priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, arguments: std.json.Value, bot: Bot, vault: std.sync.Mutex<Vault>, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> str
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if sitting.copy.clone() is .Some(copy) {
+        if copy_fits(copy, text_at(arguments, "page"), last_heard(vault)) && !was_held(windows, sitting.window) {
+            sitting.veil = veil_of(vault, std.sys.Clock.now())
+            return copy_text(covered_copy(sitting.veil, copy), text_at(arguments, "about"))
+        }
+        sitting.copy = .None
+    }
     if !await_turn(client, mut child, mut sitting, key_of(request), windows)? { return "" }
     show_browser(mut sitting, bot, windows)
     let settled: Result<Found, std.sys.IoError> = try settle_page(client, mut child, mut sitting, PAGE_QUESTION)
@@ -634,7 +647,13 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     if standing == .Clear { return "The page is open. Nobody was asked.\n${fresh_view(client, mut child, mut sitting, 0, bot.folder)?}" }
     if standing == .Unread { return "Nobody was asked, for this page cannot be read. A dialog may be open: the steps yes and no of $CHAIN_TOOL answer it." }
     if standing == .SignIn { return "Nobody was asked.$SIGN_IN_NOTE" }
-    if standing == .Blocked || site == "" { return "Nobody was asked, for a person cannot change this.$BLOCKED_NOTE" }
+    if site == "" { return "Nobody was asked, for this page is no site. $NOT_AGAIN" }
+    if standing == .Blocked {
+        // What the person wrote since the last time can be that they are there now.
+        if !may_ask_anew(asks, site, last_heard(vault), MOST_SITE_ASKS, std.sys.Clock.now()) { return "The person was asked to open $site already, or about many sites, and is not asked again before they write to you. $NOT_AGAIN" }
+        let address = hand_address([text_at(arguments, "page"), sitting.went.clone()], found.address)
+        return ask_by_hand(client, mut child, mut sitting, request, site, address, arguments, bot, vault, windows)?
+    }
     if !may_ask(asks, site, std.sys.Clock.now()) { return "The person was asked about $site already, or about many sites, and is not asked again now. Take another route, or leave this site out and say so." }
     note(bot.folder, "person asked about $site")?
     set_asked(windows, sitting.window, .Some(site.clone()))
@@ -655,7 +674,7 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     if opened { give_control(windows, sitting.window, "") }
     note(bot.folder, "person ${if opened { "opened" } else if declined { "declined" } else { "did not answer for" }} $site")?
     if opened { return "The person answered the check and the page is open.\n${fresh_view(client, mut child, mut sitting, 0, bot.folder)?}" }
-    "${if declined { "The person does not want to answer this check" } else { "Nobody answered" }}. Do not ask again. Take another route, or leave this site out and say so."
+    not_opened(declined)
 }
 
 /// An answer of the desk in the form of one of the browser.
@@ -755,6 +774,7 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     }
     if tool == "browser_evaluate" { sitting.scripted = true }
     if is_named(tool, MOVING_TOOLS) {
+        sitting.copy = .None
         sitting.went = if tool == "browser_navigate" { text_at(arguments, "url") } else { "" }
         if tool != "browser_press_key" { sitting.touched = if tool == "browser_click" || tool == "browser_type" { text_at(arguments, "target") } else { "" } }
     }
@@ -823,7 +843,7 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
         return
     }
     if tool == PERSON_TOOL {
-        let said = ask_person(client, mut child, mut sitting, request, bot, windows, asks)?
+        let said = ask_person(client, mut child, mut sitting, request, arguments, bot, vault, windows, asks)?
         if !sitting.cancelled.contains(key) { say_to_client(client, sitting.veil, answer_text(key, said, false))? }
         return
     }
