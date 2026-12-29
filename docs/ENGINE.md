@@ -189,7 +189,7 @@ A machine runs a browser and a shell, so botbox leaves out of its start what ser
 - Up to four browsers run at once. Each takes the first free profile and keeps it, so a price watch comes back to a shop as the same visitor.
 - No tool steers by screenshot. A picture costs thousands of tokens and says less than the text. Apps with a window are read as text too, see "Apps".
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
-- Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.
+- A price or a flight comes from the page of the shop or the airline itself. A search engine only finds pages. When a site refuses, the agent says so and looks at another one that has the same.
 
 ### What an errand costs
 
@@ -284,7 +284,13 @@ The agent talks to its browser through a desk on the Mac. After each step that c
 | blocked | a flat refusal | one reload, then other routes. The person is never asked, for there is nothing to do |
 | sign-in | the server wants a user name and a password in the browser's own window | the agent hears that the desk cannot fill that window. This is no refusal and is not remembered |
 
-Other routes are a public interface or feed of the site, a shopping search, and another shop. The desk asks the person about the same site once an hour, and about ten sites an hour at most. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
+Other routes are a public interface or feed of the site, and another site that has the same. What a search engine says about the site is none.
+
+A site that is down for everybody is no refusal. A long page with status 503 goes to the agent as it is, and when the search of a shop refuses, the agent also reads the shop's front page, where such a notice stands. In December 2026 Big W and Woolworths were down like this.
+
+Harvey Norman and Amazon refuse a Chrome that a program steers. The same Chrome in the same machine opened both when nobody steered it, and neither when botbox did, also not in a profile that a person had opened them with first.
+
+The desk asks the person about the same site once an hour, and about ten sites an hour at most. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
 
 The states are told apart by the status, the length of the text, the number of links and buttons, a box with a question that can be seen, and the addresses and words of known guards. The words are there in thirteen languages. A guard that is not known, answers with status 200 and uses none of these words looks like an ordinary page.
 
