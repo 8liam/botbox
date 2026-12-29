@@ -2,21 +2,29 @@
 // messages on, and settles what a site does before the agent hears of it.
 namespace botbox
 
-/// Steps that can lead to another page.
-priv const MOVING_TOOLS: [str; 11] = [
+/// Steps that can change the page or lead to another one.
+priv const MOVING_TOOLS: [str; 12] = [
     "browser_navigate", "browser_navigate_back", "browser_click", "browser_type", "browser_press_key", "browser_select_option", "browser_fill_form", "browser_tabs",
-    "browser_drag", "browser_handle_dialog", "browser_wait_for",
+    "browser_drag", "browser_handle_dialog", "browser_wait_for", "browser_hover",
 ]
+/// After these the page is another one for the agent, so it hears all of it.
+priv const OPENING_TOOLS: [str; 3] = ["browser_navigate", "browser_navigate_back", "browser_tabs"]
+/// What the desk does by itself.
+pub const READ_TOOL: str = "browser_snapshot"
+pub const FIND_TOOL: str = "browser_find"
+pub const PAGES_TOOL: str = "browser_read_pages"
+pub const SITES_TOOL: str = "browser_search_sites"
+priv const DESK_TOOLS: [str; 5] = [READ_TOOL, FIND_TOOL, PAGES_TOOL, SITES_TOOL, PERSON_TOOL]
 /// Pictures, free code past the desk, and files that would go to a site unseen.
 priv const CLOSED_TOOLS: [str; 4] = ["browser_take_screenshot", "browser_run_code_unsafe", "browser_file_upload", "browser_drop"]
 priv const PERSON_TOOL: str = "browser_ask_person"
-priv const PERSON_TOOL_TEXT: str = "{\"name\":\"browser_ask_person\",\"description\":\"Asks the person at the Mac to answer the check on the current page, and waits until it opens. Only for a page whose state is check, and only when no public interface, feed, shopping search or other shop gives what the task needs. Once for each site.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{}}}"
 /// Marks the desk's own questions. An answer to one never goes to the agent.
 priv const OWN_MARK: str = "botbox-"
 
 /// How a note about the state begins.
 priv const STATE_WORDS: str = "### State of the site:"
 priv const CHECK_NOTE: str = "\n$STATE_WORDS check\nThis page asks something that only a person can answer. Do not try to answer it. Take another route first: a public interface or feed of the site, a shopping search, another shop. If none gives what the task needs, call browser_ask_person once."
+priv const UNREAD_NOTE: str = "The page cannot be read. A dialog may be open: browser_handle_dialog answers it."
 priv const BLOCKED_NOTE: str = "\n$STATE_WORDS blocked\nThe site refused this browser, also after a reload. A person cannot change that. Take another route: a public interface or feed of the site, a shopping search, another shop."
 
 /// One agent and its browser, without the connection and the process.
@@ -34,10 +42,13 @@ priv struct Sitting {
     /// Requests that the agent called off.
     cancelled: Vec<str>
     questions: u64
+    view: View
+    /// Where a site searches itself, by its front page.
+    searches: Vec<(str, str)>
 }
 
 priv fn new_sitting(window: str) -> Sitting {
-    Sitting { window: window.clone(), from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), client_seen: 0, child_seen: 0, waiting: [], listing: [], cancelled: [], questions: 0 }
+    Sitting { window: window.clone(), from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), client_seen: 0, child_seen: 0, waiting: [], listing: [], cancelled: [], questions: 0, view: new_view(), searches: [] }
 }
 
 /// Takes the first whole line, or none. The part up to `seen` has no end of a line.
@@ -93,18 +104,20 @@ priv fn result_in(text: str) -> Option<std.json.Value> {
     try std.json.Value.parse(if stop is .Ok(end) { rest[0..end].trim().clone() } else { rest.trim().clone() })
 }
 
-priv fn page_in(text: str) -> Option<Page> { if result_in(text) is .Some(answer) { page_of(answer) } else { .None } }
+priv fn is_named(name: str, names: [str]) -> bool {
+    for one in names { if one == name { return true } }
+    false
+}
 
-/// The list of tools without the closed ones, and with the one that asks a person.
+/// The list of tools without the closed ones, and with those of the desk.
 priv fn open_tools(message: std.json.Value) -> str {
-    let list: Vec<str> = [PERSON_TOOL_TEXT.clone()]
+    let list: Vec<str> = []
+    for one in toolbox() { if is_named(one.name, DESK_TOOLS) { list.push(tool_text(one)) } }
     if message.get_view("result") is .Some(result) && result.get_view("tools") is .Some(tools) {
         for at in 0..tools.len() {
             let .Some(tool) = tools.at_view(at) else { continue }
             let name = text_at(tool, "name")
-            let open = true
-            for closed in CLOSED_TOOLS { open = open && name != closed }
-            if open { list.push(tool.encode()) }
+            if !is_named(name, CLOSED_TOOLS) && !is_named(name, DESK_TOOLS) { list.push(tool.encode()) }
         }
     }
     "{\"jsonrpc\":\"2.0\",\"id\":${key_of(message)},\"result\":{\"tools\":[${std.text.join(list, ",")}]}}"
@@ -195,10 +208,20 @@ priv fn ask_browser(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
     .None
 }
 
-priv fn look(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting) -> (Standing, str) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let .Some(answer) = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(PAGE_QUESTION)}}")? else { return (.Unread, "") }
-    let .Some(page) = page_in(text_of(answer)) else { return (.Unread, "") }
-    (standing_of(page), page.address)
+/// The page as one of the desk's scripts found it.
+priv struct Found {
+    standing: Standing
+    address: str
+    /// What the script answered, or null.
+    answer: std.json.Value
+    /// The page changed since the agent's step.
+    changed: bool
+}
+
+priv fn look(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, script: str) -> Found needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(script)}}")?
+    if said is .Some(message) && result_in(text_of(message)) is .Some(answer) && page_of(answer) is .Some(page) { return Found { standing: standing_of(page), address: page.address, answer: answer.clone(), changed: false } }
+    Found { standing: .Unread, address: "", answer: std.json.Value.Null, changed: false }
 }
 
 priv fn pause(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, span: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
@@ -213,54 +236,189 @@ priv fn reload(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitti
     if host_of(address) != "" { let _ = ask_browser(client, mut child, mut sitting, "browser_navigate", "{\"url\":${quote(address)}}")? }
 }
 
-/// Waits until the page has made up its mind. Answers its state, its address, and whether it
-/// changed since the agent's step.
-priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting) -> (Standing, str, bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let (standing, address) = look(client, mut child, mut sitting)?
-    if standing == .Unread {
+/// Waits until the page has made up its mind, and answers how the script finds it then.
+priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, script: str) -> Found needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let found = look(client, mut child, mut sitting, script)?
+    if found.standing == .Unread {
         // It may be between two pages.
         pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
-        let (next, place) = look(client, mut child, mut sitting)?
-        standing = next
-        address = place
-        if standing == .Unread { return (standing, address, false) }
+        found = look(client, mut child, mut sitting, script)?
     }
-    if standing == .Clear || standing == .Check { return (standing, address, false) }
+    if found.standing == .Unread || found.standing == .Clear || found.standing == .Check { return found }
     let started = std.sys.Clock.now()
     let reloaded = false
     while std.sys.Clock.now() - started < PAGE_LIMIT_NS {
         let late = std.sys.Clock.now() - started > PAGE_RELOAD_NS
-        if !reloaded && (standing == .Blocked || late) {
+        if !reloaded && (found.standing == .Blocked || late) {
             reloaded = true
-            reload(client, mut child, mut sitting, address)?
+            reload(client, mut child, mut sitting, found.address)?
         }
         pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
-        let (next, place) = look(client, mut child, mut sitting)?
-        standing = next
-        address = place
-        if standing == .Clear || standing == .Check || standing == .Unread || standing == .Blocked && reloaded { return (standing, address, true) }
+        found = look(client, mut child, mut sitting, script)?
+        found.changed = true
+        if found.standing == .Clear || found.standing == .Check || found.standing == .Unread || found.standing == .Blocked && reloaded { return found }
     }
     // A check that never ends by itself waits for a click.
-    (if standing == .Checking { .Check } else { standing }, address, true)
+    if found.standing == .Checking { found.standing = .Check }
+    found
 }
 
-priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    if ask_browser(client, mut child, mut sitting, "browser_snapshot", "{}")? is .Some(answer) { text_of(answer) } else { "" }
+priv fn note_state(folder: str, found: Found) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if found.standing == .Check || found.standing == .Blocked { note(folder, "page ${host_of(found.address)} is ${if found.standing == .Check { "a check" } else { "blocked" }}")? }
 }
 
-/// What the agent hears after its step.
-priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, answer: std.json.Value, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
-    let (standing, address, changed) = settle_page(client, mut child, mut sitting)?
-    if standing == .Check || standing == .Blocked { note(folder, "page ${host_of(address)} is ${if standing == .Check { "a check" } else { "blocked" }}")? }
+priv fn state_note(standing: Standing) -> str {
+    match standing {
+        .Check => CHECK_NOTE.clone()
+        .Blocked => BLOCKED_NOTE.clone()
+        .Clear | .Checking | .Unread => ""
+    }
+}
+
+/// The page as it stands, for the agent.
+priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, from: u64, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let found = settle_page(client, mut child, mut sitting, read_script(whole_page()))?
+    if found.standing == .Unread { return UNREAD_NOTE.clone() }
+    note_state(folder, found)?
+    let sheet = sheet_of(found.answer)
+    keep_seen(mut sitting.view, sheet)
+    "${page_text(mut sitting.view, sheet, from)}${state_note(found.standing)}"
+}
+
+/// What the agent hears after its step: what the browser server says beside the page, and the page.
+priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, tool: str, answer: std.json.Value, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let script = read_script(Wish { left: "", moved: true, all: false, refs: true, text: "", regex: "" })
+    let found = settle_page(client, mut child, mut sitting, script)?
+    if found.standing == .Unread { return answer.encode() }
+    let opens = is_named(tool, OPENING_TOOLS)
     // A step that went wrong stays wrong, also when the page behind it opened.
     let wrong = went_wrong(answer)
-    let view = if changed { fresh_view(client, mut child, mut sitting)? } else { "" }
-    let text = if !changed { text_of(answer) } else if wrong { "${text_of(answer)}\n$view" } else { view }
-    match standing {
-        .Clear | .Checking | .Unread => if changed { answer_text(key_of(answer), text, wrong) } else { answer.encode() }
-        .Check => answer_text(key_of(answer), "$text$CHECK_NOTE", wrong)
-        .Blocked => answer_text(key_of(answer), "$text$BLOCKED_NOTE", wrong)
+    if !opens && !wrong && tool != "browser_wait_for" && nothing_new(sitting.view, sheet_of(found.answer)) {
+        // The site may still be at it.
+        pause(client, mut child, mut sitting, STILL_PAUSE_NS)?
+        let later = look(client, mut child, mut sitting, script)?
+        if later.standing != .Unread { found = later }
     }
+    note_state(folder, found)?
+    let sheet = sheet_of(found.answer)
+    let news: Option<str> = if opens { .None } else { news_text(mut sitting.view, sheet) }
+    let view = if wrong && nothing_new(sitting.view, sheet) { "" } else if news is .Some(text) { text.clone() } else { page_text(mut sitting.view, sheet, 0) }
+    keep_seen(mut sitting.view, sheet)
+    answer_text(key_of(answer), "${"${other_words(text_of(answer))}\n$view".trim()}${state_note(found.standing)}", wrong)
+}
+
+/// Finds where the things behind these refs are now. None when one of them is gone.
+priv fn find_paths(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, refs: Vec<str>) -> Option<Vec<str>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(question) = aim_question(sitting.view, refs) else { return .None }
+    let .Some(message) = ask_browser(client, mut child, mut sitting, "browser_evaluate", question)? else { return .None }
+    let .Some(answer) = result_in(text_of(message)) else { return .None }
+    let .Some(list) = answer.get_view("paths") else { return .None }
+    let paths: Vec<str> = []
+    for at in 0..list.len() {
+        let path = if list.at_view(at) is .Some(one) { (one.as_str() ?? "").clone() } else { "" }
+        if path == "" { return .None }
+        paths.push(path)
+    }
+    if paths.len() == refs.len() { .Some(paths) } else { .None }
+}
+
+priv fn turn_tabs(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, action: str) -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let said = ask_browser(client, mut child, mut sitting, "browser_tabs", "{\"action\":$action}")?
+    if said is .Some(message) { tabs_in(text_of(message)) } else { (0, 0) }
+}
+
+/// Waits until the tab in front has left `left`, and reads what came.
+priv fn read_arrival(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, left: str, text: str) -> Found needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let script = read_script(Wish { left: left.clone(), moved: false, all: text != "", refs: false, text: text.clone(), regex: "" })
+    let started = std.sys.Clock.now()
+    let found = look(client, mut child, mut sitting, script)?
+    while (found.standing == .Unread || found.address == left) && std.sys.Clock.now() - started < SIDE_LIMIT_NS {
+        // Nobody sees the dialogs of a page that is only read.
+        if found.standing == .Unread { let _ = ask_browser(client, mut child, mut sitting, "browser_handle_dialog", "{\"accept\":false}")? }
+        pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
+        found = look(client, mut child, mut sitting, script)?
+    }
+    if found.standing == .Checking || found.standing == .Blocked { settle_page(client, mut child, mut sitting, script)? } else { found }
+}
+
+/// Where a site searches itself, if the desk has seen that.
+priv fn search_of(sitting: Sitting, front: str) -> str {
+    for (site, place) in sitting.searches { if site == front { return place.clone() } }
+    ""
+}
+
+/// Opens pages side by side, each in a tab of its own, reads them and closes them again. With
+/// `search` the addresses are front pages, and each site is searched for these words. `text` leaves
+/// only the lines with these words.
+priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, addresses: Vec<str>, search: str, text: str, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let (own, first) = turn_tabs(client, mut child, mut sitting, "\"list\"")?
+    let left: Vec<str> = []
+    for address in addresses {
+        let _ = turn_tabs(client, mut child, mut sitting, "\"new\"")?
+        let known = if search == "" { "" } else { search_of(sitting, address) }
+        let _ = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(go_script(if known == "" { address } else { known }, search))}}")?
+        left.push("about:blank")
+    }
+    let lost: Vec<u64> = []
+    for at in 0..addresses.len() {
+        if search == "" || search_of(sitting, addresses[at]) != "" { continue }
+        let _ = turn_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
+        let started = std.sys.Clock.now()
+        let place = ""
+        while place == "" && std.sys.Clock.now() - started < SIDE_LIMIT_NS {
+            let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(site_search_script(search))}}")?
+            if said is .Some(message) && result_in(text_of(message)) is .Some(answer) && text_at(answer, "address") != "about:blank" {
+                left[at] = text_at(answer, "address")
+                place = text_at(answer, "to")
+                break
+            }
+            pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
+        }
+        if place == "" { lost.push(at) } else { sitting.searches.push((addresses[at].clone(), place)) }
+    }
+    let parts: Vec<str> = []
+    for at in 0..addresses.len() {
+        let _ = turn_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
+        let found = read_arrival(client, mut child, mut sitting, if lost.contains(at) { "" } else { left[at].clone() }, if lost.contains(at) { "" } else { text.clone() })?
+        note_state(folder, found)?
+        let sheet = sheet_of(found.answer)
+        let page = match found.standing {
+            .Clear | .Checking => if lost.contains(at) { "The search of this site was not found. Open it with browser_navigate and type into its search field." } else { lines_text(mut sitting.view, sheet, 0, SHARED_PAGE_ROOM, "Open the page alone to read on.") }
+            .Check => "This page asks something that only a person can answer. Take another route."
+            .Blocked => "The site refused this browser. Take another route."
+            .Unread => "The page did not open."
+        }
+        parts.push("== ${at + 1}. ${if found.standing == .Unread { addresses[at].clone() } else { sheet_head(sheet) }}\n$page")
+    }
+    // Pages can have opened tabs of their own behind these.
+    let (_, count) = turn_tabs(client, mut child, mut sitting, "\"list\"")?
+    for back in 0..count - first { let _ = turn_tabs(client, mut child, mut sitting, "\"close\",\"index\":${count - 1 - back}")? }
+    let _ = turn_tabs(client, mut child, mut sitting, "\"select\",\"index\":$own")?
+    "${std.text.join(parts, "\n\n")}\n\n[These pages are closed again. browser_navigate opens one to use it.]"
+}
+
+/// What the desk reads for the agent. None when the step is the browser server's own.
+priv fn read_for_agent(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, tool: str, arguments: std.json.Value, folder: str) -> Option<str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let text = text_at(arguments, "text")
+    if tool == READ_TOOL && !wants_tree(arguments) { return .Some(fresh_view(client, mut child, mut sitting, number_at(arguments, "from"), folder)?) }
+    if tool == FIND_TOOL {
+        let regex = text_at(arguments, "regex")
+        if text == "" && regex == "" { return .Some("Say what to look for: text or regex.") }
+        let found = look(client, mut child, mut sitting, read_script(Wish { left: "", moved: false, all: true, refs: true, text, regex }))?
+        return .Some(if found.standing == .Unread { UNREAD_NOTE.clone() } else { lines_text(mut sitting.view, sheet_of(found.answer), 0, PAGE_ROOM, "Look for more words at once.") })
+    }
+    if tool == PAGES_TOOL {
+        let addresses = texts_at(arguments, "urls")
+        if addresses.is_empty() || addresses.any({ one => host_of("$one/") == "" }) { return .Some("urls has to be a list of whole addresses that begin with https:// or http://.") }
+        return .Some(read_side_by_side(client, mut child, mut sitting, addresses, "", text, folder)?)
+    }
+    if tool == SITES_TOOL {
+        let fronts: Vec<str> = []
+        for site in texts_at(arguments, "sites") { fronts.push(front_page(site)) }
+        if text == "" || fronts.is_empty() || fronts.contains("") { return .Some("sites has to be a list of hosts such as shop.example, and text says what to look for.") }
+        return .Some(read_side_by_side(client, mut child, mut sitting, fronts, text, "", folder)?)
+    }
+    .None
 }
 
 /// Tells the agent's program that the call is alive, if it wants to know.
@@ -328,11 +486,12 @@ priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
 priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> str
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     if !await_turn(client, mut child, mut sitting, key_of(request), windows)? { return "" }
-    let settled: Result<(Standing, str, bool), std.sys.IoError> = try settle_page(client, mut child, mut sitting)
+    let settled: Result<Found, std.sys.IoError> = try settle_page(client, mut child, mut sitting, PAGE_QUESTION)
     end_step(windows, sitting.window)
-    let (standing, address, _) = settled?
-    let site = host_of(address)
-    if standing == .Clear { return "The page is open. Nobody was asked.\n${fresh_view(client, mut child, mut sitting)?}" }
+    let found = settled?
+    let standing = found.standing
+    let site = host_of(found.address)
+    if standing == .Clear { return "The page is open. Nobody was asked.\n${fresh_view(client, mut child, mut sitting, 0, bot.folder)?}" }
     if standing == .Unread { return "Nobody was asked, for this page cannot be read. A dialog may be open: browser_handle_dialog answers it." }
     if standing == .Blocked || site == "" { return "Nobody was asked, for a person cannot change this.$BLOCKED_NOTE" }
     if !may_ask(asks, site, std.sys.Clock.now()) { return "The person was asked about $site already, or about many sites, and is not asked again now. Take another route, or leave this site out and say so." }
@@ -348,32 +507,63 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
             shown += 1
             show_progress(client, request, shown)?
         }
-        let (now, _) = look(client, mut child, mut sitting)?
-        opened = now == .Clear
+        opened = look(client, mut child, mut sitting, PAGE_QUESTION)?.standing == .Clear
     }
     let declined = !opened && !is_asked(windows, sitting.window)
     set_asked(windows, sitting.window, .None)
     if opened { give_control(windows, sitting.window, "") }
     note(bot.folder, "person ${if opened { "opened" } else if declined { "declined" } else { "did not answer for" }} $site")?
-    if opened { return "The person answered the check and the page is open.\n${fresh_view(client, mut child, mut sitting)?}" }
+    if opened { return "The person answered the check and the page is open.\n${fresh_view(client, mut child, mut sitting, 0, bot.folder)?}" }
     "${if declined { "The person does not want to answer this check" } else { "Nobody answered" }}. Do not ask again. Take another route, or leave this site out and say so."
 }
 
-/// Serves one step of the agent.
+/// Does one step, and answers what the agent hears. None when it called the step off.
+priv fn do_step(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let key = key_of(request)
+    if read_for_agent(client, mut child, mut sitting, tool, arguments, bot.folder)? is .Some(text) { return .Some(answer_text(key, text, false)) }
+    let line = request.encode()
+    let aimed = arguments.clone()
+    let refs = refs_in(arguments)
+    if !refs.is_empty() || tool == READ_TOOL {
+        let none: Vec<str> = []
+        let paths: Option<Vec<str>> = if refs.is_empty() { .Some(none) } else { find_paths(client, mut child, mut sitting, refs)? }
+        let .Some(known) = paths else { return .Some(answer_text(key, "Nothing was done: ${std.text.join(refs, ", ")} is not on the page any more. Read it again with browser_snapshot.", true)) }
+        let told = with_paths(arguments, refs, known)
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(told)
+        aimed = parsed ?? std.json.Value.Null
+        line = "{\"jsonrpc\":\"2.0\",\"id\":$key,\"method\":\"tools/call\",\"params\":${call_params(tool, told)}}"
+    }
+    // The question is about the very element that the step takes.
+    if sending_question(tool, aimed) is .Some(question) {
+        if hold_sending(client, mut child, mut sitting, request, question, bot, windows, asks)? is .Some(why) { return .Some(answer_text(key, why, true)) }
+    }
+    say_to_child(mut child, line)?
+    while !std.tasks.scope_cancelled() {
+        let .Some(answer) = pass_messages(client, mut child, mut sitting, key)? else {
+            // The browser says nothing more about a step that was called off.
+            if sitting.cancelled.contains(key) { return .None }
+            continue
+        }
+        let lists = tool == "browser_tabs" && text_at(arguments, "action") == "list"
+        return .Some(if is_named(tool, MOVING_TOOLS) && !lists { settled_answer(client, mut child, mut sitting, tool, answer, bot.folder)? } else { answer.encode() })
+    }
+    fail std.sys.io(.Denied, "the desk")
+}
+
+/// Serves one request of the agent.
 priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
     let tool = ""
-    let question: Option<str> = .None
+    let arguments = std.json.Value.Null
     if request.get_view("params") is .Some(params) {
         tool = text_at(params, "name")
-        if params.get_view("arguments") is .Some(arguments) { question = sending_question(tool, arguments) }
+        if params.get_view("arguments") is .Some(told) { arguments = told.to_owned() }
     }
-    for closed in CLOSED_TOOLS {
-        if tool == closed {
-            say_to_client(client, answer_text(key, "This tool is closed. Use browser_snapshot and browser_find to read a page. Files and free code do not go to sites from here.", true))?
-            return
-        }
+    if is_named(tool, CLOSED_TOOLS) {
+        say_to_client(client, answer_text(key, "This tool is closed. Use browser_snapshot and browser_find to read a page. Files and free code do not go to sites from here.", true))?
+        return
     }
     if tool == PERSON_TOOL {
         let said = ask_person(client, mut child, mut sitting, request, bot, windows, asks)?
@@ -382,28 +572,9 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
     }
     // A person who has control goes first.
     if !await_turn(client, mut child, mut sitting, key, windows)? { return }
-    let served: Result<(), std.sys.IoError> = try {
-        let held: Option<str> = if question is .Some(words) { hold_sending(client, mut child, mut sitting, request, words, bot, windows, asks)? } else { .None }
-        if held is .Some(why) {
-            if !sitting.cancelled.contains(key) { say_to_client(client, answer_text(key, why, true))? }
-        } else {
-            say_to_child(mut child, request.encode())?
-        }
-        while held is .None {
-            if std.tasks.scope_cancelled() { fail std.sys.io(.Denied, "the desk") }
-            let .Some(answer) = pass_messages(client, mut child, mut sitting, key)? else {
-                // The browser says nothing more about a step that was called off.
-                if sitting.cancelled.contains(key) { break }
-                continue
-            }
-            let moves = false
-            for moving in MOVING_TOOLS { moves = moves || tool == moving }
-            say_to_client(client, if moves { settled_answer(client, mut child, mut sitting, answer, bot.folder)? } else { answer.encode() })?
-            break
-        }
-    }
+    let done: Result<Option<str>, std.sys.IoError> = try do_step(client, mut child, mut sitting, request, tool, arguments, bot, windows, asks)
     end_step(windows, sitting.window)
-    if served is .Err(error) { fail error }
+    if done? is .Some(answer) && !sitting.cancelled.contains(key) { say_to_client(client, answer)? }
 }
 
 priv fn sit(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>)

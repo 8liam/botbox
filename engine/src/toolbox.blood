@@ -19,7 +19,7 @@ priv struct Tool {
     fields: Vec<Field>
 }
 
-priv const TARGET: str = "The ref of the element in the snapshot, such as e12, or a selector that fits only it"
+priv const TARGET: str = "The ref of the element, such as r12, or a selector that fits only it"
 priv const ELEMENT: str = "What the element is, in a few words"
 pub const SHELL_TOOL: str = "shell"
 pub const WRITE_TOOL: str = "write_file"
@@ -33,10 +33,12 @@ priv fn tool(name: str, about: str, fields: Vec<Field>) -> Tool { Tool { name: n
 /// Everything an agent on the Mac can do. All of it happens in the machine.
 priv fn toolbox() -> Vec<Tool> {
     [
-        tool("browser_navigate", "Opens an address in the browser and answers with a snapshot of the page.", [needs_field("url", .Text, "The address")])
+        tool("browser_navigate", "Opens an address and answers with the text of the page. What can be clicked or filled in has a ref such as [r12].", [needs_field("url", .Text, "The address")])
         tool("browser_navigate_back", "Goes back to the page before.", [])
-        tool("browser_snapshot", "Reads the accessibility tree of the page. Each element has a ref for the other tools.", [may_field("target", .Text, "Only the part below this element"), may_field("depth", .Number, "How deep to read")])
-        tool("browser_find", "Looks for words in the snapshot of the page and answers with the elements around them. Give text or regex.", [may_field("text", .Text, "Words to look for"), may_field("regex", .Text, "Or a pattern"), may_field("maxResults", .Number, "How many answers at most")])
+        tool(READ_TOOL, "Reads the open page again, or reads on in a long one.", [may_field("from", .Number, "The line to begin with"), may_field("tree", .Flag, "The raw tree of all elements instead. It is long, so only when the text lacks something"), may_field("target", .Text, "Only the tree below this element"), may_field("depth", .Number, "How deep to read the tree")])
+        tool(FIND_TOOL, "Looks for words in the whole open page, menus and footer too, and answers with the lines that have them. Give text or regex.", [may_field("text", .Text, "Words to look for"), may_field("regex", .Text, "Or a pattern")])
+        tool(PAGES_TOOL, "Opens up to $MOST_SIDE_PAGES pages at the same time and answers with the text of each. For comparing, and for pages behind a list.", [needs_field("urls", .Texts, "Their addresses"), may_field("text", .Text, "Only the lines with these words. All of the text if you do not say")])
+        tool(SITES_TOOL, "Searches up to $MOST_SIDE_PAGES sites at the same time, each with its own search, and answers with what each found: names, prices, links.", [needs_field("sites", .Texts, "Their hosts, such as shop.example"), needs_field("text", .Text, "What to look for, in few words")])
         tool("browser_click", "Clicks an element.", [needs_field("target", .Text, TARGET), may_field("element", .Text, ELEMENT), may_field("doubleClick", .Flag, "Clicks twice")])
         tool("browser_type", "Types text into a field.", [needs_field("target", .Text, TARGET), needs_field("text", .Text, "The text"), may_field("element", .Text, ELEMENT), may_field("submit", .Flag, "Presses Enter after it")])
         tool("browser_fill_form", "Fills several fields at once.", [needs_field("fields", .Fields, "The fields")])
@@ -76,18 +78,21 @@ priv fn kind_schema(kind: Kind) -> str {
     }
 }
 
+/// One tool as an agent program reads it.
+priv fn tool_text(one: Tool) -> str {
+    let fields: Vec<str> = []
+    let needed: Vec<str> = []
+    for field in one.fields {
+        fields.push("${quote(field.name)}:{${kind_schema(field.kind)},\"description\":${quote(field.about)}}")
+        if field.needed { needed.push(quote(field.name)) }
+    }
+    "{\"name\":${quote(one.name)},\"description\":${quote(one.about)},\"inputSchema\":{\"type\":\"object\",\"properties\":{${std.text.join(fields, ",")}},\"required\":[${std.text.join(needed, ",")}],\"additionalProperties\":false}}"
+}
+
 /// The list as the agent program asks for it.
 priv fn tool_list() -> str {
     let tools: Vec<str> = []
-    for one in toolbox() {
-        let fields: Vec<str> = []
-        let needed: Vec<str> = []
-        for field in one.fields {
-            fields.push("${quote(field.name)}:{${kind_schema(field.kind)},\"description\":${quote(field.about)}}")
-            if field.needed { needed.push(quote(field.name)) }
-        }
-        tools.push("{\"name\":${quote(one.name)},\"description\":${quote(one.about)},\"inputSchema\":{\"type\":\"object\",\"properties\":{${std.text.join(fields, ",")}},\"required\":[${std.text.join(needed, ",")}],\"additionalProperties\":false}}")
-    }
+    for one in toolbox() { tools.push(tool_text(one)) }
     "{\"tools\":[${std.text.join(tools, ",")}]}"
 }
 

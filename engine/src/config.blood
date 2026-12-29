@@ -82,7 +82,7 @@ pub const GUEST_DRIVER: str = "/usr/local/bin/botbox-bloodwright"
 pub const MAX_DRIVER_BYTES: u64 = 64000000
 /// How long a site may take to send its page, and how long the rest of a page is waited for after that.
 pub const NAVIGATION_LIMIT_MS: u64 = 60000
-pub const LOAD_PATIENCE_MS: u64 = 5000
+pub const LOAD_PATIENCE_MS: u64 = 1000
 /// Width and height of the screen that a browser has for itself, and its pictures in a second.
 pub const SCREEN_WIDTH: u64 = 1440
 pub const SCREEN_HEIGHT: u64 = 1000
@@ -292,6 +292,24 @@ pub const PAGE_RELOAD_NS: u64 = 15 * SECOND_NS
 pub const PAGE_LIMIT_NS: u64 = 45 * SECOND_NS
 /// How long the browser may take to answer the desk's own question.
 pub const QUESTION_LIMIT_NS: u64 = 60 * SECOND_NS
+/// A page is read once it stood still this long, and at the latest after the other time.
+pub const PAGE_QUIET_MS: u64 = 300
+pub const PAGE_READ_MS: u64 = 6000
+/// How much of a page one answer holds, in bytes: of a page alone, and of each of several.
+pub const PAGE_ROOM: u64 = 8000
+pub const SHARED_PAGE_ROOM: u64 = 4500
+pub const MOST_PAGE_LINES: u64 = 4000
+/// Refs that the desk remembers.
+pub const MOST_MARKS: u64 = 5000
+/// A step that seems to have done nothing gets this much more time.
+pub const STILL_PAUSE_NS: u64 = SECOND_NS
+/// Pages or sites that one step opens side by side, how long each may take to open once it is its
+/// turn, and how long the desk rests between two looks.
+pub const MOST_SIDE_PAGES: u64 = 4
+pub const SIDE_LIMIT_NS: u64 = 15 * SECOND_NS
+pub const SIDE_PAUSE_NS: u64 = SECOND_NS / 4
+/// How long a front page may take to show where it searches.
+pub const SEARCH_WAIT_MS: u64 = 6000
 /// How long the same site does not ask again, and how many sites may ask in that time. The machine
 /// cannot flood the person.
 pub const ASK_REST_NS: u64 = 3600 * SECOND_NS
