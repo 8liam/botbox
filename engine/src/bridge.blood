@@ -45,7 +45,8 @@ priv fn write_line(path: str, text: str) -> str {
 
 /// Prints how long the file is, and then the file, up to one byte more than may come over.
 priv fn read_line(path: str) -> str {
-    let script = "cd \"$$HOME/$DESK_FOLDER\" && [ -f \"$$1\" ] && stat -Lc %s -- \"$$1\" && head -c ${MOST_FILE_BYTES + 1} -- \"$$1\""
+    // Agents also name a file from the home folder.
+    let script = "cd \"$$HOME/$DESK_FOLDER\" && { [ -f \"$$1\" ] || set -- \"$${1#$DESK_FOLDER/}\"; } && [ -f \"$$1\" ] && stat -Lc %s -- \"$$1\" && head -c ${MOST_FILE_BYTES + 1} -- \"$$1\""
     "exec bash -c ${std.os.shell_quote(script)} bash ${std.os.shell_quote(path)}"
 }
 

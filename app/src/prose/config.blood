@@ -27,6 +27,8 @@ priv const CELL_PAD_Y: f32 = 7.0
 /// In the first row, which names the columns.
 priv const HEAD_PAD_Y: f32 = 9.0
 priv const CELL_MIN: f32 = 48.0
+/// Only words up to this width, or up to an equal share of the table, are kept whole. An address breaks.
+priv const CELL_WORD: f32 = 150.0
 /// Letters may reach over the edge by this much before a line breaks.
 priv const LINE_SLACK: f32 = 0.5
 

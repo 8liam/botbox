@@ -82,7 +82,7 @@ priv fn letters_of(runs: Vec<Run>) -> Vec<Letter> needs { Letters } {
         }
         if run.boxed { x += CODE_PAD }
         let stops = botbox.input.stops_between(run.text, 0, run.text.len())
-        let places = Letters.offsets(run.text, stops, run.font)
+        let places = places_of(run, stops)
         for at in 0..stops.len() - 1 {
             let (first, _) = ui.utf8_scalar(run.text, stops[at], run.text.len())
             letters.push(Letter { run: index, start: stops[at], end: stops[at + 1], left: x + places[at], right: x + places[at + 1], first })
@@ -91,6 +91,80 @@ priv fn letters_of(runs: Vec<Run>) -> Vec<Letter> needs { Letters } {
         if run.boxed { x += CODE_PAD }
     }
     letters
+}
+
+/// Where each letter begins and the last one ends, counted in the order in which they are read. The font
+/// gives places on the screen, and those of Arabic and Hebrew run to the left.
+priv fn places_of(run: Run, stops: Vec<u64>) -> Vec<f32> needs { Letters } {
+    if !has_leftward(run.text) { return Letters.offsets(run.text, stops, run.font) }
+    let places: Vec<f32> = [0.0]
+    let x: f32 = 0.0
+    let at: u64 = 0
+    while at + 1 < stops.len() {
+        // One stretch in one direction. What has none, such as a space, goes with the letters before it.
+        let way: Option<bool> = .None
+        let to = at
+        while to + 1 < stops.len() {
+            let (first, _) = ui.utf8_scalar(run.text, stops[to], run.text.len())
+            let next = way_of(first)
+            if way is .Some(_) && next is .Some(_) && next != way { break }
+            if next is .Some(_) { way = next }
+            to += 1
+        }
+        let from = stops[at]
+        let found = Letters.offsets(run.text[from..stops[to]].clone(), [stop - from for stop in stops[at..to + 1]], run.font)
+        for step in 1..found.len() {
+            x += std.f32.abs(found[step] - found[step - 1])
+            places.push(x)
+        }
+        at = to
+    }
+    places
+}
+
+/// Letters that are written to the left: Hebrew, Arabic and their kin.
+priv const LEFTWARD: [(u32, u32); 4] = [(0x0590, 0x08FF), (0xFB1D, 0xFDFF), (0xFE70, 0xFEFC), (0x10800, 0x10FFF)]
+
+/// True for a letter that is written to the left, false for another letter, and none for a sign or a digit.
+priv fn way_of(letter: u32) -> Option<bool> {
+    for (first, last) in LEFTWARD { if letter >= first && letter <= last { return .Some(true) } }
+    if letter >= 'A' && letter <= 'Z' || letter >= 'a' && letter <= 'z' || letter >= 0xC0 && letter < 0x2000 || letter >= 0x2C00 && letter < 0xFE00 { .Some(false) } else { .None }
+}
+
+priv fn has_leftward(text: str) -> bool {
+    let at: u64 = 0
+    while at < text.len() {
+        let (letter, size) = ui.utf8_scalar(text, at, text.len())
+        if way_of(letter) == .Some(true) { return true }
+        at += size
+    }
+    false
+}
+
+/// Whether the text begins with a letter that is written to the left. Such a text stands at the right.
+priv fn is_leftward(runs: Vec<Run>) -> bool {
+    for run in runs {
+        let at: u64 = 0
+        while at < run.text.len() {
+            let (letter, size) = ui.utf8_scalar(run.text, at, run.text.len())
+            if way_of(letter) is .Some(leftward) { return leftward }
+            at += size
+        }
+    }
+    false
+}
+
+/// The widest word, which a column of a table should not break.
+priv fn widest_word(runs: Vec<Run>) -> f32 needs { Letters } {
+    let letters = letters_of(runs)
+    let widest: f32 = 0.0
+    let start: u64 = 0
+    for at in 0..letters.len() {
+        let letter = letters[at]
+        if at > 0 && botbox.input.may_break(letters[at - 1].first, letter.first) || letters[start].first == ' ' || letters[start].first == '\n' { start = at }
+        if letter.first != ' ' && letter.first != '\n' { widest = std.num.max(widest, letter.right - letters[start].left) }
+    }
+    widest
 }
 
 /// Where the line that begins at `start` ends, and where the next one begins.

@@ -103,6 +103,36 @@ test "a table fills the width it has" {
     }
 }
 
+test "a table breaks no word that need not break" {
+    provide { Letters.Columns(LETTER) } {
+        let table = "| Country | Capital | Main airport of the country |\n|---|---|---|\n| Netherlands | Amsterdam | Amsterdam Schiphol and some more words |\n"
+        let page = page_of(table, dark(), 420.0)
+        for word in ["Netherlands", "Amsterdam", "Capital"] { assert page.texts.any({ text => text.text == word }) }
+        // An address wider than the table takes its room from no other column.
+        let long = page_of("| Shop | Address |\n|---|---|\n| Kmart | ${"x".repeat(200)} |\n", dark(), 420.0)
+        assert long.texts.any({ text => text.text == "Kmart" }) && long.width <= 420.5
+    }
+}
+
+/// A font that puts Hebrew letters from the right to the left, as macOS does.
+priv layer Leftward: Letters {
+    fn offsets(line: str, stops: Vec<u64>, _font: ui.Font) -> Vec<f32> {
+        [if has_leftward(line) { (line.len() - stop).to_f32() * LETTER } else { stop.to_f32() * LETTER } for stop in stops]
+    }
+}
+
+test "text that is written to the left has a width, breaks and stands at the right" {
+    provide { Leftward } {
+        let word = "\u{5e9}\u{5dc}\u{5d5}\u{5dd}"
+        let page = page_of("$word $word $word", dark(), 200.0)
+        assert page.texts.len() == 2
+        for text in page.texts { assert text.at.w > 0.0 && text.at.x + text.at.w >= 200.0 }
+        // Within a sentence of other letters it counts too.
+        let mixed = page_of("ab $word cd", dark(), 500.0)
+        assert mixed.texts[0].at.x == 0.0 && mixed.width == mixed.texts[0].text.len().to_f32() * LETTER
+    }
+}
+
 test "a comment that goes on colours the next line" {
     let inks = Inks {}
     let reader = Reader.new("src/a.ts")

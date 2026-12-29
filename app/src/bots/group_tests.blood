@@ -28,6 +28,8 @@ priv fn take_all(mut round: Round, talk: Vec<GroupLine>) {
 }
 
 test "an @ names a member, and the longest name wins" {
+    assert unknown_name("@Bob, what is new?", crew()) == .Some("Bob")
+    for text in ["@Wick go", "ask @Bob", "@ noon", "@Bob and @Wick"] { assert unknown_name(text, crew()) == .None }
     assert named_in("@wick, ask @FÄHRMANN and @Wick again", crew()) == ["w", "f"]
     assert named_in("**@Wick Lee**: yes", crew()) == ["wl"]
     assert named_in("@Wick Leeds", crew()) == ["w"]

@@ -276,10 +276,12 @@ priv const CODE_SCALE: f32 = 0.86
 
 /// Writes runs from the lower end of the page, over as many lines as they need.
 priv fn Page.write(mut page: Page, runs: Vec<Run>, left: f32, width: f32, height: f32, side: Side) needs { Letters } {
+    let leftward = is_leftward(runs)
     for line in break_lines(runs, width) {
         page.before.push(line.before)
-        let x = left + match side { .Left => 0.0, .Middle => (width - line.width) / 2.0, .Right => width - line.width }
-        for piece in line.pieces { page.put(runs[piece.run], piece, x, height) }
+        let x = left + match side { .Left => if leftward && width < UNBROKEN { width - line.width } else { 0.0 }, .Middle => (width - line.width) / 2.0, .Right => width - line.width }
+        // The pieces of such a line stand from the right to the left.
+        for piece in line.pieces { page.put(runs[piece.run], if leftward { Piece { x: line.width - piece.x - piece.w, ..piece.clone() } } else { piece.clone() }, x, height) }
         page.width = std.num.max(page.width, x + line.width)
         page.height += height
     }
@@ -366,28 +368,42 @@ priv fn Page.add_table(mut page: Page, mut pen: Pen, sides: Vec<Side>, rows: Vec
     page.width = std.num.max(page.width, pen.left + total)
 }
 
-/// As wide as the longest cell, and what is left of the room is shared in proportion. Without room
-/// for all of them only the wide columns give way.
+/// As wide as the longest cell, and what is left of the room is shared in proportion. Without room for
+/// all of them each column first gets its widest word, so that no word breaks that need not.
 priv fn column_widths(rows: Vec<Vec<Vec<Words>>>, columns: u64, theme: botbox.theme.Theme, room: f32) -> Vec<f32> needs { Letters } {
     let wanted: Vec<f32> = []
-    let total: f32 = 0.0
+    let least: Vec<f32> = []
+    let longest = std.num.max(CELL_WORD, room / columns.to_f32() - 2.0 * CELL_PAD_X)
     for at in 0..columns {
         let widest = CELL_MIN
+        let word: f32 = 0.0
         for index in 0..rows.len() {
             let runs = [run_of(words, theme, .Body, if index == 0 { .Semibold } else { .Regular }, .Plain) for words in rows[index][at]]
             for line in break_lines(runs, UNBROKEN) { widest = std.num.max(widest, line.width) }
+            word = std.num.max(word, widest_word(runs))
         }
-        let width = std.f32.ceil(widest) + CELL_PAD_X + if at == 0 { 0.0 } else { CELL_PAD_X }
-        wanted.push(width)
-        total += width
+        let pad = CELL_PAD_X + if at == 0 { 0.0 } else { CELL_PAD_X }
+        wanted.push(std.f32.ceil(widest) + pad)
+        least.push(std.num.min(std.f32.ceil(word), longest) + pad)
     }
+    let total = sum_of(wanted)
     if total <= room { return [width * room / total for width in wanted] }
-    // Narrow columns keep their width, the others share what is left.
+    let needed = sum_of(least)
+    if needed <= room {
+        let spare = room - needed
+        return [least[at] + (wanted[at] - least[at]) * spare / (total - needed) for at in 0..columns]
+    }
+    // Some words are too long, such as an address. Columns with short ones keep them whole.
     let fair = room / columns.to_f32()
-    let kept: f32 = 0.0
-    let open: f32 = 0.0
-    for width in wanted { if width <= fair { kept += width } else { open += width } }
-    [if width <= fair { width } else { width * (room - kept) / open } for width in wanted]
+    let kept = sum_of([width for width in least if width <= fair])
+    let open = needed - kept
+    [if width <= fair { width } else { width * (room - kept) / open } for width in least]
+}
+
+priv fn sum_of(widths: Vec<f32>) -> f32 {
+    let sum: f32 = 0.0
+    for width in widths { sum += width }
+    sum
 }
 
 /// Wider than any line, to learn how wide text is.

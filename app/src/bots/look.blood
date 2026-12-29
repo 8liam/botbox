@@ -33,8 +33,6 @@ pub enum Order {
     /// Makes the machine that new bots are copies of, or tries that again.
     SetUp
     Create { id: str, name: str, job: str, look: u64, model: str, first: str }
-    /// Removes a bot whose making failed.
-    Forget { id: str }
     /// To a bot or to a group, as the three after it.
     Say { id: str, text: str }
     /// Ends the run and drops the messages that wait.
@@ -223,7 +221,7 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
     let seen = Seen { bots: [], talk_of: wish.bot.clone(), old: wish.old.clone(), setup: setup_of(home), services: services_on(home) }
     for id in names_in("${home.folder}/$MAKING_FOLDER") {
         let place = home.making(id)
-        if !is_there("$place/$NAME_FILE") { continue }
+        if !is_there("$place/$NAME_FILE") || is_there("$place/$GONE_FILE") { continue }
         let done = word_in("$place/$DONE_FILE")
         let failed = done != "" && done != "0"
         seen.bots.push(Bot {
@@ -466,7 +464,6 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
                 std.sys.Fs.write_atomic("$place/$NAME_FILE", "${name.trim()}\n")?
             }
             .AtLogin(on) => start_at_login(home, on)?
-            .Forget(id) => std.sys.Fs.remove_tree(home.making(id))?
             .Say { id, text } => {
                 if text.len() > MOST_MESSAGE_BYTES { fail Trouble { text: MESSAGE_TOO_LONG } }
                 let place = if is_there(home.making(id)) { home.making(id) } else { folder_of_talk(home, id) }
@@ -500,7 +497,8 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .Read { id, at } => if is_there(folder_of_talk(home, id)) { std.sys.Fs.write_atomic("${folder_of_talk(home, id)}/$READ_FILE", "$at\n")? }
             .DropTalk { id, name } => if is_old_name(name) { std.sys.Fs.remove(old_place(folder_of_talk(home, id), name))? }
             .Rest(id) => std.sys.Fs.write_atomic("${home.bot(id)}/$REST_FILE", "")?
-            .Delete(id) => std.sys.Fs.write_atomic("${folder_of_talk(home, id)}/$GONE_FILE", "")?
+            // The keeper clears it away. It can still be copying the machine of one in the making.
+            .Delete(id) => std.sys.Fs.write_atomic("${if is_there(home.making(id)) { home.making(id) } else { folder_of_talk(home, id) }}/$GONE_FILE", "")?
             .Describe { id, name, job, look, model, sites, share } => {
                 let folder = home.bot(id)
                 keep_sites(folder, sites)?

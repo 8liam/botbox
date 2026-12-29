@@ -32,3 +32,25 @@ test "a bot gets two other ports when a program has taken one of its own" {
         }
     }
 }
+
+test "a bot that could not be made can be taken back and leaves nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let home = Home { folder: "/a", engine: "/engine", own: "/own" }
+        let place = home.making("one")
+        for folder in [place.clone(), home.bot("one")] { std.sys.Fs.make_dir_all(folder)? }
+        for name in [NAME_FILE, STARTED_FILE, DONE_FILE, GONE_FILE] { std.sys.Fs.write_atomic("$place/$name", "1")? }
+        forget_making(home, "one")
+        assert std.sys.Fs.list("/a/$MAKING_FOLDER")?.is_empty() && std.sys.Fs.list("/a/$BOTS_FOLDER")?.is_empty()
+    }
+}
+
+test "a bot that could not be made is made again" {
+    provide { std.sys.MemFs, std.sys.Clock.Live } {
+        let home = Home { folder: "/a", engine: "/engine", own: "/own" }
+        let place = home.making("one")
+        for folder in [place.clone(), home.bot("one")] { std.sys.Fs.make_dir_all(folder)? }
+        for name in [NAME_FILE, STARTED_FILE, DONE_FILE] { std.sys.Fs.write_atomic("$place/$name", "1")? }
+        make_again(home, "one")
+        assert is_there("$place/$NAME_FILE") && !is_there("$place/$STARTED_FILE") && !is_there("$place/$DONE_FILE") && !is_there(home.bot("one"))
+    }
+}

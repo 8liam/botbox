@@ -13,11 +13,32 @@ priv fn flag_at(value: std.json.Value, key: str) -> bool { if value.get_view(key
 /// numbers, so that the person sees what is there.
 pub fn plain(text: str) -> str {
     let out = ""
-    for letter in text.chars() {
-        let code = letter
-        if is_hiding(code) { out.push("[U+${std.text.ascii_upper_str(hex_of(code))}]") } else { out.push_char(letter) }
+    let letters = [letter for letter in text.chars()]
+    let at: u64 = 0
+    for letter in letters {
+        if is_hiding(letters[at]) && !is_in_picture(letters, at) { out.push("[U+${std.text.ascii_upper_str(hex_of(letters[at]))}]") } else { out.push_char(letter) }
+        at += 1
     }
     out
+}
+
+/// Emoji such as a family are several pictures with a joining sign between them, and a sign behind a
+/// picture asks for its coloured form. Beside pictures these two hide nothing.
+priv fn is_in_picture(letters: Vec<std.text.Char>, at: u64) -> bool {
+    if at == 0 { return false }
+    if letters[at] == COLOURED { return is_picture(letters[at - 1]) }
+    if letters[at] != JOINER || at + 1 == letters.len() { return false }
+    let before = if letters[at - 1] == COLOURED && at > 1 { letters[at - 2] } else { letters[at - 1] }
+    is_picture(before) && is_picture(letters[at + 1])
+}
+
+priv const JOINER: std.text.Char = '\u{200d}'
+priv const COLOURED: std.text.Char = '\u{fe0f}'
+priv const PICTURES: [(u32, u32); 2] = [(0x2190, 0x2bff), (0x1f000, 0x1faff)]
+
+priv fn is_picture(code: u32) -> bool {
+    for (first, last) in PICTURES { if code >= first && code <= last { return true } }
+    false
 }
 
 priv fn hex_of(code: u32) -> str {
