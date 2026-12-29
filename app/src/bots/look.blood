@@ -128,6 +128,8 @@ pub struct Seen {
     pub trouble: str = ""
     /// Messages that could not be written down, each with its bot or group.
     pub unsaid: Vec<(str, str)> = []
+    /// What could not be created, for its form.
+    pub unmade: Option<Order> = .None
 }
 
 /// The files of a talk only grow, so they are read again when their length has changed.
@@ -168,12 +170,14 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
     loop {
         let trouble = ""
         let unsaid: Vec<(str, str)> = []
+        let unmade: Option<Order> = .None
         match orders.recv_timeout(if away { AWAY_PAUSE_NS } else { LOOK_PAUSE_NS }) {
             .Ok(order) => {
                 let done: Result<(), Trouble> = try obey(home, viewer, order)
                 if done is .Err(wrong) {
                     trouble = wrong.text.clone()
                     if order is .Say { id, text } { unsaid.push((id.clone(), text.clone())) }
+                    if order is .Create { .. } | .Gather { .. } { unmade = .Some(order.clone()) }
                 }
                 // The hand has to feel light, so looking has to wait for a while.
                 if order is .Hands { .. } && std.sys.Clock.now() - last_look < LOOK_PAUSE_NS { continue }
@@ -193,6 +197,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
         look.signed_out = signed_out.clone()
         look.trouble = trouble
         look.unsaid = unsaid
+        look.unmade = unmade
         look.at_login = starts_at_login(home)
         look.outdated = is_outdated(home, build)
         look.ahead = zone.offset_at_timestamp(std.sys.Clock.wall()).offset_secs.to_i64()

@@ -88,3 +88,28 @@ test "a message that could not be sent is in the box again" {
         assert app.text.text() == "Find a boat\n\nHello"
     }
 }
+
+test "what could not be created is in its form again" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        app.inbox.push(.New)
+        app.turn(1, 5_000_000_000_000)
+        app.name.set_text("Rita")
+        app.job.set_text("Find lamps")
+        app.look = 3
+        app.model = 1
+        app.inbox.push(.SaveForm)
+        app.turn(2, 5_000_000_000_000)
+        let id = app.open.clone()
+        let failed = bot_that_asks("a lamp")
+        failed.trouble = "It cannot be written."
+        failed.unmade = .Some(app.orders[app.orders.len() - 1].clone())
+        app.see(failed.clone())
+        assert app.page == .New && app.name.text() == "Rita" && app.job.text() == "Find lamps" && app.look == 3 && app.model == 1
+        // The person has gone on to another bot.
+        app.show("one")
+        app.see(failed)
+        assert app.page == .Talk && app.open == "one" && id != "one"
+    }
+}

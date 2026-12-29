@@ -98,7 +98,13 @@ pub fn setting(folder: str, name: str, otherwise: str) -> str needs { std.sys.Fs
 /// engine is no way around that. An empty list means that nothing is sealed.
 priv fn search_text(open: Vec<str>) -> str {
     if open.is_empty() || is_open(open, SEARCH_HOST) { return "- Do not guess the address of a page. Google turns this browser away: search with\n  https://$SEARCH_HOST/search?q= and, for the prices of many shops, https://$SEARCH_HOST/shop?q=" }
-    "- You have a password or a code of the person. So Botbox keeps all sites closed but these:\n  ${std.text.join(open, ", ")}.\n  Search engines are closed too. A page that does not open for this reason has no fault. When the task\n  needs another host, ask the person to open it: $ASK_SECRET_TOOL with what $OPEN_WHAT."
+    "- Botbox keeps all sites closed but these, for the person chose so or gave you a password or a code:\n  ${std.text.join(open, ", ")}.\n  Search engines are closed too. A page that does not open for this reason has no fault. When the task\n  needs another host, ask the person to open it: $ASK_SECRET_TOOL with what $OPEN_WHAT."
+}
+
+/// The sites that are open, when not all are.
+priv fn open_list(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let rules = site_rules(folder)
+    if rules.contains(WHOLE_WEB) { [] } else { rules }
 }
 
 /// The name that the person gave the bot, so that it knows whom they mean.
@@ -462,7 +468,7 @@ priv fn kept_talk(desk: Desk, bot: Bot, work: Work) -> str needs { std.sys.Fs, s
 }
 
 /// What the agent is told before the message.
-priv fn system_of(bot: Bot, work: Work) -> str needs { std.sys.Fs } { system_text(setting(bot.folder, JOB_FILE, "Do what the person asks."), work.room, if holds_secret(bot.folder) { site_rules(bot.folder) } else { [] }, short_text(one_line(setting(bot.folder, NAME_FILE, "")), MOST_BOT_NAME_BYTES)) }
+priv fn system_of(bot: Bot, work: Work) -> str needs { std.sys.Fs } { system_text(setting(bot.folder, JOB_FILE, "Do what the person asks."), work.room, open_list(bot.folder), short_text(one_line(setting(bot.folder, NAME_FILE, "")), MOST_BOT_NAME_BYTES)) }
 
 /// Starts the program. Now and then macOS holds a new process for good, so a silent one is started
 /// again once.

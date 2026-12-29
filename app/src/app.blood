@@ -411,6 +411,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.ending = ""
     }
     app.give_back()
+    app.give_form_back()
     app.open_first()
     if app.control {
         if app.browser() is .Some(browser) && browser.mine { app.held_ns = app.now_ns }
@@ -738,7 +739,7 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
 }
 
 /// The place of a model in the list. One that is not in there counts as the first.
-priv fn place_of(model: str) -> u64 {
+fn place_of(model: str) -> u64 {
     for at in 0..MODELS.len() { if MODELS[at] == model { return at } }
     0
 }

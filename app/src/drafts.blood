@@ -34,6 +34,30 @@ fn App.give_back(mut app: App) needs { botbox.input.Glyphs } {
     }
 }
 
+/// What could not be created goes back into its form, unless the person is somewhere else by now.
+fn App.give_form_back(mut app: App) needs { botbox.input.Glyphs } {
+    let .Some(order) = std.mem.take(mut app.seen.unmade) else { return }
+    match order {
+        .Create { id, name, job, look, model, .. } if app.open == id && app.page == .Talk => {
+            app.leave_bot()
+            app.page = .New
+            app.focus = .Some(name_id())
+            app.name.set_text(name)
+            app.job.set_text(job)
+            app.look = look
+            app.model = place_of(model)
+        }
+        .Gather { id, name, members } if app.open == id && app.page == .Talk => {
+            app.leave_bot()
+            app.page = .NewGroup
+            app.focus = .Some(name_id())
+            app.name.set_text(name)
+            app.picked = members.clone()
+        }
+        _ => {}
+    }
+}
+
 /// Without an open bot the last one opens, or else the first in line.
 fn App.open_first(mut app: App) needs { botbox.input.Glyphs } {
     if !app.recalled || app.seen.reach != .Open || app.open != "" || app.page != .Talk { return }
