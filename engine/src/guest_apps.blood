@@ -7,7 +7,7 @@ namespace botbox
 /// interface for people who cannot see a screen). It takes one line of JSON at a time over a socket. All
 /// that it says is the machine's word: the desk on the Mac makes the lines and chooses the parts.
 priv const APPS_PROGRAM: str = r#"
-import fcntl, glob, gzip, json, os, re, shlex, shutil, signal, socket, subprocess, sys, threading, time, urllib.request
+import fcntl, glob, gzip, json, os, re, shlex, shutil, signal, socket, subprocess, sys, threading, time, urllib.parse, urllib.request
 WORK, RUN = os.path.expanduser("~/desk"), "/run/user/%d/" % os.getuid()
 LISTS, ENTRIES = "/var/lib/apt/lists/", ["/usr/share/applications", "/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications", os.path.expanduser("~/.local/share/applications")]
 FLATHUB = "https://flathub.org/api/v2/"
@@ -128,8 +128,10 @@ def install(kind, what, spare):
     elif kind == "deb":
         folder = run(["mktemp", "-d"]).strip()
         place = folder + "/app.deb"
-        got = ran(["curl", "-sSfL", "--max-time", "540", "--max-filesize", "1000000000", "-o", place, what])
-        if got.returncode != 0: return tell("download", said=got.stdout[-300:])
+        got = ran(["curl", "-sSfL", "--max-time", "540", "--max-filesize", "1000000000", "-w", "\n%{url_effective}", "-o", place, what])
+        # A site can send the download on to another one.
+        words, _, last = got.stdout.strip().rpartition("\n")
+        if got.returncode != 0: return tell("download", said=words[-300:], host=urllib.parse.urlsplit(last).hostname or "")
         arch = run(["dpkg-deb", "-f", place, "Architecture"]).strip()
         if arch not in ("arm64", "all"): said = tell("arch", said=arch[:80])
         else:
@@ -327,7 +329,8 @@ def states_of(node):
 def called(node, deep=True):
     # A button of some toolkits has no name but a label in it.
     name = name_of(node) or hint_of(node)
-    if name or not deep: return name
+    # A long hint can stand in for a name, and its first line is the name.
+    if name or not deep: return name.split("\n")[0].strip() if role_of(node) in PRESSED else name
     for link in ask(node.get_relation_set, other=[]) or []:
         if link.get_relation_type() == Atspi.RelationType.LABELLED_BY:
             name = " ".join(filter(None, (name_of(link.get_target(at)) or clean(text_of(link.get_target(at), 200)) for at in range(link.get_n_targets()))))
@@ -453,9 +456,11 @@ def walk(node, depth, group, bar):
 
 def toplevels(window):
     # The part of the tree that belongs to this window of the screen, and what pops up beside it.
-    desktop, own, beside = Atspi.get_desktop(0), [], []
-    for app in children(desktop):
-        if ask(app.get_process_id) != window["pid"] and not (window["pid"] == 0 or ask(app.get_process_id) is None): continue
+    apps, own, beside = children(Atspi.get_desktop(0)), [], []
+    # An app of Flathub counts its processes by itself, so its number is nobody's here. The title has to do.
+    boxed = window["pid"] and all(ask(app.get_process_id) != window["pid"] for app in apps)
+    for app in apps:
+        if ask(app.get_process_id) != window["pid"] and not (boxed or window["pid"] == 0 or ask(app.get_process_id) is None): continue
         # Some windows are not in the list of their app and only say that they opened.
         inside = children(app)
         for one in inside + [one for one in opened if one not in inside and ask(one.get_application) == app]:
@@ -463,6 +468,7 @@ def toplevels(window):
             if not held: continue
             size = ask(one.get_extents, Atspi.CoordType.SCREEN)
             title = name_of(one)
+            if boxed and title != window["title"].strip(): continue
             far = abs(size.width - window["w"]) + abs(size.height - window["h"]) if size else 999
             if role_of(one) in ("popup menu", "window", "menu", "list", "combo box", "tool tip") and title != window["title"].strip(): beside.append(one) if held.contains(SHOWING) else None
             else: own.append((title != window["title"].strip(), not held.contains(Atspi.StateType.ACTIVE), far, one))
@@ -830,7 +836,11 @@ def start(id, file):
     while time.monotonic() - began < 40:
         pump(0.1)
         fresh = [one for one in windows() if one["id"] not in before]
-        if fresh: break
+        if fresh:
+            # Some windows are only called after the language that their app is written in.
+            app_name(fresh[0])
+            names.setdefault(fresh[0]["kind"].lower(), app["name"])
+            break
         # One that runs already shows its window again and ends.
         if child.poll() is not None and time.monotonic() - began > 4 and windows(): break
         if child.poll() not in (None, 0):
@@ -861,6 +871,29 @@ def answer(asked):
         return dict(ok=True)
     return dict(ok=False, why="op")
 
+def talk(client, keeper):
+    # A line for a line, until the desk hangs up. Meanwhile the news of the apps is taken in.
+    client.settimeout(0.1)
+    asked = b""
+    while keeper.poll() is None:
+        try: part = client.recv(65536)
+        except TimeoutError:
+            pump(0)
+            continue
+        except OSError: return
+        if not part: return
+        asked += part
+        while b"\n" in asked:
+            line, _, asked = asked.partition(b"\n")
+            try: said = answer(json.loads(line))
+            except Exception as wrong:
+                import traceback; traceback.print_exc()
+                said = dict(ok=False, why="broke", said=repr(wrong)[:300])
+            client.settimeout(20)
+            try: client.sendall(json.dumps(said).encode() + b"\n")
+            except OSError: return
+            client.settimeout(0.1)
+
 def serve():
     with open(SETTINGS, "w") as file: file.write(OPENBOX)
     keeper = subprocess.Popen(["openbox", "--config-file", SETTINGS])
@@ -881,19 +914,7 @@ def serve():
             pump(0)
             try: client, _ = server.accept()
             except TimeoutError: continue
-            with client:
-                client.settimeout(20)
-                heard_of = b""
-                while not heard_of.endswith(b"\n"):
-                    part = client.recv(65536)
-                    if not part: break
-                    heard_of += part
-                try: said = answer(json.loads(heard_of))
-                except Exception as wrong:
-                    import traceback; traceback.print_exc()
-                    said = dict(ok=False, why="broke", said=repr(wrong)[:300])
-                try: client.sendall(json.dumps(said).encode() + b"\n")
-                except OSError: pass
+            with client: talk(client, keeper)
     finally:
         try: os.unlink(SOCKET)
         except OSError: pass
