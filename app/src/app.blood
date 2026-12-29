@@ -373,6 +373,8 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.unfolded = []
         app.selecting = .None
     }
+    // A card that is longer than the window holds the view, and now the talk comes in above it.
+    if ours && !app.is_read() && !app.lane.follows { app.grows_up = true }
     app.seen = seen
     app.looks = looks_of(app.seen.bots)
     // The look began before another bot was opened.
