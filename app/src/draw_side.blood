@@ -33,7 +33,7 @@ priv fn draw_side_bar(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View
             return
         }
         let asked = browser.asked is .Some(_) && !app.control
-        let words = if app.control { if browser.mine && !browser.busy { "You are driving. ${bot.name} waits." } else { "Yours in a moment" } } else if browser.asked is .Some(site) { botbox.bots.plain(site) } else { "${bot.name}'s browser" }
+        let words = if app.control { if browser.mine && !browser.busy { "You are driving. ${bot.name} waits." } else { "Yours in a moment" } } else if browser.asked is .Some(site) { botbox.bots.plain(site) } else { "${bot.name}'s ${if browser.shows == "" { "browser" } else { botbox.bots.plain(browser.shows) }}" }
         botbox.widgets.line(mut v, kit, "words", words, botbox.widgets.Line { weight: if app.control { .Semibold } else { .Regular }, color: if app.control { colors.ink } else if asked { colors.info } else { colors.dim }, max_w: width - if asked { SIDE_BUTTONS } else { SIDE_BUTTON } })
         v.spacer("space", .Fill, .Fixed(0.0))
         if asked { botbox.widgets.button(mut v, kit, "skip", botbox.widgets.Button { label: SKIP, kind: .Ghost }, .Skip { bot: bot.id.clone(), browser: browser.name.clone() }) }
@@ -62,7 +62,7 @@ fn draw_live(app: App, browser: botbox.bots.Browser, width: f32, mut v: ui.View<
         if app.control { v.on_input({ move event => hand_of(event, scale) }) }
         if browser.asked is .Some(_) {
             v.row("asks", ui.Box { h: .Fixed(ASKS_ROW), align: .Center, pad: ui.Insets.xy(botbox.theme.GAP_3, 0.0) }) { mut v =>
-                botbox.widgets.line(mut v, kit, "words", ASKS_HERE, botbox.widgets.Line { text: .Small, color: colors.dim, max_w: width - 2.0 * botbox.theme.GAP_3 })
+                botbox.widgets.line(mut v, kit, "words", if browser.shows == "" { ASKS_HERE } else { ASKS_IN_APP }, botbox.widgets.Line { text: .Small, color: colors.dim, max_w: width - 2.0 * botbox.theme.GAP_3 })
             }
         }
     }

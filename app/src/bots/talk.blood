@@ -68,7 +68,7 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
         "step" => if is_offer(text_at(value, "tool")) {
             if offer_in(text_at(value, "tool"), text_at(value, "about")) is .Some(offer) { parts.push(Part { at, piece: .Offers { id: text_at(value, "id"), offer: offer.clone() } }) }
         } else {
-            let deed = Deed { id: text_at(value, "id"), tool: text_at(value, "tool"), about: about_deed(text_at(value, "tool"), text_at(value, "about")), answer: .None, wrong: false }
+            let deed = Deed { id: text_at(value, "id"), tool: deed_tool(text_at(value, "tool"), text_at(value, "about")), about: about_deed(text_at(value, "tool"), text_at(value, "about")), answer: .None, wrong: false }
             if parts.len() > 0 && parts[parts.len() - 1].piece is .Deeds(before) {
                 let deeds = before.clone()
                 deeds.push(deed)
@@ -135,6 +135,22 @@ priv fn is_answer_of(parts: Vec<Part>, id: str, tool: str) -> bool {
     parts.any({ part => part.piece is .Deeds(deeds) && deeds.any({ deed => deed.id == id && deed.tool == tool && !deed.wrong }) })
 }
 
+/// One tool does everything in an app, and what it did there is the deed.
+priv const APP_TOOL: str = "app_act"
+priv const APP_OPENS: str = "app_open"
+
+priv fn deed_tool(tool: str, about: str) -> str {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(about)
+    if tool == APP_TOOL && parsed is .Some(value) && text_at(value, "action") != "" { "app_${text_at(value, "action")}" } else { tool.clone() }
+}
+
+/// Whether a target is a number that only the bot knows, such as [a12].
+priv fn is_ref(target: str) -> bool {
+    let bare = target.trim().replace("[", "").replace("]", "")
+    let number: Option<u64> = if bare.starts_with("a") { try std.text.parse_u64(bare[1..]) } else { .None }
+    number is .Some(_)
+}
+
 /// The one thing a person wants to know about a deed: the address, the words, the command.
 priv const TELLING: [str; 9] = ["url", "command", "text", "query", "path", "element", "values", "key", "time"]
 
@@ -143,6 +159,8 @@ priv fn about_deed(tool: str, about: str) -> str {
     let .Some(value) = parsed else { return about_cut_deed(about) }
     // The text of a file is long, and its name says more.
     if tool.ends_with("_file") { return first_line(text_at(value, "path")) }
+    if tool == APP_OPENS { return first_line(text_at(value, "name")) }
+    if tool == APP_TOOL && text_at(value, "text") == "" { return if is_ref(text_at(value, "target")) { "" } else { first_line(text_at(value, "target")) } }
     if text_at(value, "regex") != "" { return words_of_pattern(text_at(value, "regex")) }
     if value.get_view("urls") is .Some(urls) && urls.at_view(0) is .Some(first) {
         let address = first_line(first.as_str() ?? "")

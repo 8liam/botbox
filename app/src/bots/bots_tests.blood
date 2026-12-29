@@ -53,7 +53,7 @@ test "that a service does not answer shows until something else is said" {
 
 test "the word on a bot survives its file" {
     let step = Step { id: "7", site: "shop.example", to: "pay.example", act: "Buy \"now\"", fields: [("card", "none\n")], hidden: 2 }
-    let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3), watch: true }] }
+    let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3), watch: true, shows: "LibreOffice Calc" }] }
     assert now_in(now_text(now)) == now
     let waits = Now { phase: .Waiting, note: "No room.", since: 1_798_441_200_000_000_000, ahead: 2 }
     assert now_in(now_text(waits)) == waits
@@ -178,6 +178,16 @@ test "sites are names, or the sign for all of them" {
 test "a long input that was cut still says what it was about" {
     assert about_deed("browser_type", "{\"target\":\"e3\",\"text\":\"Line one\\nand mo") == "Line one"
     assert about_deed("browser_type", "{\"target\":\"e3\",\"te") == ""
+}
+
+test "a step in an app says what was done there" {
+    assert deed_tool("app_act", "{\"action\":\"type\",\"text\":\"a\"}") == "app_type"
+    assert deed_tool("app_act", "{\"action\":\"cl") == "app_act"
+    assert deed_tool("app_open", "{\"name\":\"Calc\"}") == "app_open"
+    assert about_deed("app_open", "{\"file\":\"/a\",\"name\":\"LibreOffice Calc\"}") == "LibreOffice Calc"
+    assert about_deed("app_act", "{\"action\":\"click\",\"target\":\"File > Save As\"}") == "File > Save As"
+    assert about_deed("app_act", "{\"action\":\"click\",\"target\":\"[a12]\"}") == ""
+    assert about_deed("app_act", "{\"action\":\"key\",\"text\":\"Ctrl+S\"}") == "Ctrl+S"
 }
 
 test "a price watch and what it says" {
