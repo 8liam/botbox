@@ -1,0 +1,94 @@
+// The scripts that look for an element, run on a small page of plain objects.
+namespace botbox
+
+/// As much of a page as the scripts ask for. `make` takes a tag, attributes, words and children.
+priv const SMALL_PAGE: str = r#"
+  const fits = (one, whole) => {
+    const [part, ...others] = whole.trim().split(':not(');
+    if (others.some(other => fits(one, other.replace(/\)$/, '')))) return false;
+    const found = part.match(/^([a-z]*)((?:\[[^\]]+\])*)$/i);
+    return !!found && (!found[1] || found[1].toUpperCase() === one.tagName) && [...found[2].matchAll(/\[([\w-]+)(?:=("?)([^\]"]*)\2)?\]/g)].every(([, name, , value]) => one.hasAttribute(name) && (value === undefined || one.getAttribute(name) === value));
+  };
+  const make = (tag, given = {}, words = '', children = []) => {
+    const one = {
+      nodeType: 1, tagName: tag.toUpperCase(), id: given.id || '', children, parentElement: null, given,
+      get innerText() { return [words, ...children.map(other => other.innerText)].filter(Boolean).join(' '); },
+      get textContent() { return this.innerText; },
+      getAttribute: name => name in given ? given[name] : null, hasAttribute: name => name in given,
+      matches: list => list.split(',').some(part => fits(one, part)),
+      getBoundingClientRect: () => ({ x: Number(given.x || 0), y: 0, width: 'tiny' in given ? 1 : 90, height: 'tiny' in given ? 1 : 20 }),
+      checkVisibility: () => !('hidden' in given),
+      contains: other => { for (; other; other = other.parentElement) if (other === one) return true; return false; },
+      getRootNode: () => document,
+      querySelectorAll: list => { const all = []; const walk = at => at.children.forEach(other => { if (list === '#' + other.id || other.matches(list)) all.push(other); walk(other); }); walk(one); return all; },
+    };
+    children.forEach(other => { other.parentElement = one; });
+    return one;
+  };
+  const getComputedStyle = one => ({ overflow: one.hasAttribute('tiny') ? 'hidden' : 'visible' });
+  const location = { href: 'https://shop.example/a' };
+  const box = make('div', {}, '', [make('div', { role: 'combobox', id: 'kind' }, 'One way')]);
+  const part = make('div', { id: 'part', inert: '' }, '', [make('input', { id: 'land', name: 'land' })]);
+  const body = make('body', {}, '', [make('div', {}, '', [box]), make('button', { 'aria-controls': 'part' }, 'Store'), part, make('button', {}, 'Buy'), make('button', {}, 'Buy'), make('input', { id: 'from', name: 'from' }), make('button', { id: 'pay' }, 'Pay'), make('input', { id: 'under', name: 'day', x: 500 }), make('input', { id: 'copy', name: 'day', x: 700 }), make('a', { id: 'near', href: '/b' }, 'Near'), make('div', { tiny: '' }, '', [make('a', { id: 'far', href: '/c' }, 'Far')])]);
+  const document = { body, elementFromPoint: x => x > 700 ? body.querySelectorAll('#copy')[0] : x > 500 ? make('div') : null, documentElement: make('html', {}, '', [body]), querySelectorAll: list => body.querySelectorAll(list), querySelector: list => list.startsWith('#') || list === 'dialog:modal' ? body.querySelectorAll(list)[0] || null : null, getElementById: id => body.querySelectorAll('#' + id)[0] || null };
+"#
+
+/// What the page answers about one ref that was given before.
+priv fn aimed_at(path: str, same: str) -> std.json.Value needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    aimed_from("https://shop.example/a", path, same)?
+}
+
+/// The same for a ref of the page at `place`.
+priv fn aimed_from(place: str, path: str, same: str) -> std.json.Value needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let view = View { place: place.clone(), gone: 0, marks: [Mark { place: place.clone(), path: path.clone(), same: same.clone(), near: "" }], lines: [] }
+    let question = read(aim_question(view, ["r1"]) ?? "")?
+    let command = std.sys.argv_command(["/usr/bin/osascript", "-l", "JavaScript", "-e", "function run() {$SMALL_PAGE return JSON.stringify((${text_at(question, "function")})()) }"])
+    command.stdout = .Capture
+    command.stderr = .Capture
+    let said = try { std.sys.Process.run(command)?.stdout.trim().clone() } catch {
+        std.sys.Nonzero { output } => fail Problem { text: output.stderr.clone() }
+        std.sys.IoError { kind, path } => fail std.sys.io(kind, path)
+    }
+    read(said)?
+}
+
+test "a box around a button with the same words is no second button" {
+    provide { std.sys.SystemProcess } {
+        let answer = aimed_at("#kind", "DIV kind One way")?
+        assert texts_at(answer, "paths") == ["#kind"] && texts_at(answer, "kinds") == ["press"] && text_at(answer, "shut") == ""
+        // The boxes around it have no id, and only the button is meant.
+        let moved = aimed_at("#gone", "DIV kind One way")?
+        assert texts_at(moved, "paths") == ["#kind"]
+    }
+}
+
+test "of two things that are the same none is taken" {
+    provide { std.sys.SystemProcess } { assert texts_at(aimed_at("#gone", "BUTTON  Buy")?, "paths") == [""] }
+}
+
+test "a field in a closed part is told with the button that opens it" {
+    provide { std.sys.SystemProcess } {
+        let answer = aimed_at("#land", "INPUT land ")?
+        assert texts_at(answer, "kinds") == ["field"] && text_at(answer, "shut") == "it lies in a closed part of the page. A click on \"Store\" opens that"
+    }
+}
+
+test "a field stays the same one when only the end of the address changes, and a button does not" {
+    provide { std.sys.SystemProcess } {
+        assert texts_at(aimed_from("https://shop.example/a?step=1", "#from", "INPUT from ")?, "paths") == ["#from"]
+        assert texts_at(aimed_from("https://shop.example/a?thing=1", "#pay", "BUTTON pay Pay")?, "paths") == [""]
+        assert texts_at(aimed_from("https://shop.example/b", "#from", "INPUT from ")?, "paths") == [""]
+        assert texts_at(aimed_at("#pay", "BUTTON pay Pay")?, "paths") == ["#pay"]
+    }
+}
+
+test "a link that only screen readers get is told apart" {
+    provide { std.sys.SystemProcess } {
+        assert texts_at(aimed_at("#far", "A /c Far")?, "kinds") == ["unseen"]
+        assert texts_at(aimed_at("#near", "A /b Near")?, "kinds") == ["press"]
+    }
+}
+
+test "of two copies of a field the one on top is meant" {
+    provide { std.sys.SystemProcess } { assert texts_at(aimed_at("#gone", "INPUT day ")?, "paths") == ["#copy"] }
+}

@@ -109,8 +109,99 @@ test "a chain takes only its own fields" {
     assert clean.contains("\"on\":\"r1\"")
     assert !clean.contains("passwd")
     assert clean_call(CHAIN_TOOL, read("{\"steps\":\"click\"}")?) is .None
+    // The steps can be left out, to read the page again.
+    assert clean_call(CHAIN_TOOL, read("{\"about\":\"a\"}")?) is .Some(_)
     // Of a step only its three words are read, so nothing else in it can name a tool.
     let .Ok(deed) = deed_from("{\"do\":\"click\",\"on\":\"r1\",\"tool\":\"shell\",\"doubleClick\":true}")? else { fail Problem { text: "a click" } }
     assert deed.tool == "browser_click"
     assert deed.arguments == "{\"target\":\"r1\"}"
+}
+
+test "a ref of the tree is taken by every step that names an element, also one in a frame" {
+    for ref in ["e12", "f1e6", "f12e340"] { assert is_tree_ref(ref) }
+    for word in ["", "e", "f1", "fe6", "f1e", "f1e6e7", "email", "E5", "r12", "3e5", "e+5"] { assert !is_tree_ref(word) }
+    for (what, tool) in [("click", "browser_click"), ("hover", "browser_hover"), ("type", "browser_type"), ("secret", FILL_SECRET_TOOL), ("choose", "browser_select_option"), ("key", "browser_press_key"), ("tree", READ_TOOL), ("open", "browser_click")] {
+        for on in ["f1e6", "[ref=f1e6]"] {
+            let .Ok(deed) = deed_from("{\"do\":\"$what\",\"on\":\"$on\",\"text\":\"Enter\"}")? else { fail Problem { text: what.clone() } }
+            assert deed.tool == tool && deed.words == "" && deed.arguments.contains("\"target\":\"f1e6\"")
+        }
+    }
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(chain("{\"do\":\"click\",\"on\":\"f1e6\"}", ""), [button_words("Next", "[]"), page_words(200, 9000, "[]")], [])?
+        assert said.contains("clicked f1e6")
+    }
+}
+
+test "a key with a field goes there, or nowhere" {
+    let .Ok(deed) = deed_from("{\"do\":\"key\",\"on\":\"Where to?\",\"text\":\"ArrowDown\"}")? else { fail Problem { text: "a key" } }
+    assert deed.words == "Where to?" && deed.kind == ANY_KIND
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let steps = "{\"do\":\"key\",\"on\":\"Send\",\"text\":\"ArrowDown\"}"
+        let page = page_words(200, 9000, "[]")
+        let lost = agent_hears(chain(steps, ""), [named(1), "{\"paths\":[\"#b0\"]}", "{\"held\":false}", page.clone()], [])?
+        assert lost.contains("Step 1 of 1 was not done: Nothing was done: r1 takes no keys")
+        let held = agent_hears(chain(steps, ""), [named(1), "{\"paths\":[\"#b0\"]}", "{\"held\":true}", button_words("", "[]"), page], [])?
+        assert !held.contains("not done")
+    }
+}
+
+test "a choice in a field with suggestions types it and clicks what is offered" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let aim = "{\"paths\":[\"#b0\"],\"kinds\":[\"field\"]}"
+        let offer = named(1).replace("#b0", "#o0").replace("BUTTON b0", "LI o0")
+        let pages = [named(1), aim.clone(), aim.clone(), offer, "{\"paths\":[\"#o0\"]}", button_words("Send", "[]").replace("Send", "Sydney"), page_words(200, 9000, "[]")]
+        let said = agent_hears(chain("{\"do\":\"choose\",\"on\":\"Send\",\"text\":\"Send\"}", ""), pages.to_vec(), [])?
+        assert said.contains("clicked #o0")
+    }
+}
+
+test "a step on a part that the page has shut says what opens it" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let shut = "{\"paths\":[\"#b0\"],\"shut\":\"it lies in a closed part of the page. A click on \\\"Store\\\" opens that\"}"
+        let said = agent_hears(chain("{\"do\":\"type\",\"on\":\"Send\",\"text\":\"a\"}", ""), [named(1), shut], [])?
+        assert said.contains("not done") && said.contains("opens that")
+    }
+}
+
+test "the inside of a function becomes a whole one" {
+    assert whole_function("return document.title") == "async () => { return document.title }"
+    for whole in ["() => 1", "function () { return 1 }", "document.title", "returns"] { assert whole_function(whole) == whole }
+}
+
+test "what an agent hears names no tool that it does not have" {
+    let offered = tool_names()
+    let told = std.text.join([CHECK_NOTE, BLOCKED_NOTE, SIGN_IN_NOTE, UNREAD_NOTE, PAGE_REST, SCRIPT_REFUSED, GOES_ON, READ_SCRIPT], "\n")
+    let missing: Vec<str> = [one.name.clone() for one in toolbox() if told.contains(one.name) && one.name != SHELL_TOOL && !offered.contains("$TOOL_PREFIX${one.name}")]
+    assert missing == []
+}
+
+test "a choice in a list that is open already does not close it" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let offer = named(1).replace("#b0", "#o0").replace("BUTTON b0", "LI o0")
+        let pages = [named(1), "{\"paths\":[\"#b0\"],\"kinds\":[\"press\"]}", offer.clone(), offer, "{\"paths\":[\"#o0\"]}", button_words("One way", "[]"), page_words(200, 9000, "[]")]
+        let said = agent_hears(chain("{\"do\":\"choose\",\"on\":\"Send\",\"text\":\"Send\"}", ""), pages.to_vec(), [])?
+        assert said.contains("clicked #o0") && !said.contains("clicked #b0")
+    }
+}
+
+test "a click on a link that nobody can see opens its address" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let link = named(1).replace("\"BUTTON b0\"", "\"A /at Send 0\",\"\",\"https://shop.example/at\"")
+        let page = page_words(200, 9000, "[]")
+        let steps = "{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"click\",\"on\":\"Send\"}"
+        let unseen = agent_hears(chain(steps, ""), [page.clone(), link.clone(), "{\"paths\":[\"#b0\"],\"kinds\":[\"unseen\"]}", page.clone()], [])?
+        assert unseen.split("went there").len() == 3 && !unseen.contains("clicked")
+        let aim = "{\"paths\":[\"#b0\"],\"kinds\":[\"press\"]}"
+        let seen = agent_hears(chain(steps, ""), [page.clone(), link, aim.clone(), aim, button_words("Send", "[]").replace("Send", "At"), page], [])?
+        assert seen.contains("clicked #b0")
+    }
+}
+
+test "a choice that is not there is answered with what is" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let aim = "{\"paths\":[\"#b0\"],\"kinds\":[\"field\"]}"
+        let none = "{\"address\":\"https://shop.example/a\",\"title\":\"Shop\",\"length\":9000,\"lines\":[\"a\"],\"marks\":[],\"count\":0,\"offers\":[\"Shop AT\",\"Shop\\nDE\"]}"
+        let said = agent_hears(chain("{\"do\":\"choose\",\"on\":\"Send\",\"text\":\"Austria\"}", ""), [named(1), aim.clone(), aim, none], [])?
+        assert said.contains("Click one of these instead: ") && said.contains("Shop AT") && said.contains("Shop DE")
+    }
 }

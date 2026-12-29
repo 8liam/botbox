@@ -96,7 +96,41 @@ priv const WAYS: str = r#"
     for (let at = one.parentElement; at; at = at.parentElement) { const words = clean(at.textContent); if (words.length > own) return words.slice(0, 200); }
     return '';
   };
-  const leads = one => one.matches('a[href]') && !/^\s*(#|javascript:)/i.test(one.getAttribute('href'));"#
+  const leads = one => one.matches('a[href]') && !/^\s*(#|javascript:)/i.test(one.getAttribute('href'));
+  const canBeSeen = one => one.checkVisibility({ visibilityProperty: true });
+  // The words of the elements that name it. They can be hidden, and then their own label has the words.
+  const namedBy = one => clean((one.getAttribute('aria-labelledby') || '').split(/\s+/).filter(Boolean).map(id => one.getRootNode().getElementById(id)).filter(Boolean).map(name => name.getAttribute('aria-label') || name.textContent).join(' '));
+  // Everything that can get a ref. A box around a button has the words of the button and is none.
+  const USED = 'a[href],button,input,select,textarea,summary,label,[onclick],[contenteditable=""],[contenteditable=true],[role=button],[role=link],[role=tab],[role=option],[role=menuitem],[role=menuitemradio],[role=menuitemcheckbox],[role=switch],[role=checkbox],[role=radio],[role=textbox],[role=combobox],[role=searchbox],[role=listbox]';
+  const isTyped = one => one.matches('input:not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),textarea,[contenteditable=""],[contenteditable=true]');
+  // Something else lies over its middle. What is out of sight now may be free after all.
+  const isCovered = one => {
+    const box = one.getBoundingClientRect(), hit = doc.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return !!hit && !one.contains(hit) && !hit.contains(one);
+  };
+  // A page can lay a copy of a field over the field while it is filled in, and then the copy is meant.
+  const uppermost = list => { if (list.length < 2 || !list.every(isTyped)) return list; const free = list.filter(one => !isCovered(one)); return free.length === 1 ? free : list; };
+  // A dialog that shuts all that lies behind it.
+  let modal;
+  // The part of the page around it that takes no clicks and no keys now, or null.
+  const shutPart = one => {
+    for (let at = one; at; at = at.assignedSlot || at.parentElement || at.getRootNode().host) if (at.hasAttribute('inert')) return at;
+    if (modal === undefined) modal = doc.querySelector('dialog:modal');
+    return modal && !modal.contains(one) ? doc.body : null;
+  };
+  // Why it takes none, for the agent, or nothing.
+  const whyShut = one => {
+    const part = shutPart(one);
+    if (!part) return '';
+    const called = other => clean(other.innerText || other.getAttribute('aria-label') || other.title).slice(0, 80);
+    if (part.id) for (let at = part.parentElement; at; at = at.parentElement) {
+      const opener = [...at.querySelectorAll('[aria-controls]')].find(other => other.getAttribute('aria-controls').split(/\s+/).includes(part.id) && canBeSeen(other) && !shutPart(other));
+      if (opener) return `it lies in a closed part of the page. A click on "${called(opener)}" opens that`;
+    }
+    const front = [...doc.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true]')].filter(other => canBeSeen(other) && !other.contains(one) && !shutPart(other)).pop();
+    if (front) return `"${clean(front.getAttribute('aria-label') || namedBy(front) || front.innerText).slice(0, 80)}" lies over it. Answer or close that first`;
+    return 'the page has shut the part that it is in, and does not say what opens it';
+  };"#
 
 /// Reads the page once it stands still. `GIVEN` is a `Wish`, `WAYS` the text above, and `PAGE` the
 /// question about the state of the page. Menus and footers are left out, a thing in a list becomes
@@ -185,13 +219,13 @@ async () => {
     return text.length > 160 ? '' : text;
   };
   const mark = one => {
-    if (!given.refs && !(given.links && one.matches('a[href]'))) return '';
+    if (!given.refs && !(given.links && one.matches('a[href]')) || shutPart(one)) return '';
     marks.push(one);
     return `\ue000${marks.length - 1}\ue001`;
   };
   // A label around a list has the words of all its choices in it.
   const wordsOfLabel = (label, one) => label.contains(one) ? [...label.childNodes].filter(node => !node.contains(one)).map(node => node.textContent).join(' ').trim() : label.innerText;
-  const labelOf = one => clean(one.getAttribute('aria-label') || (one.labels && one.labels[0] && wordsOfLabel(one.labels[0], one)) || one.placeholder || one.title || one.name || one.id || one.type || '').slice(0, 80);
+  const labelOf = one => clean(one.getAttribute('aria-label') || namedBy(one) || (one.labels && one.labels[0] && wordsOfLabel(one.labels[0], one)) || one.placeholder || one.title || one.name || one.id || one.type || '').slice(0, 80);
   const nameOf = one => clean(one.innerText).slice(0, 200) || clean(one.getAttribute('aria-label') || one.title || (one.querySelector('img[alt]') || { alt: '' }).alt || (one.querySelector('svg title,[aria-label]') || { textContent: '' }).textContent).slice(0, 80) || (one.value && one.tagName === 'INPUT' ? clean(one.value) : '');
   const isField = one => one.matches('input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]),select,textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=combobox]:not(button)');
   const isButton = one => one.matches('button,input[type=submit],input[type=button],input[type=image],input[type=reset],summary,[role=button],[role=tab],[role=option],[role=menuitem],[role=switch],[role=checkbox],[role=radio]');
@@ -492,18 +526,28 @@ async () => {
 
 /// Finds the things behind refs of the agent. `ASKED` holds the fields of a `Mark` for each. Where the
 /// page has moved them, the one thing that is still the same is taken. When two could be meant, none is.
+/// A page can change its address behind the question mark while it is filled in, so a field is still the
+/// same one then. A button is not: it can be the one of another thing.
+/// `shut` says why the first of them that takes no clicks takes none, and `kinds` what each one is:
+/// `select` for a list of the browser, `field` for what is typed into, `unseen` for a link that is only
+/// there for screen readers and that nobody can click, `press` for all else.
 priv const AIM_SCRIPT: str = r#"() => {
   WAYS
   const at = path => path.split(' >> ').reduce((root, part) => { const one = root && root.querySelector(part); return one && one.shadowRoot || one; }, doc);
   const end = path => { const parts = path.split(' >> '), last = parts.pop(), root = parts.length ? at(parts.join(' >> ')) : doc; return root && root.querySelector(last); };
-  return { paths: ASKED.map(([place, path, same, near]) => {
-    if (place !== location.href.split('#')[0]) return '';
-    const one = end(path), right = other => sameOf(other) === same && (!near || nearOf(other) === near);
-    const others = [...doc.querySelectorAll(same.split(' ')[0])].filter(right);
+  // Such links stand in a box of one pixel that cuts them off.
+  const isUnseen = one => { for (let at = one; at && at !== doc.body; at = at.parentElement) { const box = at.getBoundingClientRect(); if (box.width <= 1 && box.height <= 1 && getComputedStyle(at).overflow === 'hidden') return true; } return false; };
+  const found = ASKED.map(([place, path, same, near]) => {
+    const here = location.href.split('#')[0], moved = place !== here;
+    if (moved && place.split('?')[0] !== here.split('?')[0]) return '';
+    const one = end(path), right = other => sameOf(other) === same && (!near || nearOf(other) === near) && (!moved || isTyped(other));
+    const others = uppermost([...doc.querySelectorAll(same.split(' ')[0])].filter(other => right(other) && (other === one || other.matches(USED) && canBeSeen(other))));
     // Two links to one address are as good as one.
     if (one && right(one) && (near || leads(one) || others.every(other => other === one))) return path;
     return others.length === 1 ? pathOf(others[0]) : '';
-  }) };
+  });
+  const all = found.map(path => path && end(path)).filter(Boolean);
+  return { paths: found, shut: all.map(whyShut).find(Boolean) || '', kinds: all.map(one => one.tagName === 'SELECT' ? 'select' : isTyped(one) ? 'field' : leads(one) && isUnseen(one) ? 'unseen' : 'press') };
 }"#
 
 /// Finds the address under which a site searches itself, and goes there. A form that only asks for a
@@ -734,6 +778,25 @@ priv fn ref_number(text: str) -> Option<u64> {
     let number: Option<u64> = try std.text.parse_u64(bare[1..])
     number
 }
+
+/// A ref of the browser server's own tree, such as e12, or f1e6 for one in a frame.
+priv fn is_tree_ref(text: str) -> bool {
+    let parts = text.split("e")
+    let numbers: Vec<str> = []
+    if parts.len() != 2 { return false }
+    if parts[0].starts_with("f") { numbers.push(parts[0][1..].clone()) } else if parts[0] != "" { return false }
+    numbers.push(parts[1].clone())
+    numbers.all(is_number)
+}
+
+priv fn is_number(text: str) -> bool {
+    let bytes: [u8] = text
+    for byte in bytes { if byte < '0' || byte > '9' { return false } }
+    text != ""
+}
+
+/// The same without the marks that the tree has around it.
+priv fn bare_ref(text: str) -> str { text.trim().replace("[", "").replace("]", "").replace("ref=", "") }
 
 /// Whether a call wants the browser server's own tree of the page.
 priv fn wants_tree(arguments: std.json.Value) -> bool { flag_at(arguments, "tree") || arguments.get_view("target") is .Some(_) || arguments.get_view("depth") is .Some(_) }

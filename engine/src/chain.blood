@@ -13,6 +13,14 @@ priv const MOST_CHOICES: u64 = 8
 priv const LINK_KIND: str = "press"
 priv const FIELD_KIND: str = "field"
 priv const LIST_KIND: str = "list"
+/// Either of the first two, for a key goes to a field as well as to a button.
+priv const ANY_KIND: str = "any"
+/// What a field or a list that the page made itself offers while it is open.
+priv const OFFER_KIND: str = "offer"
+/// How `AIM_SCRIPT` calls the lists of the browser itself, and what is typed into.
+priv const BROWSER_LIST: str = "select"
+priv const TYPED_KIND: str = "field"
+priv const UNSEEN_KIND: str = "unseen"
 
 /// One step in the words of the browser server.
 priv struct Deed {
@@ -36,25 +44,36 @@ priv enum Done {
 priv const NAMED_SCRIPT: str = r#"() => {
   WAYS
   const kinds = {
-    press: 'a[href],button,input[type=submit],input[type=button],input[type=image],input[type=checkbox],input[type=radio],summary,label,[role=button],[role=link],[role=tab],[role=option],[role=menuitem],[role=switch],[role=checkbox],[role=radio],[onclick]',
+    press: 'a[href],button,input[type=submit],input[type=button],input[type=image],input[type=checkbox],input[type=radio],summary,label,[role=button],[role=link],[role=tab],[role=option],[role=menuitem],[role=switch],[role=checkbox],[role=radio],[role=combobox]:not(input):not(textarea),[onclick]',
     field: 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]):not([type=checkbox]):not([type=radio]),textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=combobox],[role=searchbox]',
-    list: 'select,[role=combobox],[role=listbox]',
+    offer: '[role=option],[role=menuitem],[role=menuitemradio],[role=treeitem],.ui-menu-item,.pac-item',
   };
+  kinds.list = 'select,[role=listbox],[aria-haspopup=listbox],' + kinds.field;
+  kinds.any = kinds.press + ',' + kinds.field;
+  // The words in it are its name, and not what is filled in.
+  const speaks = one => ['press', 'any', 'offer'].includes(KIND) || KIND === 'list' && one.tagName !== 'SELECT' || one.isContentEditable;
   const plain = text => clean(text).toLowerCase().replace(/^\W+|[\s:*]+$/g, ''), want = plain(TEXT);
-  const all = (root, found = []) => { for (const one of root.querySelectorAll('*')) { if (one.matches(kinds[KIND])) found.push(one); if (one.shadowRoot) all(one.shadowRoot, found); } return found; };
+  const all = (root, what, found = []) => { for (const one of root.querySelectorAll('*')) { if (one.matches(what)) found.push(one); if (one.shadowRoot) all(one.shadowRoot, what, found); } return found; };
   const labelText = one => one.labels && one.labels[0] ? (one.labels[0].contains(one) ? [...one.labels[0].childNodes].filter(node => !node.contains(one)).map(node => node.textContent).join(' ') : one.labels[0].innerText) : '';
-  const names = one => [KIND === 'press' || one.isContentEditable ? one.innerText : '', one.getAttribute('aria-label'), labelText(one), one.placeholder, one.title, one.getAttribute('name'), KIND === 'press' && one.tagName === 'INPUT' ? one.value : '', KIND === 'press' && !clean(one.innerText) ? (one.querySelector('img[alt]') || {}).alt : ''].map(plain).filter(Boolean);
-  const seen = all(doc).filter(one => one.checkVisibility({ visibilityProperty: true }));
-  let found = want ? seen.filter(one => names(one).includes(want)) : [];
-  if (!found.length && want) found = seen.filter(one => names(one).some(name => name.length < 300 && name.includes(want)));
+  const names = one => [speaks(one) ? one.innerText : '', one.getAttribute('aria-label'), namedBy(one), labelText(one), one.placeholder, one.title, one.getAttribute('name'), speaks(one) && one.matches('input[type=submit],input[type=button]') ? one.value : '', speaks(one) && !clean(one.innerText) ? (one.querySelector('img[alt]') || {}).alt : ''].map(plain).filter(Boolean);
+  let visible = all(doc, kinds[KIND]).filter(canBeSeen), seen = visible.filter(one => !shutPart(one));
+  // Of what is offered, one that begins with the words is nearer than one that has them somewhere.
+  const fits = [(name) => name === want, ...KIND === 'offer' ? [name => name.startsWith(want)] : [], name => name.length < 300 && name.includes(want)];
+  const pick = list => want ? fits.map(fit => list.filter(one => names(one).some(fit))).find(some => some.length) || [] : [];
+  let found = pick(seen);
+  // A field can be clicked too, when no button has its name.
+  if (!found.length && KIND === 'press') { visible = all(doc, kinds.any).filter(canBeSeen); seen = visible.filter(one => !shutPart(one)); found = pick(seen); }
+  const offers = found.length || KIND !== 'offer' ? [] : seen.slice(0, 50).map(one => clean(one.innerText).slice(0, 80)).filter(Boolean);
+  const shut = found.length ? '' : pick(visible).map(whyShut).find(Boolean) || '';
   // A label stands for its box, and a thing inside of another one is the same click.
   found = found.filter(one => !(one.tagName === 'LABEL' && (!one.control || found.includes(one.control) || !/^(checkbox|radio)$/.test(one.control.type))) && !found.some(other => other !== one && one.contains(other) && other.tagName !== 'LABEL'));
   // Two links to one address are as good as one.
   const places = new Set();
   found = found.filter(one => { if (!leads(one)) return true; const to = one.href.split('#')[0]; if (places.has(to)) return false; places.add(to); return true; });
+  if (found.every(one => names(one)[0] === names(found[0])[0])) found = uppermost(found);
   const twins = one => seen.filter(other => sameOf(other) === sameOf(one)).length > 1;
   const said = one => names(one).find(name => name === want) || names(one).find(name => name.length < 300 && name.includes(want)) || '';
-  return { address: location.href, count: found.length, want, said: found.slice(0, 50).map(said), marks: found.slice(0, 50).map(one => [pathOf(one), sameOf(one), twins(one) && !leads(one) ? nearOf(one) : '', leads(one) && /^https?:/.test(one.href) && one.href.length < 1000 ? one.href : '']), names: found.slice(0, 50).map(one => `${names(one)[0]}${leads(one) ? '' : ` (${nearOf(one).slice(0, 80)})`}`) };
+  return { address: location.href, count: found.length, shut, offers, want, said: found.slice(0, 50).map(said), marks: found.slice(0, 50).map(one => [pathOf(one), sameOf(one), twins(one) && !leads(one) ? nearOf(one) : '', leads(one) && /^https?:/.test(one.href) && one.href.length < 1000 ? one.href : '']), names: found.slice(0, 50).map(one => `${names(one)[0]}${leads(one) ? '' : ` (${nearOf(one).slice(0, 80)})`}`) };
 }"#
 
 /// An address that the agent wrote, with the usual beginning if it has none.
@@ -76,12 +95,19 @@ priv fn seconds_in(text: str) -> Option<u64> {
     count
 }
 
+/// Words that only the inside of a function begins with. Models often write no more than that.
+priv const INSIDE_WORDS: [str; 4] = ["return ", "const ", "let ", "var "]
+
+priv fn whole_function(text: str) -> str { if INSIDE_WORDS.any({ word => text.trim().starts_with(word) }) { "async () => { $text }" } else { text.clone() } }
+
 /// The step that the agent asks for, or what is wrong with it.
 priv fn deed_of(step: std.json.Value) -> Result<Deed, str> {
     let what = text_at(step, "do")
     let on = text_at(step, "on")
     let text = text_at(step, "text")
-    let ref = ref_number(on) is .Some(_)
+    let own = is_tree_ref(bare_ref(on))
+    if own { on = bare_ref(on) }
+    let ref = own || ref_number(on) is .Some(_)
     let aim = if ref { "\"target\":${quote(on)}" } else { "\"target\":\"\"" }
     // A row of links is told as "One | Two", and the first of them is meant.
     let words = if ref { "" } else { on.split(" | ")[0].clone() }
@@ -89,6 +115,8 @@ priv fn deed_of(step: std.json.Value) -> Result<Deed, str> {
         "open" => {
             let place = if on == "" { text } else { on }
             if place == "" { return .Err("open needs an address or a ref in \"on\"") }
+            // Only the browser knows where a link of its tree leads.
+            if own { return .Ok(Deed { tool: "browser_click", arguments: "{$aim}" }) }
             .Ok(Deed { tool: "browser_navigate", arguments: "{\"url\":${quote(if ref_number(place) is .Some(_) { place } else { whole_address(place) })}}" })
         }
         "click" | "hover" => {
@@ -110,7 +138,8 @@ priv fn deed_of(step: std.json.Value) -> Result<Deed, str> {
         "key" => {
             let key = if text == "" { on } else { text }
             if key == "" { return .Err("key needs its name in \"text\", such as Enter") }
-            .Ok(Deed { tool: "browser_press_key", arguments: "{\"key\":${quote(key)}}" })
+            if on == "" || text == "" { return .Ok(Deed { tool: "browser_press_key", arguments: "{\"key\":${quote(key)}}" }) }
+            .Ok(Deed { tool: "browser_press_key", arguments: "{$aim,\"key\":${quote(key)}}", words, kind: ANY_KIND })
         }
         "back" => .Ok(Deed { tool: "browser_navigate_back", arguments: "{}" })
         "wait" => {
@@ -119,7 +148,7 @@ priv fn deed_of(step: std.json.Value) -> Result<Deed, str> {
             if text == "" { return .Err("wait needs words or a number of seconds in \"text\"") }
             .Ok(Deed { tool: "browser_wait_for", arguments: "{\"text\":${quote(text)}}" })
         }
-        "script" => if text == "" { .Err("script needs a function in \"text\"") } else { .Ok(Deed { tool: "browser_evaluate", arguments: "{\"function\":${quote(text)}}" }) }
+        "script" => if text == "" { .Err("script needs a function in \"text\"") } else { .Ok(Deed { tool: "browser_evaluate", arguments: "{\"function\":${quote(whole_function(text))}}" }) }
         "yes" => .Ok(Deed { tool: "browser_handle_dialog", arguments: if text == "" { "{\"accept\":true}" } else { "{\"accept\":true,\"promptText\":${quote(text)}}" } })
         "no" => .Ok(Deed { tool: "browser_handle_dialog", arguments: "{\"accept\":false}" })
         "tab" => {
@@ -147,8 +176,9 @@ priv fn fits_openly(veil: Veil, answer: std.json.Value) -> Vec<u64> {
 }
 
 /// The ref of the one element that these words name, or why there is none.
-priv fn ref_by_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, deed: Deed) -> Result<str, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+priv fn ref_by_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, deed: Deed, limit: u64) -> Result<str, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let script = NAMED_SCRIPT.replace("WAYS", WAYS).replace("KIND", quote(deed.kind)).replace("TEXT", quote(deed.words))
+    let offered = deed.kind == OFFER_KIND
     let started = std.sys.Clock.now()
     loop {
         let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(script)}}")?
@@ -159,11 +189,15 @@ priv fn ref_by_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
         let count = number_at(answer, "count").saturating_sub(all_words(answer, "said").len() - fitting.len())
         if count == 0 {
             // It may come in a moment.
-            if std.sys.Clock.now() - started < NAMED_LIMIT_NS {
+            if std.sys.Clock.now() - started < limit {
                 pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
                 continue
             }
-            return .Err("nothing here is called \"${deed.words}\"")
+            let shut = text_at(answer, "shut")
+            if shut != "" { return .Err("\"${deed.words}\" cannot be used now: ${sitting.veil.cover(one_line(shut))}") }
+            let offers: Vec<str> = [quote(one_line(sitting.veil.cover(one))) for one in all_words(answer, "offers")]
+            offers.truncate(MOST_CHOICES)
+            return .Err(if offered { "nothing that it offers is called \"${deed.words}\"${if offers.is_empty() { "" } else { ". Click one of these instead: ${std.text.join(offers, ", ")}" }}" } else { "nothing here is called \"${deed.words}\"" })
         }
         let marks = sheet_of(answer).marks
         let shown = fitting[0..std.num.min(fitting.len(), MOST_CHOICES)].to_vec()
@@ -230,12 +264,26 @@ priv fn await_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
     }
 }
 
-/// Does one step of a chain. None when the agent called it off.
+/// Makes a choice where the browser has no list of its own: types the words or opens the list, and clicks
+/// what is then offered under this name. Both go through the checks of a step alone. False when the agent
+/// called it off.
+priv fn choose_offered(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, target: str, kind: str, choice: str, mut tale: Tale, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let offer = Deed { tool: "browser_click", arguments: "{\"target\":\"\"}", words: choice.clone(), kind: OFFER_KIND }
+    // A click on a list that is open already would close it.
+    if kind != TYPED_KIND && ref_by_words(client, mut child, mut sitting, offer, 0)? is .Ok(_) { return do_deed(client, mut child, mut sitting, key, offer, "", mut tale, bot, windows, asks, vault)? }
+    let opens = if kind == TYPED_KIND { Deed { tool: "browser_type", arguments: "{\"target\":${quote(target)},\"text\":${quote(choice)}}" } } else { Deed { tool: "browser_click", arguments: "{\"target\":${quote(target)}}" } }
+    if !do_deed(client, mut child, mut sitting, key, opens, "", mut tale, bot, windows, asks, vault)? { return false }
+    if tale.broken != "" { return true }
+    do_deed(client, mut child, mut sitting, key, offer, "", mut tale, bot, windows, asks, vault)?
+}
+
+/// Does one step of a chain. False when the agent called it off.
 priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, deed: Deed, about: str, mut tale: Tale, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> bool
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let step = deed.clone()
     if step.words != "" {
-        match ref_by_words(client, mut child, mut sitting, step)? {
+        match ref_by_words(client, mut child, mut sitting, step, if step.kind == OFFER_KIND { OFFER_LIMIT_NS } else { NAMED_LIMIT_NS })? {
             .Ok(ref) => step.arguments = step.arguments.replace("\"target\":\"\"", "\"target\":${quote(ref)}")
             .Err(why) => {
                 tale.broken = why
@@ -251,8 +299,22 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
         return !sitting.cancelled.contains(key)
     }
     let target = text_at(arguments, "target")
-    // A link of a page that is gone still leads somewhere.
-    let place = if step.tool == "browser_navigate" { place_behind(sitting.view, text_at(arguments, "url")) } else if step.tool == "browser_click" && is_elsewhere(sitting.view, target) { place_behind(sitting.view, target) } else { "" }
+    if step.tool == "browser_select_option" && ref_number(target) is .Some(_) {
+        match aim_refs(client, mut child, mut sitting, [target.clone()])? {
+            .Err(why) => {
+                tale.broken = why.clone()
+                tale.held = true
+                return true
+            }
+            .Ok(aim) => if !aim.kinds.is_empty() && aim.kinds[0] != BROWSER_LIST { return choose_offered(client, mut child, mut sitting, key, target, aim.kinds[0], texts_at(arguments, "values")[0], mut tale, bot, windows, asks, vault)? }
+        }
+    }
+    // A link of a page that is gone still leads somewhere, and so does one that nobody can click.
+    let place = place_behind(sitting.view, if step.tool == "browser_navigate" { text_at(arguments, "url") } else if step.tool == "browser_click" { target.clone() } else { "" })
+    if step.tool == "browser_click" && place != "" && !is_elsewhere(sitting.view, target) {
+        let unseen = if aim_refs(client, mut child, mut sitting, [target.clone()])? is .Ok(aim) { aim.kinds.contains(UNSEEN_KIND) } else { false }
+        if !unseen { place = "" }
+    }
     if place != "" {
         step = Deed { tool: "browser_navigate", arguments: "{\"url\":${quote(place)}}" }
         request = step_request(key, step)

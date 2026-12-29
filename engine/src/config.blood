@@ -396,7 +396,9 @@ pub const FURTHER_ROOM: u64 = 3000
 pub const MOST_WAIT_SEC: u64 = 30
 /// Words that a chain waits for. Each step has waited for the page already, so they come soon or not.
 pub const WORDS_LIMIT_NS: u64 = 4 * SECOND_NS
-/// How long the desk looks for the thing that a step names, and how much it says of each when several
+/// How long a field may take to bring its suggestions, for most ask their site for them.
+pub const OFFER_LIMIT_NS: u64 = 4 * SECOND_NS
+/// How long the desk looks for the thing that a step names or means by its ref, and how much it says of each when several
 /// have that name.
 pub const NAMED_LIMIT_NS: u64 = SECOND_NS
 pub const MAX_CHOICE_BYTES: u64 = 200

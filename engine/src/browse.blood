@@ -336,19 +336,39 @@ priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
     answer_text(key_of(answer), "${"${other_words(text_of(answer))}\n$view".trim()}${state_note(found.standing)}", wrong)
 }
 
-/// Finds where the things behind these refs are now. None when one of them is gone.
-priv fn find_paths(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, refs: Vec<str>) -> Option<Vec<str>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let .Some(question) = aim_question(sitting.view, refs) else { return .None }
-    let .Some(message) = ask_browser(client, mut child, mut sitting, "browser_evaluate", question)? else { return .None }
-    let .Some(answer) = result_in(text_of(message)) else { return .None }
-    let .Some(list) = answer.get_view("paths") else { return .None }
-    let paths: Vec<str> = []
-    for at in 0..list.len() {
-        let path = if list.at_view(at) is .Some(one) { (one.as_str() ?? "").clone() } else { "" }
-        if path == "" { return .None }
-        paths.push(path)
+/// Where the things behind refs are now.
+priv struct Aimed {
+    paths: Vec<str>
+    /// How a choice is made in each, by the names of `AIM_SCRIPT`.
+    kinds: Vec<str>
+}
+
+/// Finds where the things behind these refs are now, or says why one of them cannot be used. A page that
+/// is still moving gets a moment.
+priv fn aim_refs(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, refs: Vec<str>) -> Result<Aimed, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let named = std.text.join(refs, ", ")
+    let gone = "$named is not on the page any more. Read the page again."
+    let .Some(question) = aim_question(sitting.view, refs) else { return .Err(gone) }
+    let started = std.sys.Clock.now()
+    loop {
+        let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", question)?
+        let found: Option<std.json.Value> = if said is .Some(message) { result_in(text_of(message)) } else { .None }
+        let answer = found ?? std.json.Value.Null
+        let paths = all_words(answer, "paths")
+        let whole = paths.len() == refs.len() && !paths.contains("")
+        let shut = text_at(answer, "shut")
+        if whole && shut == "" { return .Ok(Aimed { paths, kinds: all_words(answer, "kinds") }) }
+        if std.sys.Clock.now() - started >= NAMED_LIMIT_NS { return .Err(if whole { "$named cannot be used now: ${sitting.veil.cover(one_line(shut))}." } else { gone }) }
+        pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
     }
-    if paths.len() == refs.len() { .Some(paths) } else { .None }
+}
+
+/// The same for a step that only wants to know where.
+priv fn find_paths(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, refs: Vec<str>) -> Option<Vec<str>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    match aim_refs(client, mut child, mut sitting, refs)? {
+        .Ok(aim) => .Some(aim.paths.clone())
+        .Err(_) => .None
+    }
 }
 
 priv fn turn_tabs(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, action: str) -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
@@ -638,21 +658,64 @@ priv fn starts_with_number(line: str) -> bool {
     number is .Some(_)
 }
 
+/// Gives the keys to an element, unless it or a part of it has them.
+priv const FOCUS_SCRIPT: str = r#"(one) => {
+  const holds = () => { let at = document.activeElement; while (at && at !== one && at.shadowRoot && at.shadowRoot.activeElement) at = at.shadowRoot.activeElement; return !!at && at !== document.body && one.contains(at); };
+  // An element that has the keys of its frame gets none while they are in another one.
+  const here = () => window === window.top || document.hasFocus();
+  if (holds() && here()) return { held: true };
+  const before = document.activeElement;
+  one.focus();
+  // A page can hand them on at once, to a field that it opens for that.
+  return { held: here() && (holds() || document.activeElement !== before && document.activeElement !== document.body) };
+}"#
+
+/// Makes sure that a key goes to the element with this ref. Answers why it cannot, or nothing.
+priv fn give_keys(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, ref: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    if ref == sitting.touched { return "" }
+    // The browser knows the refs of its own tree by itself.
+    let known: Result<Aimed, str> = if is_tree_ref(ref) { .Ok(Aimed { paths: [ref.clone()], kinds: [] }) } else { aim_refs(client, mut child, mut sitting, [ref.clone()])? }
+    match known {
+        .Err(why) => why.clone()
+        .Ok(aim) => {
+            let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(FOCUS_SCRIPT)},\"element\":\"the element\",\"target\":${quote(aim.paths[0])}}")?
+            let held = if said is .Some(message) && result_in(text_of(message)) is .Some(answer) { flag_at(answer, "held") } else { false }
+            if held { "" } else { "$ref takes no keys. Click it, or name the field that takes them." }
+        }
+    }
+}
+
 /// Lets the browser do one step, after all that has to come before it.
-priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Done
+priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, given: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Done
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
+    let arguments = given.clone()
     // The person can have given something since the last step, also in another window.
     sitting.veil = veil_of(vault, std.sys.Clock.now())
     if tool == FILL_SECRET_TOOL { return fill_secret(client, mut child, mut sitting, key, arguments, bot, vault)? }
     if !filled_hosts(vault).is_empty() && moves_text(tool, arguments) { return .Refused { why: NO_CLIPBOARD.clone() } }
     let line = request.encode()
+    let keyed = if tool == "browser_press_key" { text_at(arguments, "target") } else { "" }
+    if ref_number(keyed) is .Some(_) || is_tree_ref(keyed) {
+        let why = give_keys(client, mut child, mut sitting, keyed)?
+        if why != "" { return .Refused { why: "Nothing was done: $why" } }
+        let alone = "{\"key\":${quote(text_at(arguments, "key"))}}"
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(alone)
+        arguments = parsed ?? std.json.Value.Null
+        line = "{\"jsonrpc\":\"2.0\",\"id\":$key,\"method\":\"tools/call\",\"params\":${call_params(tool, alone)}}"
+    }
     let aimed = arguments.clone()
+    // What a key does in a frame can only be asked there.
+    if is_tree_ref(keyed) { aimed = given.clone() }
     let refs = refs_in(arguments)
     if !refs.is_empty() || tool == READ_TOOL {
-        let none: Vec<str> = []
-        let paths: Option<Vec<str>> = if refs.is_empty() { .Some(none) } else { find_paths(client, mut child, mut sitting, refs)? }
-        let .Some(known) = paths else { return .Refused { why: "Nothing was done: ${std.text.join(refs, ", ")} is not on the page any more. Read the page again." } }
+        let known: Vec<str> = []
+        if !refs.is_empty() {
+            match aim_refs(client, mut child, mut sitting, refs)? {
+                .Ok(aim) => known = aim.paths.clone()
+                .Err(why) => return .Refused { why: "Nothing was done: $why" }
+            }
+        }
         let told = with_paths(arguments, refs, known)
         let parsed: Option<std.json.Value> = try std.json.Value.parse(told)
         aimed = parsed ?? std.json.Value.Null

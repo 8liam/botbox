@@ -47,6 +47,15 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   const LIST = 'select,input[type=checkbox],input[type=radio]';
   let el = given && given.nodeType === 1 ? given : document.activeElement;
   while (el && !given && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
+  // A key goes to what has the keys, whichever element was named for it.
+  if (key && typed === null && given && given.nodeType === 1) {
+    let at = document.activeElement;
+    while (at && at.shadowRoot && at.shadowRoot.activeElement) at = at.shadowRoot.activeElement;
+    let around = at;
+    while (around && around !== given) around = up(around);
+    if (!around || window !== window.top && !document.hasFocus()) return null;
+    el = at;
+  }
   const enter = key === 'Enter';
   const quiet = { site: location.host, to: location.host, act: key || '', names: [], fields: [], hidden: 0, link: false, submits: false, method: '', password: false, search: false, writes: false, about: '' };
   if (key && !enter && key !== ' ') {
@@ -255,7 +264,7 @@ pub fn sending_question(tool: str, arguments: std.json.Value) -> Option<str> {
             if submits || slowly && (text.contains("\n") || text.contains("\r")) { return .Some(question_about(target, quote(text), quote(ENTER_KEYS[0]))) }
             if slowly && text.contains(" ") { .Some(question_about(target, quote(text), quote(SPACE_KEYS[0]))) } else { .None }
         }
-        "browser_press_key" => .Some(question_about("", "null", quote(key_in(text_at(arguments, "key")))))
+        "browser_press_key" => .Some(question_about(text_at(arguments, "target"), "null", quote(key_in(text_at(arguments, "key")))))
         "browser_select_option" => {
             let chosen: Vec<str> = []
             if arguments.get_view("values") is .Some(values) { for at in 0..values.len() { if values.at_view(at) is .Some(value) { chosen.push((value.as_str() ?? "").clone()) } } }
