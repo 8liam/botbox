@@ -106,7 +106,7 @@ priv fn give_driver(bot: Bot) needs { std.sys.Process, std.sys.Fs } fails { Prob
     let sum = hex(std.crypto.sha256(bytes).to_vec())
     let there = run_in_guest(bot, "echo '$sum  $GUEST_DRIVER' | sha256sum --check --status\n", QUICK_LIMIT_NS)?
     if there.status == .Code(0) { return }
-    let script = "set -eu; new=$$(sudo -n mktemp $GUEST_DRIVER.XXXXXX); sudo -n tee $$new >/dev/null; echo \"$sum  $$new\" | sudo -n sha256sum --check --status; sudo -n chmod 755 $$new; sudo -n mv -T $$new $GUEST_DRIVER"
+    let script = "set -eu; new=$GUEST_DRIVER.new; sudo -n tee $$new >/dev/null; echo \"$sum  $$new\" | sudo -n sha256sum --check --status; sudo -n chmod 755 $$new; sudo -n mv -T $$new $GUEST_DRIVER"
     let output = tell_guest(bot, script, bytes, QUICK_LIMIT_NS)?
     if output.status != .Code(0) { fail Problem { text: "the machine did not take $DRIVER_NAME: ${tame(output.stderr)}" } }
 }

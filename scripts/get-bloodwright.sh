@@ -12,12 +12,13 @@ is_right() { echo "$SUM  $1" | shasum -a 256 --check --status 2>/dev/null; }
 
 if ! is_right "$kept"; then
   mkdir -p "$(dirname "$kept")"
-  curl --fail --silent --show-error --location --output "$kept.new" \
+  new=$(mktemp "$kept.XXXXXX")
+  curl --fail --silent --show-error --location --output "$new" \
     "https://github.com/8liam/botbox/releases/download/$RELEASE/bloodwright-linux-arm64.tar.gz"
-  if ! is_right "$kept.new"; then
+  if ! is_right "$new"; then
     echo "The checksum of $RELEASE is wrong." >&2
     exit 1
   fi
-  mv "$kept.new" "$kept"
+  mv "$new" "$kept"
 fi
 tar -xzf "$kept" -C "$folder"

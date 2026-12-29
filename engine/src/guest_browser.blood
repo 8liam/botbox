@@ -2,6 +2,10 @@
 // the tree names. No pictures.
 namespace botbox
 
+/// A program steers these pages. So none is put to sleep or kept for later, and none holds back what is
+/// typed while it loads.
+priv const CHROME_CALM: str = "--disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-back-forward-cache --disable-hang-monitor --disable-ipc-flooding-protection --disable-prompt-on-repost --disable-popup-blocking --allow-pre-commit-input --disable-features=AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,MediaRouter,OptimizationHints,PaintHolding"
+
 /// The server is Bloodwright, which the Mac brings along. Chrome runs with a window on a
 /// screen of its own, because many shops refuse one without. A person can look at that screen, and
 /// use it, through a socket. No clipboard goes either way. Chrome keeps its sandbox, and its profile
@@ -19,7 +23,7 @@ priv const BROWSER_PROGRAM: str = """
     #!/bin/bash
     if [ "$$1" = $CHROME_WORD ]; then
         printf '{"method":"Transport.opened","params":{"reason":""}}\\0'
-        $GUEST_CHROME --remote-debugging-pipe --user-data-dir="$$BOTBOX_PROFILE" --window-position=0,0 --window-size=$SCREEN_WIDTH,$SCREEN_HEIGHT --hide-crash-restore-bubble --no-first-run --no-default-browser-check --password-store=basic --disable-dev-shm-usage --disable-background-networking --disable-component-update --disable-sync --disable-search-engine-choice-screen about:blank 3<&0 4>&1 </dev/null >/dev/null 2>&1 9>&-
+        $GUEST_CHROME --remote-debugging-pipe --user-data-dir="$$BOTBOX_PROFILE" --window-position=0,0 --window-size=$SCREEN_WIDTH,$SCREEN_HEIGHT --hide-crash-restore-bubble --no-first-run --no-default-browser-check --password-store=basic --disable-dev-shm-usage --disable-background-networking --disable-component-update --disable-sync --disable-search-engine-choice-screen $CHROME_CALM about:blank 3<&0 4>&1 </dev/null >/dev/null 2>&1 9>&-
         kill $$PPID
         exit
     fi

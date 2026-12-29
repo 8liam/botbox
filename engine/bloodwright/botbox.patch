@@ -1,3 +1,22 @@
+diff --git a/downloads.blood b/downloads.blood
+index ef4478e..8de522d 100644
+--- a/downloads.blood
++++ b/downloads.blood
+@@ -282,7 +282,13 @@ fn Page.mcp_download_events(mut p: Page, config: std.json.Cursor) -> Vec<str>
+                     } else {
+                         safe_name.clone()
+                     }
+-                    let _ = std.sys.Fs.copy_file(src, dest)?
++                    let copied: Result<(), std.sys.IoError> = try { let _ = std.sys.Fs.copy_file(src, dest)? }
++                    if copied is .Err(_) {
++                        // Failing here would repeat at every later call.
++                        out.push("- File $name was not saved")
++                        p.downloads.items.insert(id.clone(), item)
++                        continue
++                    }
+                     let real_dest = real_path(dest)?
+                     let base = config.str_or("baseDir", "")?
+                     let shown = if config.str_or("filePaths", "relative")? == "absolute" {
 diff --git a/injected.blood b/injected.blood
 index a69c120..a4476cf 100644
 --- a/injected.blood
@@ -11,15 +30,28 @@ index a69c120..a4476cf 100644
  }
  var normalizedWhitespaceCache;
  function cacheNormalizedWhitespaces(){
+diff --git a/mcp_form.blood b/mcp_form.blood
+index 0935183..34373c8 100644
+--- a/mcp_form.blood
++++ b/mcp_form.blood
+@@ -27,7 +27,7 @@ fn Page.reference_fill_form(mut p: Page, config: std.json.Cursor, args: std.json
+     let fields = args.field("fields")?
+     let code: Vec<str> = []
+     while fields.next_elem()? is .Some(field) {
+-        let _ = field.field("name")?.as_str()?
++        let _ = field.str_or("name", "")?
+         let kind = field.field("type")?.as_str()?
+         let value = field.field("value")?.as_str()?
+         let toggle = kind == "checkbox" || kind == "radio"
 diff --git a/mcp_reference.blood b/mcp_reference.blood
-index 8165589..c49577e 100644
+index 8165589..029d600 100644
 --- a/mcp_reference.blood
 +++ b/mcp_reference.blood
 @@ -1,3 +1,7 @@
 +// Changed for Botbox: with `anySite` this mode opens every http and https address, waits
 +// `loadPatience` milliseconds for pages that never finish, and sees the tabs that a page or a
 +// person opens. Its downloads then come to the caller too. In injected.blood, a frame whose name
-+// has a line break in it no longer stops the snapshot.
++// has a line break in it no longer stops the snapshot. A form field needs no name.
  namespace playwright
  
  // The public loopback mode returns page text and URLs inline. The conformance
@@ -41,7 +73,7 @@ index 8165589..c49577e 100644
          }
          p.reference_intercept_files()?
          if !p.attachment.connected && config.opt_field("context")?.is_none() {
-@@ -699,7 +707,85 @@ priv fn Page.reference_pdf(mut p: Page, args: std.json.Cursor) -> str
+@@ -699,7 +707,89 @@ priv fn Page.reference_pdf(mut p: Page, args: std.json.Cursor) -> str
      reference_code("[Page as pdf]($name)", "await page.pdf({ path: ${reference_quote(name)} });")
  }
  
@@ -55,7 +87,9 @@ index 8165589..c49577e 100644
 +    let session = p.session.clone()
 +    p.send_quietly(session, "Log.enable", "{}")?
 +    p.send_quietly(session, "Inspector.enable", "{}")?
-+    p.watch_page_targets(session)?
++    p.send_quietly(session, "Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#)?
++    // Nothing here resumes a frame or a worker that waits for a debugger.
++    p.send_quietly(session, "Target.setAutoAttach", r#"{"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":true,"filter":[{"type":"iframe"},{"type":"worker"},{"exclude":true}]}"#)?
 +}
 +
 +// Links open tabs of their own, and so does a person who uses the same browser.
@@ -71,6 +105,9 @@ index 8165589..c49577e 100644
 +    let reply = p.call("Target.getTargets", r#"{"filter":[{"type":"page"},{"exclude":true}]}"#)?
 +    p.session = current.clone()
 +    let targets = std.json.Cursor.new(reply).field("targetInfos")?
++    // A tab that opened with a dialog, or hangs, does not answer. It stays off the list.
++    p.call_timeout_ms = 2000
++    defer { p.call_timeout_ms = 0 }
 +    while targets.next_elem()? is .Some(info) {
 +        let target = info.field("targetId")?.as_str()?
 +        if info.str_or("browserContextId", "")? != context || known.contains(target) { continue }
@@ -85,7 +122,6 @@ index 8165589..c49577e 100644
 +            p.reference_equip()?
 +            state.reference_tabs.push(ReferenceTab { context: context.clone(), session, label: "default" })
 +        } catch {
-+            // It closed again already.
 +            BrowserError { .. } => {},
 +            _ => ?
 +        }
@@ -128,7 +164,7 @@ index 8165589..c49577e 100644
      needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
      if p.engine != "chromium" { fail BrowserError { message: "Custom navigation deadlines require Chromium" } }
      let deadline = std.sys.Clock.now() + timeout * 1000000
-@@ -715,8 +801,10 @@ priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64)
+@@ -715,8 +805,10 @@ priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64)
          response = p.poll_task(page, id, false)?
      }
      let loader = response["navigation:".len()..response.len()].clone()
@@ -139,7 +175,27 @@ index 8165589..c49577e 100644
          if std.sys.Clock.now() >= deadline {
              let _ = p.call("Page.stopLoading", "{}")?
              fail BrowserError { message: "Timeout ${timeout}ms exceeded." }
-@@ -829,10 +917,10 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
+@@ -736,7 +828,18 @@ priv fn Page.reference_snapshot(mut p: Page, config: std.json.Cursor, args: std.
+     let selector = if target.is_empty() { "body, frameset, :root:not(html) >> nth=0" } else { "aria-ref=$target" }
+     let boxes = args.bool_or("boxes", config.bool_or("boxes", false)?)?
+     let depth = if args.opt_field("depth")? is .Some(d) { ",\"depth\":${d.as_u64()?}" } else { "" }
+-    let value = p.control_step(selector, "ariaSnapshot", "{\"mode\":\"ai\",\"boxes\":$boxes$depth}", false)?
++    // A page that goes on to the next one has no body for a moment.
++    let patient = std.sys.Clock.now() + (if target.is_empty() { config.u64_or("loadPatience", 0)? } else { 0 }) * 1000000
++    let value = "~"
++    loop {
++        value = try { p.control_step(selector, "ariaSnapshot", "{\"mode\":\"ai\",\"boxes\":$boxes$depth}", false)? } catch {
++            BrowserError { message } => if std.sys.Clock.now() < patient { "~" } else { fail BrowserError { message } },
++            e => fail e
++        }
++        if !value.starts_with("~") || std.sys.Clock.now() >= patient { break }
++        let until = std.sys.Clock.now() + 100000000
++        while std.sys.Clock.now() < until { let _ = p.pump()? }
++    }
+     if value.starts_with("~") {
+         if !target.is_empty() { fail BrowserError { message: "Ref $target not found in the current page snapshot. Try capturing new snapshot." } }
+         fail BrowserError { message: "Cannot snapshot $selector" }
+@@ -829,10 +932,10 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
              fail BrowserError { message: "Invalid isolated context name" }
          }
          let url = args.str_or("url", "about:blank")?
@@ -153,7 +209,7 @@ index 8165589..c49577e 100644
          }
          let context = ""
          for tab in state.reference_tabs {
-@@ -848,9 +936,11 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
+@@ -848,9 +951,11 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
          let created = ""
          try {
              created = p.new_page(context, p.attachment.extension && args.bool_or("background", false)?)?
@@ -166,7 +222,7 @@ index 8165589..c49577e 100644
          } catch {
              e => {
                  if fresh { p.close_context(context)? }
-@@ -935,6 +1025,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -935,6 +1040,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
      let fence = "js"
      let http_status = ""
      let inline = name == "browser_snapshot"
@@ -174,7 +230,7 @@ index 8165589..c49577e 100644
      let local = config.bool_or("inlineOnly", false)?
      if local && args.opt_field("filename")?.is_some() {
          fail BrowserError { message: "File output is disabled. Read the inline result instead." }
-@@ -1023,7 +1114,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1023,7 +1129,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
              fail BrowserError { message: "Invalid arguments for tool \"$name\": Invalid input: expected string, received $kind at url" }
          }
          let url = args.field("url")?.as_str()?
@@ -183,7 +239,7 @@ index 8165589..c49577e 100644
          if url.starts_with("localhost:") || url.starts_with("127.0.0.1:") { url = "http://$url" }
          // The public mode stays on its one origin.
          let version_page = !local && url == "chrome://version"
-@@ -1032,16 +1123,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1032,16 +1138,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
              fail BrowserError { message: "Error: Access to \"file:\" protocol is blocked. Attempted URL: \"$url\"" }
          }
          let proxy_fixture = !local && config.opt_field("context")? is .Some(settings) && settings.opt_field("proxy")?.is_some() && reference_proxy_url(url)
@@ -203,7 +259,7 @@ index 8165589..c49577e 100644
          } catch {
              BrowserError { message } => {
                  if message.contains("Download is starting") {
-@@ -1098,7 +1189,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1098,7 +1204,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
          let message = ""
          if name == "browser_route" {
              if args.opt_str("upstream")? is .Some(url) && !reference_local_url(url) {
@@ -212,7 +268,7 @@ index 8165589..c49577e 100644
              }
              let body = ""
              if args.opt_str("bodyFile")? is .Some(path) {
-@@ -1208,6 +1299,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1208,6 +1314,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
      } else if !inline {
          fail BrowserError { message: "Tool \"$name\" not found" }
      }
@@ -229,6 +285,15 @@ index 8165589..c49577e 100644
      if !local && (!p.mcp_modal_kind.is_empty() || !p.mcp_chooser.is_empty()) {
          let out = if code.is_empty() { "" } else { "### Ran Playwright code\n```$fence\n$code\n```\n" }
          return "${out}${p.reference_modal_section(p.mcp_chooser)}"
+@@ -1253,7 +1369,7 @@ priv fn reference_fill_args(config: std.json.Cursor, args: std.json.Cursor) -> s
+     let out: Vec<str> = []
+     while fields.next_elem()? is .Some(field) {
+         let parts: Vec<str> = []
+-        for key in ["target", "name", "type"] { parts.push("\"$key\":${std.json.encode(field.field(key)?.as_str()?)}") }
++        for key in ["target", "name", "type"] { parts.push("\"$key\":${std.json.encode(if key == "name" { field.str_or(key, "")? } else { field.field(key)?.as_str()? })}") }
+         parts.push("\"value\":${std.json.encode(reference_typed(config, field.field("value")?.as_str()?)?)}")
+         out.push("{${std.text.join(parts, ",")}}")
+     }
 diff --git a/package.blood b/package.blood
 index 76eeba9..cca16c4 100644
 --- a/package.blood
