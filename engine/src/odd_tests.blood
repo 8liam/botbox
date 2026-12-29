@@ -102,6 +102,10 @@ test "a first look finds what is far under things like it, and leaves an accesso
     let odd = odd_after([], things)
     assert odd.len() == 1 && odd[0].thing.name == "Sony WH-1000XM6 wireless headphones pink"
     assert odd[0].reasons[0].contains("under 5 things like it")
+    // One maker sells dear things and cheap ones in a line with the same name.
+    let line: Vec<Thing> = []
+    for (kind, cents) in [("oven", 240_000u64), ("dishwasher", 190_000), ("cooktop", 210_000), ("rangehood", 180_000), ("toaster", 9_900)] { line.push(thing("Smeg Classic $kind", cents)) }
+    assert odd_after([], line).is_empty()
     // The same words with another size are another thing.
     let sizes: Vec<Thing> = []
     for maker in ["Corsair", "Kingston", "Crucial", "Lexar"] {
@@ -123,6 +127,18 @@ test "in a search over many shops a third less than all others is odd" {
     assert odd.len() == 1 && odd[0].thing.shop == "Five"
     // The price error of one shop is not the usual price of the other shops.
     assert odd[0].usual == 49_500
+}
+
+test "names of many shops are matched by the model" {
+    let names = [
+        ("Sony WH-1000XM6 Wireless Noise Cancelling Headphones Black", 49_500u64), ("Sony WH-1000XM6 Premium Noise Cancelling Over-Ear Headphones Platinum Silver", 47_900), ("Sony WH-1000XM6 Noise Cancelling Headphones", 51_900),
+        ("Sony WH-1000XM6 wireless headphones midnight blue", 49_900), ("Sony WH-1000XM5 Wireless Noise Cancelling Headphones Black", 33_900),
+    ]
+    let things: Vec<Thing> = []
+    for (name, cents) in names { things.push(thing(name, cents)) }
+    let shelf = shelf_of(things)
+    let met: Vec<bool> = std.Vec.filled(things.len(), false)
+    assert alike(shelf, things, 0, mut met).len() == 3
 }
 
 test "a bundle that costs less than a part of it is odd, and its case is no bundle" {

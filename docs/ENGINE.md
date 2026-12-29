@@ -238,22 +238,38 @@ The first copy is what the machine had before its first run under this rule. Nob
 
 ## Routines
 
-`botbox routine add NAME MINUTES ADDRESS` looks at a page with prices again and again while `botbox up` runs. It suits the results of a shopping search, a shelf of a shop or a page of deals. It reads prices in dollars, pounds and euros and does not tell them apart.
+`botbox routine add NAME MINUTES ADDRESS` reads the prices of a shop again and again while `botbox up` runs, and looks for mistakes among them. The address can be a whole shop, a shelf or a shopping search.
 
 1. The page opens through the same desk as an agent's, with the same waiting. A site that asks for a person or refuses counts as a failure, and nobody is asked.
-2. Plain code reads the lowest price of each thing with its name, 200 at most. Discounts, delivery and weekly rates are left out where the words around them say so.
-3. News is a thing that was never there, or one that costs at least 10 percent less than ever. Without news the look ends here, and the model is not called.
-4. With news the agent on the Mac gets the new offers and the known prices, in a run of its own that has all tools of the bot and a browser of its own, and does not see the talk with the person. It may use a dollar of the plan at list prices and five minutes, it waits while the person's own message is worked on, and it does not begin once half of the bot's day is used. The files of the machine are the same, so a page that talks it into something can leave a note there. It says which offers look like a price error, or that none does. After `botbox routine with key` an agent in the machine does this with the API key. It has the browser and no shell, and may cost 25 cents.
-5. A find goes to the file of the routine and gives one notice on the Mac. `botbox routine show NAME` prints it.
+2. Plain code reads all prices, 5,000 in one look at most. When the address is the front page or a shelf of a Shopify shop, or a shelf of a WooCommerce shop, it takes the list of products that the shop gives to everyone. A list that is longer goes on in the next look. Elsewhere it reads the data that a page has for search engines and then its text, and goes on to 20 further pages: by the link to the next page, by a button such as "Load more" that stands in no form, or by going down the page.
+3. It follows links and lists only where the shop's `robots.txt` lets everyone, rests two seconds before each page, and stops when the shop refuses or after two and a half minutes.
+4. A thing is known by its address in the shop. In a search over many shops it is known by its shop and name. Each has a history of up to 12 prices in `routines/NAME.prices`, 20,000 things in all. What was gone longest is forgotten first.
+5. Plain rules give each price a score and say why. The table below has them. From 50 of 100 on a price is odd. A thing that is sold out, that always cost this, or that saves less than 15 dollars is not. When much of the shop is reduced as far, that is a sale and takes 30 points off.
+6. The five oddest get a second look on their own page. When that shows a higher price, the matter ends there. An address that leads on to another shop is not opened, for it can be an advertisement.
+7. What still stands goes to the agent on the Mac, in a run of its own that has all tools of the bot and a browser of its own, and does not see the talk with the person. It compares with other shops. It may use a dollar of the plan at list prices and five minutes, it waits while the person's own message is worked on, and it does not begin once half of the bot's day is used. The files of the machine are the same, so a page that talks it into something can leave a note there. After `botbox routine with key` an agent in the machine does this with the API key. It has the browser and no shell, and may cost 25 cents. Without an odd price no model is called.
+8. A find goes to `routines/NAME.txt` with the thing, both prices, the reasons, what the second look said, the link and the time, and gives one notice on the Mac. `botbox routine show NAME` prints it.
 
-All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. An errand counts as failed from its start until it is done, so a crash or a full disk cannot start it again and again. When the agent cannot finish, for example because the day's money is spent, its news stays news for the next look.
+| What is odd | Score |
+| --- | --- |
+| Exactly a tenth or a hundredth of its usual price | 95 |
+| 60, 70, 80 or 90 percent under its usual price, which is the one that held longest | 50, 65, 80, 90 |
+| 70, 80 or 90 percent under at least 3 things with nearly the same name, model and size, when those cost about the same | 55, 70, 80 |
+| 35 percent under the same thing in at least 3 other shops | 55 |
+| 80, 90 or 95 percent under the price that the shop says it was | 55, 70, 80 |
+| A bundle for 15 or 40 percent less than one part of it | 55, 70 |
+| The page itself says "price error" | 60 |
+
+A price that was followed up is no news again until it falls further or was back to normal. When the agent cannot finish, for example because the day's share is used, the odd prices stay news for the next look. Those with 80 points or more that their own page confirms are told at once, with the word that nobody compared them.
+
+All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. An errand counts as failed from its start until it is done, so a crash or a full disk cannot start it again and again.
 
 A bot cannot make a routine. With the tools `offer_watch` and `offer_message` it can offer one, or a message at a set time. They change nothing: the offer stands in `talk.jsonl` as a step, and whoever shows the talk lets the person set it up. A page that talks a bot into an offer still needs that yes.
 
 Limits:
 
-- A thing is known by its name. Two shops with the same name for it count as one offer, the cheaper one.
-- A page that loads more while a person scrolls is read as far as it came by itself.
+- In the first look only the rules without a history work. A usual price is known from the second one on.
+- A new thing is no news by itself, so on a page of deals only a crossed out price or the word "price error" can stand out.
+- Some shops close their further pages to everyone, or have them only behind a button without words. There a look reads one page.
 - A find is the word of a model about pages that anybody can write. Look at the shop before you buy.
 
 ### Files for the person

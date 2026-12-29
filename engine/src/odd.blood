@@ -34,8 +34,12 @@ priv const UNDER_SHOPS: u64 = 35
 priv const LEAST_SHOPS: u64 = 3
 priv const SHOPS_SCORE: u64 = 55
 
-/// Things are alike from this many percent of common words on. Fewer like things prove nothing.
-priv const ALIKE: u64 = 50
+/// Two names are alike when they have this many percent of all their words in common. When they also
+/// share the maker's name for the model, such as 1000XM6, this part of the shorter name is enough.
+priv const ALIKE: u64 = 66
+priv const ALIKE_MODEL: u64 = 60
+priv const LEAST_MODEL_BYTES: u64 = 4
+/// Fewer like things prove nothing.
 priv const LEAST_ALIKE: u64 = 3
 /// A word with a digit that fewer things have is a number of the maker, and no size or model.
 priv const COMMON: u64 = 3
@@ -60,12 +64,12 @@ priv struct Shelf {
     words: Vec<str>
     /// For each word the things that have it.
     holders: Vec<Vec<u64>>
-    /// For each thing its words, in order and each once.
+    /// For each thing its words, in order and each once. A number that hardly any other has is left out.
     of: Vec<Vec<u64>>
     /// For each thing the common words with a digit: the model, the size.
     sizes: Vec<Vec<u64>>
-    /// How much a word says. One that many things have says little, and a number of the maker nothing.
-    weights: Vec<u64>
+    /// Whether a word is the name of a model, with letters and digits.
+    models: Vec<bool>
 }
 
 /// The words of a name in small letters. A word of one letter counts only when it is a digit.
@@ -93,7 +97,7 @@ priv fn has_digit(word: str) -> bool {
 
 priv fn shelf_of(things: Vec<Thing>) -> Shelf {
     let places: std.Map<str, u64> = std.Map.new()
-    let shelf = Shelf { words: [], holders: [], of: [], sizes: [], weights: [] }
+    let shelf = Shelf { words: [], holders: [], of: [], sizes: [], models: [] }
     for at in 0..things.len() {
         let mine: Vec<u64> = []
         for word in words_of(things[at].name) {
@@ -111,44 +115,52 @@ priv fn shelf_of(things: Vec<Thing>) -> Shelf {
         mine.sort()
         shelf.of.push(mine)
     }
-    for place in 0..shelf.words.len() {
-        let count = shelf.holders[place].len()
-        let weight: u64 = 1
-        let rest = things.len() / count
-        while rest > 1 {
-            weight += 1
-            rest = rest / 2
-        }
-        shelf.weights.push(if has_digit(shelf.words[place]) && count < COMMON { 0 } else { weight })
+    for word in shelf.words { shelf.models.push(is_model(word)) }
+    for at in 0..shelf.of.len() {
+        shelf.of[at] = [word for word in shelf.of[at] if !has_digit(shelf.words[word]) || shelf.holders[word].len() >= COMMON]
+        shelf.sizes.push([word for word in shelf.of[at] if has_digit(shelf.words[word])])
     }
-    for mine in shelf.of { shelf.sizes.push([word for word in mine if shelf.weights[word] > 0 && has_digit(shelf.words[word])]) }
     shelf
 }
 
-priv fn weight_of(shelf: Shelf, words: Vec<u64>) -> u64 {
-    let sum: u64 = 0
-    for word in words { sum += shelf.weights[word] }
-    sum
+priv fn is_model(word: str) -> bool {
+    let bytes: [u8] = word
+    let letter = false
+    for byte in bytes { letter = letter || !std.text.is_ascii_digit(byte) }
+    letter && has_digit(word) && bytes.len() >= LEAST_MODEL_BYTES
+}
+
+/// Whether two names say nearly the same.
+priv fn is_alike(shelf: Shelf, one: Vec<u64>, other: Vec<u64>) -> bool {
+    let shared: u64 = 0
+    let model = false
+    for word in one {
+        if !other.contains(word) { continue }
+        shared += 1
+        model = model || shelf.models[word]
+    }
+    shared * 100 >= (one.len() + other.len() - shared) * ALIKE || model && shared * 100 >= std.num.min(one.len(), other.len()) * ALIKE_MODEL
 }
 
 /// The things whose names say nearly the same, of the same model and size as far as the names tell.
-priv fn alike(shelf: Shelf, things: Vec<Thing>, at: u64, mut common: Vec<u64>) -> Vec<u64> {
+priv fn alike(shelf: Shelf, things: Vec<Thing>, at: u64, mut met: Vec<bool>) -> Vec<u64> {
     let touched: Vec<u64> = []
     for word in shelf.of[at] {
-        if shelf.weights[word] == 0 || shelf.holders[word].len() > MOST_HOLDERS { continue }
+        if shelf.holders[word].len() > MOST_HOLDERS { continue }
         for other in shelf.holders[word] {
-            if common[other] == 0 { touched.push(other) }
-            common[other] += shelf.weights[word]
+            if met[other] { continue }
+            met[other] = true
+            touched.push(other)
         }
     }
-    let mine = weight_of(shelf, shelf.of[at])
     let found: Vec<u64> = []
     let product = product_of(things[at].id)
     for other in touched {
-        let shared = common[other]
-        common[other] = 0
-        if other == at || shared * 100 < (mine + weight_of(shelf, shelf.of[other]) - shared) * ALIKE { continue }
-        if shelf.sizes[at] == shelf.sizes[other] && things[at].currency == things[other].currency && product_of(things[other].id) != product { found.push(other) }
+        met[other] = false
+        if other == at || shelf.sizes[at] != shelf.sizes[other] || things[at].currency != things[other].currency { continue }
+        // A case does not say what the thing in it costs.
+        if shelf.of[other].any({ word => is_among(shelf.words[word], LESSER) && !shelf.of[at].contains(word) }) { continue }
+        if is_alike(shelf, shelf.of[at], shelf.of[other]) && product_of(things[other].id) != product { found.push(other) }
     }
     found
 }
@@ -218,7 +230,7 @@ pub fn odd_things(things: Vec<Thing>, book: Book, now: u64) -> Vec<Odd> {
     for thing in things { usuals.push(if past_of(book, thing.id) is .Some(past) { usual_price(past, now) } else { 0 }) }
     let falls = [under(things[at].cents, usuals[at]) for at in 0..things.len()]
     let cuts = [under(thing.cents, thing.was) for thing in things]
-    let common: Vec<u64> = std.Vec.filled(things.len(), 0)
+    let met: Vec<bool> = std.Vec.filled(things.len(), false)
     let found: Vec<Odd> = []
     for at in 0..things.len() {
         let thing = things[at]
@@ -240,7 +252,7 @@ pub fn odd_things(things: Vec<Thing>, book: Book, now: u64) -> Vec<Odd> {
             if score > 0 { signs.push((score, "the shop says it was ${price_text(thing.was)}, and this is ${if factor > 0 { slip_words(factor) } else { "${cuts[at]} percent less" }}")) }
             worth = std.num.max(worth, thing.was)
         }
-        let kin = alike(shelf, things, at, mut common)
+        let kin = alike(shelf, things, at, mut met)
         if kin.len() >= LEAST_ALIKE && !is_lesser(shelf, at, kin) {
             let prices = [things[other].cents for other in kin]
             let (low, middle, high) = (middle_of(prices, 1), middle_of(prices, 2), middle_of(prices, 3))

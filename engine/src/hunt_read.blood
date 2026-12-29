@@ -33,6 +33,19 @@ priv struct Shown {
     things: Vec<Thing>
 }
 
+/// Waits until the desk says something, for a moment at most. A socket of this Mac holds a few thousand
+/// letters, so an answer with hundreds of prices comes in many parts.
+priv fn wait_for_desk(desk: std.os.Fd) needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    let events: Vec<std.sys.PollEvent> = []
+    let waited: Result<u64, std.sys.IoError> = try {
+        std.sys.Poll.register_fd(mut poller, desk.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
+        std.sys.Poll.wait(mut poller, mut events, .Some(LOOK_NS))?
+    }
+    std.sys.Poll.close(mut poller)?
+    if waited is .Err(error) { fail error }
+}
+
 /// Asks the browser desk one thing, as an agent would.
 priv fn ask_desk(desk: std.os.Fd, mut visit: Visit, method: str, params: str) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     visit.asked += 1
@@ -45,7 +58,7 @@ priv fn ask_desk(desk: std.os.Fd, mut visit: Visit, method: str, params: str) ->
             .Ok(count) => if count == 0 { fail std.sys.io(.Invalid, "the browser is gone") }
             .Err(error) => {
                 if !is_waiting(error) { fail error }
-                std.sys.Clock.sleep(std.time.millis(DESK_PAUSE_MS))
+                wait_for_desk(desk)?
             }
         }
         if visit.heard.len() > MAX_MESSAGE_BYTES { fail std.sys.io(.Invalid, "an answer of the browser") }
@@ -166,6 +179,8 @@ priv fn read_list(desk: std.os.Fd, mut visit: Visit, list: str, from: u64) -> Ha
         full = std.num.max(full, shown.count)
         // After the end of the list a look that began in the middle goes on at its start.
         let ended = shown.count == 0 || shown.count < full
+        // What did not fit any more is read again first.
+        if haul.things.len() >= MOST_THINGS { break }
         page = if ended { 1 } else { page + 1 }
         if ended && (from == 1 || wrapped) || wrapped && page == from { break }
         wrapped = wrapped || ended
@@ -253,7 +268,7 @@ priv fn read_shop(desk: std.os.Fd, mut visit: Visit, address: str, from: u64) ->
 }
 
 /// How the price stands on the page of the thing itself.
-@derive(Eq, Show)
+@derive(Copy, Eq, Show)
 pub enum Second {
     Stands
     /// It costs this there.

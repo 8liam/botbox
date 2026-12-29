@@ -200,7 +200,7 @@ priv fn follow_up(bot: Bot, name: str, routine: Routine, odd: Vec<Odd>, mut book
     let candidates: Vec<Candidate> = []
     let gone: Vec<Odd> = []
     for at in 0..odd.len() {
-        if seconds[at] is .Other(cents) && cents > odd[at].thing.cents { gone.push(odd[at].clone()) } else { candidates.push(Candidate { odd: odd[at].clone(), second: seconds[at].clone() }) }
+        if seconds[at] is .Other(cents) && cents > odd[at].thing.cents { gone.push(odd[at].clone()) } else { candidates.push(Candidate { odd: odd[at].clone(), second: seconds[at] }) }
     }
     try { note(bot.folder, "routine $name looked twice at ${odd.len()}, ${candidates.len()} still stand")? } catch { error => fail problem_of("the log", error) }
     mark_judged(mut book, gone)
