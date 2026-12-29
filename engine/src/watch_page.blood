@@ -212,7 +212,7 @@ pub const WATCH_SCRIPT: str = """
         ready = false;
         return;
       }
-      const asking = windows.find((window) => window.asked || window.proposal);
+      const asking = windows.find((window) => window.asked || window.proposal || window.secret);
       if (!windows.some((window) => window.name === shown)) {
         if (stream) stream.abort();
         stream = null;
@@ -235,7 +235,7 @@ pub const WATCH_SCRIPT: str = """
       const tabs = at("tabs");
       tabs.replaceChildren(...(windows.length > 1 ? windows : []).map((window, index) => {
         const tab = document.createElement("button");
-        tab.textContent = "Browser " + (index + 1) + (window.asked || window.proposal ? " (asks)" : "");
+        tab.textContent = "Browser " + (index + 1) + (window.asked || window.proposal || window.secret ? " (asks)" : "");
         tab.setAttribute("aria-pressed", String(window.name === shown));
         tab.onclick = async () => { if (window.name !== shown) { await giveBack(); show(window.name); look(); } };
         return tab;
@@ -253,6 +253,7 @@ pub const WATCH_SCRIPT: str = """
         : mine && !ready ? "Yours in a moment: the agent ends its step."
         : mine ? (site ? site + ": answer the check. The agent goes on by itself when the page opens." : "You have the control. The agent waits.")
         : now.proposal ? "The agent waits for your answer."
+        : now.secret ? "The agent asks for something secret for " + now.secret.site + ". Answer that in the app."
         : site ? site + " asks for a person. Click it in the picture and answer. The control is yours from the first click."
         : notice || "You are watching. The agent has the control.";
     }

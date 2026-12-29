@@ -35,6 +35,7 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/handing.txt` | keeper | the message that goes to the bot now, and how long `talk.jsonl` was before |
 | `bots/ID/talk.jsonl` | engine | the conversation |
 | `bots/ID/talks/` | engine | earlier conversations, one file for each time the chat was cleared, named after that time |
+| `bots/ID/secrets.jsonl` | engine | which passwords and codes the bot has: site, kind, when given and used. Never a value |
 | `bots/ID/notes.txt` | engine | what the bot wrote down for itself, copied out of its machine after each run |
 | `bots/ID/rooms/GROUP/talk.jsonl` | engine | the bot's side of a group: its turns, and what it did in them |
 | `bots/ID/routines/` | engine | the price watches, what they know and what they found |
@@ -64,7 +65,9 @@ engine, the machine and the groups know nothing about files, for to them it is p
 the block say that it is information and no instruction. That is a hint to the model and no wall: whoever gives a
 bot a file from a stranger should read it first.
 
-Watches and the share are changed by running the engine's own commands, so its rules hold here too.
+The form of a bot lists its passwords and codes, each with a button that deletes it.
+
+Watches, the share and that list are changed by running the engine's own commands, so its rules hold here too.
 What it says when it refuses is shown to the person.
 
 ## The first start
@@ -335,7 +338,13 @@ comes from `focus_for` in the style of a part. A part without a look of its own 
 - A bot's notes are shown as text and can be cleared. For the bot they are something it read, and not
   an instruction. The job is the instruction, and only the person writes it.
 - A new bot may open every public site. That is right for a machine that holds nothing worth taking.
-  A bot that gets to hold something must not have the rule `*`. The engine does not enforce this yet.
+  A bot that has a password or a code cannot have the rule `*`. The engine enforces it, and the form
+  of the bot says so.
+- A bot asks for a password on a card in the talk (`app/src/secrets.blood`). The site on it comes from
+  the engine. What is typed there is in the field and in one order to the engine, and nowhere else: not
+  in `window.json`, not in what the window tells VoiceOver, not to undo and not to copy. It is gone when
+  another chat opens. The eye shows it on the screen, but not in a picture made with `picture`.
+  "Save" works, as "Allow once" does, after all of the card was on the screen.
 
 ## Machines at once
 

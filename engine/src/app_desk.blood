@@ -39,12 +39,14 @@ priv linear struct Wire {
     seen: u64
     /// Nothing more is asked here: an answer that comes late would count for the next question.
     ended: bool
+    /// Takes what the person keeps secret out of all that a window says.
+    veil: Veil
 }
 
 /// The program starts with the first call.
-priv fn open_wire(bot: Bot, window: str) -> Wire needs { std.sys.Process } fails { std.sys.IoError } {
+priv fn open_wire(bot: Bot, window: str, veil: Veil) -> Wire needs { std.sys.Process } fails { std.sys.IoError } {
     let child = std.sys.spawn_io(attached_command(bot, apps_line(window), false), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
-    Wire { child, heard: std.bytes.Bytes.new(), seen: 0, ended: false }
+    Wire { child, heard: std.bytes.Bytes.new(), seen: 0, ended: false, veil: veil.clone() }
 }
 
 priv fn close_wire(move wire: Wire) needs { std.sys.Process } {
@@ -58,7 +60,7 @@ priv fn ask_desktop(mut wire: Wire, question: str, limit_ns: u64 = APP_STEP_NS) 
     let started = std.sys.Clock.now()
     let said: Result<(), std.sys.IoError> = try say_to_child(mut wire.child, question)
     while said.is_ok() && std.sys.Clock.now() - started < limit_ns && wire.heard.len() < MOST_APP_ANSWER {
-        if take_line(mut wire.heard, mut wire.seen) is .Some(line) { return try std.json.Value.parse(line) }
+        if take_line(mut wire.heard, mut wire.seen) is .Some(line) { return try std.json.Value.parse(wire.veil.message(line)) }
         let got: Result<u64, std.sys.IoError> = try std.sys.IoChild.read_stdout_within(mut wire.child, mut wire.heard, DESK_LOOK_NS)
         match got {
             .Ok(count) => if count == 0 { break }
@@ -72,12 +74,12 @@ priv fn ask_desktop(mut wire: Wire, question: str, limit_ns: u64 = APP_STEP_NS) 
 /// Opens the way for one call. A program that did not answer the last step, and says nothing now, is ended
 /// and started anew. The apps end with it, for it is what their windows and trees hang on.
 priv fn open_sound_wire(bot: Bot, mut sitting: Sitting) -> (Wire, bool) needs { std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
-    let wire = open_wire(bot, sitting.window)?
+    let wire = open_wire(bot, sitting.window, sitting.veil)?
     if !sitting.apps.hung || ask_desktop(mut wire, "{\"op\":\"ping\"}", APP_SIGN_NS) is .Some(_) { return (move wire, false) }
     close_wire(move wire)
     let _: Result<std.sys.Output, Problem> = try tell_guest(bot, end_apps_line(sitting.window), "", QUICK_LIMIT_NS)
     sitting.apps = AppView { placed: true, ..new_app_view() }
-    (open_wire(bot, sitting.window)?, true)
+    (open_wire(bot, sitting.window, sitting.veil)?, true)
 }
 
 priv const UNDONE: str = "Nothing was done: "
@@ -310,7 +312,6 @@ priv fn hold_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     if await_yes(client, mut child, mut sitting, request, sending, bot, windows, asks)? is .Some(why) { return .Err(why) }
     let again = look_at_deed(mut wire, front, id, deed)
     if again is .Ok(now) && sending_text(now.sending) == sending_text(sending) && now.sending.mark == sending.mark { return again }
-    forget_ask(asks, hex(digest_of(sending_text(sending))))
     .Err("the window changed after the person had said yes")
 }
 
@@ -348,7 +349,7 @@ priv fn hand_over(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
 }
 
 /// Does one thing in the window in front.
-priv fn act_in_app(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, mut wire: Wire, request: std.json.Value, deed: AppDeed, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Result<str, str>
+priv fn act_in_app(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, mut wire: Wire, request: std.json.Value, deed: AppDeed, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Result<str, str>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let id: u64 = 0
     if deed.on != "" && deed.action != "key" && deed.action != "close" {
@@ -357,10 +358,16 @@ priv fn act_in_app(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
             .Err(why) => return .Err(why)
         }
     }
+    // What a page copied by itself, or a person, stays out of the apps once something secret was filled in.
+    let closed = !filled_hosts(vault).is_empty()
+    if closed && is_paste_key(deed) { return .Err(NO_PASTE.clone()) }
     let seen = ""
     if deed.action != "right" && deed.action != "close" {
         match hold_deed(client, mut child, mut sitting, mut wire, request, id, deed, bot, windows, asks)? {
-            .Ok(look) => seen = ",\"focus\":${look.focus}${if id == 0 { "" } else { ",\"name\":${quote(look.name)}" }}"
+            .Ok(look) => {
+                if closed && is_paste_part(look.name) && deed.action != "type" { return .Err(NO_PASTE.clone()) }
+                seen = ",\"focus\":${look.focus}${if id == 0 { "" } else { ",\"name\":${quote(look.name)}" }}"
+            }
             .Err(why) => return .Err(why)
         }
     }
@@ -396,7 +403,7 @@ priv fn app_deeds(arguments: std.json.Value) -> Result<Vec<AppDeed>, str> {
 }
 
 /// The whole call, or nothing when the agent called it off.
-priv fn do_apps(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> str
+priv fn do_apps(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> str
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
     let deeds: Vec<AppDeed> = []
@@ -411,7 +418,7 @@ priv fn do_apps(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
         set_shown(windows, sitting.window, "")
         return answer_text(key, "Nothing was done. The apps did not answer any more and were closed. Open the app again.", true)
     }
-    let done: Result<str, std.sys.IoError> = try do_app_deeds(client, mut child, mut sitting, mut wire, request, deeds, text_at(arguments, "about"), bot, windows, asks)
+    let done: Result<str, std.sys.IoError> = try do_app_deeds(client, mut child, mut sitting, mut wire, request, deeds, text_at(arguments, "about"), bot, windows, asks, vault)
     sitting.apps.hung = wire.ended
     close_wire(move wire)
     done?
@@ -419,7 +426,7 @@ priv fn do_apps(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
 
 /// Does the steps one after another and answers once, with the window after the last. Each passes the
 /// same checks as if it came alone, and a person can take over between two of them.
-priv fn do_app_deeds(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, mut wire: Wire, request: std.json.Value, deeds: Vec<AppDeed>, about: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> str
+priv fn do_app_deeds(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, mut wire: Wire, request: std.json.Value, deeds: Vec<AppDeed>, about: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> str
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
     let panes = sitting.apps.panes.len()
@@ -448,7 +455,7 @@ priv fn do_app_deeds(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
                     read_app(mut sitting, mut wire, "")
                 }
                 "person" => if sitting.apps.front == 0 { .Err("no app has a window open") } else { hand_over(client, mut child, mut sitting, mut wire, request, bot, windows, asks)? }
-                _ => if sitting.apps.front == 0 { .Err("no app has a window open") } else { act_in_app(client, mut child, mut sitting, mut wire, request, deed, bot, windows, asks)? }
+                _ => if sitting.apps.front == 0 { .Err("no app has a window open") } else { act_in_app(client, mut child, mut sitting, mut wire, request, deed, bot, windows, asks, vault)? }
             }
             match done {
                 .Ok(said) => if said != "" { parts.push(said.clone()) }
@@ -479,7 +486,7 @@ priv fn ending_with_dot(words: str) -> str {
 priv fn show_browser(mut sitting: Sitting, bot: Bot, windows: std.sync.Mutex<Vec<Window>>) needs { std.sys.Process, std.sys.Clock } {
     if !sitting.apps.on_top { return }
     sitting.apps.on_top = false
-    let opened: Result<Wire, std.sys.IoError> = try open_wire(bot, sitting.window)
+    let opened: Result<Wire, std.sys.IoError> = try open_wire(bot, sitting.window, sitting.veil)
     if move opened is .Ok(wire) {
         let _ = ask_desktop(mut wire, "{\"op\":\"browser\"}")
         close_wire(move wire)

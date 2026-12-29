@@ -54,6 +54,8 @@ pub struct Browser {
     pub used: Option<u64> = .None
     /// It belongs to a price watch and not to what the bot talks about now. An older engine does not say.
     pub watch: bool = false
+    /// The bot asks for a password or a code.
+    pub secret: Option<SecretCard> = .None
     /// The app that lies over the pages, or nothing. An older engine does not say.
     pub shows: str = ""
     /// The app that is being installed, or nothing.
@@ -111,7 +113,7 @@ pub fn Bot.browsers_in(bot: Bot, turn: Turn) -> Vec<Browser> {
     [browser.clone() for browser in bot.now.browsers if !browser.watch]
 }
 
-fn Browser.asks(browser: Browser) -> bool { browser.asked is .Some(_) || browser.step is .Some(_) }
+pub fn Browser.asks(browser: Browser) -> bool { browser.asked is .Some(_) || browser.step is .Some(_) || browser.secret is .Some(_) }
 
 /// Whether the person is asked for something.
 pub fn Bot.asks(bot: Bot) -> bool {

@@ -2,12 +2,18 @@
 namespace botbox
 
 priv const SCRIPT_REFUSED: str = "Nothing was sent: a script only reads here. Fill fields and click with browser_type and browser_click, one step each."
+priv const SCRIPT_SHUT: str = "No script runs here: something secret was filled in on this site. Read the text of the page instead."
 
 /// Runs the agent's script. While it runs, and for a while after, whatever it calls to send is
 /// refused. The name in `sourceURL` stands in the list of callers, so what the page itself sends goes
 /// on. A question for data goes on too: opening an address does the same.
 priv const SCRIPT_GUARD: str = r#"async (element) => {
-  const SOURCE_LINE, WORDS_LINE;
+  const SHUT_LINE, SOURCE_LINE, WORDS_LINE;
+  for (const frame of shut.length ? [window, window.top] : []) {
+    let host;
+    try { host = frame.location.host; } catch { continue; }
+    if (!host || shut.includes(host)) throw new Error(shut_words);
+  }
   const AT = Symbol.for('agent script'), MARK = 'agent-script.js';
   if (window[AT]) clearTimeout(window[AT].timer);
   else {
@@ -48,15 +54,16 @@ priv const SCRIPT_STAY_MS: u64 = 5000
 priv const SCRIPT_MOST_MS: u64 = 120_000
 
 /// The step as the browser gets it: a script goes in under guard, everything else as it came. `line` is
-/// the whole message.
-pub fn guarded_step(tool: str, line: str) -> str {
+/// the whole message. On pages of the hosts in `shut` a value of the person stands, and no script of the
+/// agent runs.
+pub fn guarded_step(tool: str, line: str, shut: Vec<str>) -> str {
     if tool != "browser_evaluate" { return line.clone() }
     let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
     let .Some(request) = parsed else { return line.clone() }
     let .Some(params) = request.get_view("params") else { return line.clone() }
     let .Some(arguments) = params.get_view("arguments") else { return line.clone() }
     // The script goes in last, so that no word of it is taken for a place to fill.
-    let script = SCRIPT_GUARD.replace("WORDS_LINE", "words = ${quote(SCRIPT_REFUSED)}").replace("STAY", "$SCRIPT_STAY_MS").replace("MOST)", "$SCRIPT_MOST_MS)").replace("SOURCE_LINE", "source = ${quote(text_at(arguments, "function"))}")
+    let script = SCRIPT_GUARD.replace("WORDS_LINE", "words = ${quote(SCRIPT_REFUSED)}, shut_words = ${quote(SCRIPT_SHUT)}").replace("SHUT_LINE", "shut = [${std.text.join([quote(host) for host in shut], ",")}]").replace("STAY", "$SCRIPT_STAY_MS").replace("MOST)", "$SCRIPT_MOST_MS)").replace("SOURCE_LINE", "source = ${quote(text_at(arguments, "function"))}")
     let kept: Vec<str> = ["\"function\":${quote(script)}"]
     for name in ["element", "target", "ref"] { if arguments.get_view(name) is .Some(value) { kept.push("${quote(name)}:${value.encode()}") } }
     "{\"jsonrpc\":\"2.0\",\"id\":${key_of(request)},\"method\":\"tools/call\",\"params\":{\"name\":\"browser_evaluate\",\"arguments\":{${std.text.join(kept, ",")}}}}"

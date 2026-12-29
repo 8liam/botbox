@@ -9,7 +9,7 @@ priv const USAGE: str = """
     botbox say WORDS               tell the bot something. What it says and does goes to talk.jsonl
     botbox stop | fresh | state    end its run, begin a new talk, or ask whether it is busy
     botbox clear [ROOM]            put the talk away and begin anew. The old one is kept in talks/
-    botbox erase                   delete all talks of this Bot, also what the agent programs keep of them
+    botbox erase                   delete all talks of this Bot, also what the agent programs keep of them, and its secrets
     botbox job|model [WORDS]       show or set what the bot is for, and its model
     botbox share [DOLLARS]         show or set how much of the plan it may use in a day, at list prices
     botbox status                  say what runs
@@ -36,6 +36,9 @@ priv const USAGE: str = """
     botbox sites                   list the open sites
     botbox open SITE..             open site.example, *.site.example, or "*" for the whole web
     botbox close SITE..            close sites again
+    botbox sites refused           list hosts that the machine asked for lately and did not get
+    botbox secret list             list what the bot was given to sign in with. No command shows a value
+    botbox secret remove NAME      delete one, such as shop.example/password
     botbox key                     read the API key from the input and keep it in the Keychain
     botbox limit [DOLLARS]         show or set what the model may cost in a day
     """
@@ -206,6 +209,10 @@ priv fn obey(words: Vec<str>) -> u8
             0
         }
         "sites" => {
+            if rest.len() == 1 && rest[0] == "refused" {
+                for host in wanted_hosts(log_tail(bot.folder), "", site_rules(bot.folder), true, 0) { say(host) }
+                return 0
+            }
             no_more(rest)?
             for rule in site_rules(bot.folder) { say(rule) }
             0
@@ -216,6 +223,11 @@ priv fn obey(words: Vec<str>) -> u8
         }
         "close" => {
             for site in rest { close_site(bot.folder, site)? }
+            0
+        }
+        "secret" => {
+            if rest.len() == 2 && rest[0] == "remove" { remove_secret(bot.folder, "", rest[1])? } else if rest.len() != 1 || rest[0] != "list" { fail Problem { text: "botbox secret list, or botbox secret remove NAME" } }
+            say(secrets_text(bot.folder)?)
             0
         }
         "key" => {

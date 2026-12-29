@@ -126,3 +126,11 @@ test "what is too long for a person, or cannot be read, does not go" {
     assert app_sending(window_with(part_on("entry", "a"), "")?, AppDeed { action: "type", text: long }, []) is .None
     assert app_sending(read("{\"ok\":false}")?, AppDeed { action: "click", text: "" }, []) is .None
 }
+
+test "after a secret an app takes no paste, by key or by name" {
+    for key in ["Ctrl+V", "shift+ctrl+v", "Shift+Insert"] { assert is_paste_key(AppDeed { action: "key", text: app_key(key) ?? "" }) }
+    for key in ["v", "Ctrl+C", "Insert", "Ctrl+Shift+S"] { assert !is_paste_key(AppDeed { action: "key", text: app_key(key) ?? "" }) }
+    assert !is_paste_key(AppDeed { action: "type", text: "ctrl+v" })
+    for name in ["Paste", "Paste Special...", "Einfügen", "_Paste"] { assert is_paste_part(name) }
+    for name in ["", "Copy", "Pastel", "Save"] { assert !is_paste_part(name) }
+}

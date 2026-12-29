@@ -6,18 +6,20 @@ priv fn chain(steps: str, rest: str) -> str { step(CHAIN_TOOL).replace("\"argume
 priv fn named(count: u64) -> str {
     let marks: Vec<str> = []
     let names: Vec<str> = []
+    let said: Vec<str> = []
     for number in 0..count {
         marks.push("[\"#b$number\",\"BUTTON b$number\"]")
         names.push("\"Send $number\"")
+        said.push("\"send $number\"")
     }
-    "{\"address\":\"https://shop.example/a\",\"count\":$count,\"marks\":[${std.text.join(marks, ",")}],\"names\":[${std.text.join(names, ",")}]}"
+    "{\"address\":\"https://shop.example/a\",\"count\":$count,\"marks\":[${std.text.join(marks, ",")}],\"names\":[${std.text.join(names, ",")}],\"want\":\"send\",\"said\":[${std.text.join(said, ",")}]}"
 }
 
 priv fn deed_from(text: str) -> Result<Deed, str> fails { Problem } { deed_of(read(text)?) }
 
 test "each kind of step becomes a call of the list" {
     let steps = [
-        "{\"do\":\"open\",\"on\":\"shop.example\"}", "{\"do\":\"click\",\"on\":\"r3\"}", "{\"do\":\"type\",\"on\":\"r3\",\"text\":\"a\"}", "{\"do\":\"choose\",\"on\":\"r3\",\"text\":\"a\"}", "{\"do\":\"key\",\"text\":\"Enter\"}",
+        "{\"do\":\"open\",\"on\":\"shop.example\"}", "{\"do\":\"click\",\"on\":\"r3\"}", "{\"do\":\"type\",\"on\":\"r3\",\"text\":\"a\"}", "{\"do\":\"secret\",\"on\":\"r3\",\"text\":\"shop.example/password\"}", "{\"do\":\"choose\",\"on\":\"r3\",\"text\":\"a\"}", "{\"do\":\"key\",\"text\":\"Enter\"}",
         "{\"do\":\"hover\",\"on\":\"r3\"}", "{\"do\":\"back\"}", "{\"do\":\"wait\",\"text\":\"done\"}", "{\"do\":\"script\",\"text\":\"() => 1\"}", "{\"do\":\"yes\"}", "{\"do\":\"no\"}", "{\"do\":\"tab\"}", "{\"do\":\"requests\"}", "{\"do\":\"request\",\"on\":\"4\"}", "{\"do\":\"tree\"}",
     ]
     assert steps.len() == DEEDS.len()
@@ -29,7 +31,7 @@ test "each kind of step becomes a call of the list" {
 }
 
 test "a step without what it needs, or of another kind, is told before anything is done" {
-    for text in ["{\"do\":\"open\"}", "{\"do\":\"click\"}", "{\"do\":\"choose\",\"on\":\"r1\"}", "{\"do\":\"wait\"}", "{\"do\":\"request\",\"on\":\"first\"}", "{\"do\":\"upload\",\"on\":\"/etc/passwd\"}", "{}"] { assert deed_from(text)? is .Err(_) }
+    for text in ["{\"do\":\"open\"}", "{\"do\":\"click\"}", "{\"do\":\"choose\",\"on\":\"r1\"}", "{\"do\":\"secret\",\"on\":\"r1\"}", "{\"do\":\"wait\"}", "{\"do\":\"request\",\"on\":\"first\"}", "{\"do\":\"upload\",\"on\":\"/etc/passwd\"}", "{}"] { assert deed_from(text)? is .Err(_) }
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let said = agent_hears(chain("{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"run\"}", ""), [page_words(200, 9000, "[]")], [])?
         assert said.contains("Nothing was done. Step 2")

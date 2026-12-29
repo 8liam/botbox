@@ -1,0 +1,212 @@
+// The memory of a run: the values that it may use, what stays hidden of them, and the cards on which a
+// person gives one.
+namespace botbox
+
+/// A value that this run may put into a page.
+priv struct Held {
+    name: str
+    kind: SecretKind
+    value: str
+    kept: bool
+    given: u64
+    /// A browser is filling it in, and it is for one use.
+    taken: bool = false
+}
+
+/// How far the person is with a card.
+@derive(Copy, Eq)
+pub enum CardState { Open, Saving, Given, Declined }
+
+/// A question to the person for something secret.
+pub struct Card {
+    pub id: str
+    pub window: str
+    pub site: str
+    pub kinds: Vec<SecretKind>
+    /// What the person sees, as JSON.
+    pub text: str
+    state: CardState = .Open
+}
+
+pub struct Vault {
+    folder: str
+    /// Where the Keychain is, for tests. Empty for the one of the person.
+    home: str = ""
+    held: Vec<Held> = []
+    /// What stays hidden, and until when. A value that was replaced or deleted can still stand somewhere.
+    covers: Vec<(Cover, u64)> = []
+    /// Hosts that got a value in this run.
+    filled: Vec<str> = []
+    cards: Vec<Card> = []
+}
+
+priv const FOR_EVER: u64 = 0xffff_ffff_ffff_ffff
+
+priv fn Vault.remember(mut vault: Vault, name: str, kind: SecretKind, value: str, kept: bool, now: u64) {
+    vault.held = [one.clone() for one in vault.held if one.name != name]
+    vault.held.push(Held { name: name.clone(), kind, value: value.clone(), kept, given: now })
+    // A name of three letters is a part of too many words.
+    if value.len() >= LEAST_SECRET_BYTES { vault.covers.push((cover_of(name, value, kind == .Username), if kind == .Code { now + CODE_LIFE_NS } else { FOR_EVER })) }
+}
+
+/// The memory of a new run. What was given to an earlier one alone is gone, and its line goes too.
+pub fn open_vault(folder: str, home: str, now: u64) -> Vault needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+    let vault = Vault { folder: folder.clone(), home: home.clone() }
+    if secret_notes(folder)?.is_empty() { return vault }
+    change_notes(folder) { notes => [note.clone() for note in notes if note.kept] }?
+    for note in secret_notes(folder)? { if read_secret(home, secret_account(folder, note.name())) is .Some(value) { vault.remember(note.name(), note.kind, value, true, now) } }
+    vault
+}
+
+/// What takes the values out of a text, as it stands now.
+pub fn veil_of(vault: std.sync.Mutex<Vault>, now: u64) -> Veil {
+    std.sync.Mutex.with(vault) { mut all =>
+        let covers: Vec<Cover> = []
+        for (cover, until) in all.covers { if now < until { covers.push(cover.clone()) } }
+        Veil { covers }
+    }
+}
+
+/// A line in the log, without the values. A program in the machine can ask for any name.
+pub fn note_covered(vault: std.sync.Mutex<Vault>, folder: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } { note(folder, veil_of(vault, std.sys.Clock.now()).cover(text))? }
+
+/// The value behind a name, while the person has not deleted it. The list says so, and another program
+/// can have changed that.
+pub fn value_of(vault: std.sync.Mutex<Vault>, name: str, now: u64) -> Option<str> needs { std.sys.Fs } {
+    let all = std.sync.Mutex.with(vault) { mut all => all.clone() }
+    let listed: Option<Vec<SecretNote>> = try secret_notes(all.folder)
+    if !(listed ?? []).any({ note => note.name() == name }) { return .None }
+    let .Some(found) = all.held.find({ one => one.name == name }) else { return .None }
+    if found.taken || found.kind == .Code && now > found.given + CODE_LIFE_NS { .None } else { .Some(found.value.clone()) }
+}
+
+/// The same for a fill. What was given for one use is gone for everybody else from here on.
+priv fn take_value(vault: std.sync.Mutex<Vault>, name: str, now: u64) -> Option<str> needs { std.sys.Fs } {
+    let .Some(value) = value_of(vault, name, now) else { return .None }
+    let first = std.sync.Mutex.with(vault) { mut all =>
+        let free = false
+        for at in 0..all.held.len() {
+            if all.held[at].name != name || all.held[at].taken { continue }
+            free = true
+            all.held[at].taken = !all.held[at].kept
+        }
+        free
+    }
+    if first { .Some(value) } else { .None }
+}
+
+/// Nothing went in, so it can still be used. What is used up stays gone.
+priv fn give_back(vault: std.sync.Mutex<Vault>, name: str) { std.sync.Mutex.with(vault) { mut all => for at in 0..all.held.len() { if all.held[at].name == name { all.held[at].taken = false } } } }
+
+/// Says that a value went into a page of its host. One that was given for once is used up.
+pub fn use_up(vault: std.sync.Mutex<Vault>, site: str, name: str, wall: i64, now: u64) needs { std.sys.Fs } fails { Problem } {
+    let folder = std.sync.Mutex.with(vault) { mut all =>
+        all.held = [one.clone() for one in all.held if one.name != name || one.kept]
+        for at in 0..all.covers.len() { if all.covers[at].0.name == name && all.covers[at].1 != FOR_EVER { all.covers[at].1 = now + CODE_LIFE_NS } }
+        if !all.filled.contains(site) { all.filled.push(site.clone()) }
+        all.folder.clone()
+    }
+    // One that the person deleted a moment ago does not come back.
+    change_notes(folder) { notes => [if note.name() == name { SecretNote { used: wall / SECOND_NS.to_i64(), ..note.clone() } } else { note.clone() } for note in notes] }?
+}
+
+/// The hosts whose pages hold a value. A script of the agent reads nothing there.
+pub fn filled_hosts(vault: std.sync.Mutex<Vault>) -> Vec<str> { std.sync.Mutex.with(vault) { mut all => all.filled.clone() } }
+
+pub fn show_card(vault: std.sync.Mutex<Vault>, card: Card) { std.sync.Mutex.with(vault) { mut all => all.cards.push(card.clone()) } }
+
+/// Takes a card away, and answers how far the person was with it.
+pub fn take_card(vault: std.sync.Mutex<Vault>, id: str) -> CardState {
+    std.sync.Mutex.with(vault) { mut all =>
+        let state: CardState = .Open
+        for card in all.cards { if card.id == id { state = card.state } }
+        all.cards = [card.clone() for card in all.cards if card.id != id]
+        state
+    }
+}
+
+pub fn card_state(vault: std.sync.Mutex<Vault>, id: str) -> CardState {
+    std.sync.Mutex.with(vault) { mut all =>
+        let state: CardState = .Declined
+        for card in all.cards { if card.id == id { state = card.state } }
+        state
+    }
+}
+
+/// The card that waits in a window, as JSON.
+pub fn card_text(vault: std.sync.Mutex<Vault>, window: str) -> str {
+    std.sync.Mutex.with(vault) { mut all =>
+        let text = "null"
+        for card in all.cards { if card.window == window && (card.state == .Open || card.state == .Saving) { text = card.text.clone() } }
+        text
+    }
+}
+
+/// Moves a card on, if it is where the caller thinks.
+priv fn move_card(vault: std.sync.Mutex<Vault>, window: str, id: str, from: CardState, to: CardState) -> Option<Card> {
+    std.sync.Mutex.with(vault) { mut all =>
+        let moved: Option<Card> = .None
+        for at in 0..all.cards.len() {
+            if all.cards[at].window != window || all.cards[at].id != id || all.cards[at].state != from { continue }
+            all.cards[at].state = to
+            moved = .Some(all.cards[at].clone())
+        }
+        moved
+    }
+}
+
+pub fn decline_card(vault: std.sync.Mutex<Vault>, window: str, id: str) -> bool { move_card(vault, window, id, .Open, .Declined) is .Some(_) }
+
+/// Keeps what the person typed. The site and the kinds are those of the card and not of the answer. The
+/// whole web is closed before anything is kept.
+priv fn keep_values(vault: std.sync.Mutex<Vault>, card: Card, answer: std.json.Value) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Problem } {
+    let .Some(values) = answer.get_view("values") else { fail Problem { text: "the card came back without a value" } }
+    let given: Vec<(SecretKind, str)> = []
+    for kind in card.kinds {
+        let value = text_at(values, kind.word())
+        if !is_secret_value(kind, value) { fail Problem { text: "that cannot be a ${kind.word()}" } }
+        given.push((kind, value))
+    }
+    let sites: Vec<str> = [card.site.clone()]
+    if answer.get_view("sites") is .Some(list) {
+        for at in 0..list.len() {
+            let .Some(site) = secret_site(if list.at_view(at) is .Some(one) { (one.as_str() ?? "").clone() } else { "" }) else { fail Problem { text: "one of the sites has no public name" } }
+            sites.push(site)
+        }
+    }
+    let (folder, home) = std.sync.Mutex.with(vault) { mut all => (all.folder.clone(), all.home.clone()) }
+    let known = secret_notes(folder)?
+    let wall = std.sys.Clock.wall().ns / SECOND_NS.to_i64()
+    for (kind, value) in given {
+        let name = secret_name(card.site, kind)
+        let kept = flag_at(answer, "keep") && kind != .Code
+        let account = secret_account(folder, name)
+        let before = known.find({ note => note.name() == name })
+        let was_kept = before is .Some(old) && old.kept
+        // Only the list knows the names in the Keychain. So it says of a value that it is kept before that is
+        // true, and as long as it can be true, also when the engine ends in between.
+        if was_kept && !kept { drop_secret(home, account)? }
+        // From here on the whole web is closed, whatever goes wrong after it.
+        write_note(folder, SecretNote { site: card.site.clone(), kind, kept, given: wall })?
+        open_only(folder, sites)?
+        let stored: Result<(), Problem> = try { if kept { keep_secret(home, account, value)? } }
+        if stored is .Err(problem) {
+            let gone: Result<(), Problem> = if was_kept { .Ok(()) } else { try drop_secret(home, account) }
+            if gone.is_ok() { if before is .Some(old) { write_note(folder, old)? } else { drop_note(folder, name)? } }
+            fail Problem { text: problem.text.clone() }
+        }
+        std.sync.Mutex.with(vault) { mut all => all.remember(name, kind, value, kept, std.sys.Clock.now()) }
+    }
+}
+
+/// The person's answer to a card. False when it did not count, and then the card stays.
+pub fn save_card(vault: std.sync.Mutex<Vault>, window: str, body: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(body)
+    let .Some(answer) = parsed else { return false }
+    let id = text_at(answer, "id")
+    let .Some(card) = move_card(vault, window, id, .Open, .Saving) else { return false }
+    let kept: Result<(), Problem> = try keep_values(vault, card, answer)
+    if kept is .Err(problem) { std.sys.Stdio.eprintln("botbox: a card was not saved: ${problem.text}") }
+    let _ = move_card(vault, window, id, .Saving, if kept.is_ok() { .Given } else { .Open })
+    kept.is_ok()
+}

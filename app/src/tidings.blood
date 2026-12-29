@@ -52,6 +52,7 @@ priv fn asks_of(bot: botbox.bots.Bot) -> Vec<str> {
     let asks: Vec<str> = []
     for browser in bot.now.browsers {
         if browser.step is .Some(step) { asks.push("${browser.name}/step/${step.id}") }
+        if browser.secret is .Some(card) { asks.push("${browser.name}/secret/${card.id}") }
         if browser.asked is .Some(site) { asks.push("${browser.name}/site/$site") }
     }
     asks

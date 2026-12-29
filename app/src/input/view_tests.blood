@@ -31,6 +31,30 @@ test "events of the window reach the text" {
     }
 }
 
+test "a hidden input takes a paste and gives nothing back" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        Clipboard.write("pa ss\n")
+        let field = Field.hidden(TEN_LETTERS)
+        assert send_event(mut field, .Focus, PLAIN)
+        assert send_event(mut field, .Key { key: .Char { ch: 'v' }, repeat: false }, COMMAND)
+        assert field.text() == "pa ss" && field.is_dotted()
+        // A dot is as wide as the next, whatever letter it stands for.
+        assert field.marks.caret.x == 5.0 * DOT_WIDTH
+        assert send_event(mut field, .Text { text: "にi" }, PLAIN)
+        assert field.marks.caret.x == 7.0 * DOT_WIDTH
+        Clipboard.write("before")
+        let keys: Vec<u32> = ['a', 'c', 'x']
+        for key in keys { assert send_event(mut field, .Key { key: .Char { ch: key }, repeat: false }, COMMAND) }
+        assert Clipboard.read() == .Some("before") && field.text() == "pa ssにi"
+        // What was deleted is gone.
+        assert send_event(mut field, .Key { key: .Backspace, repeat: false }, PLAIN)
+        assert send_event(mut field, .Key { key: .Char { ch: 'z' }, repeat: false }, COMMAND)
+        assert field.text() == ""
+        field.show_letters(true)
+        assert !field.is_dotted()
+    }
+}
+
 test "what is not for the input stays with the window" {
     provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
         let field = Field.new("ab", TEN_LETTERS)

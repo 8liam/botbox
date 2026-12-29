@@ -178,3 +178,17 @@ priv fn app_sending(answer: std.json.Value, deed: AppDeed, path: Vec<str>) -> Op
 /// A window with more texts than these is more than a question.
 priv const MOST_ABOUT: u64 = 8
 priv const CALLS_OFF: str = "|cancel|close|back|abbrechen|schließen|annuler|fermer|cancelar|cerrar|annulla|chiudi|fechar|annuleren|sluiten|show password|minimize|maximize|help|"
+
+/// How the way to paste is called. English, German, French, Spanish, Italian, Portuguese and Dutch.
+priv const PASTERS: str = "|paste|einfügen|coller|pegar|incolla|colar|plakken|"
+priv const NO_PASTE: str = "something secret was filled in, and from then on nothing is pasted. Type the text instead"
+
+/// Whether a key puts in what was copied somewhere else.
+priv fn is_paste_key(deed: AppDeed) -> bool {
+    let held = deed.text.split("+")
+    let key = bare_key(deed.text)
+    deed.action == "key" && (key == "v" && held.contains("ctrl") || key == "insert" && held.contains("shift"))
+}
+
+/// Whether a button or a line of a menu does it, such as "Paste Special".
+priv fn is_paste_part(name: str) -> bool { PASTERS.contains("|${letters_of(name).split(" ")[0]}|") }

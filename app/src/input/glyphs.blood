@@ -22,6 +22,14 @@ pub layer Glyphs.Columns(width: f32): Glyphs {
     fn offsets(line: str, stops: Vec<u64>, zoom: f32) -> Vec<f32> { [columns(line, stop).to_f32() * width * zoom for stop in stops] }
 }
 
+/// Of a field whose letters show as dots: every letter is as wide as the next.
+pub layer Glyphs.Dots: Glyphs {
+    fn offsets(line: str, stops: Vec<u64>, zoom: f32) -> Vec<f32> { [dots_before(line, stop).to_f32() * DOT_WIDTH * zoom for stop in stops] }
+}
+
+/// The letters up to `end`, however wide each is.
+priv fn dots_before(line: str, end: u64) -> u64 { stops_between(line, 0, end).len() - 1 }
+
 priv fn columns(line: str, end: u64) -> u64 {
     let count: u64 = 0
     let at: u64 = 0

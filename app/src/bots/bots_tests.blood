@@ -55,9 +55,54 @@ test "the word on a bot survives its file" {
     let step = Step { id: "7", site: "shop.example", to: "pay.example", act: "Buy \"now\"", fields: [("card", "none\n")], hidden: 2 }
     let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3), watch: true, shows: "LibreOffice Calc", installs: "GIMP" }] }
     assert now_in(now_text(now)) == now
+    let asks = Now { phase: .Working, browsers: [Browser { step: .None, asked: .None, secret: .Some(a_card()), ..now.browsers[0].clone() }] }
+    assert now_in(now_text(asks)) == asks && asks.browsers[0].asks()
     let waits = Now { phase: .Waiting, note: "No room.", since: 1_798_441_200_000_000_000, ahead: 2 }
     assert now_in(now_text(waits)) == waits
     assert now_in("nonsense") == Now {}
+}
+
+priv fn a_card() -> SecretCard { SecretCard { id: "b1-2", site: "bank.example", page: "", fields: ["username", "password"], why: "to \"sign in\"", every: true, open: ["*.bank.example"], hosts: ["login.example"] } }
+
+test "what the person typed goes to the engine and is printed nowhere" {
+    let values: Vec<(str, Typed)> = [("password", Typed.new("a \"b\" \\é"))]
+    let order: Order = .SaveSecret { id: "one", browser: "b1", card: "b1-2", values: values.clone(), keep: true, sites: ["login.example"] }
+    assert "$order".contains("<hidden>") && !"$order".contains("a \\\"b") && !"$order".contains("é")
+    let sent = std.json.Value.parse(answer_text("b1-2", values, true, ["login.example"]))?
+    assert text_at(sent, "id") == "b1-2" && flag_at(sent, "keep")
+    assert sent.get_view("values") is .Some(given) && text_at(given, "password") == "a \"b\" \\é"
+    assert words_in(sent, "sites") == ["login.example"]
+}
+
+test "the list of secrets is read, and closes the whole web for a bot" {
+    let line = "{\"site\":\"bank.example\",\"what\":\"password\",\"kept\":true,\"given\":1,\"used\":7}\n"
+    let list = secrets_of("${line}nonsense\n")
+    assert list == [Secret { site: "bank.example", what: "password", kept: true, used: 7 }]
+    assert list[0].name() == "bank.example/password"
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Net.Live, std.sys.Unix.Live, std.sys.Clock.Live } {
+        let home = Home { folder: "/app", engine: "/nowhere", own: "/nowhere" }
+        std.sys.Fs.make_dir_all("/app/bots/one")?
+        std.sys.Fs.write_atomic("/app/bots/one/$SECRETS_FILE", line)?
+        let said = try obey(home, "", .Describe { id: "one", name: "One", job: "", look: 0, model: "", sites: ["*"], share: 5 })
+        assert said is .Err(trouble) && trouble.text == NOT_ALL_SITES
+        assert word_in("/app/bots/one/$SITES_FILE") == ""
+    }
+}
+
+test "a bot whose passwords stay in the Keychain is not deleted, and says so" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // An engine that deletes nothing.
+        let home = Home { folder: "/app", engine: "/usr/bin/false", own: "/nowhere" }
+        for id in ["one", "two"] {
+            std.sys.Fs.make_dir_all("/app/bots/$id")?
+            std.sys.Fs.write_atomic("/app/bots/$id/$GONE_FILE", "")?
+        }
+        std.sys.Fs.write_atomic("/app/bots/one/$SECRETS_FILE", "{\"site\":\"bank.example\",\"what\":\"password\",\"kept\":true,\"given\":1}\n")?
+        std.sys.Fs.write_atomic("/app/$KEEPER_LOG", "bank.example/password: the Keychain did not delete it.\n")?
+        for id in ["one", "two"] { delete_bot(home, id)? }
+        assert !is_there("/app/bots/two") && is_there("/app/bots/one/$SECRETS_FILE") && !is_there("/app/bots/one/$GONE_FILE")
+        assert word_in("/app/bots/one/$TALK_FILE").contains("the Keychain did not delete it. $DELETE_AGAIN")
+    }
 }
 
 test "text that hides something shows it" {

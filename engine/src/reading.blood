@@ -643,6 +643,14 @@ priv fn lines_text(mut view: View, sheet: Sheet, from: u64, room: u64, rest: str
     if text == "" { "(No more text.)" } else { text.trim().clone() }
 }
 
+/// Only the lines with all of these words.
+priv fn lines_with(sheet: Sheet, text: str) -> Sheet {
+    let words = [word.clone() for word in std.text.lower(text).split(" ") if word != ""]
+    let lines = [line.clone() for line in sheet.lines if words.all({ word => std.text.lower(bare_line(line)).contains(word) })]
+    if lines.is_empty() { lines.push("(Nothing on the page has these words.)") }
+    Sheet { lines, prices: [], ..sheet.clone() }
+}
+
 /// The lowest prices of all, in one line, or nothing.
 priv fn lowest_text(prices: Vec<(u64, str)>) -> str {
     let rest = prices.clone()

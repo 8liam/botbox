@@ -34,7 +34,7 @@ priv fn tool(name: str, about: str, fields: Vec<Field>) -> Tool { Tool { name: n
 priv fn toolbox() -> Vec<Tool> {
     [
         tool(CHAIN_TOOL, "Does steps in the browser one after another and answers once, with the page after the last. What can be used has a ref such as [r12]. Give all steps that you know already: each one waits until the page is ready. Without steps it reads the open page again, also when it said to wait.", [
-            needs_field("steps", .Steps, "open: address or ref in on. click, hover: on. type, choose: on and text. key: text, such as Enter. script: text as a function, to read what the page text lacks. yes, no: answer a dialog. tab: number in on, none lists them. requests: what the page fetched. request: its number in on. tree: all elements, long")
+            needs_field("steps", .Steps, "open: address or ref in on. click, hover: on. type, choose: on and text. secret: the field in on, the name of the secret in text. key: text, such as Enter. script: text as a function, to read what the page text lacks. yes, no: answer a dialog. tab: number in on, none lists them. requests: what the page fetched. request: its number in on. tree: all elements, long")
             may_field("about", .Text, "Words that the lines you need have, such as lamp 5 stars. You get the best lines, things by price. Without it, the whole page")
             may_field("more", .Number, "Also read so many further pages of the list, $MOST_FURTHER at most")
         ])
@@ -61,6 +61,8 @@ priv fn toolbox() -> Vec<Tool> {
         tool("browser_network_requests", "Lists what the page fetched. This can show a public interface of the site that is easier to read than the page.", [needs_field("static", .Flag, "Pictures, fonts and scripts too"), may_field("filter", .Text, "Only addresses that fit this pattern")])
         tool("browser_network_request", "Shows one of these requests with its answer.", [needs_field("index", .Number, "Its number in the list"), may_field("part", .Text, "Only request-headers, request-body, response-headers or response-body")])
         tool(PERSON_TOOL, "Asks the person to answer the check on the open page, and waits. Only for a page whose state is check, when no other route gives what the task needs, and once for each site.", [])
+        tool(ASK_SECRET_TOOL, "Asks the person for what a site wants from them, in a private card of the app. You get a name for it, such as shop.example/password, and never see it. Open the page where it goes in first.", [needs_field("what", .Text, "login (user name and password), password, username, code (used once) or token"), needs_field("why", .Text, "What for, in a few words to the person"), may_field("site", .Text, "The exact host, such as login.shop.example, if it is not that of the open page"), may_field("again", .Flag, "Asks anew when the site did not take it")])
+        tool(FILL_SECRET_TOOL, "Puts a secret of the person into one field of the open page. It works only on pages of the exact host in its name.", [needs_field("target", .Text, TARGET), needs_field("secret", .Text, "Its name, such as shop.example/password"), may_field("element", .Text, ELEMENT)])
         tool(SHELL_TOOL, "Runs a bash command in your machine.", [needs_field("command", .Text, "The command"), may_field("seconds", .Number, "How long it may run: $SHELL_SECONDS, or up to $MOST_SHELL_SECONDS")])
         tool(WRITE_TOOL, "Writes a text file in your machine.", [needs_field("path", .Text, "In your work folder, unless it begins with /"), needs_field("text", .Text, "All of its text")])
         tool(WATCH_TOOL, "Offers the person a price watch: a page with prices is read every few hours, and you hear of new offers.", [needs_field("name", .Text, "A short name for it"), needs_field("page", .Text, "The address of the list, such as a search in a shop"), may_field("hours", .Number, "How often: 1, 3, 12 or 24")])
@@ -71,9 +73,10 @@ priv fn toolbox() -> Vec<Tool> {
 
 /// The agent on the Mac does these as steps of `$CHAIN_TOOL`, so they do not stand in its list, which it
 /// pays for with every turn. What they take is checked by the same rules.
-priv const CHAINED_TOOLS: [str; 16] = [
+priv const CHAINED_TOOLS: [str; 17] = [
     "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_find", "browser_click", "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option",
     "browser_hover", "browser_evaluate", "browser_tabs", "browser_wait_for", "browser_handle_dialog", "browser_network_requests", "browser_network_request",
+    FILL_SECRET_TOOL,
 ]
 
 priv fn is_offered(one: Tool) -> bool { !CHAINED_TOOLS.any({ name => name == one.name }) }

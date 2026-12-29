@@ -35,7 +35,7 @@ priv fn act_out(mut window: ui.Window, request: PictureRequest, kept: botbox.bot
     let kit = kit_for(host, if request.light { .Light } else { .Dark })
     provide { botbox.input.Glyphs.Window(host, kit.theme.font(.Body)), botbox.input.Clipboard.Memory, botbox.prose.Letters.Window(host) } {
         let app = App.new(kit, Room { w: request.width, h: request.height })
-        app.draws_buttons = true
+        app.is_picture = true
         app.recall(kept)
         let scene = ui.Scene.open_in<Msg>(WINDOW_ID, NODES, request.width, request.height)
         defer scene.close()

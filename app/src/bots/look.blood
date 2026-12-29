@@ -70,6 +70,12 @@ pub enum Order {
     /// Moves of the person's hand, in the words of the engine.
     Hands { id: str, browser: str, moves: Vec<str> }
     Give { id: str, browser: str }
+    /// The person's answer to the card with this ID: a value for each of its fields, and the hosts that
+    /// open with it.
+    SaveSecret { id: str, browser: str, card: str, values: Vec<(str, Typed)>, keep: bool, sites: Vec<str> }
+    NoSecret { id: str, browser: str, card: str }
+    /// Deletes a password of a bot, by its name.
+    DropSecret { id: str, name: str }
 }
 
 /// What the engine says when it does not put a talk away.
@@ -78,6 +84,9 @@ priv const ENGINE_IS_OLD: str = "unknown"
 priv const CLEAR_GROUP_LATER: str = "Somebody still answers. Stop them first, or wait until they are done."
 priv const CLEAR_LATER: str = "The bot is in the middle of something. Stop it first, or wait until it is done."
 priv const CLEAR_AFTER_REST: str = "This bot still runs with an older version. Turn its computer off once, then clear the chat."
+
+priv const NOT_TAKEN: str = "It was not saved. The bot does not ask any more, or the value is too short or has signs that no field takes."
+pub const NOT_ALL_SITES: str = "This bot has a password or a code, so it cannot open every site. Name the sites, or delete what it has first."
 
 /// Whether the files of the bots can be read. macOS asks the person first when they are on another drive.
 @derive(Eq, Show)
@@ -494,10 +503,10 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .Delete(id) => std.sys.Fs.write_atomic("${folder_of_talk(home, id)}/$GONE_FILE", "")?
             .Describe { id, name, job, look, model, sites, share } => {
                 let folder = home.bot(id)
+                keep_sites(folder, sites)?
                 std.sys.Fs.write_atomic("$folder/$JOB_FILE", "${job.trim()}\n")?
                 std.sys.Fs.write_atomic("$folder/$MODEL_FILE", "${model.trim()}\n")?
                 std.sys.Fs.write_atomic("$folder/$LOOK_FILE", "$look\n")?
-                std.sys.Fs.write_atomic("$folder/$SITES_FILE", "${std.text.join(sites, "\n")}\n")?
                 std.sys.Fs.write_atomic("$folder/$NAME_FILE", "${name.trim()}\n")?
                 ask_engine(home, id, ["share", "$share"])?
             }
@@ -518,6 +527,11 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .Skip { id, browser } => { let _ = act_on(home.bot(id), viewer, "skip", browser, "") }
             .Hands { id, browser, moves } => { let _ = act_on(home.bot(id), viewer, "hand", browser, std.text.join(moves, "\n")) }
             .Give { id, browser } => { let _ = act_on(home.bot(id), viewer, "give", browser, "") }
+            .SaveSecret { id, browser, card, values, keep, sites } => {
+                if !act_on(home.bot(id), viewer, "save_secret", browser, answer_text(card, values, keep, sites)) { fail Trouble { text: NOT_TAKEN } }
+            }
+            .NoSecret { id, browser, card } => { let _ = act_on(home.bot(id), viewer, "no_secret", browser, card) }
+            .DropSecret { id, name } => ask_engine(home, id, ["secret", "remove", name.clone()])?
         }
     } catch {
         std.sys.IoError { kind, path } => fail Trouble { text: why_not_saved(kind, path) }

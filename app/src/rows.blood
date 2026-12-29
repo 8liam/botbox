@@ -12,6 +12,8 @@ enum Row {
     Unsent { text: str }
     /// A step that waits for a yes or no, of which bot, and in which browser.
     Step { bot: str, browser: str, step: botbox.bots.Step }
+    /// A bot asks for a password or a code.
+    Secret { bot: str, browser: str, card: botbox.bots.SecretCard }
     /// What the bot is doing now. In a group with its name.
     Doing { phase: botbox.bots.Phase, note: str, since: i64, ahead: u64, name: str }
     /// In a group: who speaks from here on.
@@ -51,6 +53,7 @@ fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters }
     if anew { app.look_for_words(grew_up) }
     app.mark_rows()
     app.look_at_steps()
+    app.look_at_cards()
 }
 
 priv fn App.are_laid(app: App, rows: Vec<Laid>, wanted: Vec<Row>, width: f32) -> bool {
@@ -81,7 +84,14 @@ priv fn App.look_at_steps(mut app: App) {
     }
     let places: Vec<(str, f32, f32)> = []
     // The first part of the lane is the room above the talk.
-    for at in 0..app.rows.len() { if app.rows[at].row is .Step { bot, step, .. } { places.push((step_key(bot, step.id), app.lane.top_of(at + 1), app.lane.top_of(at + 2) - PART_GAP)) } }
+    for at in 0..app.rows.len() {
+        let key = match app.rows[at].row {
+            .Step { bot, step, .. } => step_key(bot, step.id)
+            .Secret { bot, card, .. } => step_key(bot, card.id)
+            _ => continue
+        }
+        places.push((key, app.lane.top_of(at + 1), app.lane.top_of(at + 2) - PART_GAP))
+    }
     if places.find({ place => !before.any({ one => one.step == place.0 }) }) is .Some((_, top, _)) {
         app.lane.scroll_to(app.lane.limit())
         app.lane.follows = top >= app.lane.offset
@@ -113,7 +123,10 @@ priv fn App.wanted_rows(app: App) -> Vec<Row> {
     if app.is_read() { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index, again: app.words_again(index) }) } }
     if app.old != "" { return rows }
     for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
-    for browser in bot.now.browsers { if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) } }
+    for browser in bot.now.browsers {
+        if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) }
+        if browser.secret is .Some(card) { rows.push(.Secret { bot: bot.id.clone(), browser: browser.name.clone(), card: card.clone() }) }
+    }
     // While the person is asked, the bot does nothing.
     let doing = bot.now.phase is .Making | .Starting | .Waiting | .Failed || bot.now.phase == .Working && !bot.asks()
     if doing { rows.push(.Doing { phase: bot.now.phase, note: bot.now.note.clone(), since: if bot.now.phase == .Waiting { bot.now.since } else { app.since(bot) }, ahead: bot.now.ahead, name: "" }) }
@@ -154,6 +167,7 @@ priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32)
         .Earlier => (Vec.new<botbox.prose.Page>(), botbox.theme.CONTROL + PART_GAP)
         .Unsent(text) => lay_person(text, theme, width)
         .Step { step, .. } => lay_step(step, theme, width)
+        .Secret { card, .. } => lay_card(card, theme, width)
         .Doing { phase, note, .. } => {
             let page = botbox.prose.plain_page(if phase == .Failed { botbox.bots.plain(note) } else { "" }, theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
             let height = page.height
@@ -253,15 +267,20 @@ fn first_deed(count: u64, index: u64, unfolded: Vec<str>) -> u64 { if count <= D
 
 /// Everything that the step sends, in full.
 priv fn lay_step(step: botbox.bots.Step, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
-    let inner = width - 2.0 * STEP_PAD
-    let pages: Vec<botbox.prose.Page> = [botbox.prose.plain_page(step_words(step), theme, .Body, inner)]
-    for (name, value) in shown_fields(step) {
+    let pages = pages_with(step_words(step), shown_fields(step), theme, width - 2.0 * STEP_PAD)
+    let height = 2.0 * STEP_PAD + theme.line_height(.Body) + STEP_GAP + pages[0].height + STEP_GAP + fields_height(pages, step) + STEP_FOOTER + 2.0
+    (pages, height + PART_GAP)
+}
+
+/// Some words, and behind them the name and the content of each field.
+fn pages_with(words: str, fields: Vec<(str, str)>, theme: botbox.theme.Theme, inner: f32) -> Vec<botbox.prose.Page> needs { botbox.prose.Letters } {
+    let pages: Vec<botbox.prose.Page> = [botbox.prose.plain_page(words, theme, .Body, inner)]
+    for (name, value) in fields {
         // Both in full: whoever says yes has to have seen all of it.
         pages.push(botbox.prose.plain_page(botbox.bots.plain(name), theme, .Body, FIELD_NAME - FIELD_GAP, .Dim))
         pages.push(botbox.prose.plain_page(if value == "" { "empty" } else { botbox.bots.plain(value) }, theme, .Body, inner - FIELD_NAME - 2.0 * ANSWER_PAD, if value == "" { .Dim } else { .Strong }))
     }
-    let height = 2.0 * STEP_PAD + theme.line_height(.Body) + STEP_GAP + pages[0].height + STEP_GAP + fields_height(pages, step) + STEP_FOOTER + 2.0
-    (pages, height + PART_GAP)
+    pages
 }
 
 /// Of one field: its name and what stands in it lie beside each other, behind the page of the words.
@@ -269,10 +288,14 @@ fn field_height(pages: Vec<botbox.prose.Page>, at: u64) -> f32 { std.num.max(pag
 
 /// Of the box with the fields and the room under it.
 fn fields_height(pages: Vec<botbox.prose.Page>, step: botbox.bots.Step) -> f32 {
-    let height: f32 = 0.0
-    for at in 0..shown_fields(step).len() { height += field_height(pages, at) }
-    height += 2.0 * ANSWER_PAD + STEP_GAP
+    let height = box_height(pages, shown_fields(step).len()) + STEP_GAP
     if step.hidden > 0 { height += NOTE_ROW + STEP_GAP }
+    height
+}
+
+fn box_height(pages: Vec<botbox.prose.Page>, fields: u64) -> f32 {
+    let height = 2.0 * ANSWER_PAD
+    for at in 0..fields { height += field_height(pages, at) }
     height
 }
 
@@ -284,7 +307,7 @@ fn shown_fields(step: botbox.bots.Step) -> Vec<(str, str)> {
     fields
 }
 
-priv fn on_one_line(text: str) -> str { text.replace("\n", LINE_BREAK_SIGN) }
+fn on_one_line(text: str) -> str { text.replace("\n", LINE_BREAK_SIGN) }
 
 fn step_words(step: botbox.bots.Step) -> str {
     let site = if step.site == "" { "a page without an address" } else { step.site.clone() }

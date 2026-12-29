@@ -85,6 +85,10 @@ enum Msg {
     Tap { tap: botbox.prose.Tap }
     Decide { bot: str, browser: str, step: str, yes: bool }
     Skip { bot: str, browser: str }
+    /// On the card of this bot with this ID.
+    OnCard { bot: str, card: str, does: OnCard }
+    /// Deletes a password of the open bot, by its name.
+    DropSecret { name: str }
     TakeOver
     GiveBack
     Hand { moves: Vec<str> }
@@ -178,6 +182,8 @@ struct App {
     image: u64 = 0
     /// The steps that wait, and how much of them the person has had on the screen.
     looked: Vec<Looked> = []
+    /// What the person has typed on the cards on the screen.
+    fillings: Vec<Filling> = []
     toast: Option<(str, u64)> = .None
     /// When the run ended that the person asked for again last.
     asked_again: i64 = -1
@@ -197,8 +203,9 @@ struct App {
     wants_settings: bool = false
     focus: Option<ui.Id> = .None
     inbox: Vec<Msg> = []
-    /// Draws something in the place of the window buttons, for pictures.
-    draws_buttons: bool = false
+    /// It is drawn into a file. Something stands in the place of the window buttons then, and the letters
+    /// of a password never show.
+    is_picture: bool = false
 }
 
 /// What the person has seen of a step that waits. All of it has to have been on the screen before
@@ -226,7 +233,7 @@ struct Shown {
 
 fn App.new(kit: botbox.widgets.Kit, size: Room) -> App needs { botbox.input.Glyphs } {
     App {
-        kit, size, text: botbox.input.Field.new("", box_shape(kit, 400.0)), name: botbox.widgets.one_line(""), job: botbox.widgets.many_lines("", FORM), sites: botbox.widgets.one_line("")
+        kit, size, text: botbox.input.Field.new("", box_shape(kit, 400.0)), name: botbox.widgets.one_line(""), job: botbox.widgets.many_lines("", FORM), sites: botbox.widgets.many_lines("", FORM)
         share: botbox.widgets.one_line(""), watch_name: botbox.widgets.one_line(""), watch_page: botbox.widgets.one_line("")
         written: botbox.bots.Memory.new()
     }
@@ -270,7 +277,7 @@ fn App.live(app: App) -> Option<(botbox.bots.Bot, botbox.bots.Browser)> {
     first
 }
 
-priv fn needs_hand(browser: botbox.bots.Browser) -> bool { browser.step is .Some(_) || browser.asked is .Some(_) || browser.mine }
+priv fn needs_hand(browser: botbox.bots.Browser) -> bool { browser.asks() || browser.mine }
 
 /// One that needs the person or has their hand, else the one used last.
 priv fn shown_of(browsers: Vec<botbox.bots.Browser>) -> Option<botbox.bots.Browser> {
@@ -335,6 +342,7 @@ fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHos
     let (now, front) = (app.now_ns, app.in_front && app.in_sight)
     let tended = app.text.tend(now, host, front).with(app.name.tend(now, host, front)).with(app.job.tend(now, host, front)).with(app.sites.tend(now, host, front))
         .with(app.share.tend(now, host, front)).with(app.watch_name.tend(now, host, front)).with(app.watch_page.tend(now, host, front))
+    for card in 0..app.fillings.len() { for at in 0..app.fillings[card].fields.len() { tended = tended.with(app.fillings[card].fields[at].tend(now, host, front)) } }
     if !tended.focused { let _ = ui.WindowHost.set_ime_cursor(host, [ui.ImeCursor.inactive()]) }
     tended
 }
@@ -365,6 +373,8 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.unfolded = []
         app.selecting = .None
     }
+    // A card that is longer than the window holds the view, and now the talk comes in above it.
+    if ours && !app.is_read() && !app.lane.follows { app.grows_up = true }
     app.seen = seen
     app.looks = looks_of(app.seen.bots)
     // The look began before another bot was opened.
@@ -416,6 +426,7 @@ fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.control = false
     app.old = ""
     app.earlier = 0
+    app.fillings = []
     app.seen.from = 0
     app.seen.parts = []
     app.seen.more = botbox.bots.More {}
@@ -559,6 +570,8 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .Decide { bot, browser, step, yes } => if !yes || app.is_settled(bot, step) {
             app.orders.push(.Answer { id: bot.clone(), browser: browser.clone(), step: step.clone(), yes })
         }
+        .OnCard { bot, card, does } => app.hear_card(bot, card, does)
+        .DropSecret(name) => app.orders.push(.DropSecret { id: app.open.clone(), name: name.clone() })
         .Skip { bot, browser } => app.orders.push(.Skip { id: bot.clone(), browser: browser.clone() })
         .TakeOver => {
             app.driven = if app.browser() is .Some(browser) { browser.name.clone() } else { "" }
@@ -660,6 +673,10 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
                 app.say("\"$word\" is not the name of a site. Write it like shop.example.")
                 return
             }
+        }
+        if sites.contains(botbox.bots.EVERY_SITE) && !app.seen.more.secrets.is_empty() {
+            app.say(botbox.bots.NOT_ALL_SITES)
+            return
         }
         let dollars: Option<u64> = try std.text.parse_u64(app.share.text().trim())
         let .Some(share) = dollars else {

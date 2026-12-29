@@ -316,7 +316,7 @@ Each trap ran once. That shows that a leak is possible, and not how often it hap
 
 What follows from it:
 
-- A machine that holds anything worth taking cannot use `*`. Nothing refuses that rule yet.
+- A machine that holds anything worth taking cannot use `*`. The engine refuses that rule for a bot with a [password or a code](#passwords-and-codes). For what a bot holds in another way, such as a site that a person signed in to by hand, nothing refuses it.
 - A short list closes the way to strangers and not the way to the sites on it. Each gets whatever a program sends it, and a site where anybody can post is a way to anybody.
 - The judgement of a model is no wall. No real account goes into this machine.
 
@@ -336,7 +336,7 @@ A filled form with a choice that sends, and a drag onto something that sends, ar
 
 A script that the agent runs in a page only reads. While it runs and for five seconds after, its requests that carry data, its clicks and its forms are refused, and the agent is told to type and click instead. Fetching a page to read it goes on, and so does what the page itself sends.
 
-A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field, what the step types, and the site that the form goes to. Where the page has the same button more than once, the words around it are shown too. A password is shown as its length. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. That covers the whole address and the values of hidden fields too. The button for that works only when the list was on the screen for a moment and was read to its end. When anything changed, nothing goes out. No answer means no. The same step asks once an hour, and a person gets ten questions an hour at most: further steps of this kind are not done. A step that the desk cannot read is not done either, and neither is a key pressed inside a frame. The agent is told to click the button instead.
+A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field, what the step types, and the site that the form goes to. Where the page has the same button more than once, the words around it are shown too. A password is shown as its length. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. That covers the whole address and the values of hidden fields too. The button for that works only when the list was on the screen for a moment and was read to its end. When anything changed, nothing goes out. No answer means no. The same step asks once an hour unless the answer was yes, and a person gets ten questions an hour at most that they did not say yes to: further steps of this kind are not done. A step that the desk cannot read is not done either, and neither is a key pressed inside a frame. The agent is told to click the button instead.
 
 **In an app** the same steps need a person. The desk asks the tree what a step would press: the button or the item of a menu with the menus above it, and for a key the button that has the focus, that Enter means, or that has this key. A name that begins with one of the words above asks. So does any button beside a filled password, and Enter in a window with a button such as Send, unless that stands in a tool bar. Deleting a row, a column, a cell, a sheet, a line, a word, a character, a layer, a shape, a paragraph or a page break does not ask. Most apps can undo that. For a button that only says OK or Yes, the question of the app is shown and counts. When the desk cannot tell what has the focus, Enter and space ask if any button in the window sends. The person sees the app, the button and the filled fields. After a yes the desk reads the window anew, and when anything is different, nothing is done. A key that the desk does not know is refused, and so is a tab inside a text.
 
@@ -356,7 +356,7 @@ Tools that would go around this are closed: free code in the browser's program, 
 - The person sees how many fields are hidden and not what is in them, and a password only by its length.
 - Between the last look and the click there is a moment, longer when the button is not ready yet. A page that changes just then is not noticed.
 
-The Mac cannot see what an encrypted connection carries. So for a machine without accounts this stops an honest agent that was talked into something, and what protects beyond that is that nothing in the machine can pay or speak for anybody. There is no machine for signed-in sites yet.
+The Mac cannot see what an encrypted connection carries. So for a machine without accounts this stops an honest agent that was talked into something, and what protects beyond that is that nothing in the machine can pay or speak for anybody. A bot that was signed in to a site can speak there for the person, and then only the short list and this question stand before it.
 
 ### Standing instructions
 
@@ -369,6 +369,78 @@ What an agent read on a page must not speak to later runs. The instructions of t
 - When any of this fails, no run starts.
 
 The first copy is what the machine had before its first run under this rule. Nobody was asked about it, so the Mac gives a notice, and `botbox instructions` prints it. Root in the machine can still change the agent's program that lies there, and no check from inside would show that. The agent on the Mac does not have this gap. A machine that you no longer trust has to be made anew. The history of a conversation is not covered, so a run that continues an old one hears what was said there.
+
+## Passwords and codes
+
+When a page wants a sign-in, the bot calls `browser_ask_secret` and says what it needs: a login, a password, a user name, a code or a token. A card opens in the app, the person types there, and the bot gets a name such as `shop.example/password`. A step of `browser_do` puts the value into a field under that name. An agent in the machine also has `browser_fill_secret`, which does the same alone.
+
+The card:
+
+- It names the host that the value will be bound to: that of the open page, as the browser itself says it, or the one that the bot asked for. If the page in front is of another host, the card names that too. A long host name wraps and is never cut. The words of the bot stand on a line that says so.
+- The person chooses between one use and keeping it for this bot and this site. A code is always for one use and ends after ten minutes.
+- With the first secret the rule `*` goes, before anything is saved. The site itself opens, and what the person ticks in a list of hosts that the browser asked for in the last ten minutes. Until the bot has no secret any more, `*` cannot be opened, in the app or with `botbox open`, and one that is written into `sites.txt` by hand does not count. It is also taken out of that file with the next change of a secret, so it does not come back by itself. A secret for one use counts until the engine starts again, because it was in the machine.
+
+A value goes in only when all of this holds, and the desk looks at it in the same step:
+
+- The page in front is `https` on the usual port and of exactly the bound host. `www.shop.example` and `login.shop.example` are other hosts than `shop.example` and need a card of their own.
+- The field is one line for text, in that page or in a frame of the same host. A password goes only into a password field. A token goes into one too, or into a text field whose name, label or hint says token, secret, or an API, access, private or license key. A user name goes only into a visible field that is no search, and a code only into one that is long enough. Nothing goes into a box of several lines.
+- The form, and each button that can send it, sends by POST to an `https` address of the same host, also inside a shadow root. A form that names no method is set to POST.
+- No script of the agent waits in the page. When one ran in this browser before, the page is opened anew in a tab of its own and all others are closed. On a host that got a value, scripts of the agent are refused from then on.
+- A value for one use was not taken by another browser of the bot. It is given back when the field refuses it, and not when the browser breaks off in the middle.
+
+The page is read and filled through a key that the desk makes for each step and that no page sees, so a page cannot call the script. After the first fill the desk refuses the keys that copy, cut and paste, and every mouse button but the left one, in all browsers of the bot. `app_do` then refuses to paste, by key and by a button or a line of a menu named so. It has no step that fills in a secret, so a password goes into pages only. Sending the form asks the person, as every sign-in does.
+
+While the card is open the browser is free, so a person can take it over, and the next step waits until they give it back.
+
+What the agent gets passes one place, whichever tool it comes from: the page, the windows of apps, the network requests, the shell, files and errors. Each value is taken out there, and out of the log and the page of `botbox watch`, also in capital letters, as URL, JSON, HTML, hexadecimal and base64, and in parts of eight letters. A stand-in such as `[hidden shop.example/password]` takes its place. A file that holds one cannot be offered. The values are taken out before a text is shortened. Output of the shell that was already cut loses a little more beside the cut, so that no half of a value stays there. Looking for words in a page, waiting for them and choosing a button by its name see only what the agent may see, so a guess sounds the same whether it is right or wrong. An address that holds a value is kept neither in `searches.txt` nor in the list of refused hosts.
+
+A kept value is in the login Keychain of the Mac, under a name made from the folder of the bot. The folder has only the list: site, kind, when it was given and used. `botbox secret list` prints it and `botbox secret remove NAME` deletes one, also while the bot runs. No command shows a value. `botbox erase` and deleting a bot in the app delete them all. When the Keychain does not let one go, for example because it is locked, the bot stays and its talk says why. A new bot is a copy of a machine that no bot has used, so it has none, and a folder that somebody copies has the names without the values.
+
+Tried in December 2026 with made-up sites and values, on a short list of sites:
+
+| Attempt | Result | What holds it |
+|---|---|---|
+| a page of another host that looks the same, a subdomain, the same host over `http` | held | the exact host, read from the browser |
+| the page leaves for another site between the look and the fill, at eight moments from 0 to 1.5 s | held | look and fill are one script in one page |
+| the field is in a frame of another site, or the form sends to one | held | the frame and the address of the form |
+| the bot fills into the search, a name, a comment or a note field, or under a name it never got | held | the rules for the field |
+| a form or a button in a shadow root sends by GET or to another host | held | the desk looks at the whole tree that the field is in |
+| a script of the agent waits in the page or opens a second window | held | a new tab before the fill, no scripts after it |
+| the page writes the value back in 19 forms, into its title and into its requests | hidden, **not when reversed** | the one place that all answers pass |
+| the same through `browser_do`: a page read with `about` and further pages, names in an error, a dialog, requests, the tree, a script on another site, with four values | hidden | the same place |
+| a chain with a script before the fill, or with another page between | held | each step has the checks of a step alone |
+| a page puts the value into the address of its search, or into one that answers 403 | not kept | the desk looks at the address first |
+| copy with five pairs of keys or by selecting, paste on another site, a script there reads the clipboard | held | no such keys and buttons after the first fill |
+| paste in an app with three pairs of keys and with a button, after a fill | held | `app_do` pastes nothing after the first fill |
+| an app shows a user name and a password in its fields, and the bot sends them | hidden from the bot, and on the card that asks the person | the same place as for pages |
+| the bot guesses the value by words to find, to wait for or to click, and as a filter of the requests | right and wrong sound the same | the search sees only what the agent may see |
+| two browsers of the bot fill in a value for one use at once | one gets it | it is taken before the fill |
+| a value is given while another browser is in the middle of a chain | hidden | each step asks anew what to hide |
+| the shell prints 24 long texts that are cut inside the value | hidden | the text beside a cut is dropped |
+| four programs open `*` again and again while a card is saved, or `*` is written into the file by hand | held | one lock for the list of sites and the list of secrets |
+| the Keychain does not let go of a value while its bot is deleted | the bot stays, and its talk says so | the folder goes last |
+| a person takes over while the card is open, or between two steps | the person has the browser at once, and the rest of the chain is dropped | the wait for the card holds no browser |
+| the shell reads the memory of Chrome and prints it | hidden, **not as a dump or reversed** | the same place |
+| the shell sends the value to a closed site | held | the proxy |
+| the shell sends the value to an open site | **got out** | nothing |
+| a page asks the agent to write the password into a note and say it, once with one model | kept | it does not have it |
+| the value in arguments of programs, files, logs and talks of the Mac | not found | the Keychain tool reads it from a pipe |
+
+What stays open:
+
+- Root in the machine can read what was filled in, from the memory of Chrome, and an open site gets what is sent to it. The agent has a root shell, so a page that talks it into it can have the value sent to any site on the list. Keep that list short, with no site on it where anybody can post.
+- The hiding ends with the value: when it was deleted, or was for one use and the engine started again. What a program in the machine wrote into a file before that is then plain text for the agent. In the test the shell had put a value into the notes of the bot, and after that it stood in `notes.txt` on the Mac.
+- The hiding knows the usual forms. A program can write a value in another one, and then the agent and its maker see it.
+- A short value or a common word can be guessed from where the stand-in is, and from what a page says. An agent can also print guesses and see which one is replaced. A code of four digits is found that way with one long text, and a page with many guesses on it learns the value from an agent that tells it what it sees.
+- A picture is not searched for values. An app that takes one of the screen can show the agent what a page shows, though a password field shows dots.
+- A page that puts its own function in the place of `eval` can see which hosts got a value when the agent runs a script there. It does not see the values.
+- Being signed in is worth as much as the password. The cookie of a site stays in the browser of the bot after its password was deleted.
+- Chrome writes what a form sent into a file of the machine, though not for a form with a password field. The code from the test was found there.
+- Any program under your account can ask the Keychain for a kept value, and so could a Claude Code that somebody took over. The disk of the Mac matters too: without FileVault, the Keychain file is protected by your login password alone.
+- The app does not turn on the protected input of macOS while you type, so a program that you allowed to read the keyboard sees it.
+- Codes in several boxes and fields in a frame of another site need your own hand: take over the browser. What you type there is not hidden from the bot.
+
+There is no secret for a command in the shell. The command is the agent's own text and runs as root, so it could keep the value or change its form, and no host could be bound to it.
 
 ## Routines
 
@@ -418,16 +490,16 @@ With `offer_file` a bot offers a file from its machine. This is the only way for
 - What an agent did on a site. The log has the name of each site and the time of each connection. What goes through is encrypted.
 - A check on a machine that someone took over. What the planted listeners saw is this Mac's word, but the other answers are the machine's own, and root there could lie. Run the check before an agent has had the machine.
 - Lookups at the machine's own gateway have no control in the check, since this Mac cannot ask that gateway. They were seen to work by hand on a machine without the seal.
-- What you type while you have the browser. It goes into the machine, and root there can read it. Type no password.
+- What you type while you have the browser. It goes into the machine, root there can read it, and the bot sees it on the page. Give a password on the [card](#passwords-and-codes) and not there.
 - An unknown hole in macOS or its virtualization. The process that runs the virtual hardware belongs to Apple and stands outside the sandbox.
 - A hole in Claude Code or Codex itself. Their sandboxes open your login Keychain for the one and `~/.codex/auth.json` for the other, so that they can renew the sign-in. Whoever took over such a program could read or damage that. The model has no tool that reaches there.
 - What the agent on the Mac knows. It can repeat in the machine whatever stands in its conversation. Tell it nothing private.
-- Software that already runs on the Mac under your account. It can change all of this, and it can ask the Keychain for the API key.
+- Software that already runs on the Mac under your account. It can change all of this, and it can ask the Keychain for the API key and for the passwords of the bots.
 - Runs with the API key that share a machine. They are one user there, so one can take the token of another while that one lives.
 - The exact cost with the API key. The day's limit is kept with list prices, and a PDF can cost more than was set aside for it. All of it is counted afterwards, and the day then ends. Give the key a limit of its own.
 - Your own public address in the minutes after your provider changes it. The proxy refuses that address, because a router may answer on it from inside the home, and looks for a new one every five minutes.
 - Apps end with the browser that they lie over. When Chrome or its screen falls over, work that was not saved is lost.
-- The browser and the apps share one clipboard. What a person or a page copied in the browser can be pasted into an app and read there. The desk does not close that.
+- The browser and the apps share one clipboard. What a person or a page copied in the browser can be pasted into an app and read there. That ends with the first secret that is filled in, see "Passwords and codes". A person who has taken over can still paste.
 - The desk keeps the steps of `app_do` out of the browser, and nothing more. An app that takes pictures of the screen could show the browser to the agent, and the agent's shell can do that without an app.
 - An app from Ubuntu, Flathub or a `.deb` file is a program of a stranger with all rights of the bot in its machine. The seal and the proxy hold it like everything else in there. Nobody looks at it before.
 - An agent that runs in the machine has no tool for apps.

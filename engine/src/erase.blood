@@ -11,9 +11,11 @@ pub fn own_records(bot: Bot) -> Vec<str> {
     places
 }
 
-/// Deletes them, and the talks in the bot's folder too.
-pub fn erase_talks(bot: Bot) needs { std.sys.Fs } fails { Problem } {
+/// Deletes them, and the talks in the bot's folder too. What it was given to sign in with goes out of the
+/// Keychain first: without the list in the folder nobody knows the names. When that fails, all stays.
+pub fn erase_talks(bot: Bot) needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     if keeper_of(bot)? is .Some(_) { fail Problem { text: "botbox runs. Stop it with `botbox down` first." } }
+    remove_secrets(bot.folder, "")?
     let places = own_records(bot)
     for name in [ROOMS_FOLDER, OLD_TALKS_FOLDER, TALK_FILE, TALK_NAME_FILE, CODEX_TALK_FILE] { places.push("${bot.folder}/$name") }
     // The link to the person's sign-in goes by itself, so that nothing follows it.

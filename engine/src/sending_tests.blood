@@ -104,12 +104,13 @@ test "each step that can send is asked about" {
 
 test "a script goes to the page under guard, and nothing else changes" {
     let step = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"browser_evaluate\",\"arguments\":{\"function\":\"() => 'WORDS_LINE STAY \\\"'\",\"target\":\"e5\",\"filename\":\"/tmp/x\"}}}"
-    let sent = words(guarded_step("browser_evaluate", step))
+    let sent = words(guarded_step("browser_evaluate", step, ["shop.example"]))
     let script = if sent.get_view("params") is .Some(params) && params.get_view("arguments") is .Some(arguments) { words(arguments.encode()) } else { std.json.Value.Null }
     assert text_at(script, "function").contains("source = \"() => 'WORDS_LINE STAY \\\"'\", words = \"Nothing")
+    assert text_at(script, "function").contains("const shut = [\"shop.example\"], source = ")
     assert text_at(script, "target") == "e5" && text_at(script, "filename") == "" && key_of(sent) == "7"
     let click = "{\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"browser_click\",\"arguments\":{\"target\":\"e5\"}}}"
-    assert guarded_step("browser_click", click) == click
+    assert guarded_step("browser_click", click, []) == click
 }
 
 test "a yes counts once, for what was shown" {

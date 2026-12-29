@@ -1,0 +1,339 @@
+// Takes what a person keeps secret out of everything that goes to an agent, into a file or into the log.
+namespace botbox
+
+/// From this many letters on a part of a value is hidden too, for a text can be cut in the middle of it:
+/// a part that lacks two letters, and of a long value any that has the second number.
+priv const LEAST_CUT_LETTERS: u64 = 8
+priv const PIECE_LETTERS: u64 = 8
+/// Parts of a message that say how to read it. A program would not understand it without them. What a
+/// page or a program says never stands in one of these, or in the name of a part.
+priv const FRAME_KEYS: [str; 7] = ["jsonrpc", "id", "type", "method", "progressToken", "requestId", "mimeType"]
+priv const NAMED_SIGNS: [(str, u32); 5] = [("amp;", '&'), ("lt;", '<'), ("gt;", '>'), ("quot;", '"'), ("apos;", '\'')]
+
+/// One value that stays hidden, and the name that stands in its place.
+pub struct Cover {
+    pub name: str
+    letters: Vec<std.text.Char>
+    /// The value as base64, in the three ways that it can lie in a longer text: only what its own bytes
+    /// decide. `-` and `_` are written as `+` and `/`.
+    cores: Vec<str>
+    hex: str
+    /// How many letters of it are hidden as a part. 0 when only the whole is.
+    piece: u64
+    /// Which bytes one of its forms can begin with.
+    begins: Vec<bool>
+}
+
+pub struct Veil { covers: Vec<Cover> = [] }
+
+priv fn folded(byte: u8) -> u8 { if byte >= 'A' && byte <= 'Z' { byte + 32 } else { byte } }
+
+/// The part of the base64 of a longer text that the value alone decides, with `before` bytes in front.
+priv fn core_of(value: str, before: u64) -> str {
+    let bytes = std.bytes.Bytes.new()
+    for _ in 0..before { bytes.push_byte(0) }
+    bytes.push_str(value)
+    let end = bytes.len() * 8 / 6
+    let whole = std.enc.base64_str(bytes.view_of(), .Standard)
+    whole[(before * 8 + 5) / 6..end].clone()
+}
+
+/// `whole` is for a value such as a name, of which a part can be an ordinary word.
+pub fn cover_of(name: str, value: str, whole: bool) -> Cover {
+    let letters = [letter for letter in value.chars()]
+    let begins = Vec.filled<bool>(256, false)
+    let bytes: [u8] = value
+    let hex = std.enc.hex_str(bytes)
+    let cores = [core_of(value, before) for before in 0u64..3]
+    let piece: u64 = if whole || letters.len() < LEAST_CUT_LETTERS { 0 } else { std.num.min(PIECE_LETTERS, letters.len() - 2) }
+    let signs: [u8; 4] = ['\\', '%', '&', '+']
+    for one in signs { begins[one.to_u64()] = true }
+    let firsts: Vec<u8> = [hex.byte(0)]
+    for core in cores { for one in [core.byte(0), other_sign(core.byte(0))] { begins[one.to_u64()] = true } }
+    for at in 0..value.len() { if value.is_char_boundary(at) && (at == 0 || piece > 0) { firsts.push(bytes[at]) } }
+    for byte in firsts {
+        let small = folded(byte)
+        begins[small.to_u64()] = true
+        if small >= 'a' && small <= 'z' { begins[small.to_u64() - 32] = true }
+    }
+    Cover { name: name.clone(), letters, cores, hex, piece, begins }
+}
+
+/// `-` and `_` do in addresses what `+` and `/` do elsewhere.
+priv fn other_sign(byte: u8) -> u8 { if byte == '+' { '-' } else if byte == '/' { '_' } else { byte } }
+
+priv fn hex_value(text: [u8], from: u64, to: u64) -> Option<u32> {
+    if to > text.len() || from >= to || to - from > 6 { return .None }
+    let value: u32 = 0
+    for at in from..to {
+        let .Some(digit) = std.enc.hex_nibble(text[at]) else { return .None }
+        value = value * 16 + digit.to_u32()
+    }
+    .Some(value)
+}
+
+priv fn has_at(text: [u8], at: u64, part: [u8]) -> bool {
+    if at + part.len() > text.len() { return false }
+    for step in 0..part.len() { if folded(text[at + step]) != folded(part[step]) { return false } }
+    true
+}
+
+priv fn small_letter(letter: u32) -> u32 { if letter >= 'A' && letter <= 'Z' { letter + 32 } else { letter } }
+
+priv fn is_same_letter(one: u32, other: u32) -> bool { small_letter(one) == small_letter(other) }
+
+priv fn add_end(mut ends: Vec<u64>, end: u64) { if !ends.contains(end) { ends.push(end) } }
+
+/// Where a sign of an address ends that stands at `at`, such as `%2F`, also when it was written twice so
+/// that `%` became `%25`.
+priv fn percent_end(text: [u8], at: u64, byte: u8) -> Option<u64> {
+    if at >= text.len() || text[at] != '%' { return .None }
+    let place = at + 1
+    while has_at(text, place, std.bytes.of_str("25")) && place + 2 < text.len() && std.enc.hex_nibble(text[place + 2]) is .Some(_) { place += 2 }
+    // A real `%` is `%25` itself.
+    for start in [place, at + 1] { if hex_value(text, start, start + 2) == .Some(byte.to_u32()) { return .Some(start + 2) } }
+    .None
+}
+
+/// Where the letter ends that stands at `at` in the way of a script or of JSON.
+priv fn push_escaped(text: [u8], at: u64, letter: std.text.Char, mut ends: Vec<u64>) {
+    let place = at
+    while place < text.len() && text[place] == '\\' { place += 1 }
+    if letter == '\\' { add_end(mut ends, place) }
+    if place >= text.len() { return }
+    let spelled = ""
+    std.text.push_char(mut spelled, letter)
+    if letter != '\\' && has_at(text, place, std.bytes.of_str(spelled)) { add_end(mut ends, place + spelled.len()) }
+    if text[place] == 'x' && hex_value(text, place + 1, place + 3) is .Some(code) && is_same_letter(code, letter) { add_end(mut ends, place + 3) }
+    if text[place] != 'u' { return }
+    if place + 1 < text.len() && text[place + 1] == '{' {
+        let end = place + 2
+        while end < text.len() && text[end] != '}' && end < place + 9 { end += 1 }
+        if hex_value(text, place + 2, end) is .Some(code) && is_same_letter(code, letter) { add_end(mut ends, end + 1) }
+        return
+    }
+    let .Some(code) = hex_value(text, place + 1, place + 5) else { return }
+    if is_same_letter(code, letter) { add_end(mut ends, place + 5) }
+    // Two halves make one letter beyond the first 65536.
+    if code < 0xd800 || code > 0xdbff { return }
+    let next = place + 5
+    while next < text.len() && text[next] == '\\' { next += 1 }
+    if next < text.len() && text[next] == 'u' && hex_value(text, next + 1, next + 5) is .Some(low) && low >= 0xdc00 && low <= 0xdfff && (code - 0xd800) * 1024 + low - 0xdc00 + 0x10000 == letter { add_end(mut ends, next + 5) }
+}
+
+/// Where the letter ends that stands at `at` in the way of HTML.
+priv fn push_named(text: [u8], at: u64, letter: std.text.Char, mut ends: Vec<u64>) {
+    let place = at + 1
+    for (sign, code) in NAMED_SIGNS { if code == letter && has_at(text, place, std.bytes.of_str(sign)) { add_end(mut ends, place + sign.len()) } }
+    while has_at(text, place, std.bytes.of_str("amp;")) { place += 4 }
+    for (sign, code) in NAMED_SIGNS { if code == letter && has_at(text, place, std.bytes.of_str(sign)) { add_end(mut ends, place + sign.len()) } }
+    if place >= text.len() || text[place] != '#' { return }
+    let from = place + 1
+    let in_hex = from < text.len() && folded(text[from]) == 'x'
+    if in_hex { from += 1 }
+    while from + 1 < text.len() && text[from] == '0' && std.enc.hex_nibble(text[from + 1]) is .Some(_) { from += 1 }
+    let end = from
+    while end < text.len() && end < from + 7 && (if in_hex { std.enc.hex_nibble(text[end]) is .Some(_) } else { std.text.is_ascii_digit(text[end]) }) { end += 1 }
+    let code: u32 = 0
+    if in_hex { code = hex_value(text, from, end) ?? 0 } else { for digit in from..end { code = code * 10 + (text[digit] - '0').to_u32() } }
+    if end > from && is_same_letter(code, letter) { add_end(mut ends, if end < text.len() && text[end] == ';' { end + 1 } else { end }) }
+}
+
+/// Everywhere that this letter can end when it begins at `at`, in any of its forms.
+priv fn push_ends(text: [u8], at: u64, letter: std.text.Char, mut ends: Vec<u64>) {
+    if at >= text.len() { return }
+    let spelled = ""
+    std.text.push_char(mut spelled, letter)
+    let bytes: [u8] = spelled
+    if has_at(text, at, bytes) { add_end(mut ends, at + bytes.len()) }
+    match text[at] {
+        '\\' => push_escaped(text, at, letter, mut ends)
+        '&' => push_named(text, at, letter, mut ends)
+        '+' => if letter == ' ' { add_end(mut ends, at + 1) }
+        '%' => {
+            let place = at
+            for byte in bytes {
+                let small = percent_end(text, place, byte)
+                let end = if small is .None && folded(byte) != byte { percent_end(text, place, folded(byte)) } else if small is .None && byte >= 'a' && byte <= 'z' { percent_end(text, place, byte - 32) } else { small }
+                let .Some(next) = end else { return }
+                place = next
+            }
+            add_end(mut ends, place)
+        }
+        _ => {}
+    }
+}
+
+/// How many letters stand at `at`, beginning with the one with the number `from`, and where they end.
+priv fn run_of(text: [u8], at: u64, letters: Vec<std.text.Char>, from: u64) -> (u64, u64) {
+    let places: Vec<u64> = [at]
+    let end = at
+    let count: u64 = 0
+    for number in from..letters.len() {
+        let next: Vec<u64> = []
+        for place in places { push_ends(text, place, letters[number], mut next) }
+        if next.is_empty() { break }
+        count += 1
+        end = next[0]
+        for place in next { if place > end { end = place } }
+        places = next
+    }
+    (count, end)
+}
+
+/// Goes over a line break, or over the sign for one.
+priv fn over_break(text: [u8], at: u64) -> u64 {
+    let place = at
+    while place < text.len() {
+        if text[place] == '\n' || text[place] == '\r' { place += 1 } else if text[place] == '\\' && place + 1 < text.len() && (text[place + 1] == 'n' || text[place + 1] == 'r') { place += 2 } else { break }
+    }
+    place
+}
+
+/// Where the base64 of the value ends when it begins at `at`. Programs break its lines.
+priv fn base64_end(text: [u8], at: u64, core: [u8]) -> Option<u64> {
+    let place = at
+    for number in 0..core.len() {
+        if number > 0 { place = over_break(text, place) }
+        if place < text.len() && text[place] == '\\' { place += 1 }
+        if place >= text.len() { return .None }
+        if text[place] == core[number] || text[place] == other_sign(core[number]) { place += 1 } else if percent_end(text, place, core[number]) is .Some(next) { place = next } else { return .None }
+    }
+    .Some(place)
+}
+
+/// Where the hex of the value ends when it begins at `at`, with or without a sign between the bytes.
+priv fn hex_end(text: [u8], at: u64, hex: [u8]) -> Option<u64> {
+    let place = at
+    for pair in 0..hex.len() / 2 {
+        if pair > 0 {
+            for _ in 0u64..2 { if place < text.len() && (text[place] == ' ' || text[place] == ':' || text[place] == '-' || text[place] == ',' || text[place] == '\n') { place += 1 } }
+            if has_at(text, place, std.bytes.of_str("0x")) || has_at(text, place, std.bytes.of_str("\\x")) { place += 2 }
+        }
+        if !has_at(text, place, hex[pair * 2..pair * 2 + 2]) { return .None }
+        place += 2
+    }
+    .Some(place)
+}
+
+/// Whether a letter of base64 stands there.
+priv fn is_base64(text: [u8], at: u64) -> bool { at < text.len() && (std.text.is_ascii_alnum(text[at]) || text[at] == '+' || text[at] == '/' || text[at] == '-' || text[at] == '_') }
+
+/// Where the value ends when it begins at `at` in one of its forms, or `at`. The second answer says that
+/// the letter before it holds a part of it too: base64 cuts the bytes in the middle.
+priv fn Cover.reach(cover: Cover, text: [u8], at: u64) -> (u64, bool) {
+    if !cover.begins[text[at].to_u64()] { return (at, false) }
+    let (count, reached) = run_of(text, at, cover.letters, 0)
+    let end = if count == cover.letters.len() || cover.piece > 0 && count >= cover.piece { reached } else { at }
+    if cover.piece > 0 && end == at {
+        for from in 1..cover.letters.len() - cover.piece + 1 {
+            let (some, there) = run_of(text, at, cover.letters, from)
+            if some >= cover.piece && there > end { end = there }
+        }
+    }
+    if hex_end(text, at, std.bytes.of_str(cover.hex)) is .Some(there) && there > end { end = there }
+    let shared = false
+    for before in 0..cover.cores.len() {
+        let .Some(there) = base64_end(text, at, std.bytes.of_str(cover.cores[before])) else { continue }
+        if there <= end { continue }
+        end = if is_base64(text, there) { there + 1 } else { there }
+        while end < text.len() && text[end] == '=' { end += 1 }
+        shared = before > 0 && at > 0 && is_base64(text, at - 1)
+    }
+    (end, shared)
+}
+
+/// What stands in the place of a value.
+priv fn stand_in_for(name: str) -> str { "[hidden $name]" }
+
+/// The text without any of the values, in the forms that programs and pages write them in.
+pub fn Veil.cover(veil: Veil, text: str) -> str {
+    if veil.covers.is_empty() { return text.clone() }
+    let bytes: [u8] = text
+    let out = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = at
+        let name = ""
+        let from = at
+        for one in veil.covers {
+            let (there, shared) = one.reach(bytes, at)
+            if there > end {
+                end = there
+                name = one.name.clone()
+                from = if shared { at - 1 } else { at }
+            }
+        }
+        if end > at {
+            if from < at && out.len() > 0 && out.byte(out.len() - 1) == bytes[from] { out.truncate(out.len() - 1) }
+            out.push_str(stand_in_for(name))
+            at = end
+        } else {
+            out.push_byte(bytes[at])
+            at += 1
+        }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// How many bytes a value takes at most, written in the longest way that is common, such as `\u0041`.
+priv fn Veil.span(veil: Veil) -> u64 {
+    let most: u64 = 0
+    for one in veil.covers { most = std.num.max(most, one.hex.len()) }
+    most * 3
+}
+
+/// The same for a text that was cut before it came here, at its start or at its end. Beside a cut half a
+/// value can stand, which nobody knows as one any more, so that much of the text goes too.
+pub fn Veil.cover_cut(veil: Veil, text: str, at_start: bool, at_end: bool) -> str {
+    let bytes: [u8] = veil.cover(text)
+    let from = if at_start { std.num.min(veil.span(), bytes.len()) } else { 0 }
+    let to = if at_end { bytes.len() - std.num.min(veil.span(), bytes.len()) } else { bytes.len() }
+    if from < to { std.text.from_utf8_lossy(bytes[from..to]) } else { "" }
+}
+
+/// Whether one of the values is in the text.
+pub fn Veil.hides(veil: Veil, text: str) -> bool { !veil.covers.is_empty() && veil.cover(text) != text }
+
+priv fn Veil.over(veil: Veil, value: std.json.Value) -> str {
+    match value {
+        .Str { value } => quote(veil.cover(value))
+        .List { items } => {
+            let parts: Vec<str> = []
+            for at in 0..items.len() { parts.push(veil.over(items[at])) }
+            "[${std.text.join(parts, ",")}]"
+        }
+        .Object { keys, values } => {
+            let parts: Vec<str> = []
+            let picture = text_at(value, "type") == "image"
+            for at in 0..keys.len() {
+                let frame = picture || FRAME_KEYS.any({ key => key == keys[at] })
+                parts.push("${quote(keys[at])}:${if frame { values[at].encode() } else { veil.over(values[at]) }}")
+            }
+            "{${std.text.join(parts, ",")}}"
+        }
+        _ => value.encode()
+    }
+}
+
+/// Parts of what a script of the desk answers that an agent reads. The others say where things are, and a
+/// way to an element that lacks a word does not lead there any more.
+priv const SHOWN_PARTS: [str; 4] = ["title", "name", "lines", "lowest"]
+
+/// The answer of a script without any of the values in what the agent reads. The desk shortens these
+/// texts, and a part of a value that is left alone is not known as one any more.
+pub fn Veil.shown(veil: Veil, answer: std.json.Value) -> std.json.Value {
+    if veil.covers.is_empty() { return answer.clone() }
+    let .Object { keys, values } = answer else { return answer.clone() }
+    let parts: Vec<str> = []
+    for at in 0..keys.len() { parts.push("${quote(keys[at])}:${if SHOWN_PARTS.any({ key => key == keys[at] }) { veil.over(values[at]) } else { values[at].encode() }}") }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse("{${std.text.join(parts, ",")}}")
+    parsed ?? std.json.Value.Null
+}
+
+/// A whole message without any of the values. All that goes to an agent passes here.
+pub fn Veil.message(veil: Veil, line: str) -> str {
+    if veil.covers.is_empty() { return line.clone() }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+    if parsed is .Some(message) { veil.over(message) } else { veil.cover(line) }
+}

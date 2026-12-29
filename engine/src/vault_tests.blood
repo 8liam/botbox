@@ -1,0 +1,122 @@
+namespace botbox
+
+priv const PASSWORD: str = "made-up-Pa55/word"
+
+priv fn a_card(id: str, kinds: Vec<SecretKind>) -> Card { Card { id: id.clone(), window: "w", site: "shop.example", kinds: kinds.clone(), text: "{\"id\":\"$id\"}" } }
+
+test "a value goes only to the site and the kind of the card" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        std.sys.Fs.write_atomic("/bot/$SITES_FILE", "*\nnews.example\n")?
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        show_card(vault, a_card("one", [.Username, .Password]))
+        let good = "{\"id\":\"one\",\"site\":\"evil.example\",\"values\":{\"username\":\"made-up-me\",\"password\":\"$PASSWORD\",\"token\":\"another\"},\"keep\":false,\"sites\":[\"id.example\"]}"
+        // Another window, another card, a value that lacks, one that is none, and a site that is none.
+        assert !save_card(vault, "v", good)
+        assert !save_card(vault, "w", good.replace("\"one\"", "\"two\""))
+        assert !save_card(vault, "w", "{\"id\":\"one\",\"values\":{\"username\":\"made-up-me\"}}")
+        assert !save_card(vault, "w", good.replace(PASSWORD, "abc"))
+        assert !save_card(vault, "w", good.replace("id.example", "*"))
+        assert std.sys.Fs.read_text("/bot/$SITES_FILE")? == "*\nnews.example\n"
+        assert card_text(vault, "w") == "{\"id\":\"one\"}" && card_text(vault, "v") == "null"
+        assert save_card(vault, "w", good)
+        assert !save_card(vault, "w", good)
+        assert card_text(vault, "w") == "null"
+        assert take_card(vault, "one") == .Given
+        let now = std.sys.Clock.now()
+        assert value_of(vault, "shop.example/password", now) == .Some(PASSWORD.clone())
+        for name in ["evil.example/password", "shop.example/token", "id.example/password"] { assert value_of(vault, name, now) is .None }
+        // The whole web closed with it, and only what the person ticked came in its place.
+        assert std.sys.Fs.read_text("/bot/$SITES_FILE")? == "news.example\nshop.example\nid.example\n"
+        assert !std.sys.Fs.read_text("/bot/$SECRETS_FILE")?.contains("made-up")
+        assert veil_of(vault, now).cover("me: made-up-me, $PASSWORD") == "me: [hidden shop.example/username], [hidden shop.example/password]"
+    }
+}
+
+test "a value for one time is used up and stays hidden" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        show_card(vault, a_card("one", [.Password]))
+        assert save_card(vault, "w", "{\"id\":\"one\",\"values\":{\"password\":\"$PASSWORD\"}}")
+        let now = std.sys.Clock.now()
+        assert filled_hosts(vault).is_empty()
+        use_up(vault, "shop.example", "shop.example/password", 1_700_000_000_000_000_000, now)?
+        assert value_of(vault, "shop.example/password", now) is .None
+        assert veil_of(vault, now + 100 * CODE_LIFE_NS).hides("a $PASSWORD b")
+        assert filled_hosts(vault).contains("shop.example")
+        // The bot had it, so the whole web stays closed until the next start.
+        assert holds_secret("/bot")
+        let next = open_vault("/bot", "/nowhere", now)?
+        assert next.held.is_empty() && !holds_secret("/bot")
+    }
+}
+
+test "two browsers cannot both use what was given for one use" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        show_card(vault, a_card("one", [.Password]))
+        assert save_card(vault, "w", "{\"id\":\"one\",\"values\":{\"password\":\"$PASSWORD\"}}")
+        let now = std.sys.Clock.now()
+        let name = "shop.example/password"
+        assert take_value(vault, name, now) == .Some(PASSWORD.clone())
+        assert take_value(vault, name, now) is .None && value_of(vault, name, now) is .None && veil_of(vault, now).hides(PASSWORD)
+        give_back(vault, name)
+        assert take_value(vault, name, now) == .Some(PASSWORD.clone())
+        use_up(vault, "shop.example", name, 1, now)?
+        give_back(vault, name)
+        assert take_value(vault, name, now) is .None
+    }
+}
+
+test "a folder that was copied by hand has the names and no value" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/copy")?
+        write_note("/copy", SecretNote { site: "shop.example", kind: .Password, kept: true, given: 1 })?
+        let now = std.sys.Clock.now()
+        let vault = std.sync.Mutex.new(open_vault("/copy", "/nowhere", now)?)
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        assert value_of(vault, "shop.example/password", now) is .None
+        assert holds_secret("/copy")
+    }
+}
+
+test "a code is never kept, and ends" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        show_card(vault, a_card("one", [.Code]))
+        assert save_card(vault, "w", "{\"id\":\"one\",\"values\":{\"code\":\"481 516\"},\"keep\":true}")
+        assert !secret_notes("/bot")?[0].kept
+        let now = std.sys.Clock.now()
+        assert value_of(vault, "shop.example/code", now) == .Some("481 516")
+        assert value_of(vault, "shop.example/code", now + CODE_LIFE_NS + SECOND_NS) is .None
+        assert veil_of(vault, now).hides("code 481 516") && !veil_of(vault, now + CODE_LIFE_NS + SECOND_NS).hides("code 481 516")
+    }
+}
+
+test "what the person deletes is gone at once" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        show_card(vault, a_card("one", [.Token]))
+        assert !decline_card(vault, "w", "two") && !decline_card(vault, "v", "one")
+        assert save_card(vault, "w", "{\"id\":\"one\",\"values\":{\"token\":\"$PASSWORD\"}}")
+        remove_secret("/bot", "/nowhere", "shop.example/token")?
+        let now = std.sys.Clock.now()
+        assert value_of(vault, "shop.example/token", now) is .None
+        assert veil_of(vault, now).hides(PASSWORD)
+        // A fill that ends just now does not bring the line back.
+        use_up(vault, "shop.example", "shop.example/token", 1, now)?
+        assert !holds_secret("/bot")
+        show_card(vault, a_card("three", [.Token]))
+        assert decline_card(vault, "w", "three") && !save_card(vault, "w", "{\"id\":\"three\",\"values\":{\"token\":\"$PASSWORD\"}}")
+        assert take_card(vault, "three") == .Declined
+    }
+}

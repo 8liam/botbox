@@ -33,7 +33,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
             }
         }
         draw_list(app, mut v)
-        if app.draws_buttons { window_buttons(mut v, kit) }
+        if app.is_picture { window_buttons(mut v, kit) }
         if app.toast is .Some((text, _)) {
             let toast = botbox.widgets.Toast { text: text.clone(), tone: .Warning }
             // Over the message box, or it would lie on the button there.
@@ -127,7 +127,13 @@ priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
                 botbox.widgets.text_area(mut v, kit, "area", app.job, JOB_HINT) { move heard => .Job { heard } }
                 botbox.widgets.line(mut v, kit, "help", JOB_HELP, botbox.widgets.Line { text: .Small, color: colors.dim })
             }
-            if editing { botbox.widgets.labelled_field(mut v, kit, "sites", botbox.widgets.FieldWords { label: SITES_LABEL, placeholder: SITES_HINT, help: SITES_HELP }, app.sites) { move heard => .Sites { heard } } }
+            // All of them have to be in sight.
+            if editing { v.col("sites", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+                botbox.widgets.field_label(mut v, kit, "label", SITES_LABEL)
+                botbox.widgets.text_area(mut v, kit, "area", app.sites, SITES_HINT) { move heard => .Sites { heard } }
+                botbox.widgets.paragraph(mut v, kit, "help", if app.seen.more.secrets.is_empty() { SITES_HELP } else { SITES_HELP_SHORT }, botbox.widgets.Line { text: .Small, color: colors.dim })
+            } }
+            if editing && !app.seen.more.secrets.is_empty() { draw_secrets(app, mut v) }
             draw_model_choice(app, mut v)
             if editing { botbox.widgets.labelled_field(mut v, kit, "share", botbox.widgets.FieldWords { label: SHARE_LABEL, placeholder: "5", help: SHARE_HELP }, app.share) { move heard => .Share { heard } } }
             v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>
