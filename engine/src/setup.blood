@@ -167,6 +167,32 @@ priv fn keep_stage(bot: Bot, stage: Stage) needs { std.sys.Fs } fails { Problem 
     try { std.sys.Fs.write_atomic("${bot.folder}/$STAGE_FILE", stage_text(stage))? } catch { error => fail problem_of("the note on the setup", error) }
 }
 
+/// Raises the limits of the port's own program, in the copy that the setup runs.
+priv fn give_time(checkout: str) needs { std.sys.Fs } fails { Problem } {
+    let place = "$checkout/$PORT_PROGRAM"
+    let text = try { std.sys.Fs.read_text(place)? } catch {
+        std.sys.IoError { kind, path } => fail Problem { text: "the port's program: ${kind.message()} ($path)" }
+        std.Malformed { .. } => fail Problem { text: "the port's program is not text" }
+    }
+    let .Some(patient) = with_time(text) else { fail Problem { text: "the port's program has other limits than the ones that were reviewed" } }
+    // Written into the same file, for that one may be run.
+    try {
+        let file = std.sys.Fs.open(place, .Truncate)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.write_all(file, patient)?
+    } catch { error => fail problem_of("the port's program", error) }
+}
+
+/// None when one of the limits is not there.
+fn with_time(program: str) -> Option<str> {
+    let text = program.clone()
+    for (limit, longer) in PORT_LIMITS {
+        if !text.contains(limit) { return .None }
+        text = text.replace(limit, longer)
+    }
+    .Some(text)
+}
+
 /// From nothing to a tested machine that is shut down.
 priv fn build(mut run: Run, signals: std.sys.SignalWatcher) needs { std.sys.Fs, std.sys.Process, std.sys.Signals, std.sys.Stdio } fails { Broke } {
     try { clear_try(run)? } catch { problem => fail broke_of(problem) }
@@ -179,6 +205,7 @@ priv fn build(mut run: Run, signals: std.sys.SignalWatcher) needs { std.sys.Fs, 
         for word in words { all.push(word.clone()) }
         run_logged(mut run, signals, all)?
     }
+    try { give_time(run.checkout)? } catch { problem => fail broke_of(problem) }
     move_on(mut run.progress, .Tools)
     let built: Result<(), Broke> = try run_port(mut run, signals, "bootstrap")
     if built is .Err(broke) {

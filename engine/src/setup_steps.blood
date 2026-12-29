@@ -89,7 +89,7 @@ pub fn broken_text(progress: Progress) -> str {
         .Tools => "the download of Lima from github.com broke off. $NEEDS_INTERNET"
         .System => "the download of Ubuntu broke off. $NEEDS_INTERNET"
         .Start => "the new machine did not start. Quit programs that need much memory, $ONCE_MORE"
-        .Programs => "the programs could not be installed in the machine. $NEEDS_INTERNET"
+        .Programs => "the programs could not be installed in the machine. Check that this Mac is on the internet, then start the setup again. It makes a new machine from the Ubuntu that is here"
         .Tests => "the new machine did not pass its tests. Start the setup again, and it makes a new one"
         .Browser => "Chrome could not be installed in the machine. $NEEDS_INTERNET"
     }

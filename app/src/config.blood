@@ -264,7 +264,7 @@ const SETUP_NAME: f32 = 72.0
 const SETUP_FACTS: [(str, str); 3] = [
     ("What", "A Linux computer with a browser, put together from downloads of Ubuntu, GitHub, npm and Google. Nothing else on this Mac changes.")
     ("Disk", "About 8 GB. To begin, 49 GB have to be free.")
-    ("Time", "About 15 minutes on a fast connection. With less than 10 Mbit/s it may not finish.")
+    ("Time", "About 15 minutes on a fast connection, and an hour or more on a slow one. With less than 5 Mbit/s it may not finish.")
 ]
 const SET_UP: str = "Set up"
 const SET_UP_AGAIN: str = "Try again"

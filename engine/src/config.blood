@@ -177,6 +177,14 @@ pub const PORT_ADDRESS: str = "https://github.com/KeystoneScience/t3os-mac"
 pub const PORT_COMMIT: str = "2de8746b7dfc1a0155db368d1ddc8791d4b48ec1"
 /// Below the checkout: the port's own program for its machine.
 pub const PORT_PROGRAM: str = "dev/guest"
+/// The port ends a download after a few minutes, however well it goes on, and then a new try begins with
+/// a new machine. On a slow connection that never ended. These are the limits in its program, and what
+/// they become. A server that says nothing more is still given up by the programs that download.
+pub const PORT_LIMITS: [(str, str); 7] = [
+    ("timeout 180 apt-get update", "timeout 1800 apt-get update"), ("\"\"\", timeout=210)", "\"\"\", timeout=1820)"), ("timeout 480 {install}", "timeout 5400 {install}"), ("\"\"\", timeout=500)", "\"\"\", timeout=5420)")
+    ("\"timeout 200 python3 dev/guest_artifacts.py install arm64 {name}\", 220)", "\"timeout 1800 python3 dev/guest_artifacts.py install arm64 {name}\", 1820)")
+    ("\"timeout 270 python3 dev/ubuntu_tools.py install arm64\", 300)", "\"timeout 1800 python3 dev/ubuntu_tools.py install arm64\", 1820)"), ("manifest, timeout=1200)", "manifest, timeout=5400)")
+]
 /// Of the image of Ubuntu that this commit downloads, and how often it says that a package goes in.
 pub const IMAGE_BYTES: u64 = 929_249_792
 pub const PACKAGE_LINES: u64 = 1_596
