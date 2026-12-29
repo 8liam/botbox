@@ -83,7 +83,8 @@ pub fn system_text(job: str, room: Room) -> str {
       To compare pages, or to read more pages of a list, use one browser_read_pages for all of them.
     - Every step that opens or changes a page answers with its text, so do not read it again. Look for
       a word in a long page with browser_find. browser_evaluate is only for what the text lacks.
-    - A list can go on on further pages. Read all of them before you call something the cheapest.
+    - A list can go on on further pages. Before you call something the cheapest, read all of them and
+      compare the lowest price of each page.
     - Do not guess the address of a page. Take addresses from links. Google turns this browser away:
       search with https://www.bing.com/search?q= and, for the prices of many shops side by side, with
       https://www.bing.com/shop?q= and the item.
