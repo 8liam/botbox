@@ -94,7 +94,7 @@ priv fn refusal_of(answer: std.json.Value) -> str {
         "key" => "the keyboard of the machine cannot do this"
         "choice" => {
             let there: Vec<str> = []
-            for one in texts_at(answer, "choices") { there.push(app_words(one, MOST_APP_NAME)) }
+            for one in app_texts(answer, "choices") { if there.len() < MOST_APP_CHOICES { there.push(app_words(one, MOST_APP_NAME)) } }
             "this choice is not there${if there.is_empty() { "" } else { ". These are: ${std.text.join(there, ", ")}" }}"
         }
         "press" => "this part cannot be pressed. Try another one, or a key"
@@ -147,9 +147,13 @@ priv fn plan_of(answer: std.json.Value, name: str, from: str) -> Plan {
     let installed = known_at(answer, "installed")
     let packages = known_at(answer, "packages")
     let flathub = known_at(answer, "flathub")
-    if !installed.is_empty() && installed[0].rank < 2 { return .Start { id: installed[0].id.clone(), name: installed[0].name.clone() } }
+    // A name with what the app is for, such as "VLC media player", counts when it fits one app only.
+    let meant: Vec<str> = []
+    for list in [installed.clone(), packages.clone(), flathub.clone()] { for one in list { if one.rank == MEANT_RANK && !meant.contains(one.name) { meant.push(one.name.clone()) } } }
+    let ranks = if meant.len() == 1 { MEANT_RANK + 1 } else { MEANT_RANK }
+    if !installed.is_empty() && installed[0].rank < ranks { return .Start { id: installed[0].id.clone(), name: installed[0].name.clone() } }
     // The very name in one place goes before a name with these words in another.
-    for rank in 0..2 {
+    for rank in 0..ranks {
         if !packages.is_empty() && packages[0].rank == rank && from != FROM_FLATHUB { return .Install { kind: "package", what: packages[0].package.clone(), name: packages[0].name.clone() } }
         for one in flathub {
             if one.rank != rank { continue }
@@ -248,7 +252,7 @@ priv fn open_app(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
         }
     }
     let .Some(answer) = ask_desktop(mut wire, "{\"op\":\"start\",\"id\":${quote(id)},\"file\":${quote(file)}}") else { return .Err("$new $NO_ANSWER_TEXT") }
-    if !flag_at(answer, "ok") { return .Err("$new ${if text_at(answer, "why") == "ended" { "The app ended at once. It said: ${app_words(text_at(answer, "said"), MOST_APP_TEXT)}" } else { "The app opened no window" }}") }
+    if !flag_at(answer, "ok") { return .Err("$new ${if text_at(answer, "why") == "ended" { "The app ended at once. It said: ${app_words(text_at(answer, "said"), MOST_APP_TEXT)}" } else if text_at(answer, "why") == "own" { "The app was started and opened no window of its own" } else { "The app opened no window" }}") }
     take_window(mut sitting.apps, answer)
     .Ok(new)
 }
@@ -295,7 +299,7 @@ priv fn look_at_deed(mut wire: Wire, front: u64, id: u64, deed: AppDeed) -> Resu
     if !flag_at(answer, "ok") { return .Err(refusal_of(answer)) }
     let wrong = misplaced(answer, deed)
     if wrong != "" { return .Err(wrong) }
-    let .Some(sending) = app_sending(answer, deed, texts_at(answer, "path")) else { return .Err("what stands in the window is too long to show to a person") }
+    let .Some(sending) = app_sending(answer, deed, app_texts(answer, "path")) else { return .Err("what stands in the window is too long to show to a person") }
     let name = if answer.get_view("on") is .Some(on) { text_at(on, "n") } else { "" }
     .Ok(DeedLook { sending, focus: number_at(answer, "focus"), name })
 }

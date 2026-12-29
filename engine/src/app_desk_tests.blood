@@ -19,7 +19,15 @@ test "an app that is there is opened, and a near one is only named" {
 
 test "a package of Ubuntu goes before Flathub, and the very name before a near one" {
     assert planned("{\"installed\":[],\"packages\":[{\"package\":\"gimp\",\"name\":\"GIMP\",\"rank\":0}],\"flathub\":[{\"id\":\"org.gimp.GIMP\",\"name\":\"GIMP\",\"rank\":0,\"arm\":true}]}", "gimp", "")? == "install package gimp"
-    assert planned("{\"installed\":[],\"packages\":[{\"package\":\"slack\",\"name\":\"slack\",\"about\":\"for lazy admins\",\"rank\":2}],\"flathub\":[{\"id\":\"md.obsidian.Obsidian\",\"name\":\"Obsidian\",\"rank\":0,\"arm\":true}]}", "Obsidian", "")? == "install flathub md.obsidian.Obsidian"
+    assert planned("{\"installed\":[],\"packages\":[{\"package\":\"slack\",\"name\":\"slack\",\"about\":\"for lazy admins\",\"rank\":3}],\"flathub\":[{\"id\":\"md.obsidian.Obsidian\",\"name\":\"Obsidian\",\"rank\":0,\"arm\":true}]}", "Obsidian", "")? == "install flathub md.obsidian.Obsidian"
+}
+
+test "a name with what the app is for opens the app when it is the only one" {
+    let vlc = "{\"id\":\"vlc\",\"package\":\"vlc\",\"name\":\"VLC\",\"about\":\"VLC media player, the open-source multimedia player\",\"rank\":$MEANT_RANK,\"arm\":true}"
+    let other = "{\"id\":\"b\",\"package\":\"b\",\"name\":\"VLC Remote\",\"about\":\"media player\",\"rank\":$MEANT_RANK,\"arm\":true}"
+    assert planned("{\"installed\":[],\"packages\":[$vlc],\"flathub\":[$vlc]}", "VLC media player", "")? == "install package vlc"
+    assert planned("{\"installed\":[$vlc],\"packages\":[],\"flathub\":[]}", "VLC media player", "")? == "start vlc"
+    assert planned("{\"installed\":[],\"packages\":[$vlc],\"flathub\":[$other]}", "VLC media player", "")?.starts_with("There is no app")
 }
 
 test "an app for other processors only is said to be that" {
@@ -30,6 +38,12 @@ test "the agent hears when Flathub was not asked" {
     assert planned("{$NO_APPS,\"asked\":false}", "Tool", "")?.contains("Flathub was not asked")
     assert !planned("{$NO_APPS,\"asked\":true}", "Tool", "")?.contains("Flathub was not asked")
     assert !planned("{$NO_APPS,\"asked\":false}", "Tool", "ubuntu")?.contains("Flathub was not asked")
+}
+
+test "a choice that is not there is answered with those that are" {
+    let list = std.text.join(["\"Kind $at\"" for at in 0..MOST_APP_CHOICES + 1], ",")
+    let why = refusal_of(read("{\"ok\":false,\"why\":\"choice\",\"choices\":[$list]}")?)
+    assert why.contains("Kind ${MOST_APP_CHOICES - 1}") && !why.contains("Kind $MOST_APP_CHOICES")
 }
 
 test "closed sites are named, and nothing is said about open ones" {

@@ -58,6 +58,9 @@ priv const SWITCH_ROLES: [str; 6] = ["check box", "radio button", "toggle button
 priv const GAUGE_ROLES: [str; 4] = ["slider", "progress bar", "level bar", "dial"]
 /// Only words. A click on them mostly does nothing.
 priv const WORD_ROLES: [str; 9] = ["label", "group", "column", "popup", "table", "panel", "filler", "image", "canvas"]
+/// The text of a word processor, and what the agent reads instead of the name of the file.
+priv const PAGE_ROLE: str = "document text"
+priv const PAGE_NAME: str = "page of the document, type the text here"
 priv const TOOLS_BAR: str = "tools"
 priv const TOOLS_LINE: str = "Tools"
 priv const BAR_HEADS: [(str, str); 4] = [("menus", "Menus"), ("tabs", "Tabs"), (TOOLS_BAR, TOOLS_LINE), ("status", "Status")]
@@ -73,6 +76,15 @@ priv fn app_words(text: str, most: u64) -> str {
         std.text.push_char(mut short, letter)
     }
     "$short..."
+}
+
+/// All texts in a list. One that is left out could be the name of a button that sends.
+priv fn app_texts(answer: std.json.Value, key: str) -> Vec<str> {
+    let texts: Vec<str> = []
+    if answer.get_view(key) is .Some(list) {
+        for at in 0..list.len() { if list.at_view(at) is .Some(one) && one.as_str() is .Some(text) { texts.push(text.trim().clone()) } }
+    }
+    texts
 }
 
 priv fn cells_in(node: std.json.Value) -> Vec<Cell> {
@@ -92,7 +104,7 @@ priv fn parts_in(answer: std.json.Value) -> Vec<Part> {
     if answer.get_view("nodes") is .Some(nodes) {
         for at in 0..nodes.len() {
             let .Some(node) = nodes.at_view(at) else { continue }
-            parts.push(Part { id: number_at(node, "i"), role: text_at(node, "r"), name: text_at(node, "n"), text: text_at(node, "t"), states: text_at(node, "s"), group: text_at(node, "g"), bar: text_at(node, "b"), cells: cells_in(node) })
+            parts.push(Part { id: number_at(node, "i"), role: text_at(node, "r"), name: if text_at(node, "r") == PAGE_ROLE && text_at(node, "s").contains("e") { PAGE_NAME.clone() } else { text_at(node, "n") }, text: text_at(node, "t"), states: text_at(node, "s"), group: text_at(node, "g"), bar: text_at(node, "b"), cells: cells_in(node) })
         }
     }
     parts
@@ -387,7 +399,7 @@ priv fn aim_at(view: AppView, target: str, fills: bool) -> Aim {
                 for cell in part.cells { if whole && bare_name_of(cell.text) == wanted { found.push((2, cell.id, "in a row")) } }
                 continue
             }
-            let fits = if whole { name == wanted || field && name == "" && wanted == "field" } else { wanted.len() > 2 && name.starts_with(wanted) }
+            let fits = if whole { name == wanted || field && name == "" && wanted == "field" || part.role == "combo box" && wanted == "choice" && (name == "" || part.name == part.text) } else { wanted.len() > 2 && name.starts_with(wanted) }
             if fits { found.push((if is_named(part.role, WORD_ROLES) { 3 } else if part.bar == TOOLS_BAR { 1 } else { 0 }, part.id, if part.bar == "" { part.role.clone() } else { "in the ${part.bar}" })) }
         }
         for kind in 0..4 {
@@ -403,13 +415,21 @@ priv fn aim_at(view: AppView, target: str, fills: bool) -> Aim {
     .Menu
 }
 
+/// Whether a way ends at the same item, and all its steps lie on the way there.
+priv fn leads_by(steps: Vec<str>, way: Vec<str>) -> bool {
+    let next: u64 = 0
+    for step in steps { if next < way.len() && way[next] == step { next += 1 } }
+    next == way.len() && steps[steps.len() - 1] == way[way.len() - 1]
+}
+
 /// The item of a menu with this name or this way, such as "File > Save As". The machine tells all items
-/// with their ways. None when there is none, or more than one.
+/// with their ways, and a way can leave out menus in the middle. None when there is none, or more than one.
 priv fn menu_item(answer: std.json.Value, target: str) -> Option<u64> {
     let way: Vec<str> = []
     for step in target.split(">") { way.push(bare_name_of(step)) }
     let wanted = std.text.join(way, " > ")
-    let found: Vec<u64> = []
+    // An office tells its menus twice, so an item with the same way is the same one.
+    let found: Map<str, u64> = Map.new()
     let .Some(menus) = answer.get_view("menus") else { return .None }
     for at in 0..menus.len() {
         let .Some(item) = menus.at_view(at) else { continue }
@@ -417,9 +437,12 @@ priv fn menu_item(answer: std.json.Value, target: str) -> Option<u64> {
         let steps: Vec<str> = []
         for step in (path.as_str() ?? "").split(" > ") { steps.push(bare_name_of(step)) }
         if std.text.join(steps, " > ") == wanted { return .Some(id.as_u64() ?? 0) }
-        if steps[steps.len() - 1] == wanted { found.push(id.as_u64() ?? 0) }
+        let whole = std.text.join(steps, " > ")
+        if leads_by(steps, way) && found.lookup(whole) is .None { found.insert(whole, id.as_u64() ?? 0) }
     }
-    if found.len() == 1 { .Some(found[0]) } else { .None }
+    if found.len() != 1 { return .None }
+    for (_, id) in found.entries() { return .Some(id) }
+    .None
 }
 
 /// The window that the agent means, by its number or by words of its title. 0 is the one in front.

@@ -662,5 +662,9 @@ pub const INSTALL_LIMIT_NS: u64 = 540 * SECOND_NS
 /// What an app has to leave free on the disk, and what has to be free in the memory before one opens.
 pub const APP_DISK_MB: u64 = 1000
 pub const APP_MEMORY_MB: u64 = 250
+/// The choices of a list that the agent hears of when the one it named is not there.
+pub const MOST_APP_CHOICES: u64 = 30
+/// How near an app is whose name was given with what it is for. Lower numbers have the name itself.
+pub const MEANT_RANK: u64 = 2
 /// The parts of one field that a person sees before a step in an app, in letters.
 pub const MOST_APP_FIELD: u64 = 4_000

@@ -1,0 +1,90 @@
+namespace botbox
+
+/// Takes the functions out of the program for the apps and tries them on a made-up desktop, for the Mac
+/// has no such tree. A part is a list: role, name, states, parts, and it knows what it lies in.
+priv const TRY_APPS: str = r#"
+import ast, itertools, re, sys, time
+wanted = {"LONGEST", "EXACT", "GROWN", "PAGES", "SEARCHED", "ABOVE", "PRESSED", "WRITTEN", "CHOICES", "offices"}
+names = lambda one: {part.id for target in one.targets for part in ast.walk(target) if isinstance(part, ast.Name)}
+tree = ast.parse(sys.argv[1])
+tree.body = [one for one in tree.body if isinstance(one, ast.FunctionDef) or isinstance(one, ast.Assign) and names(one) & wanted]
+exec(compile(tree, "apps", "exec"))
+
+class Part:
+    def __init__(self, role, name="", states="", *parts):
+        self.role, self.name, self.states, self.parts, self.above = role, name, states, parts, None
+        for one in parts: one.above = self
+    def get_parent(self): return self.above
+def ask(what, *told, other=None): return what(*told)
+def role_of(one): return one.role
+def called(one, deep=True): return one.name
+def states_of(one): return True, one.states
+def children(one, most=600): return list(one.parts)[:most]
+def is_shown(one): return True
+def is_there(one): return True
+
+# The name of an app, alone or with what it is for.
+vlc = dict(name="VLC", id="vlc", package="vlc", about="VLC media player, the open-source multimedia player")
+calc = dict(name="LibreOffice Calc", id="libreoffice-calc", about="Spreadsheets")
+def near(app, name): return rank(app, plain(name), name)
+assert near(vlc, "VLC") == EXACT and near(vlc, "vlc media player") == MEANT
+assert near(vlc, "VLC photo editor") == FAR and near(vlc, "media player") == SPEAKS
+assert near(calc, "Calc") == near(calc, "LibreOffice") == WORDS and near(calc, "Libre") == BEGINS
+
+# What has the keys: a paragraph counts as the page that it is in, and nothing else does.
+line = Part("paragraph", "", "fel")
+page = Part("document text", "", "e", Part("paragraph"), Part("table", "", "", Part("paragraph"), line))
+field, terminal = Part("text", "Message", "fe"), Part("terminal", "", "f")
+assert page_around(line) is page and has_keys(page)
+assert page_around(field) is field and page_around(terminal) is terminal
+button = Part("push button", "Send", "f")
+Part("document text", "", "e", button)
+assert page_around(button) is button and not has_keys(button.above)
+shown = Part("paragraph", "", "f")
+Part("document text", "", "", shown)
+assert page_around(shown) is shown
+nodes, lines, focus = {1: page, 2: button}, [dict(i=1)], None
+assert focused() is page
+focus = line
+assert focused() is page
+
+# A kind of file is found by its ending, and only by that when nothing has the very name.
+kinds = Part("combo box", "", "", *[Part("menu item", one) for one in ("All Formats", "ODF Text Document (.odt)", "Word 2010\u2013365 Document (.docx)", "Word 2010\u2013365 Template (.dotx)", "Word 2007 (.docx)", "Send (.eml) now")])
+def picked(text, close=True):
+    heard = []
+    return [one.name for one in choice_in(kinds, alike(text), heard, close)], heard
+assert picked("word 2007 (.docx)")[0] == ["Word 2007 (.docx)"]
+assert picked("Word 2010-365 Document (.docx)")[0] == ["Word 2010\u2013365 Document (.docx)"]
+assert picked("Word 2007-365 (.docx)")[0] == picked(".docx")[0] == picked("docx")[0] == ["Word 2010\u2013365 Document (.docx)"]
+assert picked("Word")[0] == picked("mail (.eml)")[0] == picked(".docx", False)[0] == []
+assert len(picked("x")[1]) == 6
+
+# A part of the office that came after the office had begun gets an office of its own.
+class os:
+    environ = dict(DISPLAY=":4")
+    class path:
+        expanduser = staticmethod(lambda one: one)
+        exists = staticmethod(lambda one: True)
+class Office:
+    def __init__(self, ended=None): self.ended = ended
+    def poll(self): return self.ended
+first = office_settings(100)
+offices.append(dict(place=first, child=Office(), began=200))
+assert office_settings(100) == first
+second = office_settings(300)
+assert second != first
+offices.append(dict(place=second, child=Office(), began=400))
+assert office_settings(300) == second and office_settings(100) == first
+offices[0]["child"].ended = 0
+assert office_settings(500) == first
+print("right")
+"#
+
+test "the program for the apps finds names, keys, kinds of files and offices" {
+    let command = std.sys.argv_command(["/usr/bin/python3", "-I", "-c", TRY_APPS, APPS_PROGRAM])
+    provide { std.sys.SystemProcess } {
+        command.stdout = .Capture
+        let output = std.sys.Process.run(command)?
+        assert output.stdout == "right\n"
+    }
+}
