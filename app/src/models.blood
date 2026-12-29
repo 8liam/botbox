@@ -99,7 +99,7 @@ fn draw_look_choice(app: App, mut v: ui.View<Msg>) {
                 let on = at == app.look
                 let style = v.style(ui.Style {
                     radius: botbox.theme.RADIUS, bg: .Some(if on { colors.pressed } else { ui.Color.clear() })
-                    hover_bg: .Some(if on { colors.pressed } else { colors.hover }), pressed_bg: .Some(colors.pressed)
+                    hover_bg: .Some(if on { colors.pressed } else { colors.hover }), pressed_bg: .Some(colors.pressed), focus_for: v.scope_id().index(at)
                 })
                 v.row_ix(at, ui.Box { style, w: .Fixed(LOOK_BUTTON), h: .Fixed(LOOK_BUTTON), align: .Center, justify: .Center }) { mut v =>
                     v.on_click(.Look { at })

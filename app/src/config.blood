@@ -126,6 +126,8 @@ const SECTION_SPACE: f32 = 24.0
 const SIDE_BUTTON: f32 = 110.0
 const SIDE_BUTTONS: f32 = 230.0
 const ASKS_ROW: f32 = 40.0
+/// Of a message that was not sent yet. With less, its words fall under 4.5 to 1 in light.
+const WAITS_OPACITY: f32 = 0.75
 /// The place of the browser while there is none, as a share of its width.
 const NAP_SHARE: f32 = 0.66
 const NAP: f32 = 72.0
@@ -135,6 +137,12 @@ const JOB_LINES: f32 = 6.0
 const NOTE_LINES: f32 = 8.0
 const WATCH_ROW: f32 = 44.0
 const WATCH_BUTTONS: f32 = 96.0
+/// Under a price watch. All of them stand in the chat.
+const MOST_FINDS: u64 = 3
+/// Three days. Wrong prices are put right sooner than that.
+const FIND_AGE_NS: i64 = 259_200_000_000_000
+/// For VoiceOver, before the name of a site.
+const OPENS: str = "Opens"
 
 const FORM: f32 = 520.0
 /// The least above and below a form.
@@ -147,8 +155,9 @@ const MAKING_GRACE_NS: i64 = 5_000_000_000
 const SETTLE_NS: u64 = 1_500_000_000
 const TOAST_NS: u64 = 6_000_000_000
 const TOAST_MARGIN: f32 = 16.0
-/// How long the caret stays in one state, at most.
-const CARET_NS: u64 = 250_000_000
+/// Without a click or a key for this long, new things may take a second to show.
+const LEFT_ALONE_NS: u64 = 20_000_000_000
+const MS_NS: u64 = 1_000_000
 /// Between two looks at the clock while something counts seconds.
 const TICK_NS: u64 = 1_000_000_000
 const SECOND_NS: u64 = 1_000_000_000
@@ -215,7 +224,7 @@ const GROUP_NAME_HINT: str = "Weekend trip"
 const MEMBERS: str = "Members"
 const PICK_HELP: str = "Pick at least two bots."
 const ORDER_HELP: str = "They answer in this order."
-const GROUP_FULL: str = "No more bots fit in a group."
+const GROUP_FULL: str = "No more bots fit in a group. Take one out first."
 const NO_MEMBERS: str = "Nobody"
 const NO_MEMBERS_HELP: str = "Its bots are deleted. What they said stays here."
 const MEMBERS_HELP: str = "They answer in this order. To ask only one, write @ and its name."
@@ -232,7 +241,7 @@ const NO_BOTS: str = "No bots yet"
 const LOCKED_TITLE: str = "Botbox cannot open its files"
 const LOCKED_DETAIL: str = "Your bots are on a drive that macOS has not let Botbox read. In System Settings, under Privacy & Security, open Files & Folders, find Botbox and turn on Removable Volumes. This page goes away by itself when it works."
 const OPEN_SETTINGS: str = "Open System Settings"
-const NO_SETTINGS: str = "System Settings could not be opened."
+const NO_SETTINGS: str = "System Settings could not be opened. Open it from the Apple menu and follow the steps above."
 const DRIVE_SETTINGS: str = "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders"
 const NEW_TITLE: str = "What should this bot do?"
 const NEW_DETAIL: str = "It gets a sealed computer of its own with a browser. It cannot reach this Mac, your network, your other bots or your accounts."
@@ -386,6 +395,6 @@ const DELETE: str = "Delete bot"
 const DELETE_HELP: str = "Its computer, files and chats are removed for good."
 const NO_JOB: str = "No standing instructions yet"
 const OWN_MODEL: str = "Claude Sonnet 5.6"
-const LOST_CONTROL: str = "The control went back to the bot."
+const LOST_CONTROL: str = "The control went back to the bot. Press Take over to get it again."
 /// Without a word from the engine for this long, the person does not have the control.
 const CONTROL_LIMIT_NS: u64 = 3_000_000_000

@@ -1,6 +1,7 @@
 /// A computer of its own for a coding agent, sealed off from everything at home.
 Package {
     name: "botbox"
+    toolchain: "0.0.26"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     ffi: Ffi { symbols: ["getrlimit", "sandbox_check", "setrlimit"] }
 }

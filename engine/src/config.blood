@@ -81,12 +81,15 @@ pub const DRIVER_NAME: str = "botbox-bloodwright"
 pub const GUEST_DRIVER: str = "/usr/local/bin/botbox-bloodwright"
 pub const MAX_DRIVER_BYTES: u64 = 64000000
 /// How long a site may take to send its page, and how long the rest of a page is waited for after that.
+/// Shops never finish, and the desk looks for itself when a page stands still. After each call the server
+/// rests for others that use the same Chrome, and here is nobody else.
 pub const NAVIGATION_LIMIT_MS: u64 = 60000
-pub const LOAD_PATIENCE_MS: u64 = 5000
+pub const LOAD_PATIENCE_MS: u64 = 1000
+pub const SETTLE_MS: u64 = 10
 /// Width and height of the screen that a browser has for itself, and its pictures in a second.
 pub const SCREEN_WIDTH: u64 = 1440
 pub const SCREEN_HEIGHT: u64 = 1000
-pub const SCREEN_RATE: u64 = 10
+pub const SCREEN_RATE: u64 = 30
 /// Where the sockets of these screens begin. The user of the machine has this number.
 pub const GUEST_SCREENS: str = "/run/user/1001/botbox-"
 /// The name that the agent knows its browser by.
@@ -286,12 +289,47 @@ pub const BROWSER_WORKERS: u64 = 4
 pub const MAX_MESSAGE_BYTES: u64 = 32_000_000
 /// A page of a guard is short. More text than this makes it a page with content.
 pub const GUARD_PAGE_LENGTH: u64 = 1500
+pub const GUARD_PAGE_LINKS: u64 = 10
+pub const GUARD_PAGE_BUTTONS: u64 = 3
+/// A page that still checks the browser after so long does not open by itself.
+pub const CHECKING_PATIENCE_SEC: u64 = 10
+/// Sites that refused. The first time a site is left alone for so long, and each further time for longer.
+pub const REFUSED_FILE: str = "refused.txt"
+pub const FIRST_REFUSED_SEC: u64 = 2 * 3600
+pub const LONGEST_REFUSED_SEC: u64 = 72 * 3600
+/// An agent that asks for the site again within this time after it was told gets it opened.
+pub const INSIST_SEC: u64 = 15 * 60
+pub const MOST_REFUSED: u64 = 200
 /// How often a page that is busy is looked at, when it is loaded once more, and when it is given up.
 pub const PAGE_PAUSE_NS: u64 = 2 * SECOND_NS
 pub const PAGE_RELOAD_NS: u64 = 15 * SECOND_NS
 pub const PAGE_LIMIT_NS: u64 = 45 * SECOND_NS
 /// How long the browser may take to answer the desk's own question.
 pub const QUESTION_LIMIT_NS: u64 = 60 * SECOND_NS
+/// A page is read once it stood still this long, and at the latest after the second time. One that still
+/// loads gets twice as long, until it is as old as the third.
+pub const PAGE_QUIET_MS: u64 = 300
+pub const PAGE_READ_MS: u64 = 6000
+pub const PAGE_OLD_MS: u64 = 3000
+/// How much of a page one answer holds, in bytes: of a page alone, and of each of several.
+pub const PAGE_ROOM: u64 = 8000
+pub const SHARED_PAGE_ROOM: u64 = 4500
+pub const MOST_PAGE_LINES: u64 = 4000
+/// How many of the lowest prices of a list are named by themselves.
+pub const LOWEST_PRICES: u64 = 3
+/// Refs that the desk remembers.
+pub const MOST_MARKS: u64 = 5000
+/// A step that seems to have done nothing gets this much more time.
+pub const STILL_PAUSE_NS: u64 = SECOND_NS
+/// Pages or sites that one step opens side by side, how long each may take to open once it is its
+/// turn, and how long the desk rests between two looks.
+pub const MOST_SIDE_PAGES: u64 = 4
+pub const SIDE_LIMIT_NS: u64 = 15 * SECOND_NS
+pub const SIDE_PAUSE_NS: u64 = SECOND_NS / 4
+/// How many dialogs in a row are dismissed for one step with the tabs.
+pub const SIDE_DIALOGS: u64 = 3
+/// How long a front page may take to show where it searches.
+pub const SEARCH_WAIT_MS: u64 = 6000
 /// How long the same site does not ask again, and how many sites may ask in that time. The machine
 /// cannot flood the person.
 pub const ASK_REST_NS: u64 = 3600 * SECOND_NS

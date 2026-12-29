@@ -101,3 +101,23 @@ test "the program that may ask about the account has no tools and a home of its 
     assert of_run.contains(quiet) && of_run.contains("CLAUDE_CODE_DISABLE_ENVIRONMENT_INFO=1")
     assert !std.text.join(limits_command(aside).env ?? [], " ").contains(quiet)
 }
+
+test "a program whose signature was good is not read again until its file changes" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        std.sys.Fs.make_dir_all("/places")?
+        std.sys.Fs.write_atomic("/places/agent", "a")?
+        let mark = file_mark("/places/agent")
+        assert mark is .Some(_)
+        let signed: Vec<str> = ["rule ${mark ?? ""}"]
+        assert find_signed("/person", ["/places/agent"], "rule", "it", mut signed)? == "/places/agent"
+        // Another rule, or another file in its place, is checked anew, and codesign does not know this one.
+        let other: Option<str> = try find_signed("/person", ["/places/agent"], "another rule", "it", mut signed)
+        assert other is .None
+        std.sys.Fs.write_atomic("/places/agent", "ab")?
+        let changed: Option<str> = try find_signed("/person", ["/places/agent"], "rule", "it", mut signed)
+        assert changed is .None
+        assert signed.len() == 1
+        assert file_mark("/places") is .None
+        assert file_mark("/places/none") is .None
+    }
+}

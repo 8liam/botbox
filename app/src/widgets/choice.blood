@@ -16,7 +16,7 @@ pub fn switch<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, name: str, on: bool,
     let track = v.style(ui.Style {
         corners: .Capsule, bg: .Some(if on { colors.primary } else { off_fill }), transition: curve
         hover_bg: .Some(if on { colors.primary_hover } else { off_fill })
-        pressed_bg: .Some(if on { colors.primary_hover } else { off_fill }), opacity: if disabled { DISABLED_OPACITY } else { 1.0 }
+        pressed_bg: .Some(if on { colors.primary_hover } else { off_fill }), opacity: if disabled { DISABLED_OPACITY } else { 1.0 }, focus_for: v.scope_id().child(key)
     })
     let slack = SWITCH_W - SWITCH_THUMB - SWITCH_INSET
     let pad = ui.Insets { left: if on { slack } else { SWITCH_INSET }, top: SWITCH_INSET, right: 0.0, bottom: 0.0 }
@@ -65,7 +65,7 @@ pub fn tabs<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, names: Vec<str>, chose
             let style = v.style(ui.Style {
                 radius: botbox.theme.RADIUS_ROW, pad: ui.Insets.xy(SEGMENT_SPACE, 0.0)
                 bg: .Some(if on { colors.hover } else { ui.Color.clear() })
-                hover_bg: .Some(colors.hover), pressed_bg: .Some(colors.pressed)
+                hover_bg: .Some(colors.hover), pressed_bg: .Some(colors.pressed), focus_for: v.scope_id().index(at)
             })
             v.row_ix(at, ui.Box { style, w: .Hug, h: .Fixed(TAB_HEIGHT), align: .Center }) { mut v =>
                 v.on_click(send(at))
@@ -87,7 +87,7 @@ pub fn segments<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, names: Vec<str>, c
             let resting = if on && kit.theme.is_dark() { colors.pressed } else if on { colors.raised } else { ui.Color.clear() }
             let style = v.style(ui.Style {
                 radius: botbox.theme.RADIUS_ROW, pad: ui.Insets.xy(SEGMENT_SPACE, 0.0), bg: .Some(resting)
-                hover_bg: .Some(if on { resting } else { colors.hover }), pressed_bg: .Some(colors.pressed)
+                hover_bg: .Some(if on { resting } else { colors.hover }), pressed_bg: .Some(colors.pressed), focus_for: v.scope_id().index(at)
             })
             v.row_ix(at, ui.Box { style, w: .Hug, h: .Fixed(SEGMENT_HEIGHT), align: .Center }) { mut v =>
                 v.on_click(send(at))

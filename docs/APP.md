@@ -250,6 +250,16 @@ goes on from the same line while the chat grows, and begins later only when a me
 The form of a new bot has the same choice and begins with a plan whose program is on this Mac. When
 nobody is signed in there, it says so and has the button for it.
 
+**Finds** (`app/src/finds.blood`): under a price watch at the right stand up to 3 offers it led to, no older than 3 days.
+They are the lines with an `https` address in what the bot last said about that watch, in the open chat. No model
+is asked for them. A click opens the page.
+
+**Rest** (`run_loop` in `app/src/window.blood`): the window is drawn again only when something changed. What moves by
+itself says when it moves next: a spinner 12 times a second, the seconds of a run, the caret. The caret stands still
+after 20 seconds without a key and is gone while another app has the keyboard. When nobody can see the window,
+nothing in it moves and no picture of a browser is fetched. The helpers look for news 4 times a second, once a
+second when the person is away, and at once when another chat is opened.
+
 **Keys** (`app/src/keys.blood`):
 
 | Key | Does |
@@ -293,6 +303,10 @@ on Close as it does on Quit, so the answer to macOS's question whether the windo
 **VoiceOver**: the words of a chat are painted, and painted words are none for a screen reader. So each
 page of text has a part without ink over it that says them, and the message box says its name. A message
 of the person says "You" first.
+
+**The keyboard's place**: Tab goes through everything that can be pressed, and a ring shows where it is. The ring
+comes from `focus_for` in the style of a part. A part without a look of its own gets it from `ring` in
+`app/src/widgets/surface.blood`.
 
 ## Rules for the window
 

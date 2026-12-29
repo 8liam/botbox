@@ -88,13 +88,32 @@ test "the system learns where the caret is, in its own units" {
 test "the caret blinks only with the keyboard" {
     provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
         let field = Field.new("", TEN_LETTERS)
-        assert !field.tick(1) && !field.tick(600_000_001)
+        assert !field.tick(1, true).changed && !field.tick(600_000_001, true).changed
         assert send_event(mut field, .Focus, PLAIN)
-        assert !field.tick(1)
-        assert field.tick(600_000_001)
+        assert !field.tick(1, true).changed
+        // It wakes when the caret changes, and not before.
+        assert field.tick(1, true).quiet_ns == 530_000_000
+        let dark = field.tick(600_000_001, true)
+        assert dark.changed && dark.quiet_ns == 460_000_000
         assert !field.blink.visible
         // A key shows it at once.
         assert send_event(mut field, .Text { text: "a" }, PLAIN)
         assert field.blink.visible
+    }
+}
+
+test "there is no caret behind other windows, and it stands still after a while" {
+    provide { Glyphs.Columns(LETTER), Clipboard.Memory } {
+        let field = Field.new("", TEN_LETTERS)
+        assert send_event(mut field, .Focus, PLAIN)
+        assert !field.tick(1, true).changed
+        let behind = field.tick(2, false)
+        assert behind.changed && behind.quiet_ns > BLINKING_NS && !field.blink.visible
+        assert !field.tick(3, false).changed
+        assert field.tick(4, true).changed && field.blink.visible
+        let late = field.tick(4 + BLINKING_NS, true)
+        assert field.blink.visible && late.quiet_ns > BLINKING_NS
+        assert send_event(mut field, .Text { text: "a" }, PLAIN)
+        assert field.tick(5 + BLINKING_NS, true).quiet_ns == 530_000_000
     }
 }

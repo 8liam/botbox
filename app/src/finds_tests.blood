@@ -1,0 +1,41 @@
+namespace botbox
+
+test "a line with a link is a find" {
+    let finds = finds_in("I compared both:\n- **Halo floor lamp**, $19 at Lumenhaus, elsewhere $189: https://www.lumenhaus.example/halo?a=1.\n[Mini clamp](https://fennmark.example/clamp), $3.50, elsewhere $42", 7)
+    assert finds.len() == 2
+    assert finds[0] == Find { words: "Halo floor lamp, $19 at Lumenhaus, elsewhere $189", address: "https://www.lumenhaus.example/halo?a=1", site: "lumenhaus.example", at: 7 }
+    assert finds[1].words == "Mini clamp, $3.50, elsewhere $42" && finds[1].address == "https://fennmark.example/clamp"
+    assert finds_in("Lamp, $19, elsewhere $189, https://a.example/1, seen on the shop's page", 7)[0].words == "Lamp, $19, elsewhere $189, seen on the shop's page"
+    // The link under its words.
+    let below = finds_in("Halo floor lamp, $19:\nhttps://lumenhaus.example/halo", 7)
+    assert below.len() == 1 && below[0].words == "Halo floor lamp, $19"
+    assert finds_in("NOTHING", 7).is_empty() && finds_in("See http://plain.example or https://", 7).is_empty()
+}
+
+test "the words of a find cannot hide where it leads" {
+    let finds = finds_in("Lamp at shop.example: https://shop.example@other.example/x", 7)
+    assert finds[0].site == "other.example"
+}
+
+priv fn part(at: i64, piece: botbox.bots.Piece) -> botbox.bots.Part { botbox.bots.Part { at, piece: piece.clone() } }
+
+test "a watch shows what its newest look found" {
+    provide { botbox.input.Glyphs.Columns(8.0) } {
+        let app = test_app()
+        let seen = bot_that_asks("a lamp")
+        seen.parts = [
+            part(1, .Watch { name: "lamps", count: "1" }), part(2, .Bot { text: "Old lamp, $1: https://a.example/1" })
+            part(3, .Watch { name: "lamps", count: "1" }), part(4, .Bot { text: "I look." }), part(5, .Bot { text: "New lamp, $2: https://a.example/2" })
+            part(6, .Watch { name: "chairs", count: "1" }), part(7, .Bot { text: "NOTHING" })
+            part(8, .Person { text: "And?" }), part(9, .Bot { text: "See https://a.example/3" })
+        ]
+        app.see(seen.clone())
+        app.see(seen)
+        let finds = app.finds_of("lamps")
+        assert finds.len() == 1 && finds[0].words == "New lamp, $2"
+        assert app.finds_of("chairs").is_empty()
+        // A price error does not last.
+        app.wall_ns = FIND_AGE_NS + 6
+        assert app.finds_of("lamps").is_empty()
+    }
+}

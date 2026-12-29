@@ -7,7 +7,6 @@ pub enum Ink {
     Plain
     Strong
     Dim
-    Faint
     Link
     /// Code within a sentence.
     Code
