@@ -97,9 +97,30 @@ priv fn refusal_of(answer: std.json.Value) -> str {
             for one in app_texts(answer, "choices") { if there.len() < MOST_APP_CHOICES { there.push(app_words(one, MOST_APP_NAME)) } }
             "this choice is not there${if there.is_empty() { "" } else { ". These are: ${std.text.join(there, ", ")}" }}"
         }
+        "cell" => cell_words(answer)
         "press" => "this part cannot be pressed. Try another one, or a key"
         _ => NO_ANSWER_TEXT.clone()
     }
+}
+
+priv const HALF_DONE: str = "Only a part of it was done: "
+
+/// The cells that show something else than what was typed into them.
+priv fn cell_words(answer: std.json.Value) -> str {
+    let words: Vec<str> = []
+    let count: u64 = 0
+    if answer.get_view("cells") is .Some(cells) {
+        count = cells.len()
+        for at in 0..cells.len() {
+            if words.len() == MOST_CELLS_NAMED { break }
+            let .Some(cell) = cells.at_view(at) else { continue }
+            let (.Some(name), .Some(typed), .Some(shown)) = (cell.at_view(0), cell.at_view(1), cell.at_view(2)) else { continue }
+            let now = app_words(shown.as_str() ?? "", MOST_APP_NAME)
+            words.push("${app_words(name.as_str() ?? "", MOST_APP_NAME)} did not take \"${app_words(typed.as_str() ?? "", MOST_APP_NAME)}\" and ${if now == "" { "is empty" } else { "still shows \"$now\"" }}")
+        }
+    }
+    let more = if count > words.len() { ", and ${count - words.len()} more cells" } else { "" }
+    "${if flag_at(answer, "some") { HALF_DONE } else { "" }}${std.text.join(words, ", ")}$more"
 }
 
 /// The sites of these that the person has not opened, or nothing.
@@ -470,7 +491,7 @@ priv fn do_app_deeds(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
         if sitting.cancelled.contains(key) { return "" }
         if broken != "" {
             let before = if at == 0 { "" } else { " The steps before it are done." }
-            parts.push(if deeds.len() == 1 { "$UNDONE${ending_with_dot(broken)}" } else { "Step ${at + 1} of ${deeds.len()} stopped here: ${ending_with_dot(broken)}$before" })
+            parts.push(if deeds.len() == 1 { "${if broken.starts_with(HALF_DONE) { "" } else { UNDONE }}${ending_with_dot(broken)}" } else { "Step ${at + 1} of ${deeds.len()} stopped here: ${ending_with_dot(broken)}$before" })
             parts = [part.replace("$UNDONE$UNDONE", UNDONE) for part in parts]
             // The window may have changed by itself, or by the hand of a person.
             if sitting.apps.front != 0 { let _ = read_app(mut sitting, mut wire, "") }

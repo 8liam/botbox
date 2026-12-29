@@ -7,7 +7,7 @@ namespace botbox
 /// interface for people who cannot see a screen). It takes one line of JSON at a time over a socket. All
 /// that it says is the machine's word: the desk on the Mac makes the lines and chooses the parts.
 priv const APPS_PROGRAM: str = r#"
-import fcntl, glob, gzip, json, os, re, select, shlex, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import concurrent.futures, fcntl, glob, gzip, hashlib, json, os, re, select, shlex, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 WORK, RUN = os.path.expanduser("~/desk"), "/run/user/%d/" % os.getuid()
 LISTS, ENTRIES = "/var/lib/apt/lists/", ["/usr/share/applications", "/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications", os.path.expanduser("~/.local/share/applications")]
 FLATHUB = "https://flathub.org/api/v2/"
@@ -115,6 +115,40 @@ def bytes_in(text, what):
     found = re.search("(?:" + what + r")\D*([\d.,]+)\s*([kMG]?B)", text)
     return int(float(found[1].replace(",", "")) * dict(B=1e-6, kB=1e-3, MB=1, GB=1000)[found[2]]) if found else 0
 
+# `apt` loads one package after another, and each costs a new connection here. So the packages come side by side
+# first, big ones in slices of so many bytes, with so many connections and tries. The list of Ubuntu, which
+# `apt` has checked, says what each has to be. What fails here `apt` loads by itself.
+SIDE, SLICE, TRIES, LOADED = 8, 4000000, 3, "/var/cache/apt/archives/"
+def slices(size, most): return [(at, min(at + most, size)) for at in range(0, size, most)]
+def packages_in(told): return [(address, name, int(size), mark) for address, name, size, mark in re.findall(r"^'(http://[^']+)' ([^/\s]+) (\d+) SHA256:([0-9a-f]{64})$", told, re.M)]
+
+def load_slice(address, file, start, end):
+    for turn in range(TRIES):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(address, headers={"Range": f"bytes={start}-{end - 1}"}), timeout=20) as answer: part = answer.read(end - start + 1)
+            if len(part) != end - start: return
+            with open(file, "r+b") as out:
+                out.seek(start)
+                out.write(part)
+            return
+        except OSError: time.sleep(turn)
+
+def load_ahead(names):
+    packages = packages_in(run(APT + ["-o", "Acquire::ForceHash=SHA256", "--print-uris", "-y", "install"] + names))
+    folder = tempfile.mkdtemp(prefix=os.path.basename(LOADS), dir=os.path.dirname(LOADS)) + "/"
+    try:
+        for _, name, size, _ in packages:
+            with open(folder + name, "wb") as out: out.truncate(size)
+        parts = sorted(((address, folder + name, start, end) for address, name, size, _ in packages for start, end in slices(size, SLICE)), key=lambda part: part[2] - part[3])
+        with concurrent.futures.ThreadPoolExecutor(SIDE) as side: list(side.map(lambda part: load_slice(*part), parts))
+        good = []
+        for _, name, _, mark in packages:
+            with open(folder + name, "rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() == mark: good.append(folder + name)
+        if good and ran(["sudo", "-n", "chown", "root:root"] + good).returncode == 0: run(["sudo", "-n", "mv", "-f"] + good + [LOADED])
+    except OSError: pass
+    finally: shutil.rmtree(folder, ignore_errors=True)
+
 def install_packages(names, spare):
     for turn in range(2):
         tried = run(APT + ["--assume-no", "install"] + names)
@@ -126,6 +160,7 @@ def install_packages(names, spare):
                 continue
             return tell("missing", said=tried[-300:])
         if need + load + spare > room()["disk"]: return tell("disk", need=need + load + spare, free=room()["disk"])
+        if load: load_ahead(names)
         done = ran(APT + ["-y", "install"] + names)
         if done.returncode == 0:
             run(["sudo", "-n", "apt-get", "clean"])
@@ -582,6 +617,11 @@ def page_around(node):
         up = ask(up.get_parent)
     return node
 
+def has_chart_keys():
+    # Whether a chart in the sheet of an office has the keys. Its field with the name of a cell does not say so.
+    sheets = [ask(nodes[line["i"]].get_parent) for line in lines if line["r"] == "table"]
+    return any("f" in states_of(one)[1] for sheet in sheets if sheet and role_of(sheet) == "document spreadsheet" for one in children(sheet) if role_of(one) == "embedded")
+
 def has_keys(node):
     if "f" in states_of(node)[1]: return True
     if role_of(node) not in PAGES: return False
@@ -601,6 +641,14 @@ def about(node):
     role, name = role_of(node), called(node)
     return dict(i=number(node), r=role, n=name, d=hint_of(node), s=states_of(node)[1], names=list(dict.fromkeys(filter(None, (name, name_of(node), hint_of(node), clean(ask(node.get_help_text)))))))
 
+def renew(id, known):
+    # Some lists make their items anew at each look. The one item of the same kind and name is meant then.
+    # `lines` has the window as it is now, and `known` as the agent has read it.
+    node, old = nodes.get(id), next((line for line in known if line["i"] == id), None)
+    if not node or is_there(node) or not old or not old["n"]: return
+    same = [line for line in lines if (line["r"], line["n"]) == (old["r"], old["n"]) and is_there(nodes[line["i"]])]
+    if len(same) == 1: nodes[id] = nodes[same[0]["i"]]
+
 def aim(window, id, key, keys):
     # What a step would press, and what else stands in the window that a person would want to see. The window
     # comes to the front first, for the step gets no other one than this look. It is read anew, but
@@ -612,6 +660,7 @@ def aim(window, id, key, keys):
     if keys and top: leave_menus(top)
     known = list(lines)
     read(False)
+    if id: renew(id, known)
     node = nodes.get(id) if id else focused(top)
     if id and (not node or not is_there(node)): return dict(ok=False, why="gone")
     held = focused(top)
@@ -640,7 +689,8 @@ def is_gtk(node, version):
     app = ask(node.get_application)
     return bool(app) and (ask(app.get_toolkit_name) or "").lower() == "gtk" and (ask(app.get_toolkit_version) or "").startswith(version)
 
-def middle(node):
+def place_of(node):
+    # Where a part is on the screen: its left and upper edge, its width and its height.
     front, _ = front_window()
     box = ask(node.get_extents, Atspi.CoordType.SCREEN)
     if not front or not box or box.width <= 0 or box.x < -10000: return None
@@ -659,9 +709,19 @@ def middle(node):
                 x, y = x + max(0, size.x - low.x), y + max(0, size.y - low.y)
                 break
             up, low = above, size
-    x, y = x + box.width // 2, y + box.height // 2
-    size = root.get_geometry()
-    return (x, y) if 0 <= x < size.width and 0 <= y < size.height else None
+    if role_of(node) in LISTED and (list_of := ask(node.get_parent)) and (around := ask(list_of.get_extents, Atspi.CoordType.SCREEN)):
+        # The items of some lists count from the edge of their list.
+        if not is_in(middle_of((box.x, box.y, box.width, box.height)), around) and is_in((box.x + box.width // 2, box.y + box.height // 2), (0, 0, around.width, around.height)): x, y = x + around.x, y + around.y
+    return x, y, box.width, box.height
+
+def middle_of(box): return box[0] + box[2] // 2, box[1] + box[3] // 2
+def is_in(at, box):
+    x, y, width, height = box if isinstance(box, tuple) else (box.x, box.y, box.width, box.height)
+    return x <= at[0] < x + width and y <= at[1] < y + height
+
+def middle(node):
+    box, size = place_of(node), root.get_geometry()
+    return middle_of(box) if box and is_in(middle_of(box), (0, 0, size.width, size.height)) else None
 
 # Keys and clicks. The browser of the bot is on the same screen, and an app can close at any moment. So the
 # screen stands still while it is looked at who gets a key, and until that one has it.
@@ -742,7 +802,9 @@ def press_key(key):
 def point(node, button=1, times=1):
     ask(node.scroll_to, Atspi.ScrollType.ANYWHERE)
     at = middle(node)
-    if not at: return False
+    return bool(at) and click_at(at, button, times)
+
+def click_at(at, button=1, times=1):
     if has_left(): raise Refused("left")
     xtest.fake_input(screen, X.MotionNotify, x=at[0], y=at[1])
     screen.sync()
@@ -776,8 +838,7 @@ def by_hand(node):
 
 def act_on(node):
     # By what the app itself offers.
-    role, count = role_of(node), ask(node.get_n_actions, other=0) or 0
-    does = [(ask(Atspi.Action.get_action_name, node, at, other="") or "").lower() for at in range(min(count, 40))]
+    role, does = role_of(node), actions_of(node)
     for one in PRESS + (["showmenu"] if role in ("menu", "menu item", "push button menu", "combo box") else []):
         if one not in does: continue
         # An app that opens a dialog often answers only when the dialog is gone. It has pressed all the same.
@@ -788,7 +849,49 @@ def act_on(node):
         if done or time.monotonic() - began > PRESSING[0] / 1100: return True
     return False
 
+# What lies in a list and can be chosen there.
+LISTED = ("list item", "table cell", "tree item", "icon")
+def is_chosen(node): return "s" in states_of(node)[1]
+def is_place(node): return role_of(node) == "table cell" and bool(re.fullmatch(r"[A-Z]{1,3}\d+", name_of(node)))
+def actions_of(node): return [(ask(Atspi.Action.get_action_name, node, at, other="") or "").lower() for at in range(min(ask(node.get_n_actions, other=0) or 0, 40))]
+
 def press(node):
+    # An item of a list says whether it is chosen. When it is not, and nothing else has happened either, it is
+    # tried in another way. Some lists take their own action and do nothing.
+    held = states_of(node)[0]
+    if is_place(node): free_sheet(node)
+    if role_of(node) not in LISTED or is_place(node) or not held or not held.contains(SELECTABLE): return press_once(node)
+    for way in ([point, press_once] if role_of(node) == "table cell" and "toggle" not in actions_of(node) else [press_once, point]):
+        began = time.monotonic()
+        if not way(node): continue
+        settle()
+        if is_chosen(node) or not is_there(node) or not is_shown(node) or moved > began: return True
+    return False
+
+def free_sheet(cell):
+    # A chart in a sheet keeps the keys, also when a cell is chosen by its name, and Escape does not free them. So
+    # does the field with the name of the cell. A click into the sheet does: on the cell itself, or on another one
+    # when the chart lies over it.
+    sheet = ask(ask(cell.get_parent, other=cell).get_parent)
+    if not sheet or role_of(sheet) != "document spreadsheet": return
+    def objects():
+        ask(sheet.clear_cache)
+        return [one for one in children(sheet) if role_of(one) != "table"]
+    def is_held(): return any(set("fs") & set(states_of(one)[1]) for one in objects())
+    def has_sheet(): return any("f" in states_of(one)[1] for one in children(sheet) if role_of(one) == "table")
+    if not is_held() and has_sheet(): return
+    around, covered = place_of(sheet), [place_of(one) for one in objects()]
+    if not around: raise Refused("focus")
+    own = [middle_of(place)] if is_shown(cell) and (place := place_of(cell)) else []
+    grid = [(around[0] + around[2] * across // 20, around[1] + around[3] * down // 20) for down in range(1, 20, 2) for across in range(1, 20, 2)]
+    free = [at for at in own + grid if is_in(at, around) and not any(box and is_in(at, box) for box in covered)]
+    for at in free[:3]:
+        click_at(at)
+        settle()
+        if not is_held() and has_sheet(): return
+    if is_held(): raise Refused("focus")
+
+def press_once(node):
     role, name = role_of(node), name_of(node)
     # An app on GTK 3 says nothing more while a dialog is open that its own action has opened. The office
     # only looks like one: its menus are its own.
@@ -812,7 +915,7 @@ def press(node):
     above = ask(node.get_parent)
     if role in ("page tab", "list item", "icon", "tree item") and held and held.contains(SELECTABLE) and above and ask(above.get_selection_iface) and ask(Atspi.Selection.select_child, above, ask(node.get_index_in_parent, other=0), other=False):
         if role == "page tab": return True
-    if role == "table cell" and re.fullmatch(r"[A-Z]{1,3}\d+", name_of(node)) and ask(node.grab_focus, other=False): return True
+    if is_place(node) and ask(node.grab_focus, other=False): return True
     if point(node): return True
     if ask(node.grab_focus, other=False):
         if role not in WRITTEN:
@@ -820,6 +923,37 @@ def press(node):
             press_key("space" if "button" in role or "box" in role else "enter")
         return True
     return False
+
+def is_long(node): return role_of(node) in PAGES or "l" in states_of(node)[1] and role_of(node) in WRITTEN - {"terminal"}
+
+# The windows in which the agent itself went to the start of a text, and the keys for that.
+went, STARTS = set(), ("home", "up", "left", "pageup")
+def is_at_start(node):
+    # Whether the cursor stands before all of the text and nothing is marked. A file that was just opened is so.
+    at = node
+    if role_of(node) in PAGES:
+        at = focus if focus and is_there(focus) and ask(focus.get_parent) == node and ask(focus.get_index_in_parent, other=-1) == 0 else None
+    return bool(at) and ask(Atspi.Text.get_caret_offset, at, other=-1) == 0 and ask(Atspi.Text.get_n_selections, at, other=0) < 1
+
+def go_on(node, text):
+    # A text of many lines keeps what is in it. The new text goes to the cursor, or in place of what is marked. It
+    # goes to the end when nobody has put the cursor anywhere yet.
+    lost = not has_keys(node) and not (ask(node.grab_focus, other=False) and is_focused(node))
+    if lost: point(node)
+    pump(0.05)
+    keys_are_at(node)
+    if lost or is_at_start(node) and aimed not in went:
+        press_key("ctrl+end")
+        settle()
+    went.discard(aimed)
+    old, at = text_of(node), ask(Atspi.Text.get_caret_offset, node, other=-1)
+    # An editor that indents by itself would change a text that comes key by key.
+    if role_of(node) not in PAGES and 0 <= at <= len(old) < LETTERS and ask(Atspi.Text.get_n_selections, node, other=0) < 1 and ask(node.get_editable_text_iface) and ask(Atspi.EditableText.insert_text, node, at, text, len(text.encode()), other=False):
+        pump(0.05)
+        if text_of(node) != old:
+            ask(Atspi.Text.set_caret_offset, node, at + len(text))
+            return True
+    return type_keys(text)
 
 def put_text(node, text):
     # In place of what is in a field. A page of text, a cell and a terminal get it key by key.
@@ -834,12 +968,15 @@ def put_text(node, text):
         # A cell takes its text with Enter. Without it the table cannot be read.
         return type_keys(text if role != "table cell" or text[-1:] in ("\n", "\t") else text + "\n")
     if role == "spin button" and ask(node.get_value_iface) and re.fullmatch(r"-?[\d.]+", text) and ask(Atspi.Value.set_current_value, node, float(text), other=False) and abs(ask(Atspi.Value.get_current_value, node, other=0) - float(text)) < 1e-6: return True
+    # The page of an office does not say its text by itself, only its paragraphs do.
+    if is_long(node) and text and (role in PAGES or text_of(node).strip()): return go_on(node, text)
     if not ask(node.grab_focus, other=False) or not is_focused(node): point(node)
     pump(0.05)
     body, ends = (text[:-1], True) if text.endswith("\n") and "l" not in states else (text, False)
     if not ("\n" in body and "l" not in states) and ask(node.get_editable_text_iface) and ask(Atspi.EditableText.set_text_contents, node, body, other=False):
         pump(0.05)
         if text_of(node).strip() == body.strip():
+            if "l" in states: ask(Atspi.Text.set_caret_offset, node, len(body))
             return finish(node) if ends else True
     keys_are_at(node)
     press_key("ctrl+a")
@@ -924,6 +1061,33 @@ def sheet_cell(name):
         if cell and name_of(cell) == name.upper(): return cell
     return None
 
+def cells_of(name, text):
+    # Where each piece of a text goes that is typed into a cell: a tab leads to the next column, and a new line to
+    # the next row and back to the first column.
+    letters, row = re.fullmatch(r"([A-Z]+)(\d+)", name).groups()
+    first = 0
+    for letter in letters: first = first * 26 + ord(letter) - 64
+    def column(number): return (column((number - 1) // 26) if number > 26 else "") + chr(65 + (number - 1) % 26)
+    return [(column(first + across) + str(int(row) + down), piece) for down, line in enumerate(text.split("\n")) for across, piece in enumerate(line.split("\t")) if piece]
+
+def in_cell(name):
+    # What a cell shows, and the start of its formula.
+    cell = sheet_cell(name)
+    if not cell: return None, ""
+    return clean(text_of(cell, 400)), re.split(r"[\\:;]", (ask(cell.get_attributes, other={}) or {}).get("Formula", ""))[0]
+
+def as_number(text):
+    try: return float(re.sub(r"[^\d.eE-]", "", text))
+    except ValueError: return None
+
+def has_taken(typed, old, new, formula):
+    # Whether a cell took what was typed. It can show it in its own form, such as 700.00 or a date.
+    if new is None or new != old or new == typed.strip(): return True
+    if typed.startswith("="): return bool(formula) and typed[1:].replace(" ", "").upper().startswith(formula.replace(" ", "").upper())
+    return as_number(typed) is not None and as_number(typed) == as_number(new)
+
+# So many cells are read again after a text went into them.
+READ_AGAIN = 400
 CHOICES = ("menu item", "list item", "table cell", "radio menu item", "check menu item", "tree item", "label")
 def alike(text): return re.sub(r"[\u2010-\u2015]", "-", " ".join(text.lower().split()))
 def ending(text): return (re.search(r"\.(\w+)\)?$", text) or [None, ""])[1]
@@ -988,12 +1152,28 @@ def act(asked):
     if not front or front["id"] != aimed or not is_active(aimed): return dict(ok=False, why="window")
     top, _ = toplevels(front)
     before = list(lines)
+    if id and id in nodes and not is_there(nodes[id]):
+        read(False)
+        renew(id, before)
+        lines[:] = before
     node = nodes.get(id) if id else None
     if id and (not node or not is_there(node) or "name" in asked and called(node) != asked["name"]): return dict(ok=False, why="gone")
     held = focused(top) if what in ("key", "type") and not id else None
+    # A chart takes letters for nothing.
+    if what == "type" and not node and has_chart_keys() and not (held and role_of(held) in WRITTEN): return dict(ok=False, why="focus")
+    # A field behind another tab would take the text where nobody sees it.
+    if what == "type" and node and role_of(node) != "table cell" and not is_shown(node): return dict(ok=False, why="gone")
     if (number(held) if held else 0) != asked.get("focus", 0) and not id and what in ("key", "type"): return dict(ok=False, why="focus")
     if what == "close": tell_window(front["id"], "_NET_CLOSE_WINDOW", X.CurrentTime, 2)
-    elif what == "key": press_key(text)
+    elif what == "key":
+        press_key(text)
+        if text.split("+")[-1] in STARTS: went.add(aimed)
+    elif what == "type" and node and is_place(node):
+        cells = [(name, piece, in_cell(name)[0]) for name, piece in cells_of(name_of(node), text)[:READ_AGAIN]]
+        put_text(node, text)
+        settle()
+        failed = [[name, piece, new] for name, piece, old in cells for new, formula in [in_cell(name)] if not has_taken(piece, old, new, formula)]
+        if failed: return dict(ok=False, why="cell", cells=failed, some=len(failed) < len(cells))
     elif what == "type": put_text(node, text) if node else type_keys(text)
     elif what == "double":
         if not point(node, 1, 2): press(node)
@@ -1047,6 +1227,8 @@ def office_settings(since):
         os.makedirs(os.path.dirname(file), exist_ok=True)
         with open(file, "w") as out:
             out.write('<?xml version="1.0" encoding="UTF-8"?>\n<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">\n')
+            # The office would finish a word by itself, so that a cell or a page gets another one than was typed.
+            said += [("Office.Calc/Input", "AutoInput", "false"), ("Office.Writer/AutoFunction/Completion", "Enable", "false")]
             for path, name, value in said: out.write(f'<item oor:path="/org.openoffice.{path}"><prop oor:name="{name}" oor:op="fuse"><value>{value}</value></prop></item>\n')
             # A bare name goes where all steps of the agent begin, not to the home folder.
             for app in ("Calc", "Writer", "Impress", "Draw"):

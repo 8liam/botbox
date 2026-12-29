@@ -39,7 +39,7 @@ priv fn toolbox() -> Vec<Tool> {
             may_field("more", .Number, "Also read so many further pages of the list, $MOST_FURTHER at most. If the rest matters, say how much of the list you read")
         ])
         tool(APP_TOOL, "Does steps in a desktop app of your machine and answers once, with what is new in its window. Without steps it reads the window again.", [
-            needs_field("steps", .AppSteps, "open: app in on, installed if needed. text: a file for it, or its source: ubuntu, flathub or the address of an arm64 .deb. click, double, right: on. type, choose: on and text, where a tab goes to the next cell and a new line to the next row. key: text. window: title in on. read: first line in on. close. person: does what you cannot")
+            needs_field("steps", .AppSteps, "open: app in on, installed if needed. text: a file for it, or its source: ubuntu, flathub or the address of an arm64 .deb. click, double, right: on. type, choose: on and text, where a tab goes to the next cell and a new line to the next row. In a text of many lines type goes on at the cursor, a field it fills anew. key: text. window: title in on. read: first line in on. close. person: does what you cannot")
             may_field("about", .Text, "Only the lines with these words")
         ])
         tool("browser_navigate", "Opens an address and answers with the text of the page. What can be clicked or filled in has a ref such as [r12].", [needs_field("url", .Text, "The address")])

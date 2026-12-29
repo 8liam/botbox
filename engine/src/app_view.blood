@@ -60,7 +60,7 @@ priv const GAUGE_ROLES: [str; 4] = ["slider", "progress bar", "level bar", "dial
 priv const WORD_ROLES: [str; 9] = ["label", "group", "column", "popup", "table", "panel", "filler", "image", "canvas"]
 /// The text of a word processor, and what the agent reads instead of the name of the file.
 priv const PAGE_ROLE: str = "document text"
-priv const PAGE_NAME: str = "page of the document, type the text here"
+priv const PAGE_NAME: str = "page of the document, typed text goes to its cursor"
 priv const TOOLS_BAR: str = "tools"
 priv const TOOLS_LINE: str = "Tools"
 priv const BAR_HEADS: [(str, str); 4] = [("menus", "Menus"), ("tabs", "Tabs"), (TOOLS_BAR, TOOLS_LINE), ("status", "Status")]
@@ -120,6 +120,9 @@ priv fn panes_in(answer: std.json.Value) -> Vec<Pane> {
 
 priv fn Part.is_field(part: Part) -> bool { is_named(part.role, FIELD_ROLES) || part.states.contains("e") && part.role != "table" && part.role != "combo box" }
 
+/// All that can stand behind a name. The agent may give it back with the name.
+priv const STATE_SIGNS: [str; 6] = [" (Enter)", " (chosen)", " (active)", " (off)", " (on)", " (open)"]
+
 /// What stands behind a name: only the states that tell the agent something.
 priv fn state_words(part: Part) -> str {
     "${if part.states.contains("z") { " (off)" } else { "" }}${if part.states.contains("s") { " (chosen)" } else { "" }}${if part.states.contains("d") { " (Enter)" } else { "" }}"
@@ -151,12 +154,13 @@ priv fn part_words(part: Part) -> str {
     if name == "" { "$ref (${part.role} without a name)" } else { "$ref $name${state_words(part)}" }
 }
 
-/// A row of a list with one ref. The cells of an office table have names of their own instead.
+/// A row of a list with one ref. The cells of an office table have names of their own instead, such as B7.
+/// In other lists the name of a cell only says its text once more.
 priv fn row_words(part: Part) -> str {
     let words: Vec<str> = []
-    for cell in part.cells { if cell.text != "" { words.push(if cell.name == "" { app_words(cell.text, MOST_APP_NAME) } else { "${cell.name} ${app_words(cell.text, MOST_APP_NAME)}" }) } }
+    for cell in part.cells { if cell.text != "" { words.push(if !is_place(cell.name) { app_words(cell.text, MOST_APP_NAME) } else { "${cell.name} ${app_words(cell.text, MOST_APP_NAME)}" }) } }
     if words.is_empty() { return "" }
-    let named = part.cells.any({ cell => cell.name != "" })
+    let named = part.cells.any({ cell => is_place(cell.name) })
     "${if named { "" } else { "- [a${part.id}] " }}${std.text.join(words, " | ")}${state_words(part)}"
 }
 
@@ -384,10 +388,12 @@ priv fn AppView.takes_text(view: AppView, id: u64) -> bool {
 /// Finds the part that the agent means. `fills` is a step that puts text into it.
 priv fn aim_at(view: AppView, target: str, fills: bool) -> Aim {
     if app_ref(target, "a") is .Some(id) { return if fills && !view.takes_text(id) { .Menu } else { .One { id } } }
-    let sheet = view.parts.any({ part => part.cells.any({ cell => cell.name != "" }) }) || view.parts.any({ part => part.role == "table" && part.name.starts_with("Sheet") })
+    let sheet = view.parts.any({ part => part.cells.any({ cell => is_place(cell.name) }) }) || view.parts.any({ part => part.role == "table" && part.name.starts_with("Sheet") })
     if sheet && is_place(target.trim()) { return .Place { name: std.text.upper(target.trim()) } }
     if target.contains(" > ") { return .Menu }
-    let wanted = bare_name_of(target.replace(" (Enter)", "").replace(" (chosen)", "").replace(" (active)", ""))
+    let bare = target.clone()
+    for sign in STATE_SIGNS { bare = bare.replace(sign, "") }
+    let wanted = bare_name_of(bare)
     // The best kind of match counts, and two of the same kind are a question back.
     for whole in [true, false] {
         let found: Vec<(u64, u64, str)> = []
@@ -396,6 +402,7 @@ priv fn aim_at(view: AppView, target: str, fills: bool) -> Aim {
             let field = part.is_field() || part.role == "combo box"
             if part.role == "popup" || part.role == "table" || fills && !field { continue }
             if part.role == "row" {
+                if whole && part.cells.len() > 1 && bare_name_of(std.text.join([app_words(cell.text, MOST_APP_NAME) for cell in part.cells if cell.text != ""], " | ")) == wanted { found.push((2, part.id, "row")) }
                 for cell in part.cells { if whole && bare_name_of(cell.text) == wanted { found.push((2, cell.id, "in a row")) } }
                 continue
             }

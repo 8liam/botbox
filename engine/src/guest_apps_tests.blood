@@ -3,8 +3,8 @@ namespace botbox
 /// Takes the functions out of the program for the apps and tries them on a made-up desktop, for the Mac
 /// has no such tree. A part is a list: role, name, states, parts, and it knows what it lies in.
 priv const TRY_APPS: str = r#"
-import ast, itertools, re, sys, time
-wanted = {"LONGEST", "EXACT", "GROWN", "PAGES", "SEARCHED", "ABOVE", "PRESSED", "WRITTEN", "CHOICES", "offices"}
+import ast, hashlib, itertools, re, sys, time, types
+wanted = {"LONGEST", "EXACT", "GROWN", "PAGES", "SEARCHED", "ABOVE", "PRESSED", "WRITTEN", "CHOICES", "offices", "LISTED", "STARTS"}
 names = lambda one: {part.id for target in one.targets for part in ast.walk(target) if isinstance(part, ast.Name)}
 tree = ast.parse(sys.argv[1])
 tree.body = [one for one in tree.body if isinstance(one, ast.FunctionDef) or isinstance(one, ast.Assign) and names(one) & wanted]
@@ -14,10 +14,16 @@ class Part:
     def __init__(self, role, name="", states="", *parts):
         self.role, self.name, self.states, self.parts, self.above = role, name, states, parts, None
         for one in parts: one.above = self
+        self.text, self.caret, self.marked, self.box = "", 0, 0, None
     def get_parent(self): return self.above
+    def get_index_in_parent(self): return self.above.parts.index(self)
+    def grab_focus(self): return False
+    def clear_cache(self): pass
+    def get_editable_text_iface(self): return None
 def ask(what, *told, other=None): return what(*told)
 def role_of(one): return one.role
 def called(one, deep=True): return one.name
+name_of = called
 def states_of(one): return True, one.states
 def children(one, most=600): return list(one.parts)[:most]
 def is_shown(one): return True
@@ -77,10 +83,127 @@ offices.append(dict(place=second, child=Office(), began=400))
 assert office_settings(300) == second and office_settings(100) == first
 offices[0]["child"].ended = 0
 assert office_settings(500) == first
+
+# The packages that `apt` names, with their marks, in slices.
+mark = "a" * 64
+told = f"Reading\n'http://archive.ubuntu.com/a_1%3a2.deb' a_1%3a2_arm64.deb 9 SHA256:{mark}\n'http://x/b' ../b 9 SHA256:{mark}\n'file:/c.deb' c.deb 9 SHA256:{mark}\n'http://x/d.deb' d.deb 9 MD5Sum:{mark}\n"
+assert packages_in(told) == [("http://archive.ubuntu.com/a_1%3a2.deb", "a_1%3a2_arm64.deb", 9, mark)]
+assert slices(9, 4) == [(0, 4), (4, 8), (8, 9)] and slices(4, 4) == [(0, 4)]
+
+# Where each piece goes that is typed into a cell, and whether the cell took it.
+assert cells_of("Z9", "a\tb\n\tc\n") == [("Z9", "a"), ("AA9", "b"), ("AA10", "c")]
+assert has_taken("700", "620", "700", "") and has_taken("700.0", "700", "700", "") and has_taken("1/2", "", "02/01/26", "")
+assert not has_taken("700", "620", "620", "") and not has_taken("May", "Jan", "Jan", "") and not has_taken("a", "", "", "")
+assert has_taken("=sum(B2:B4)", "12", "12", "SUM(B2") and not has_taken("=A1", "12", "12", "")
+
+# One click chooses an item of a list, also where its own action does nothing.
+SELECTABLE, moved, done = "S", 0.0, []
+class Atspi:
+    class Text:
+        get_caret_offset, get_n_selections = staticmethod(lambda one: one.caret), staticmethod(lambda one: one.marked)
+    class CoordType: SCREEN = 0
+class Held(str):
+    def contains(self, one): return one in self
+def states_of(one): return Held(one.states), one.states
+def settle(*_): pass
+def pump(*_): pass
+def actions_of(one): return []
+def called_way(name, chooses):
+    def way(one, *_):
+        done.append(name)
+        if chooses: one.states += "s"
+        return True
+    return way
+point, press_once = called_way("point", True), called_way("act", False)
+pie = Part("table cell", "Pie", "S")
+assert press(pie) and done == ["point"] and is_chosen(pie)
+done.clear()
+assert press(Part("list item", "Donut", "S")) and done == ["act", "point"]
+done.clear()
+point = called_way("point", False)
+assert not press(Part("list item", "Net", "S")) and done == ["act", "point"]
+done.clear()
+assert press(Part("push button", "OK", "S")) and done == ["act"]
+
+# An item that the list has made anew is found by its kind and name, when only one has them.
+old, new, other = Part("list item", "Donut"), Part("list item", "Donut"), Part("list item", "Pie")
+def is_there(one): return one is not old
+nodes, lines = {1: old, 2: new, 3: other}, [dict(i=2, r="list item", n="Donut"), dict(i=3, r="list item", n="Pie")]
+renew(1, [dict(i=1, r="list item", n="Donut")])
+assert nodes[1] is new
+nodes = {1: old, 2: new, 3: other}
+lines[1] = dict(i=3, r="list item", n="Donut")
+renew(1, [dict(i=1, r="list item", n="Donut")])
+assert nodes[1] is old
+def is_there(one): return True
+
+# A chart that has the keys loses them by a click beside it, on the cell itself or on another one.
+Box, clicks = types.SimpleNamespace, []
+def place_of(one): return one.box
+def click_at(at, *_):
+    clicks.append(at)
+    if frees: chart.states, sheet.parts[0].states = "", "f"
+def beside_chart(cell_box):
+    clicks.clear()
+    chart.states, sheet.parts[0].states, cell.box = held, "", cell_box
+    free_sheet(cell)
+    return list(clicks)
+class Refused(Exception): pass
+cell, chart, frees, held = Part("table cell", "B3"), Part("embedded", "", ""), True, "fs"
+sheet = Part("document spreadsheet", "", "", Part("table", "", "", cell), chart)
+sheet.box, chart.box = (0, 0, 200, 200), (0, 0, 150, 200)
+assert beside_chart((160, 20, 20, 10)) == [(170, 25)]
+assert beside_chart((20, 20, 20, 10))[0][0] >= 150
+chart.states, nodes, lines = "f", {1: sheet.parts[0]}, [dict(i=1, r="table")]
+assert has_chart_keys()
+chart.states = ""
+assert not has_chart_keys()
+# The same when only the sheet lacks the keys, as with the field for the name of a cell.
+held = ""
+assert beside_chart((160, 20, 20, 10)) == [(170, 25)]
+held, frees = "fs", False
+try: beside_chart((160, 20, 20, 10))
+except Refused: pass
+else: assert False
+chart.states, sheet.parts[0].states = "", "f"
+clicks.clear()
+free_sheet(cell)
+assert clicks == []
+
+# A text of many lines goes on at the cursor, and at the end when nobody has put the cursor anywhere.
+typed, aimed, went = [], 7, set()
+def press_key(key): typed.append(key)
+def type_keys(text):
+    typed.append(text)
+    return True
+def text_of(one): return one.text
+def keys_are_at(one): pass
+first, last = Part("paragraph", "", "f"), Part("paragraph")
+page, focus = Part("document text", "", "e", first, last), first
+def goes_on(node):
+    typed.clear()
+    return put_text(node, "more") and list(typed)
+assert goes_on(page) == ["ctrl+end", "more"]
+first.caret = 3
+assert goes_on(page) == ["more"]
+first.caret, first.marked = 0, 1
+assert goes_on(page) == ["more"]
+first.marked = 0
+went.add(aimed)
+assert goes_on(page) == ["more"] and not went
+note = Part("text", "", "fel")
+note.text = "one"
+assert goes_on(note) == ["ctrl+end", "more"]
+note.caret = 3
+assert goes_on(note) == ["more"]
+# A field with one line gets the text in place of what is in it.
+name = Part("entry", "Name", "fe")
+name.text = "a.csv"
+assert goes_on(name) == ["ctrl+a", "more"]
 print("right")
 "#
 
-test "the program for the apps finds names, keys, kinds of files and offices" {
+test "the program for the apps finds, loads, chooses and types what the agent means" {
     let command = std.sys.argv_command(["/usr/bin/python3", "-I", "-c", TRY_APPS, APPS_PROGRAM])
     provide { std.sys.SystemProcess } {
         command.stdout = .Capture
