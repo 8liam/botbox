@@ -17,6 +17,8 @@ test "the finds are those that the answer names" {
     assert named_in("2. Desk, 59.90\n\n**3.** Chair", 3) == [1u64, 2].to_vec()
     assert named_in("The desk is a price error.", 2) == [0u64, 1].to_vec()
     assert named_in("9. Out of the list", 1) == [0u64].to_vec()
+    assert named_in("1. Lamp, 59.90\n\n2. NOT A FIND: the last one of an old model", 2) == [0u64].to_vec()
+    assert named_in("1. Lamp: no price error", 1).is_empty()
 }
 
 test "a nearly sure find does not vanish with an answer that leaves it out" {
