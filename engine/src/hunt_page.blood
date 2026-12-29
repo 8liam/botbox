@@ -273,7 +273,8 @@ priv const READER: str = r#"
     const own = ownName(things, title);
     if (!own) return things;
     const itself = things.find(one => one.kind < 3 && one.name === own);
-    const others = things.filter(one => { try { return one.name !== own && one.name !== own.slice(0, 160) && isInside(one.link) && new URL(one.link).pathname !== location.pathname; } catch { return false; } });
+    // The price of the page can stand in a bar over the whole of it, next to anything.
+    const others = things.filter(one => { try { return !(one.kind === 3 && one.cents === itself.cents) && one.name !== own && one.name !== own.slice(0, 160) && isInside(one.link) && new URL(one.link).pathname !== location.pathname; } catch { return false; } });
     const said = things.find(one => one.kind === 3 && one.was > itself.cents && one.cents === itself.cents && one.name === own.slice(0, 160));
     return [{ ...itself, isOwn: true, was: itself.was || (said ? said.was : 0), link: location.href.split('#')[0] }, ...others];
   };

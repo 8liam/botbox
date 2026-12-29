@@ -81,7 +81,7 @@ test "a page of a product keeps its own thing, and drops what belongs to it" {
         let one = "const one = (kind, name, cents, link, was) => ({ kind, from: false, link, name, cents, was: was || 0, currency: 'AUD', stock: 0, shop: '', text: '' }); const told = list => list.map(one => one[0] + '=' + one[2] + '/' + one[3]).join(' ');"
         let said = reader_says("""
             $one
-            const things = [one(1, 'Arden buds', 6500, 'https://shop.example/a'), one(3, 'Arden buds', 6500, '', 24900), one(3, 'Pay in 4', 1625, 'https://pay.example/'), one(3, 'Add a warranty', 1300, ''), one(3, 'Arden case', 1900, 'https://shop.example/p/case')];
+            const things = [one(1, 'Arden buds', 6500, 'https://shop.example/a'), one(3, 'Arden buds', 6500, '', 24900), one(3, 'Pay in 4', 1625, 'https://pay.example/'), one(3, 'Add a warranty', 1300, ''), one(3, 'Laptops', 6500, 'https://shop.example/c/laptops'), one(3, 'Arden case', 1900, 'https://shop.example/p/case')];
             return told(finished(withOwn(things, 'Arden buds'), page([])));
         """)?
         assert said.starts_with("~") && said.contains("arden buds=6500/24900") && said.ends_with(" /p/case=1900/0") && said.split("=").len() == 3
