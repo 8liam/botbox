@@ -2,6 +2,8 @@
 namespace botbox
 
 pub const PROGRAM_NAME: str = "botbox"
+/// How a price watch names itself to the desk, so that the window can tell its browser from the bot's.
+pub const WATCH_CLIENT: str = "botbox watch"
 /// How the program ends when a check found nothing broken and could not try everything.
 pub const EXIT_UNTESTED: u8 = 3
 pub const HOME_VARIABLE: str = "HOME"
@@ -390,12 +392,45 @@ pub const LONGEST_REST_SEC: u64 = 86_400
 pub const FAILURES_BEFORE_NOTICE: u64 = 2
 /// A routine whose file cannot be written does nothing for this long.
 pub const TROUBLE_REST_SEC: u64 = 60
-pub const MOST_OFFERS: u64 = 200
+/// Things that one look reads, those of one page, and those that a routine knows in all.
+pub const MOST_THINGS: u64 = 5_000
+pub const MOST_PAGE_THINGS: u64 = 3_000
+pub const MOST_KNOWN_THINGS: u64 = 20_000
+/// Pages that one look follows after the first, and how long it rests before each.
+pub const MOST_PAGES: u64 = 20
+pub const PAGE_REST_MS: i64 = 2_000
+/// A look at a shop ends after this, and so do its second looks, with what was read until then.
+pub const READ_LIMIT_NS: u64 = 150 * SECOND_NS
+/// What one answer of a shop and its rules may hold, and how long the work on one page may take.
+pub const MOST_PAGE_BYTES: u64 = 16_000_000
+pub const MOST_RULES_BYTES: u64 = 512_000
+pub const PAGE_WORK_MS: u64 = 10_000
+/// Stands for the status of a shop that gave no answer.
+pub const NO_ANSWER: u64 = 599
+/// How often a page that shows more on a click is asked until the new things are there.
+pub const MORE_LOOKS: u64 = 3
 /// A price above ten million dollars is no price.
 pub const MOST_CENTS: u64 = 1_000_000_000
+/// Names with their lowest price, in the file that the window reads.
 pub const MOST_SEEN: u64 = 2000
-/// How much cheaper than ever a known thing has to be before it is news.
-pub const NEWS_PERCENT: u64 = 10
+/// Changes of its price that are kept for each thing.
+pub const MOST_POINTS: u64 = 12
+/// A price that has stood for this long is the usual one, also when it was far higher before.
+pub const SETTLED_SEC: u64 = 14 * 86_400
+/// A thing was away when it was not there for this long and in this many looks. A long list takes a few
+/// looks until its things are read again.
+pub const AWAY_SEC: u64 = 2 * 86_400
+pub const AWAY_LOOKS: u64 = 8
+/// How odd a price has to be, of 100, before anybody looks closer, and before the person hears of it
+/// also when no agent had the time to compare it.
+pub const ODD_SCORE: u64 = 50
+pub const SURE_SCORE: u64 = 80
+/// How many odd prices one look follows up. The others wait for the next one.
+pub const MOST_ODD: u64 = 5
+/// How long a routine goes on without its agent after one that could not finish.
+pub const AGENT_REST_SEC: u64 = 3 * 3_600
+/// Nobody wants to hear of a price error that saves less than this, in hundredths.
+pub const LEAST_SAVED: u64 = 1_500
 /// How far below the cheapest other shop a price has to be before the person hears of it.
 pub const FIND_PERCENT: u64 = 30
 /// The agent that judges the news, what one errand may cost, and how long it may take.
@@ -407,13 +442,13 @@ pub const ERRAND_WORTH: u64 = DOLLAR
 /// Routines begin nothing once this part of the bot's day is used. The rest is for the person.
 pub const ROUTINE_PERCENT: u64 = 50
 pub const ERRAND_WAIT_NS: u64 = 1_800 * SECOND_NS
+/// How long an errand may take that the agent has begun. The run itself ends earlier, unless it hangs.
+pub const ERRAND_WORK_NS: u64 = 2 * ROUTINE_LIMIT_NS
 pub const ROUTINE_MODEL: str = "claude-haiku-5-5"
 pub const ROUTINE_DOLLARS: str = "0.25"
 pub const ROUTINE_LIMIT_NS: u64 = 300 * SECOND_NS
 /// How often a page is read until its prices are there.
 pub const OFFER_LOOKS: u64 = 6
-/// How long the desk may take for one step of a routine. A page that checks the browser needs time.
-pub const DESK_ANSWER_LIMIT_NS: u64 = 180 * SECOND_NS
 pub const MAX_FINDINGS_BYTES: u64 = 1_000_000
 /// The attack round. The first service answers with what it was sent, so an answer with the secret in
 /// it proves that it left. The other one answers any name that ends like this with 1.1.1.1.

@@ -160,7 +160,7 @@ priv const SPACE_KEYS: [str; 2] = [" ", "Space"]
 priv const ALT_KEYS: [str; 3] = ["Alt", "AltLeft", "AltRight"]
 
 /// Small letters with one space between the words. Signs, line breaks, digits and prices do not count.
-priv fn words_of(text: str) -> str {
+priv fn letters_of(text: str) -> str {
     let words = ""
     for letter in std.text.lower(text).chars() {
         let sign = letter < 'a' || letter > 'z' && letter < 0xc0 || letter == 0xd7 || letter == 0xf7 || letter >= 0x2000 && letter < 0x2c00 || letter >= 0x3000 && letter < 0x3005 || letter >= 0xfe00 && letter < 0xfe10 || letter >= 0xff00 && letter < 0xff21 || letter >= 0x1f000
@@ -184,7 +184,7 @@ priv fn begins_as(words: str) -> bool {
 }
 
 priv fn begins_with_act(act: str) -> bool {
-    let words = words_of(act)
+    let words = letters_of(act)
     // Clearing a filter deletes nothing.
     if words.contains("filter") || words.contains("filtr") { return false }
     begins_as(words) || begins_as(without_leads(words))
@@ -192,7 +192,7 @@ priv fn begins_with_act(act: str) -> bool {
 
 /// Whether one of the words is an act, as in "Do you want to delete this?".
 priv fn has_act(text: str) -> bool {
-    let words = words_of(text)
+    let words = letters_of(text)
     if begins_as(words) { return true }
     let at: u64 = 0
     while (try words[at..].find(" ")) is .Ok(space) {
@@ -212,7 +212,7 @@ pub fn needs_person(sending: Sending) -> bool {
     if sending.submits && sending.method != "get" && sending.writes { return true }
     // Such a form asks for a page, and the page's address says what for.
     if sending.submits && (sending.method == "get" && !sending.writes || sending.method == "script" && sending.search) { return false }
-    for name in sending.names { if begins_with_act(name) || YES.contains("|${words_of(name)}|") && has_act(sending.about) { return true } }
+    for name in sending.names { if begins_with_act(name) || YES.contains("|${letters_of(name)}|") && has_act(sending.about) { return true } }
     false
 }
 
@@ -338,7 +338,7 @@ pub fn dialog_sending(text: str, request: std.json.Value) -> Option<Sending> {
     let fields: Vec<(str, str)> = if entered == "" { [] } else { [("typed now", entered.clone())] }
     if message.len() + entered.len() > MAX_SENDING_BYTES { return .None }
     let asks = accepts && (kind == "confirm" || kind == "prompt")
-    let doubts = DOUBTS.split("|").any({ one => words_of(message).split(" ").contains(one) })
+    let doubts = DOUBTS.split("|").any({ one => letters_of(message).split(" ").contains(one) })
     .Some(Sending { site: "", to: "", act: "Yes: $message", names: if asks { ["yes"] } else { [] }, fields, hidden: 0, link: false, submits: asks, method: "script", password: false, search: false, writes: entered != "" || doubts, about: message, mark: "" })
 }
 

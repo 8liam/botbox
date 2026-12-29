@@ -1,0 +1,109 @@
+namespace botbox
+
+priv const DAY: u64 = 86_400
+
+/// A thing with an address in its shop, which is made from its name.
+fn thing(name: str, cents: u64) -> Thing {
+    Thing { id: "/products/${std.text.ascii_lower_str(name).replace(" ", "-")}", name: name.clone(), cents, was: 0, currency: "AUD", sold_out: false, shop: "Shop", link: "https://shop.example/x", text: "" }
+}
+
+test "what a page answers is read with care" {
+    let answer = std.json.Value.parse("[[\"/a\",\"Lamp\",1999,2999,\"AUD\",2,\"Shop\",\"https://a.example/a\",\"Lamp 19.99\"],[\"/b\",\"\",5],[\"\",\"Desk\",5],[\"/c\",\"Free\",0],[\"/d\",\"Huge\",99999999999999],[\"/e\",\"Odd\",-3],7]") ?? std.json.Value.Null
+    let things = things_in(answer)
+    assert things.len() == 1
+    assert things[0].id == "/a" && things[0].was == 2999 && things[0].sold_out && things[0].text == "Lamp 19.99"
+    assert price_in(things[0].cents, "AUD") == "19.99 AUD" && price_in(5, "") == "0.05"
+    assert things_in(std.json.Value.Null).is_empty()
+}
+
+test "a history survives its file, and a broken line costs one thing" {
+    let book = new_book()
+    note_prices(mut book, [thing("Lamp \"Nora\"", 2000), thing("Desk", 9000)], 100, [], 0)
+    note_prices(mut book, [thing("Lamp \"Nora\"", 1500)], 200, [], 0)
+    let again = book_in("not json\n[]\n${book_text(book)}[\"/x\",1,0,[]]\n")
+    assert again.pasts.len() == 2
+    assert again.pasts[0].points == [(100u64, 2000u64), (200, 1500)].to_vec() && again.pasts[0].last == 200
+}
+
+test "the usual price is the one that held longest before the present one" {
+    let past = Past { id: "/a", last: 0, judged: 0, waits: false, points: [(0, 5000), (10 * DAY, 100), (11 * DAY, 5200), (12 * DAY, 500)] }
+    assert usual_price(past, 12 * DAY) == 5000
+    // Two weeks later it is the price itself.
+    assert usual_price(past, 27 * DAY) == 500
+    // Nobody knows in the first look. Later a price that never changed is the usual one.
+    let first = Past { id: "/a", last: 60, judged: 0, waits: false, points: [(60, 5000)] }
+    assert usual_price(first, 60) == 0 && usual_price(first, 3600) == 5000
+    first.waits = true
+    assert usual_price(first, 3600) == 0
+}
+
+test "a history stays small" {
+    let book = new_book()
+    for at in 0..MOST_POINTS * 2 { note_prices(mut book, [thing("Lamp", 1000 + at)], at, [], 0) }
+    assert book.pasts.len() == 1 && book.pasts[0].points.len() == MOST_POINTS
+    let many: Vec<Thing> = []
+    for at in 0..MOST_KNOWN_THINGS { many.push(thing("Thing $at", 100)) }
+    note_prices(mut book, many, 1_000, [], 0)
+    assert book.pasts.len() == MOST_KNOWN_THINGS
+    // What was there longest ago is gone.
+    assert past_of(book, "/products/lamp") is .None
+}
+
+test "prices from before there were histories count, and a new kind has the past of its product" {
+    let book = new_book()
+    note_prices(mut book, [thing("Lamp", 100)], 5000, [("Lamp", 9000)], 1000)
+    assert past_of(book, "/products/lamp") is .Some(past) && usual_price(past, 5000) == 9000
+    let kind = thing("Lamp", 100)
+    kind.id = "/products/lamp#77"
+    note_prices(mut book, [kind], 6000, [], 0)
+    assert past_of(book, "/products/lamp#77") is .Some(past) && usual_price(past, 6000) == 9000
+}
+
+test "prices in other money are no past" {
+    let book = new_book()
+    note_prices(mut book, [thing("Lamp", 500_000)], 1_000, [], 0)
+    let dollars = thing("Lamp", 3_300)
+    dollars.currency = "USD"
+    note_prices(mut book, [dollars.clone()], 5_000, [], 0)
+    assert past_of(book, "/products/lamp") is .Some(past) && past.currency == "USD" && past.points == [(5_000u64, 3_300u64)].to_vec()
+    // A page that does not say its money changes nothing, also after the file.
+    dollars.currency = ""
+    dollars.cents = 3_400
+    let again = book_in(book_text(book))
+    note_prices(mut again, [dollars], 6_000, [], 0)
+    assert past_of(again, "/products/lamp") is .Some(past) && past.currency == "USD" && past.points.len() == 2
+}
+
+test "a thing that was away keeps its usual price" {
+    let (book, hour) = (new_book(), 3_600u64)
+    for day in 0..10 { note_prices(mut book, [thing("Lamp", 50_000)], day * DAY, [], day * DAY) }
+    note_prices(mut book, [thing("Lamp", 500)], 10 * DAY, [], 10 * DAY - hour)
+    // It is back after three weeks, at the wrong price still.
+    note_prices(mut book, [thing("Lamp", 500)], 31 * DAY, [], 31 * DAY - hour)
+    assert past_of(book, "/products/lamp") is .Some(past) && usual_price(past, 31 * DAY) == 50_000
+    // One that was there all the time settles.
+    for day in 32..46 { note_prices(mut book, [thing("Lamp", 500)], day * DAY, [], day * DAY - hour) }
+    assert past_of(book, "/products/lamp") is .Some(past) && usual_price(past, 46 * DAY) == 500
+}
+
+test "a shop that changes its addresses keeps its usual prices" {
+    let book = new_book()
+    note_prices(mut book, [thing("Lamp", 50_000), thing("Desk", 90_000)], 1_000, [], 0)
+    let moved = thing("Lamp", 500)
+    moved.id = "/shop/lamp-2"
+    let read = book_in(book_text(book))
+    note_prices(mut read, [moved.clone()], 5_000, [], 0)
+    assert past_of(read, "/shop/lamp-2") is .Some(past) && usual_price(past, 5_000) == 50_000
+    // Two things with one name side by side are two things.
+    note_prices(mut book, [thing("Lamp", 50_000), moved], 5_000, [], 0)
+    assert past_of(book, "/shop/lamp-2") is .Some(past) && past.points.len() == 1
+}
+
+test "the least of several prices is compared with its own past only" {
+    let book = new_book()
+    note_prices(mut book, [thing("Lamp", 50_000)], 1_000, [], 0)
+    let least = thing("Lamp", 4_900)
+    least.id = "/products/lamp$FROM_MARK"
+    note_prices(mut book, [least.clone()], 5_000, [], 0)
+    assert past_of(book, least.id) is .Some(past) && past.points.len() == 1
+}

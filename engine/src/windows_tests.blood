@@ -77,3 +77,12 @@ test "a browser says when it was used last, and that it never was" {
     let all = all_windows(windows)
     assert all[0].used == 0 && all[1].used == T / MINUTE_NS + 1
 }
+
+test "only the browser of a price watch is marked as one" {
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    open_window(windows, "talk")
+    open_window(windows, "hunt")
+    mark_watch(windows, "hunt")
+    assert [window.watch for window in all_windows(windows)] == [false, true]
+}
