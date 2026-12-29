@@ -33,8 +33,8 @@ priv fn tool(name: str, about: str, fields: Vec<Field>) -> Tool { Tool { name: n
 /// Everything an agent on the Mac can do. All of it happens in the machine.
 priv fn toolbox() -> Vec<Tool> {
     [
-        tool(CHAIN_TOOL, "Does steps in the browser one after another and answers once, with the page after the last. What can be used has a ref such as [r12]. Give all steps that you know already: each one waits until the page is ready. Without steps it reads the open page again.", [
-            needs_field("steps", .Steps, "open: address or ref in on. click, hover: on. type, choose: on and text. key: text, such as Enter. wait: text as seconds, only when a page says that it needs longer. script: text as a function, to read what the page text lacks. yes, no: answer a dialog. tab: number in on, none lists them. requests: what the page fetched. request: its number in on. tree: all elements, long")
+        tool(CHAIN_TOOL, "Does steps in the browser one after another and answers once, with the page after the last. What can be used has a ref such as [r12]. Give all steps that you know already: each one waits until the page is ready. Without steps it reads the open page again, also when it said to wait.", [
+            needs_field("steps", .Steps, "open: address or ref in on. click, hover: on. type, choose: on and text. key: text, such as Enter. script: text as a function, to read what the page text lacks. yes, no: answer a dialog. tab: number in on, none lists them. requests: what the page fetched. request: its number in on. tree: all elements, long")
             may_field("about", .Text, "Words that the lines you need have, such as lamp 5 stars. You get the best lines, things by price. Without it, the whole page")
             may_field("more", .Number, "Also read so many further pages of the list, $MOST_FURTHER at most")
         ])
@@ -88,7 +88,7 @@ priv fn kind_schema(kind: Kind) -> str {
         .Flag => "\"type\":\"boolean\""
         .Number => "\"type\":\"number\""
         .Texts => "\"type\":\"array\",\"items\":{\"type\":\"string\"}"
-        .Steps => "\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"do\":{\"type\":\"string\",\"enum\":[${std.text.join([quote(deed) for deed in DEEDS], ",")}]},\"on\":{\"type\":\"string\",\"description\":\"A ref, or the exact words on the element\"},\"text\":{\"type\":\"string\"}},\"required\":[\"do\"],\"additionalProperties\":false}"
+        .Steps => "\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"do\":{\"type\":\"string\",\"enum\":[${std.text.join([quote(deed) for deed in DEEDS if deed != UNTOLD_DEED], ",")}]},\"on\":{\"type\":\"string\",\"description\":\"A ref, or the exact words on the element\"},\"text\":{\"type\":\"string\"}},\"required\":[\"do\"],\"additionalProperties\":false}"
         .Fields => "\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"type\":{\"type\":\"string\",\"enum\":[\"textbox\",\"checkbox\",\"radio\",\"combobox\",\"slider\"]},\"value\":{\"type\":\"string\"}},\"required\":[\"target\",\"name\",\"type\",\"value\"],\"additionalProperties\":false}"
     }
 }

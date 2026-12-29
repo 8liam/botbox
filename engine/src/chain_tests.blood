@@ -21,6 +21,7 @@ test "each kind of step becomes a call of the list" {
         "{\"do\":\"hover\",\"on\":\"r3\"}", "{\"do\":\"back\"}", "{\"do\":\"wait\",\"text\":\"done\"}", "{\"do\":\"script\",\"text\":\"() => 1\"}", "{\"do\":\"yes\"}", "{\"do\":\"no\"}", "{\"do\":\"tab\"}", "{\"do\":\"requests\"}", "{\"do\":\"request\",\"on\":\"4\"}", "{\"do\":\"tree\"}",
     ]
     assert steps.len() == DEEDS.len()
+    assert !tool_list().contains("\"wait\"")
     for text in steps {
         let .Ok(deed) = deed_from(text)? else { fail Problem { text: text.clone() } }
         assert clean_call(deed.tool, read(deed.arguments)?) is .Some(_)

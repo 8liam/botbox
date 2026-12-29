@@ -5,6 +5,8 @@ namespace botbox
 pub const CHAIN_TOOL: str = "browser_do"
 /// What a step can do. The tool of the browser behind each has the same checks as when it is called alone.
 priv const DEEDS: [str; 15] = ["open", "click", "type", "choose", "key", "hover", "back", "wait", "script", "yes", "no", "tab", "requests", "request", "tree"]
+/// It works, but the list does not tell of it. A model that knows it waits after each step for nothing.
+priv const UNTOLD_DEED: str = "wait"
 priv const LINK_KIND: str = "press"
 priv const FIELD_KIND: str = "field"
 priv const LIST_KIND: str = "list"
@@ -77,7 +79,8 @@ priv fn deed_of(step: std.json.Value) -> Result<Deed, str> {
     let text = text_at(step, "text")
     let ref = ref_number(on) is .Some(_)
     let aim = if ref { "\"target\":${quote(on)}" } else { "\"target\":\"\"" }
-    let words = if ref { "" } else { on.clone() }
+    // A row of links is told as "One | Two", and the first of them is meant.
+    let words = if ref { "" } else { on.split(" | ")[0].clone() }
     match what {
         "open" => {
             let place = if on == "" { text } else { on }
@@ -354,7 +357,7 @@ priv fn read_further(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
         }
     }
     sheet.lowest = lowest_of(sheet)
-    "($read further ${if read == 1 { "page" } else { "pages" }} read too${if why == "" { "" } else { ", and $why" }}.)"
+    "($read further ${if read == 1 { "page" } else { "pages" }} read too, ${if why == "" { "and the list goes on after them" } else { "and $why" }}.)"
 }
 
 /// The whole call. None when the agent called it off.
@@ -414,7 +417,8 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
     let news: Option<str> = if tale.opened || deeds.is_empty() || about != "" { .None } else { news_text(mut sitting.view, sheet) }
     keep_seen(mut sitting.view, sheet)
     let further = number_at(arguments, "more")
-    let pages = std.num.min(further, MOST_FURTHER)
+    // Three pages of a list of six say nothing about the cheapest thing in it.
+    let pages = if further > 0 && asks_for_all(about) { std.num.max(std.num.min(further, MOST_FURTHER), FURTHER_UNASKED) } else { std.num.min(further, MOST_FURTHER) }
     let note = ""
     if further == 0 && found.standing == .Clear && tale.broken == "" && lists_things(sheet) {
         let ways = list_ways(client, mut child, mut sitting)?
