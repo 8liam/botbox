@@ -102,12 +102,15 @@ priv fn App.look_at_steps(mut app: App) {
 /// A part behind a gap does not count.
 fn seen_down_to(before: f32, first: f32, last: f32) -> f32 { if last > before && first <= before + 1.0 { last } else { before } }
 
+/// The parts are those of the talk on the screen.
+fn App.is_read(app: App) -> bool { app.seen.talk_of == app.open && app.seen.old == app.old }
+
 priv fn App.wanted_rows(app: App) -> Vec<Row> {
     if app.group() is .Some(group) { return app.group_rows(group) }
     let rows: Vec<Row> = []
     let .Some(bot) = app.bot() else { return rows }
     if app.seen.from > 0 { rows.push(.Earlier) }
-    if app.seen.talk_of == app.open && app.seen.old == app.old { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index, again: app.words_again(index) }) } }
+    if app.is_read() { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index, again: app.words_again(index) }) } }
     if app.old != "" { return rows }
     for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
     for browser in bot.now.browsers { if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) } }

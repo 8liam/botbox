@@ -45,6 +45,15 @@ priv fn help_with(
     }
 }
 
+/// Changes nothing. The task looks at everything again after each order, so with this one it does not
+/// wait until its next look is due.
+fn look_at_once() -> botbox.bots.Order { .DropTalk { id: "", name: "" } }
+
+/// The person waits for something that the last look did not go through.
+priv fn is_urgent(before: botbox.bots.Wish, now: botbox.bots.Wish) -> bool {
+    before.bot != now.bot || before.old != now.old || before.earlier != now.earlier || before.plans != now.plans || before.away && !now.away
+}
+
 /// Takes in what the helpers found, does what the person did, and tells the helpers. True when
 /// something may look different.
 fn exchange(
@@ -62,7 +71,12 @@ fn exchange(
     app.turn(now_ns, std.sys.Clock.wall().ns)
     for order in std.mem.take(mut app.orders) { let _ = orders.try_send(order.clone()) }
     let wished = app.wish()
-    std.sync.Mutex.with(wish) { mut wanted => if wanted != wished { wanted = wished.clone() } }
+    let urgent = std.sync.Mutex.with(wish) { mut wanted =>
+        let urgent = is_urgent(wanted, wished)
+        if wanted != wished { wanted = wished.clone() }
+        urgent
+    }
+    if urgent { let _ = orders.try_send(look_at_once()) }
     let newest = std.sync.Mutex.with(newest) { mut place => place.take() }
     if newest is .Some(picture) && picture.bot == wished.viewed && picture.browser == wished.browser {
         let id = ui.WindowHost.image(host, app.image, picture.pixels.view_of(), picture.width, picture.height)

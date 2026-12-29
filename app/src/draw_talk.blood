@@ -9,7 +9,10 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let wide = layout.paper_w
     botbox.widgets.at(mut v, "talk-place", 0.0, TOPBAR, wide, layout.chat_h) { mut v =>
         v.stack("talk", ui.Box { w: .Fixed(wide), h: .Fixed(layout.chat_h) }) { mut v =>
-            if app.rows.is_empty() {
+            if app.rows.is_empty() && !app.is_read() {
+                // For a moment, until its files were read. Saying that it is empty would be wrong.
+                v.spacer("unread", .Fixed(wide), .Fill)
+            } else if app.rows.is_empty() {
                 v.col("empty", ui.Box { w: .Fixed(wide), h: .Fill, pad: ui.Insets { left: layout.chat_x, top: 0.0, right: layout.paper_w - layout.chat_x - layout.chat_w, bottom: 0.0 } }) { mut v =>
                     botbox.widgets.empty_state(mut v, kit, "words", .Bot, EMPTY_TITLE, if group is .Some(_) { GROUP_EMPTY_DETAIL } else { EMPTY_DETAIL }, { mut v => v.spacer("none", .Fixed(0.0), .Fixed(0.0)) })
                 }
