@@ -27,6 +27,8 @@ pub struct Sending {
     writes: bool
     /// The title of the dialog of the page that the button is in.
     about: str
+    /// Stands for the whole address, the way and all values that go out, the hidden ones too.
+    pub mark: str
 }
 
 /// Runs in the page with the element that the step is about, or with the one that has the focus.
@@ -112,10 +114,20 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   const asked = near(own, '[role=dialog],[role=alertdialog],dialog');
   const title = asked && (get(asked, 'aria-label') || (asked.getRootNode().getElementById(get(asked, 'aria-labelledby').split(' ')[0]) || asked.querySelector('h1,h2,h3,h4,h5,h6,[role=heading]') || {}).innerText || asked.innerText);
   let to = location.host;
-  try { if (form) to = new URL(said('action') || location.href, document.baseURI).host; } catch { to = 'unknown'; }
+  let place = '';
+  try { if (form) { const all = new URL(said('action') || location.href, document.baseURI); to = all.host; place = all.href; } } catch { to = 'unknown'; }
+  // A list has the same button in each row, and only the words around it say what it is for.
+  const words = e => (e.textContent || '').replace(/\s+/g, ' ').trim(), rest = e => [words(e), get(e, 'aria-label'), get(e, 'title')].join(' ');
+  if (button && !key && inside(document, BUTTON).filter(e => rest(e) === rest(own)).length > 1) {
+    let at = up(own);
+    while (at && words(at).length <= words(own).length) at = up(at);
+    if (at) filled.push(['beside the button', words(at).slice(0, 300)]);
+  }
+  let mark = 7;
+  for (const letter of JSON.stringify([method, place, used.map(e => [get(e, 'name'), value(e)])])) mark = Math.imul(mark, 31) + letter.codePointAt(0) | 0;
   return {
     site: location.host, to, act: names[0] || key || '', names, fields: filled, hidden: used.length - seen.length, link: !button && !!near(own, 'a[href]') && !bare && (!way || way.toLowerCase() === 'get'), submits, method,
-    password: (submits || button) && seen.some(secret), search: texts.length > 0 && texts.every(finds), writes, about: (title || '').slice(0, 200),
+    password: (submits || button) && seen.some(secret), search: texts.length > 0 && texts.every(finds), writes, about: (title || '').slice(0, 200), mark: String(mark),
   };
 }"#
 
@@ -222,6 +234,8 @@ pub fn sending_question(tool: str, arguments: std.json.Value) -> Option<str> {
     let target = text_at(arguments, "target")
     match tool {
         "browser_click" => .Some(question_about(target, "null", "null"))
+        // While a dialog is open, this question gets no answer but what the browser says about it.
+        "browser_handle_dialog" => .Some(question_about("", "null", "null"))
         "browser_drag" => .Some(question_about(text_at(arguments, "endTarget"), "null", "null"))
         "browser_type" => {
             let submits = if arguments.get_view("submit") is .Some(value) { value.as_bool() ?? true } else { false }
@@ -237,17 +251,21 @@ pub fn sending_question(tool: str, arguments: std.json.Value) -> Option<str> {
             if arguments.get_view("values") is .Some(values) { for at in 0..values.len() { if values.at_view(at) is .Some(value) { chosen.push((value.as_str() ?? "").clone()) } } }
             .Some(question_about(target, quote(std.text.join(chosen, ", ")), "null"))
         }
-        "browser_fill_form" => {
-            // A text sends nothing before a key is pressed. A choice can.
-            if arguments.get_view("fields") is .Some(fields) {
-                for at in 0..fields.len() {
-                    if fields.at_view(at) is .Some(field) && text_at(field, "type") != "textbox" && text_at(field, "type") != "slider" { return .Some(question_about(text_at(field, "target"), quote(text_at(field, "value")), "null")) }
-                }
-            }
-            .None
-        }
         _ => .None
     }
+}
+
+/// All questions about a step. A form that is filled in has one for each choice in it: a text sends
+/// nothing before a key is pressed, and a choice can.
+pub fn sending_questions(tool: str, arguments: std.json.Value) -> Vec<str> {
+    if tool != "browser_fill_form" { return if sending_question(tool, arguments) is .Some(question) { [question] } else { [] } }
+    let questions: Vec<str> = []
+    if arguments.get_view("fields") is .Some(fields) {
+        for at in 0..fields.len() {
+            if fields.at_view(at) is .Some(field) && text_at(field, "type") != "textbox" && text_at(field, "type") != "slider" { questions.push(question_about(text_at(field, "target"), quote(text_at(field, "value")), "null")) }
+        }
+    }
+    questions
 }
 
 priv fn flag_at(value: std.json.Value, key: str) -> bool { if value.get_view(key) is .Some(found) { found.as_bool() ?? false } else { false } }
@@ -279,14 +297,14 @@ pub fn sending_of(answer: std.json.Value) -> Option<Sending> {
     if size + act.len() > MAX_SENDING_BYTES { return .None }
     .Some(Sending {
         site: host_of("https://${text_at(answer, "site")}/"), to: host_of("https://${text_at(answer, "to")}/"), act, names, fields, hidden: number_at(answer, "hidden"), link: flag_at(answer, "link"), submits: flag_at(answer, "submits"),
-        method: std.text.ascii_lower_str(text_at(answer, "method")), password: flag_at(answer, "password"), search: flag_at(answer, "search"), writes, about: text_at(answer, "about"),
+        method: std.text.ascii_lower_str(text_at(answer, "method")), password: flag_at(answer, "password"), search: flag_at(answer, "search"), writes, about: text_at(answer, "about"), mark: text_at(answer, "mark"),
     })
 }
 
 /// The answer to such a dialog.
 priv const DIALOG_TOOL: str = "browser_handle_dialog"
 priv const DIALOG_START: str = "- [\""
-priv const DIALOG_WORDS: str = "\" dialog with message \""
+priv const DIALOG_MIDDLE: str = "\" dialog with message \""
 priv const DIALOG_END: str = "\"]: can be handled by browser_handle_dialog"
 
 /// What the answer to a dialog of the browser would send. `text` is what the browser says while one is
@@ -295,8 +313,8 @@ pub fn dialog_sending(text: str, request: std.json.Value) -> Option<Sending> {
     let .Some(params) = request.get_view("params") else { return .None }
     let .Some(arguments) = params.get_view("arguments") else { return .None }
     if text_at(params, "name") != DIALOG_TOOL { return .None }
-    let (.Ok(start), .Ok(middle)) = (try text.find(DIALOG_START), try text.find(DIALOG_WORDS)) else { return .None }
-    let rest = text[middle + DIALOG_WORDS.len()..].clone()
+    let (.Ok(start), .Ok(middle)) = (try text.find(DIALOG_START), try text.find(DIALOG_MIDDLE)) else { return .None }
+    let rest = text[middle + DIALOG_MIDDLE.len()..].clone()
     // The page wrote the message, so only the last end is the end.
     let parts = rest.split(DIALOG_END)
     if middle < start + DIALOG_START.len() || parts.len() < 2 { return .None }
@@ -307,7 +325,7 @@ pub fn dialog_sending(text: str, request: std.json.Value) -> Option<Sending> {
     let fields: Vec<(str, str)> = if entered == "" { [] } else { [("typed now", entered.clone())] }
     if message.len() + entered.len() > MAX_SENDING_BYTES { return .None }
     let asks = accepts && (kind == "confirm" || kind == "prompt")
-    .Some(Sending { site: "", to: "", act: "Yes: $message", names: if asks { ["yes"] } else { [] }, fields, hidden: 0, link: false, submits: asks, method: "script", password: false, search: false, writes: entered != "", about: message })
+    .Some(Sending { site: "", to: "", act: "Yes: $message", names: if asks { ["yes"] } else { [] }, fields, hidden: 0, link: false, submits: asks, method: "script", password: false, search: false, writes: entered != "", about: message, mark: "" })
 }
 
 /// All that a person sees of it, as the page of `botbox watch` gets it.

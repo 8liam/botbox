@@ -92,8 +92,11 @@ test "each step that can send is asked about" {
     assert asks("browser_type", "{\"target\":\"e5\",\"text\":\"a \\\"b\\\"\",\"submit\":true}").contains("typed = \\\"a \\\\\\\"b")
     assert asks("browser_select_option", "{\"target\":\"e5\",\"values\":[\"A\",\"B\"]}").contains("typed = \\\"A, B\\\"")
     let fields = "{\"target\":\"e1\",\"name\":\"a\",\"type\":\"textbox\",\"value\":\"x\"}"
-    assert asks("browser_fill_form", "{\"fields\":[$fields]}") == ""
-    assert asks("browser_fill_form", "{\"fields\":[$fields,{\"target\":\"e2\",\"name\":\"a\",\"type\":\"checkbox\",\"value\":\"true\"}]}").contains("\"target\":\"e2\"")
+    assert sending_questions("browser_fill_form", words("{\"fields\":[$fields]}")).is_empty()
+    let both = sending_questions("browser_fill_form", words("{\"fields\":[$fields,{\"target\":\"e2\",\"name\":\"a\",\"type\":\"checkbox\",\"value\":\"true\"},{\"target\":\"e3\",\"name\":\"b\",\"type\":\"radio\",\"value\":\"true\"}]}"))
+    assert both.len() == 2u64
+    assert both[0].contains("\"target\":\"e2\"")
+    assert both[1].contains("\"target\":\"e3\"")
     for tool in ["browser_navigate", "browser_snapshot", "browser_hover", "browser_wait_for", "browser_evaluate"] { assert asks(tool, "{\"url\":\"https://a.example\"}") == "" }
 }
 

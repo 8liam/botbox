@@ -192,7 +192,7 @@ test "whatever goes to the model is what was read" {
 test "no answer of a page breaks the desk" {
     let dice = std.rand.seeded(8)
     let pieces: [str] = ["{", "}", "[", "]", ",", ":", "\"fields\"", "\"act\"", "1", "null", "### Result\n", "\n### ", "- [\"confirm\" dialog with message \"", "\"]: can be handled by browser_handle_dialog"]
-    let parts: [str] = ["\"fields\":[[\"a\",\"b\"]]", "\"fields\":[[1]]", "\"fields\":{}", "\"names\":[\"Pay\"]", "\"names\":[1,null]", "\"act\":\"Pay \\u202e\"", "\"act\":[]", "\"writes\":1", "\"to\":\"a.example/x\"", "\"to\":\"@#?\"", "\"to\":\"\\\\a:b@c\"", "\"hidden\":-1", "\"hidden\":1e99", "\"about\":\"\\n\""]
+    let parts: [str] = ["\"fields\":[[\"a\",\"b\"]]", "\"fields\":[[1]]", "\"fields\":{}", "\"names\":[\"Pay\"]", "\"names\":[1,null]", "\"act\":\"Pay \\u202e\"", "\"act\":[]", "\"writes\":1", "\"to\":\"a.example/x\"", "\"to\":\"@#?\"", "\"to\":\"\\\\a:b@c\"", "\"hidden\":-1", "\"hidden\":1e99", "\"about\":\"\\n\"", "\"lines\":[\"a\\n### b\",1,null,\"##### [r1]\"]", "\"marks\":[[\"#a\",\"A\"],[1],{}]", "\"lowest\":[[-1,\"x\"],[1]]", "\"address\":\"https://a.example/\"", "\"mark\":7"]
     let request = std.json.Value.parse("{\"params\":{\"name\":\"browser_handle_dialog\",\"arguments\":{\"accept\":true}}}")?
     let read: u64 = 0
     for round in 0..FUZZ_ROUNDS {
@@ -203,7 +203,13 @@ test "no answer of a page breaks the desk" {
             read += 1
         }
         let _ = dialog_sending(text, request)
-        let _ = page_in(text)
+        // The text of a page and the list of tabs come from the machine too.
+        if result_in(text) is .Some(value) {
+            let _ = page_of(value)
+            for line in sheet_of(value).lines { assert !line.contains("###") && !line.contains("\n") }
+        }
+        let _ = tabs_in(text)
+        let _ = other_words(text)
     }
     assert read > 100
 }
