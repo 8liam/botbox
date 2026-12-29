@@ -29,6 +29,8 @@ pub struct Sending {
     about: str
     /// Stands for the whole address, the way and all values that go out, the hidden ones too.
     pub mark: str
+    /// How a row full of details calls its parts, where the eye sees other words. The names above do not have these.
+    parts: Vec<str> = []
 }
 
 /// Runs in the page with the element that the step is about, or with the one that has the focus.
@@ -79,17 +81,21 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   // Enter in a field presses the first button of the form that sends it.
   const sender = enter && form && is(own, 'input') && !button ? [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form), ...inside(form, SUBMIT)].find(e => is(e, SUBMIT) && !e.disabled) || own : own;
   const value = e => e === el && typed !== null && !list ? typed : 'value' in e ? e.value : e.innerText;
+  // What a person reads in a list is the words of the choice, and not what the page sends for it.
+  const read = e => is(e, 'select') ? [...e.selectedOptions].map(o => o.label.trim()).join(', ') || e.value : value(e);
   // Many pages have no form, and a script sends what stands beside the button.
   let box = form;
   for (let at = own, n = 0; !box && n < 6 && (at = up(at)) && !is(at, 'body,html,main'); n++) if (inside(at, TEXT).some(value)) { if (inside(at, BUTTON).length < 8) box = at; break; }
   const all = form ? [...Object.getOwnPropertyDescriptor(HTMLFormElement.prototype, 'elements').get.call(form)] : text ? [own] : [];
   if (box) for (const e of inside(box, TEXT)) if (!all.includes(e)) all.push(e);
   if (form && text && !all.includes(own)) all.push(own);
-  const called = e => get(e, 'aria-label') || (e.labels && e.labels[0] && e.labels[0].innerText) || e.placeholder || get(e, 'name') || e.id || e.type || 'text';
+  // A label around a list has the words of all its choices in it.
+  const label_of = e => { const l = e.labels && e.labels[0]; return !l ? '' : l.contains(e) ? [...l.childNodes].filter(n => !n.contains(e)).map(n => n.textContent).join(' ').replace(/\s+/g, ' ').trim() : l.innerText; };
+  const called = e => get(e, 'aria-label') || label_of(e) || e.placeholder || get(e, 'name') || e.id || e.type || 'text';
   const used = all.filter(e => !is(e, 'fieldset,output,object,' + BUTTON + ',input[type=reset]') && (!is(e, 'input[type=checkbox],input[type=radio]') || e.checked) && value(e));
   const seen = used.filter(e => e.type !== 'hidden');
   const secret = e => e.type === 'password' || /password/.test(get(e, 'autocomplete'));
-  const filled = seen.map(e => [called(e), secret(e) ? 'a password of ' + value(e).length + ' characters' : value(e)]);
+  const filled = seen.map(e => [called(e), secret(e) ? 'a password of ' + value(e).length + ' characters' : read(e)]);
   // A text can go into a part of a box, and then the box does not know it yet.
   const loose = typed && !seen.includes(el);
   if (loose) filled.push([list ? called(el) : 'typed now', typed]);
@@ -115,22 +121,28 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   const way = href ? get(href, 'data-method') || get(href, 'data-turbo-method') : '';
   const ids = get(own, 'aria-labelledby').split(/\s+/).filter(Boolean).map(id => own.getRootNode().getElementById(id)).filter(Boolean);
   const host = own.getRootNode().host;
+  const asked = near(own, '[role=dialog],[role=alertdialog],dialog');
+  const words = e => (e.innerText || '').replace(/\s+/g, ' ').trim();
+  // A row such as a journey is one button that opens its details. It calls its parts by names for a screen
+  // reader, such as "Transfer to 632 train" where the eye sees 632.
+  const row = button && !key && !box && !asked && is(own, '[type=button],[role=button]:not(button)') && words(own).length > ROW_LETTERS;
+  const named = button || href ? inside(own, 'img[alt],svg title,[aria-label]').slice(0, 9) : [], word = e => get(e, 'alt') || get(e, 'aria-label') || e.textContent;
+  const aside = named.filter(e => row && !is(e, ACTIVE) && words(e) && !words(e).toLowerCase().includes(word(e).trim().toLowerCase().split(/\s+/)[0]));
   let names = [];
   if (sender !== own) names = [sender.innerText, sender.value, ...['aria-label', 'alt', 'title'].map(e => get(sender, e))];
   else if (text || enter && list) names = [];
   else if (list) names = alone ? [typed ?? '', ...[...own.labels || []].map(e => e.innerText), get(own, 'aria-label')] : [];
   else names = [own.innerText, ...ids.map(e => e.innerText), get(own, 'aria-label'), button && 'value' in own ? own.value : '', get(own, 'alt'), get(own, 'title'), way.toLowerCase() === 'delete' ? way : '', own.innerText || !host ? '' : host.innerText || get(host, 'aria-label'),
-    ...(button || href ? inside(own, 'img[alt],svg title,[aria-label]').slice(0, 9).map(e => get(e, 'alt') || get(e, 'aria-label') || e.textContent) : [])];
+    ...named.filter(e => !aside.includes(e)).map(word)];
   // What is chosen in a list says what the button beside it does.
   if (button && form && method === 'post') for (const e of seen) if (is(e, 'select') && e.selectedOptions[0]) names.push(e.selectedOptions[0].label);
   names = [...new Set(names.map(e => (e || '').normalize('NFKC').trim()).filter(Boolean).map(e => button || href ? e : e.slice(0, 300)))];
-  const asked = near(own, '[role=dialog],[role=alertdialog],dialog');
   const title = asked && (get(asked, 'aria-label') || (asked.getRootNode().getElementById(get(asked, 'aria-labelledby').split(' ')[0]) || asked.querySelector('h1,h2,h3,h4,h5,h6,[role=heading]') || {}).innerText || asked.innerText);
   let to = location.host;
   let place = '';
   try { if (form) { const all = new URL(said('action') || location.href, document.baseURI); to = all.host; place = all.href; } } catch { to = 'unknown'; }
   // A list has the same button in each row, and only the words around it say what it is for.
-  const words = e => (e.innerText || '').replace(/\s+/g, ' ').trim(), rest = e => [words(e), get(e, 'aria-label'), get(e, 'title')].join(' ');
+  const rest = e => [words(e), get(e, 'aria-label'), get(e, 'title')].join(' ');
   if (button && !key && inside(document, BUTTON).filter(e => rest(e) === rest(own)).length > 1) {
     let at = up(own);
     while (at && words(at).length <= words(own).length) at = up(at);
@@ -139,7 +151,7 @@ priv const SENDING_QUESTION: str = r#"(given) => {
   let mark = 7;
   for (const letter of JSON.stringify([method, place, get(sender, 'name'), sender.value, used.map(e => [get(e, 'name'), value(e)])])) mark = Math.imul(mark, 31) + letter.codePointAt(0) | 0;
   return {
-    site: location.host, to, act: names[0] || key || '', names, fields: filled, hidden: used.length - seen.length, link: !button && !!near(own, 'a[href]') && !bare && (!way || way.toLowerCase() === 'get'), submits, method,
+    site: location.host, to, act: names[0] || key || '', names, parts: aside.map(word), fields: filled, hidden: used.length - seen.length, link: !button && !!near(own, 'a[href]') && !bare && (!way || way.toLowerCase() === 'get'), submits, method,
     password: (submits || button) && seen.some(secret), search: texts.length > 0 && texts.every(finds), writes, about: (title || '').slice(0, 200), mark: String(mark),
   };
 }"#
@@ -214,6 +226,14 @@ priv fn has_act(text: str) -> bool {
 /// Whether the step sends a form, whatever is in it.
 pub fn Sending.goes_out(sending: Sending) -> bool { sending.submits && sending.method != "get" }
 
+/// These stand for a thing as often as for a deed, such as the change to another train.
+priv const THING_ACTS: [str; 1] = ["transfer"]
+
+priv fn names_thing(part: str) -> bool {
+    let words = letters_of(part)
+    THING_ACTS.any({ act => words.starts_with(act) })
+}
+
 /// Reading never asks: a link, and a form that only searches.
 pub fn needs_person(sending: Sending) -> bool {
     if sending.password { return true }
@@ -222,12 +242,12 @@ pub fn needs_person(sending: Sending) -> bool {
     // Such a form asks for a page, and the page's address says what for.
     if sending.submits && (sending.method == "get" && !sending.writes || sending.method == "script" && sending.search) { return false }
     for name in sending.names { if begins_with_act(name) || YES.contains("|${letters_of(name)}|") && has_act(sending.about) { return true } }
-    false
+    sending.parts.any({ part => begins_with_act(part) && !names_thing(part) })
 }
 
 /// What the page is asked about a step. `typed` and `key` are JSON.
 priv fn question_about(target: str, typed: str, key: str) -> str {
-    let script = quote(SENDING_QUESTION.replace("KEY;", "$key;").replace("TYPED,", "$typed,"))
+    let script = quote(SENDING_QUESTION.replace("KEY;", "$key;").replace("TYPED,", "$typed,").replace("ROW_LETTERS", "$DETAIL_ROW_LETTERS"))
     if target == "" { "{\"function\":$script}" } else { "{\"function\":$script,\"element\":\"the element\",\"target\":${quote(target)}}" }
 }
 
@@ -303,12 +323,14 @@ pub fn sending_of(answer: std.json.Value) -> Option<Sending> {
     }
     let act = text_at(answer, "act")
     let names: Vec<str> = [act.clone()]
-    if answer.get_view("names") is .Some(called) {
+    let parts: Vec<str> = []
+    for key in ["names", "parts"] {
+        let .Some(called) = answer.get_view(key) else { continue }
         for at in 0..called.len() {
             let .Some(name) = called.at_view(at) else { return .None }
             let words = (name.as_str() ?? "").clone()
             size += words.len()
-            names.push(words)
+            if key == "names" { names.push(words) } else { parts.push(words) }
         }
     }
     // What the page leaves out counts against the step.
@@ -316,7 +338,7 @@ pub fn sending_of(answer: std.json.Value) -> Option<Sending> {
     if size + act.len() > MAX_SENDING_BYTES { return .None }
     .Some(Sending {
         site: host_of("https://${text_at(answer, "site")}/"), to: host_of("https://${text_at(answer, "to")}/"), act, names, fields, hidden: number_at(answer, "hidden"), link: flag_at(answer, "link"), submits: flag_at(answer, "submits"),
-        method: std.text.ascii_lower_str(text_at(answer, "method")), password: flag_at(answer, "password"), search: flag_at(answer, "search"), writes, about: text_at(answer, "about"), mark: text_at(answer, "mark"),
+        method: std.text.ascii_lower_str(text_at(answer, "method")), password: flag_at(answer, "password"), search: flag_at(answer, "search"), writes, about: text_at(answer, "about"), mark: text_at(answer, "mark"), parts,
     })
 }
 

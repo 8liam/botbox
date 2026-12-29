@@ -83,9 +83,9 @@ priv const FINAL_SOURCE: str = "captcha-delivery.com/captcha"
 priv const FINAL_MARK: str = "&t=bv"
 
 /// Words that no page but a guard's has, on a page with little text.
-priv const PERSON_WORDS: [str; 9] = [
+priv const PERSON_WORDS: [str; 10] = [
     "select all squares", "made by a human", "press & hold", "press and hold", "verify you are human", "verify that you are human", "are you a robot", "unusual traffic",
-    "additional security check",
+    "additional security check", "solve the challenge below to continue",
 ]
 priv const BLOCKED_WORDS: [str; 6] = ["access denied", "request blocked", "you have been blocked", "you've been blocked", "request could not be satisfied", "blocked by our security service"]
 /// Words that an ordinary page could have too, in the languages of large shops. They count on a page

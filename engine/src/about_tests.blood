@@ -92,3 +92,35 @@ test "a long result of a script is cut to what fits, and a short one is not touc
     assert result_about(long, "zebra").starts_with("The zebra left")
     assert result_about(long, "") == long
 }
+
+test "the lowest prices name the thing and its shop" {
+    let link = "\u{e000}0\u{e001}"
+    let place = "\u{e002}/p/1\u{e003}"
+    assert told_thing("- $link Terra White Water Maker | $$84.00 | Amazon AU | Free shipping") == "$$84.00 Terra White Water Maker, Amazon AU"
+    assert told_thing("- Product details | $link Buds Bass (Blue) | $$59.50 | (was $$70.00) | desert.example") == "$$59.50 Buds Bass (Blue), desert.example"
+    assert told_thing("- \u{e000}1\u{e001} Save to list | $link Arden Kettle $place | $$20") == "$$20 Arden Kettle"
+    // What a single shop writes behind a price is no shop.
+    for rest in ["Free Delivery*", "SALE 30% OFF", "$$2.00 Off", "(286)", "4.8 stars", "\u{e000}1\u{e001} Add to cart", "12", "In stock"] { assert told_thing("- $link Arden Kettle | $$20 | $rest") == "$$20 Arden Kettle" }
+    assert told_thing("- $$5 Kettle in the sale") == "$$5 Kettle in the sale"
+    assert told_thing("- $link ${"Kettle ".repeat(100)} | $$20").len() < THING_NAME_BYTES + 10
+    // The same offer of two rows is told once.
+    let lines: Vec<(str, u64)> = [("- Lamp | $$1", 100), ("- Lamp | $$1", 100)]
+    for number in 2..12 { lines.push(("- Lamp $number | $$$number", number * 100)) }
+    let lowest = lowest_of(list_sheet(lines))
+    assert lowest[0].1 == "$$1 Lamp" && lowest[1].1 == "$$2 Lamp 2"
+}
+
+test "a row of links that all fit says nothing of more" {
+    let links: Vec<str> = ["Lamp number $number of the shop with a shade" for number in 0..20]
+    let row = std.text.join(links, " | ")
+    assert told_part(row, weighed([row.clone(), "Other"], "lamp")) == row
+}
+
+test "who asks for the ingredients hears the boxes below that heading" {
+    let boxes = "(8 boxes to tick: 2 cups plain flour; Pinch of salt; 1 large egg)"
+    let lines: Vec<(str, u64)> = [("## Ingredients", 0), ("Cups | Metric", 0), (boxes, 0), ("## Comments", 0), ("(9 boxes to tick: Red, Blue...)", 0)]
+    for number in 0..60 { lines.push(("A reader named $number says that these were a success on a Sunday", 0)) }
+    let nothing: (Vec<u64>, u64) = ([], 0)
+    let (chosen, _) = best_lines(list_sheet(lines), "ingredients", 800) ?? nothing
+    assert chosen.contains(2) && !chosen.contains(4)
+}

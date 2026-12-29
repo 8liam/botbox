@@ -144,3 +144,12 @@ test "a refused step is told as the word of the person" {
     assert said.contains("The person was asked to allow \"Find a journey\" and said no") && said.contains("Nothing is wrong with the page")
     assert not_allowed("", false).contains("this step and did not answer")
 }
+
+priv fn row_asks(parts: str) -> bool { asked("[\"10 h 33 min 632 Central 07:00 4h 14min 11:14 Book\"]", NOTHING, "", ["submits\":false,\"parts\":[$parts],\"x"]) }
+
+test "a row that opens its details asks nobody, and one with a deed in it does" {
+    for parts in ["\"Transfer to 632 train\",\"Booking Required\"", "\"Leaving in 10 hours\"", ""] { assert !row_asks(parts) }
+    for part in ["Book now", "Pay now", "Delete", "Send", "Publish", "Buy", "Transfer to 632 train\",\"Pay now"] { assert row_asks("\"$part\"") }
+    // Everywhere else the word still means money.
+    assert button("Transfer to Ada") && button("Transfer")
+}

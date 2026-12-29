@@ -29,6 +29,9 @@ test "a page that looks at the browser is checking" {
 test "a question for a person is a check" {
     assert standing("shop.example", 403, "", "", ["https://ct.captcha-delivery.com/c.js", "https://geo.captcha-delivery.com/captcha/?cid=1&t=fe"]) == .Check
     assert standing("turntable at Search", 202, PUZZLE, " ", []) == .Check
+    // A search that keeps its own head with links and a field above the question.
+    let search = Page { links: 5, buttons: 6, ..plain_page("lamp - Search", 200, "Skip to content Rewards Sign in One last step Please solve the challenge below to continue", "", []) }
+    assert standing_of(search) == .Check
     assert standing("", 403, "", "Additional security check is required", ["https://shop.example/_Incapsula_Resource?CWUDNSAI=9"]) == .Check
 }
 

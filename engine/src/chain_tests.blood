@@ -149,7 +149,7 @@ test "a choice in a field with suggestions types it and clicks what is offered" 
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let aim = "{\"paths\":[\"#b0\"],\"kinds\":[\"field\"]}"
         let offer = named(1).replace("#b0", "#o0").replace("BUTTON b0", "LI o0")
-        let pages = [named(1), aim.clone(), aim.clone(), offer, "{\"paths\":[\"#o0\"]}", button_words("Send", "[]").replace("Send", "Sydney"), page_words(200, 9000, "[]")]
+        let pages = [named(1), aim.clone(), aim.clone(), noticed("Send"), offer, "{\"paths\":[\"#o0\"]}", button_words("Sydney", "[]").replace("\"submits\":true", "\"submits\":false"), page_words(200, 9000, "[]")]
         let said = agent_hears(chain("{\"do\":\"choose\",\"on\":\"Send\",\"text\":\"Send\"}", ""), pages.to_vec(), [])?
         assert said.contains("clicked #o0")
     }
@@ -203,5 +203,44 @@ test "a choice that is not there is answered with what is" {
         let none = "{\"address\":\"https://shop.example/a\",\"title\":\"Shop\",\"length\":9000,\"lines\":[\"a\"],\"marks\":[],\"count\":0,\"offers\":[\"Shop AT\",\"Shop\\nDE\"]}"
         let said = agent_hears(chain("{\"do\":\"choose\",\"on\":\"Send\",\"text\":\"Austria\"}", ""), [named(1), aim.clone(), aim, none], [])?
         assert said.contains("Click one of these instead: ") && said.contains("Shop AT") && said.contains("Shop DE")
+    }
+}
+
+test "a click that opens a new tab goes on there" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let page = page_words(200, 9000, "[]")
+        let aim = "{\"paths\":[\"#b0\"]}"
+        // The small browser opens a tab for this element.
+        let opens = "{\"paths\":[\"#b0 new tab\"]}"
+        let steps = "{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"click\",\"on\":\"Send\"}"
+        let said = agent_hears(chain(steps, ""), [page.clone(), named(1), opens, button_words("Next", "[]").replace("true", "false"), page.clone()], [])?
+        assert said.contains("opened a new tab") && !said.contains("Open tabs")
+        let same = agent_hears(chain(steps, ""), [page.clone(), named(1), aim, button_words("Next", "[]").replace("true", "false"), page], [])?
+        assert !same.contains("opened a new tab")
+    }
+}
+
+test "the made-up step read reads the page" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(chain("{\"do\":\"read\"}", ""), [page_words(200, 9000, "[]")], [])?
+        assert said.contains("Arden Kettle") && !said.contains("Nothing was done")
+    }
+}
+
+/// A page with things that have prices, and what the desk finds at the end of it.
+priv fn list_words(first: u64) -> str {
+    let lines: Vec<str> = ["\"- Lamp ${first + at} | $$${first + at}\"" for at in 0..LEAST_PRICED]
+    let prices: Vec<str> = ["${(first + at) * 100}" for at in 0..LEAST_PRICED]
+    page_words(200, 9000, "[]").replace("\"\\ue0000\\ue001 Arden Kettle | $$20\"", std.text.join(lines, ",")).replace("\"marks\"", "\"prices\":[${std.text.join(prices, ",")}],\"marks\"")
+}
+
+test "a list goes on only when there is another page after the last one that was read" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let more = "{\"next\":\"https://shop.example/a?page=2\",\"more\":\"\",\"left\":\"1\"}"
+        let asked = chain("", ",\"more\":1")
+        let last = agent_hears(asked, [list_words(1), more.clone(), list_words(100), "{\"next\":\"\",\"more\":\"\",\"left\":\"0\"}"], [])?
+        assert last.contains("that is all of the list") && !last.contains("goes on after")
+        let goes = agent_hears(asked, [list_words(1), more.clone(), list_words(100), more], [])?
+        assert goes.contains("the list goes on after them")
     }
 }

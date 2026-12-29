@@ -4,6 +4,7 @@ namespace botbox
 /// As much of a page as the scripts ask for. `make` takes a tag, attributes, words and children.
 priv const SMALL_PAGE: str = r#"
   const fits = (one, whole) => {
+    if (whole.trim() === '*') return true;
     const [part, ...others] = whole.trim().split(':not(');
     if (others.some(other => fits(one, other.replace(/\)$/, '')))) return false;
     const found = part.match(/^([a-z]*)((?:\[[^\]]+\])*)$/i);
@@ -11,7 +12,7 @@ priv const SMALL_PAGE: str = r#"
   };
   const make = (tag, given = {}, words = '', children = []) => {
     const one = {
-      nodeType: 1, tagName: tag.toUpperCase(), id: given.id || '', children, parentElement: null, given,
+      nodeType: 1, classList: [], tagName: tag.toUpperCase(), id: given.id || '', children, parentElement: null, given,
       get innerText() { return [words, ...children.map(other => other.innerText)].filter(Boolean).join(' '); },
       get textContent() { return this.innerText; },
       getAttribute: name => name in given ? given[name] : null, hasAttribute: name => name in given,
@@ -20,12 +21,13 @@ priv const SMALL_PAGE: str = r#"
       checkVisibility: () => !('hidden' in given),
       contains: other => { for (; other; other = other.parentElement) if (other === one) return true; return false; },
       getRootNode: () => document,
+      querySelector: list => one.querySelectorAll(list)[0] || null,
       querySelectorAll: list => { const all = []; const walk = at => at.children.forEach(other => { if (list === '#' + other.id || other.matches(list)) all.push(other); walk(other); }); walk(one); return all; },
     };
     children.forEach(other => { other.parentElement = one; });
     return one;
   };
-  const getComputedStyle = one => ({ overflow: one.hasAttribute('tiny') ? 'hidden' : 'visible' });
+  const getComputedStyle = one => ({ overflow: one.hasAttribute('tiny') ? 'hidden' : 'visible', position: one.hasAttribute('over') ? 'absolute' : 'static' });
   const location = { href: 'https://shop.example/a' };
   const box = make('div', {}, '', [make('div', { role: 'combobox', id: 'kind' }, 'One way')]);
   const part = make('div', { id: 'part', inert: '' }, '', [make('input', { id: 'land', name: 'land' })]);
