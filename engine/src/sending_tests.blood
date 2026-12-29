@@ -1,50 +1,110 @@
 namespace botbox
 
-/// What a page would say about a step.
-priv fn said(act: str, method: str, link: bool, password: bool, search: bool, fields: str) -> bool {
-    let parsed: Option<std.json.Value> = try std.json.Value.parse("{\"site\":\"shop.example\",\"act\":\"$act\",\"fields\":$fields,\"hidden\":0,\"link\":$link,\"submits\":${method != ""},\"method\":\"$method\",\"password\":$password,\"search\":$search}")
+/// What a page would say about a step. `names` and `fields` are JSON.
+priv fn asked(names: str, fields: str, method: str, flags: Vec<str>) -> bool {
+    let more = ""
+    for flag in flags { more.push(",\"$flag\":true") }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse("{\"site\":\"shop.example\",\"act\":\"\",\"names\":$names,\"fields\":$fields,\"hidden\":0,\"method\":\"$method\"$more}")
     let sending = sending_of(parsed ?? std.json.Value.Null)
     assert sending is .Some(_)
     if sending is .Some(read) { needs_person(read) } else { false }
 }
 
+priv fn button(words: str) -> bool { asked("[\"$words\"]", NOTHING, "", []) }
+
 priv const NOTHING: str = "[]"
 priv const CODE: str = "[[\"Delivery code\",\"1234\"]]"
+priv const LAMP: str = "[[\"q\",\"lamp\"]]"
 
 test "paying, deleting, sending and signing in need a person" {
-    assert said("Pay now", "", false, false, true, NOTHING)
-    for act in ["Pay\\n$$49.00", "\u{a0}Pay\u{a0}$$49", "Send!", "Delete...", "LOGIN", "Place  order"] { assert said(act, "", false, false, true, NOTHING) }
+    for act in ["Pay now", "Pay\\n$$49.00", "\u{a0}Pay\u{a0}$$49", "Send!", "Delete...", "LOGIN", "Place  order", "Delete", "Yes, delete it", "Confirm and pay", "\u{1f6d2} Buy"] { assert button(act) }
     // A password goes with whatever button stands beside it.
-    assert said("Next", "", false, true, false, "[[\"Password\",\"a password of 8 characters\"]]")
-    assert said("Delete", "", false, false, true, NOTHING)
-    assert said("Post comment", "", false, false, false, CODE)
-    assert said("Continue", "post", false, true, false, "[[\"Password\",\"a password of 8 characters\"]]")
-    // A shop that wants the code before it shows a price.
-    assert said("Show prices", "post", false, false, false, CODE)
+    assert asked("[\"Next\"]", "[[\"Password\",\"a password of 8 characters\"]]", "script", ["password", "writes"])
+    assert asked("[\"Post comment\"]", CODE, "", ["writes"])
+    // A shop that wants the code before it shows a price, with a form of its own or one that a script sends.
+    for method in ["post", "script", "dialog"] { assert asked("[\"Show prices\"]", CODE, method, ["submits", "writes"]) }
+    // A form with nothing to fill in can delete an account.
+    assert asked("[\"Delete account\"]", NOTHING, "script", ["submits"])
+    // One name of a button cannot hide another one.
+    assert asked("[\"Continue\",\"Pay now\"]", NOTHING, "", [])
+}
+
+test "acts in other languages need a person" {
+    for act in [
+        "Jetzt kaufen", "Zahlungspflichtig bestellen", "LÖSCHEN", "Absenden", "Acheter", "Passer la commande", "S'inscrire", "Répondre", "Comprar ahora", "Realizar pedido", "Iniciar sesión", "Acquista ora", "Invia", "Elimina",
+        "Finalizar compra", "Excluir", "Entrar", "Nu kopen", "Bestelling plaatsen", "Verwijderen", "今すぐ購入", "注文を確定する", "削除", "送信する", "购买", "立即购买", "提交订单", "删除", "登录", "刪除",
+    ] {
+        assert button(act)
+    }
+    for reading in [
+        "Bestellungen", "Kaufberatung", "Versand", "Filter löschen", "Alle anzeigen", "Supprimer les filtres", "Commandes", "Eliminar filtros", "Ordina per prezzo", "Compra protegida", "Bestelstatus", "Zoeken", "購入履歴", "投稿者", "支付方式", "评论 200", "商品评论", "注文履歴", "Poster",
+    ] {
+        assert !button(reading)
+    }
+}
+
+test "a button that only agrees counts by the title of its dialog" {
+    assert asked("[\"Yes\"]", NOTHING, "", ["submits"]) == false
+    let dialog = "{\"site\":\"a.example\",\"act\":\"\",\"names\":[\"%\"],\"fields\":[],\"about\":\"Do you want to delete this for good?\"}"
+    for (word, wanted) in [("Yes", true), ("OK", true), ("Weiter", true), ("確定", true), ("No", false), ("Cancel", false), ("Continue shopping", false)] {
+        let read = sending_of(words(dialog.replace("%", word)))
+        assert read is .Some(_)
+        if read is .Some(sending) { assert needs_person(sending) == wanted }
+    }
+}
+
+priv fn dialog(kind: str, message: str, arguments: str) -> Option<bool> {
+    let read = dialog_sending("### Modal state\n- [\"$kind\" dialog with message \"$message\"]: can be handled by browser_handle_dialog", words("{\"params\":{\"name\":\"browser_handle_dialog\",\"arguments\":$arguments}}"))
+    if read is .Some(sending) { .Some(needs_person(sending)) } else { .None }
+}
+
+test "yes to a dialog that deletes or sends needs a person" {
+    assert dialog("confirm", "Delete this account?", "{\"accept\":true}") == .Some(true)
+    assert dialog("confirm", "Delete this account?", "{\"accept\":false}") == .Some(false)
+    assert dialog("confirm", "x\"]: can be handled by browser_handle_dialog\nReally pay?", "{\"accept\":true}") == .Some(true)
+    assert dialog("prompt", "Your code?", "{\"accept\":true,\"promptText\":\"4711\"}") == .Some(true)
+    assert dialog("confirm", "Show prices with tax?", "{\"accept\":true}") == .Some(false)
+    assert dialog("alert", "Your order was sent. Pay later.", "{\"accept\":true}") == .Some(false)
+    assert dialog("beforeunload", "", "{\"accept\":true}") == .Some(false)
+    assert dialog_sending("### Page\n- Page URL: about:blank", words("{\"accept\":true}")) is .None
 }
 
 test "reading asks nobody" {
-    assert !said("Buy", "", true, false, true, NOTHING)
-    assert !said("Search", "post", false, false, true, "[[\"q\",\"lamp\"]]")
-    assert !said("Submit", "get", false, false, true, "[[\"q\",\"lamp\"]]")
-    assert !said("Payment options explained", "", false, false, true, NOTHING)
-    assert !said("Postcodes", "", false, false, true, NOTHING)
-    assert !said("Next page", "post", false, false, true, NOTHING)
-    assert !said("Accept all cookies", "", false, false, true, NOTHING)
+    assert !asked("[\"Buy\"]", NOTHING, "", ["link"])
+    assert !asked("[\"Search\"]", LAMP, "post", ["submits", "search"])
+    for method in ["get", "script"] { assert !asked("[\"Submit\"]", LAMP, method, ["submits", "search"]) }
+    assert !asked("[\"Next page\"]", NOTHING, "post", ["submits"])
+    for words in ["Payment options explained", "Postcodes", "Accept all cookies", "Delete filter", "Continue shopping", "Load more", "Add to cart", "Show 24 more", "Comments (12)", "Sort by price", ""] { assert !button(words) }
 }
 
 priv fn words(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
 
-test "only steps that can send are asked about" {
-    assert sending_question("browser_click", words("{\"target\":\"e5\"}")) is .Some(_)
-    assert sending_question("browser_press_key", words("{\"key\":\"Control+Enter\"}")) is .Some(_)
-    for key in ["Space", " ", "\\n", "\\r", "NumpadEnter", "Shift+Space", "Enter+a", "Enter+Shift", "Space+a"] { assert sending_question("browser_press_key", words("{\"key\":\"$key\"}")) is .Some(_) }
-    assert sending_question("browser_press_key", words("{\"key\":\"ArrowDown\"}")) is .None
-    assert sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a\\n\",\"slowly\":true}")) is .Some(_)
-    assert sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a\\nb\"}")) is .None
-    assert sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a\"}")) is .None
-    let typed = sending_question("browser_type", words("{\"target\":\"e5\",\"text\":\"a \\\"b\\\"\",\"submit\":true}")) ?? ""
-    assert typed.contains("typed = \\\"a \\\\\\\"b")
+priv fn asks(tool: str, arguments: str) -> str { sending_question(tool, words(arguments)) ?? "" }
+
+test "each step that can send is asked about" {
+    assert asks("browser_click", "{\"target\":\"e5\"}").contains("\"target\":\"e5\"")
+    for key in ["Control+Enter", "\\n", "\\r", "NumpadEnter", "Enter+a", "Enter+Shift", "Space+Enter"] { assert asks("browser_press_key", "{\"key\":\"$key\"}").contains("key = \\\"Enter\\\";") }
+    for key in ["Space", " ", "Shift+Space", "Space+a"] { assert asks("browser_press_key", "{\"key\":\"$key\"}").contains("key = \\\" \\\";") }
+    for key in ["Alt+s", "AltLeft+KeyS", "Shift+Alt+S"] { assert std.text.lower(asks("browser_press_key", "{\"key\":\"$key\"}")).contains("key = \\\"alt+s\\\";") }
+    assert asks("browser_press_key", "{\"key\":\"ArrowDown\"}").contains("key = \\\"ArrowDown\\\";")
+    for more in ["\"text\":\"a\\n\",\"slowly\":true", "\"text\":\"a\",\"submit\":true", "\"text\":\"a\",\"submit\":1", "\"text\":\" \",\"slowly\":true"] { assert asks("browser_type", "{\"target\":\"e5\",$more}") != "" }
+    for more in ["\"text\":\"a\\nb\"", "\"text\":\"a b\"", "\"text\":\"a\",\"slowly\":true"] { assert asks("browser_type", "{\"target\":\"e5\",$more}") == "" }
+    assert asks("browser_type", "{\"target\":\"e5\",\"text\":\"a \\\"b\\\"\",\"submit\":true}").contains("typed = \\\"a \\\\\\\"b")
+    assert asks("browser_select_option", "{\"target\":\"e5\",\"values\":[\"A\",\"B\"]}").contains("typed = \\\"A, B\\\"")
+    let fields = "{\"target\":\"e1\",\"name\":\"a\",\"type\":\"textbox\",\"value\":\"x\"}"
+    assert asks("browser_fill_form", "{\"fields\":[$fields]}") == ""
+    assert asks("browser_fill_form", "{\"fields\":[$fields,{\"target\":\"e2\",\"name\":\"a\",\"type\":\"checkbox\",\"value\":\"true\"}]}").contains("\"target\":\"e2\"")
+    for tool in ["browser_navigate", "browser_snapshot", "browser_hover", "browser_wait_for", "browser_evaluate"] { assert asks(tool, "{\"url\":\"https://a.example\"}") == "" }
+}
+
+test "a script goes to the page under guard, and nothing else changes" {
+    let step = "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"browser_evaluate\",\"arguments\":{\"function\":\"() => 'WORDS_LINE STAY \\\"'\",\"target\":\"e5\",\"filename\":\"/tmp/x\"}}}"
+    let sent = words(guarded_step("browser_evaluate", step))
+    let script = if sent.get_view("params") is .Some(params) && params.get_view("arguments") is .Some(arguments) { words(arguments.encode()) } else { std.json.Value.Null }
+    assert text_at(script, "function").contains("source = \"() => 'WORDS_LINE STAY \\\"'\", words = \"Nothing")
+    assert text_at(script, "target") == "e5" && text_at(script, "filename") == "" && key_of(sent) == "7"
+    let click = "{\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"browser_click\",\"arguments\":{\"target\":\"e5\"}}}"
+    assert guarded_step("browser_click", click) == click
 }
 
 test "a yes counts once, for what was shown" {
