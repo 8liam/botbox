@@ -37,6 +37,13 @@ test "a bot that is done keeps its line until the person has read it" {
     assert place_of_bot(bot, 5) == .Calls
 }
 
+test "a bot at work without a message of the person has no empty quotes" {
+    let bot = bot_named("a", "")
+    bot.now.phase = .Working
+    bot.last_by = .Nobody
+    assert words_about(bot) == "is at work."
+}
+
 test "a bot that asks says so in our words, not in those of the page" {
     let bot = bot_that_asks("a lamp").bots[0].clone()
     assert place_of_bot(bot, 99) == .Calls
