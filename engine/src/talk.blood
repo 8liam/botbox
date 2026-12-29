@@ -11,6 +11,8 @@ priv struct Talk {
     room: str = ""
     /// The names of the last messages.
     known: Vec<str> = []
+    /// Marks of the agent programs whose signature was good.
+    signed: Vec<str> = []
 }
 
 /// How a run ended.
@@ -509,7 +511,9 @@ priv fn do_work(unready: Desk, codex: Codex, bot: Bot, work: Work, talk: std.syn
         meter.count(till, end.worth)?
         return end
     }
-    let desk = ready_desk(unready)?
+    let signed = std.sync.Mutex.with(talk) { mut now => now.signed.clone() }
+    let desk = ready_desk(unready, mut signed)?
+    std.sync.Mutex.with(talk) { mut now => now.signed = signed.clone() }
     let stand_in = desk.stand_in is .Some(_)
     let address = ""
     if !stand_in && prepare_plan(desk, bot, mut address)? is .Some(early) { return early }

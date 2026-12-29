@@ -249,17 +249,30 @@ pub fn talk_file(desk: Desk, talk: str) -> str { "${desk.home}/.claude/projects/
 pub fn person_home() -> str needs { std.sys.Env } { std.sys.Env.var_non_empty(HOME_VARIABLE) ?? "/var/empty" }
 
 /// The installed Claude Code, if it is the one that Anthropic signed.
-pub fn find_program(person: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } { find_signed(person, PROGRAM_PLACES.to_vec(), PROGRAM_SIGNATURE, "Claude Code as Anthropic signed it")? }
+pub fn find_program(person: str, mut signed: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } { find_signed(person, PROGRAM_PLACES.to_vec(), PROGRAM_SIGNATURE, "Claude Code as Anthropic signed it", mut signed)? }
+
+/// What changes with every change of a file. No program of the person can set the last one.
+priv fn file_mark(place: str) -> Option<str> needs { std.sys.Fs } {
+    let known: Option<std.sys.Stat> = try std.sys.Fs.stat(place)
+    if known is .Some(file) && file.kind == .File { .Some("$place ${file.dev} ${file.inode} ${file.len} ${file.modified.ns} ${file.changed.ns}") } else { .None }
+}
 
 /// The first program in these places that has this signature. Another one with its name is passed over.
-priv fn find_signed(person: str, places: Vec<str>, signature: str, what: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+/// The check reads all of the program and takes up to a second, so `signed` keeps the marks of those
+/// that passed, and one that has not changed since is not read again.
+priv fn find_signed(person: str, places: Vec<str>, signature: str, what: str, mut signed: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let other = ""
     for place in places {
         let found: Option<str> = try std.sys.Fs.resolve(if place.starts_with("/") { place.clone() } else { "$person/$place" })
         let .Some(program) = found else { continue }
         let there: Option<bool> = try std.sys.Fs.exists(program)
         if there != .Some(true) || !is_safe_path(program) { continue }
-        if works_here(["/usr/bin/codesign", "--verify", "-R$signature", program.clone()]) { return program }
+        let mark = file_mark(program)
+        if mark is .Some(known) && signed.contains("$signature $known") { return program }
+        if works_here(["/usr/bin/codesign", "--verify", "-R$signature", program.clone()]) {
+            if mark is .Some(known) { signed.push("$signature $known") }
+            return program
+        }
         other = program
     }
     fail Problem { text: if other == "" { "this Mac does not have $what" } else { "$other is not $what" } }
@@ -295,9 +308,9 @@ pub fn desk_of(bot: Bot, person: str, gate_port: u16, stand_in: Option<u16>) -> 
 
 /// Finds the program and gives the Bot its own empty folders. Done before each run: an update puts the
 /// program into another place, and a Mac without it can still have bots that use Codex.
-pub fn ready_desk(unready: Desk) -> Desk needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+pub fn ready_desk(unready: Desk, mut signed: Vec<str>) -> Desk needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     if !is_safe_path(unready.keychain) { fail Problem { text: "your home folder has a character that the sandbox cannot take" } }
-    let desk = Desk { program: find_program(unready.person)?, user: account_name()?, ..unready.clone() }
+    let desk = Desk { program: find_program(unready.person, mut signed)?, user: account_name()?, ..unready.clone() }
     // The sandbox keeps the program from making these itself.
     for one in [desk.clone(), limits_desk(desk)] {
         prepare_home(one.home, one.keychain)?
@@ -310,10 +323,11 @@ pub fn ready_desk(unready: Desk) -> Desk needs { std.sys.Fs, std.sys.Process } f
 /// sees nothing of it.
 pub fn sign_in(name: str) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Problem } {
     let person = person_home()
+    let signed: Vec<str> = []
     let words: Vec<str> = match name {
-        "claude" => [find_program(person)?, "auth", "login"]
+        "claude" => [find_program(person, mut signed)?, "auth", "login"]
         // The bots use the sign-in in the file of the person's home, wherever else Codex could keep it.
-        "codex" => ["/usr/bin/env", "-u", "CODEX_HOME", find_codex(person)?, "-c", "cli_auth_credentials_store=\"file\"", "login"]
+        "codex" => ["/usr/bin/env", "-u", "CODEX_HOME", find_codex(person, mut signed)?, "-c", "cli_auth_credentials_store=\"file\"", "login"]
         _ => fail Problem { text: "botbox sign-in [claude|codex]" }
     }
     let command = std.sys.argv_command(words)
