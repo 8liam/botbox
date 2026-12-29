@@ -9,6 +9,11 @@ priv const PIECE_LETTERS: u64 = 8
 /// it stays: an agent has to read `Password` beside a field and the name of a secret. The whole value is
 /// hidden also when it is such a word.
 priv const ORDINARY_WORDS: str = "|password|passwords|passwort|passcode|passwörter|kennwort|contraseña|username|user name|benutzer|benutzername|secret|account|security|sign in|welcome|"
+/// So many signs that stand alone, with so few bytes between two of them, can be a code.
+priv const LONE_ROW: u64 = 3
+priv const LONE_GAP: u64 = 6
+priv const HEADING_SIGN: str = "[level="
+priv const LONE_HIDDEN: str = "[hidden]"
 /// Parts of a message that say how to read it. A program would not understand it without them. What a
 /// page or a program says never stands in one of these, or in the name of a part.
 priv const FRAME_KEYS: [str; 7] = ["jsonrpc", "id", "type", "method", "progressToken", "requestId", "mimeType"]
@@ -32,6 +37,8 @@ pub struct Cover {
     begins: Vec<bool>
     /// The value could be a word or a number of any page, so in plain letters only a whole word is it.
     loose: bool
+    /// A code can stand in a page with each of its signs in a box of its own.
+    in_boxes: bool
     /// A name is hidden in an address too: it says who the person is, and few addresses hold it by chance.
     in_addresses: bool
 }
@@ -56,10 +63,13 @@ priv fn core_of(value: str, before: u64) -> str {
 
 /// Whether the bytes between are only a word that stands everywhere. A number or another sign beside it
 /// belongs to the value.
-priv fn is_ordinary(text: [u8], from: u64, to: u64) -> bool { ORDINARY_WORDS.contains("|${std.text.lower(std.text.from_utf8_lossy(text[from..to]).trim())}|") }
+priv fn is_ordinary(text: [u8], from: u64, to: u64) -> bool { is_listed(ORDINARY_WORDS, std.text.from_utf8_lossy(text[from..to])) }
+
+/// Whether this is one word of such a list, and not a piece of the list.
+priv fn is_listed(list: str, word: str) -> bool { !word.contains("|") && list.contains("|${std.text.lower(word.trim())}|") }
 
 /// Whether the whole value is a word that many pages have.
-priv fn is_everyday(value: str) -> bool { "$ORDINARY_WORDS$EVERYDAY_WORDS".contains("|${std.text.lower(value.trim())}|") }
+priv fn is_everyday(value: str) -> bool { is_listed(ORDINARY_WORDS, value) || is_listed(EVERYDAY_WORDS, value) }
 
 /// `whole` is for a value such as a name, of which a part can be an ordinary word.
 pub fn cover_of(name: str, value: str, whole: bool) -> Cover {
@@ -80,7 +90,7 @@ pub fn cover_of(name: str, value: str, whole: bool) -> Cover {
         if small >= 'a' && small <= 'z' { begins[small.to_u64() - 32] = true }
     }
     let loose = letters.len() < LEAST_CLEAR_LETTERS || is_everyday(value)
-    Cover { name: name.clone(), letters, length: value.len(), cores, hex, piece: if is_everyday(value) { 0 } else { piece }, begins, loose, in_addresses: whole }
+    Cover { name: name.clone(), letters, length: value.len(), cores, hex, piece: if is_everyday(value) { 0 } else { piece }, begins, loose, in_boxes: name.ends_with("/${SecretKind.Code.word()}"), in_addresses: whole }
 }
 
 /// `-` and `_` do in addresses what `+` and `/` do elsewhere.
@@ -357,6 +367,59 @@ pub fn Veil.cover(veil: Veil, text: str) -> str {
             at += 1
         }
     }
+    let covered = std.text.from_utf8_lossy(out)
+    if veil.covers.any({ one => one.in_boxes }) { without_lone_signs(covered) } else { covered }
+}
+
+/// Whether a letter or a digit stands there with no other beside it.
+priv fn is_lone(text: [u8], at: u64) -> bool { std.text.is_ascii_alnum(text[at]) && (at == 0 || !std.text.is_ascii_alnum(text[at - 1])) && (at + 1 == text.len() || !std.text.is_ascii_alnum(text[at + 1])) }
+
+priv fn is_quote(byte: u8) -> bool { byte == '"' || byte == '\'' || byte == '\\' }
+
+/// Whether a lone sign is all that a field, a line or a quote holds. The number in a label is not.
+priv fn is_whole_content(text: [u8], at: u64) -> bool {
+    let from = at
+    while from > 0 && is_quote(text[from - 1]) { from -= 1 }
+    let to = at + 1
+    while to < text.len() && is_quote(text[to]) { to += 1 }
+    if from < at && to > at + 1 { return true }
+    // The tree says of a heading how high it stands.
+    if from > 0 && text[from - 1] == '=' { return !(from >= HEADING_SIGN.len() && has_at(text, from - HEADING_SIGN.len(), std.bytes.of_str(HEADING_SIGN)) || is_in_address(text, at)) }
+    while to < text.len() && text[to] != '\n' { if std.text.is_ascii_alnum(text[to]) { return false } else { to += 1 } }
+    if from > 1 && text[from - 1] == ' ' && (text[from - 2] == ':' || text[from - 2] == '=') { return true }
+    while from > 0 && text[from - 1] != '\n' { if std.text.is_ascii_alnum(text[from - 1]) { return false } else { from -= 1 } }
+    true
+}
+
+/// The text without signs that could each be one of a code. Which signs the code has is not looked at, for
+/// what stays would tell.
+priv fn without_lone_signs(text: str) -> str {
+    let bytes: [u8] = text
+    let hidden: Vec<u64> = []
+    let row: Vec<u64> = []
+    for at in 0..bytes.len() {
+        if !std.text.is_ascii_alnum(bytes[at]) { continue }
+        let lone = is_lone(bytes, at)
+        if !lone || !row.is_empty() && at - row[row.len() - 1] > LONE_GAP {
+            if row.len() >= LONE_ROW { for one in row { hidden.push(one) } }
+            row = []
+        }
+        if !lone { continue }
+        row.push(at)
+        if is_whole_content(bytes, at) { hidden.push(at) }
+    }
+    if row.len() >= LONE_ROW { for one in row { hidden.push(one) } }
+    if hidden.is_empty() { return text.clone() }
+    hidden.sort()
+    let out = std.bytes.Bytes.new()
+    let from: u64 = 0
+    for at in hidden {
+        if at < from { continue }
+        out.push_bytes(bytes[from..at])
+        out.push_str(LONE_HIDDEN)
+        from = at + 1
+    }
+    out.push_bytes(bytes[from..])
     std.text.from_utf8_lossy(out)
 }
 

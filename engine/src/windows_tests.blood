@@ -98,6 +98,14 @@ test "a no holds until the person writes again" {
     assert !may_ask_anew(asks, "secret a.example login", T + 5, MOST_ASKS, T + 7)
 }
 
+test "a no to one secret counts for every ask that holds it" {
+    let asks = std.sync.Mutex.new<Vec<Ask>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move asks) }
+    assert may_ask_anew(asks, secret_ask(["a.example/password"]), 0, MOST_ASKS, T)
+    assert was_asked_for(asks, ["a.example/username", "a.example/password"], 0)
+    assert !was_asked_for(asks, ["a.example/username", "a.example/password"], T + 5) && !was_asked_for(asks, ["b.example/password"], 0)
+}
+
 test "a closed site is asked for a few times in an hour at most" {
     let asks = std.sync.Mutex.new<Vec<Ask>>([])
     defer { let _ = std.sync.Mutex.into_inner(move asks) }

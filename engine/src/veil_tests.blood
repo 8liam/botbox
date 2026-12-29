@@ -171,3 +171,21 @@ test "the person's own card keeps everyday words and their name, and no long pas
     assert veil.cover("Sign in as clara for the spring sale") == "Sign in as clara for the spring sale"
     assert veil.cover("It is made-up-Pa55word") == "It is [hidden c]"
 }
+
+test "a code cannot be read sign by sign out of its boxes" {
+    let veil = Veil { covers: [cover_of("shop.example/code", "482913", false)] }
+    let signs = "482913"
+    for (before, after) in [("[r12] field \"Digit 1\" = \"", "\""), ("- textbox \"Digit 1\" [ref=e12]: \"", "\""), ("  - textbox [ref=f1e6]: ", ""), ("- ", ""), ("", ""), ("d1=", "&x=yes"), ("{\\\"d1\\\":\\\"", "\\\"}")] {
+        let lines = [veil.cover("$before${signs[at..at + 1]}$after") for at in 0..signs.len()]
+        // The same for every sign, so nothing says which one it was.
+        for line in lines { assert line == lines[0] && line.contains("[hidden]") }
+    }
+    for text in ["4 8 2 9 1 3", "4\n8\n2\n9\n1\n3", "4 | 8 | 2", "[\"4\",\"8\",\"2\"]", "4, 8, 2"] { for at in 0..signs.len() { assert !veil.cover("Code: $text sent").contains(signs[at..at + 1]) } }
+    // What else a page says stays.
+    for text in ["Step 1 of 2 was not done. 3 items, $12 each", "[r4] Digit 1 <https://shop.example/a?page=2>", "[r12] field \"Digit 1\" = \"filled\"", "- heading \"Verify\" [level=2] [ref=e8]"] { assert veil.cover(text) == text }
+    assert veil_with("482913").cover("= \"4\"") == "= \"4\""
+}
+
+test "a password with the sign between listed words is no listed word" {
+    assert veil_with("football|baseball").hides("xfootball|baseballx")
+}

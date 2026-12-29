@@ -335,7 +335,7 @@ pub const CODE_LIFE_NS: u64 = 600 * SECOND_NS
 /// Hosts that a card offers to open, and how long ago the machine can have asked for them.
 pub const MOST_WANTED_HOSTS: u64 = 12
 /// Chrome asks for these by itself, and no sign-in needs them.
-pub const CHROME_OWN: [str; 4] = ["content-autofill.googleapis.com", "passwordsleakcheck-pa.googleapis.com", "update.googleapis.com", "optimizationguide-pa.googleapis.com"]
+pub const CHROME_OWN: [str; 5] = ["accounts.google.com", "content-autofill.googleapis.com", "passwordsleakcheck-pa.googleapis.com", "update.googleapis.com", "optimizationguide-pa.googleapis.com"]
 pub const WANTED_SPAN_NS: i64 = 600 * 1_000_000_000
 pub const LOG_TAIL_BYTES: u64 = 65536
 /// Hosts that count visitors or show advertising. A card does not offer them, and no sign-in fails without them.
@@ -701,3 +701,11 @@ pub const MOST_APP_CHOICES: u64 = 30
 pub const MEANT_RANK: u64 = 2
 /// The parts of one field that a person sees before a step in an app, in letters.
 pub const MOST_APP_FIELD: u64 = 4_000
+
+/// Under a country, many owners have names below these, such as `co.uk`.
+pub const SHARED_LABELS: [str; 14] = ["co", "com", "net", "org", "gov", "edu", "ac", "or", "ne", "go", "gob", "gouv", "id", "asn"]
+/// Services under whose names anybody can have a site.
+pub const SHARED_ENDS: [str; 16] = [
+    "github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "web.app", "firebaseapp.com", "herokuapp.com", "onrender.com",
+    "fly.dev", "cloudfront.net", "amazonaws.com", "azurewebsites.net", "blogspot.com", "myshopify.com",
+]

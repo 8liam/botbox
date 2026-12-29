@@ -77,6 +77,16 @@ pub fn may_ask_anew(asks: std.sync.Mutex<Vec<Ask>>, site: str, heard: u64, most:
 /// Whether the person was asked about this since they wrote last.
 pub fn was_asked(asks: std.sync.Mutex<Vec<Ask>>, site: str, heard: u64) -> bool { std.sync.Mutex.with(asks) { mut all => all.any({ ask => ask.site == site && ask.at >= heard }) } }
 
+/// Whether the person was asked for any of these secrets since they wrote last, alone or with others.
+pub fn was_asked_for(asks: std.sync.Mutex<Vec<Ask>>, names: Vec<str>, heard: u64) -> bool {
+    std.sync.Mutex.with(asks) { mut all => all.any({ ask => ask.at >= heard && ask.site.starts_with("$SECRET_ASK ") && ask.site.split(" ").any({ word => names.contains(word) }) }) }
+}
+
+/// How an ask for these secrets is kept.
+pub fn secret_ask(names: Vec<str>) -> str { "$SECRET_ASK ${std.text.join(names, " ")}" }
+
+priv const SECRET_ASK: str = "secret"
+
 /// Lets a person be asked about this again.
 pub fn forget_ask(asks: std.sync.Mutex<Vec<Ask>>, site: str) {
     std.sync.Mutex.with(asks) { mut all => all = [ask.clone() for ask in all if ask.site != site] }

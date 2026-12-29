@@ -218,7 +218,8 @@ priv fn keep_values(vault: std.sync.Mutex<Vault>, card: Card, answer: std.json.V
 priv fn open_card_site(vault: std.sync.Mutex<Vault>, card: Card) needs { std.sys.Fs } fails { Problem } {
     let folder = std.sync.Mutex.with(vault) { mut all => all.folder.clone() }
     let .Some(host) = secret_site(card.site) else { fail Problem { text: "that is no public name" } }
-    open_only(folder, [host])?
+    // The person can have opened it, or the whole web, while the card was there.
+    if !is_open_site(folder, host) { open_only(folder, [host])? }
 }
 
 /// The person's answer to a card. False when it did not count, and then the card stays.

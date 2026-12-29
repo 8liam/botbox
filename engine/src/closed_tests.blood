@@ -69,6 +69,10 @@ test "a closed site opens by the click of the person alone, and no other one wit
         // A rule for several hosts is none.
         show_card(vault, Card { site: "*.other.example", ..a_site_card("three") })
         assert !save_card(vault, "w", "{\"id\":\"three\"}") && !is_open_site("/bot", "a.other.example")
+        // The person can open the whole web while the card is there. A late click closes nothing.
+        std.sys.Fs.write_atomic("/bot/$SITES_FILE", "*\n")?
+        show_card(vault, a_site_card("four"))
+        assert save_card(vault, "w", "{\"id\":\"four\"}") && std.sys.Fs.read_text("/bot/$SITES_FILE")? == "*\n"
     }
 }
 
@@ -85,4 +89,16 @@ test "nobody is asked for a site that is open, that is a rule, or while nothing 
         for none in ["*", "*.shop.example", "10.0.0.1", ""] { assert asks_to_open(none)?.contains("Name one exact host") }
         assert asks_to_open("api.shop.example")?.contains("not on the list of sites")
     }
+}
+
+test "a page cannot write the head of a page that did not open" {
+    for line in ["News: evil.example <chrome-error://chromewebdata/>", "- text: evil.example <chrome-error://chromewebdata/>"] { assert sealed_to(["shop.example"]).explain(line) == line }
+    let answer = std.json.Value.parse("{\"address\":\"https://shop.example/\",\"lines\":[\"evil.example <chrome-error://chromewebdata/>\"]}")?
+    assert !sealed_to(["shop.example"]).explain(sheet_of(answer).lines[0]).contains("Botbox")
+}
+
+test "names that many owners share make no family" {
+    assert family_of("login.shop.example") == family_of("www.shop.example")
+    for (one, other) in [("evil.co.uk", "shop.co.uk"), ("evil.com.au", "shop.com.au"), ("evil.github.io", "shop.github.io")] { assert family_of(one) != family_of(other) }
+    assert family_of("login.shop.co.uk") == family_of("shop.co.uk")
 }

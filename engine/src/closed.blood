@@ -34,8 +34,10 @@ priv fn closed_words(host: str, sealed: bool) -> str {
 priv fn host_of_no_page(line: str) -> Option<str> {
     if !line.ends_with(NO_PAGE) { return .None }
     let head = line[..line.len() - NO_PAGE.len()].clone()
+    // Chrome's title is the host and nothing else. What a page writes before these words is no name.
     let words = head.split(" ")
-    secret_site(words[words.len() - 1])
+    if words.len() == 1 { return secret_site(head) }
+    if words.len() == 3 && words[0] == "==" && words[1].ends_with(".") { secret_site(words[2]) } else { .None }
 }
 
 /// A text of the desk with the true reason in the place of Chrome's.
