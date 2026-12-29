@@ -121,12 +121,13 @@ fn draw_old_talks(app: App, width: f32, mut v: ui.View<Msg>) {
     }
 }
 
-/// How a price watch stands, in a few words. The page does not say in which currency its prices are.
+/// How a price watch stands, in a few words.
 fn watch_words(watch: botbox.bots.Watch, now: i64, ahead: i64) -> str {
     let next = if watch.next <= now { "looks now" } else { "looks ${back_words(.Some(watch.next), now, ahead)}" }
     if watch.failures > 0 { return "${watch.failures} failed, $next" }
     if watch.known == 0 { return "New, $next" }
-    "${watch.known} ${if watch.known == 1 { "offer" } else { "offers" }} from ${watch.lowest / 100}.${watch.lowest % 100 / 10}${watch.lowest % 10}, $next"
+    let currency = if watch.currency == "" { "" } else { " ${botbox.bots.plain(watch.currency)}" }
+    "${watch.known} ${if watch.known == 1 { "offer" } else { "offers" }} from ${watch.lowest / 100}.${watch.lowest % 100 / 10}${watch.lowest % 10}$currency, $next"
 }
 
 /// Dollars and cents, rounded down.

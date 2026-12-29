@@ -114,6 +114,8 @@ test "names of price watches, money and the plan" {
     assert plan_words(plan) == "5 h 23%, week 4%"
     let watch = botbox.bots.Watch { name: "a", address: "https://shop.example/", next: 7_200, failures: 0, known: 3, lowest: 1_840 }
     assert watch_words(watch, 0, 0) == "3 offers from 18.40, looks at 2:00"
+    watch.currency = "GBP"
+    assert watch_words(watch, 0, 0) == "3 offers from 18.40 GBP, looks at 2:00"
 }
 
 test "files that cannot be read are not the same as no bots" {

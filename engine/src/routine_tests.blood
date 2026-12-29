@@ -15,6 +15,15 @@ test "a routine survives its file" {
     for wrong in ["", "{}", "{\"address\":\"file:///etc\",\"rest\":900,\"seen\":[]}", "{\"address\":\"https://a.example\",\"rest\":0,\"seen\":[]}"] { assert routine_in(wrong) is .None }
 }
 
+test "a price watch keeps its currency when there is only one" {
+    let kept = Routine { currency: "GBP", ..routine_with(900, 5) }
+    assert routine_in(routine_text(kept)) is .Some(read) && read.currency == "GBP"
+    assert currency_of([]) == ""
+    let pounds = Thing { currency: "GBP", ..thing("Lamp", 100) }
+    assert currency_of([pounds.clone(), pounds.clone()]) == "GBP"
+    assert currency_of([pounds, Thing { currency: "EUR", ..thing("Desk", 100) }]) == ""
+}
+
 test "missed looks become one" {
     assert !is_due(routine_with(900, 1000), 999)
     assert is_due(routine_with(900, 1000), 1000)
