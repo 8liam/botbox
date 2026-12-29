@@ -45,7 +45,10 @@ priv struct Paint {
 pub fn button<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, button: Button, move msg: Msg) {
     let paint = button_paint(kit.colors(), button.kind)
     let off = button.disabled || button.busy
-    let opacity: f32 = if off { DISABLED_OPACITY } else { 1.0 }
+    // The black one would stay the strongest thing on the page, and its word could not be read.
+    let grey = off && button.kind == .Primary
+    if grey { paint = Paint { fill: kit.colors().raised_hover, border: kit.colors().raised_hover, text: kit.colors().dim, ..paint } }
+    let opacity: f32 = if off && !grey { DISABLED_OPACITY } else { 1.0 }
     let (height, pad) = button_measures(button.size)
     let style = v.style(ui.Style {
         radius: botbox.theme.RADIUS
