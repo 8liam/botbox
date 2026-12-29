@@ -2,9 +2,11 @@
 namespace botbox
 
 fn save_picture(request: PictureRequest)
-    needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks }
+    needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, std.tasks.Tasks }
     fails { WindowFailed } {
     let home = try { botbox.bots.find_home()? } catch { trouble => fail WindowFailed { reason: trouble.text.clone() } }
+    // The files about the other Macs belong to the window that may be open now.
+    home.leave_others()
     let viewer = new_viewer()?
     let wish = std.sync.Mutex.new(botbox.bots.Wish {})
     defer { let _ = std.sync.Mutex.into_inner(move wish) }

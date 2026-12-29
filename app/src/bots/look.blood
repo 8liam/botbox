@@ -7,8 +7,23 @@ pub service Bell {
     fn ring()
 }
 
+/// Without a window on the screen nothing has to be woken.
+pub layer Silent: Bell { fn ring() {} }
+
+/// Hears of each order, before and after it is carried out.
+pub service Tally {
+    fn begins()
+    /// `why` it went wrong. Empty when all is well.
+    fn ends(why: str)
+}
+
+pub layer Uncounted: Tally {
+    fn begins() {}
+    fn ends(_why: str) {}
+}
+
 /// What the window shows, so that only this is looked up.
-@derive(Eq)
+@derive(Eq, std.Json)
 pub struct Wish {
     /// The open bot or group. Empty when none is.
     pub bot: str = ""
@@ -23,12 +38,14 @@ pub struct Wish {
     pub control: bool = false
     /// The form of a bot is open, which says whose plan a bot can use.
     pub plans: bool = false
+    /// The Mac that the bot in the form is for. Empty for this one.
+    pub plans_on: str = ""
     /// The person looks at something else, so what is new may take a moment longer.
     pub away: bool = false
 }
 
 /// Something the person does.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub enum Order {
     /// Makes the machine that new bots are copies of, or tries that again.
     SetUp
@@ -70,10 +87,14 @@ pub enum Order {
     Give { id: str, browser: str }
     /// The person's answer to the card with this ID: a value for each of its fields, and the hosts that
     /// open with it.
-    SaveSecret { id: str, browser: str, card: str, values: Vec<(str, Typed)>, keep: bool, sites: Vec<str> }
+    SaveSecret { id: str, browser: str, card: str, values: Vec<Filled>, keep: bool, sites: Vec<str> }
     NoSecret { id: str, browser: str, card: str }
     /// Deletes a password of a bot, by its name.
     DropSecret { id: str, name: str }
+    /// Brings a file of a bot from another Mac to this one.
+    Fetch { id: str, file: GivenFile }
+    /// Whether this Mac and the person's others reach each other.
+    Linked { on: bool }
 }
 
 /// What the engine says when it does not put a talk away.
@@ -87,7 +108,7 @@ priv const NOT_TAKEN: str = "It was not saved. The bot does not ask any more, or
 pub const NOT_ALL_SITES: str = "This bot has a password or a code, so it cannot open every site. Name the sites, or delete what it has first."
 
 /// Whether the files of the bots can be read. macOS asks the person first when they are on another drive.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub enum Reach {
     /// Nobody has looked yet, or macOS still waits for an answer.
     Unknown
@@ -96,8 +117,43 @@ pub enum Reach {
     Locked { why: str }
 }
 
+/// How it stands with another Mac of the person.
+@derive(Copy, Eq, Show, std.Json)
+pub enum Contact {
+    /// Nobody knows yet.
+    Calling
+    Here
+    /// It sleeps, or is not on the internet.
+    Off
+    /// It is on, and no Botbox answers there.
+    Silent
+    /// It has another version of Botbox.
+    OtherVersion
+    /// It cannot call this Mac back, so it cannot be sure whom it talks to.
+    NoWayBack
+}
+
+/// Another Mac of the person.
+@derive(Eq, Show, std.Json)
+pub struct Device {
+    pub id: str
+    pub name: str
+    pub contact: Contact
+    /// What a new bot there can work with.
+    pub setup: Setup = .Needed
+    pub services: Vec<Service> = []
+    pub signed_out: Vec<Service> = []
+}
+
+/// A file of a bot on another Mac that is here now.
+@derive(Eq, Show, std.Json)
+pub struct Fetched {
+    pub path: str
+    pub name: str
+}
+
 /// One look at everything.
-@derive(Eq)
+@derive(Eq, std.Json)
 pub struct Seen {
     pub bots: Vec<Bot>
     pub groups: Vec<Group> = []
@@ -124,12 +180,21 @@ pub struct Seen {
     pub outdated: bool = false
     /// How many seconds the clock on this Mac is ahead of universal time.
     pub ahead: i64 = 0
+    /// How many orders were carried out so far.
+    pub done: u64 = 0
     /// Something that did not work.
     pub trouble: str = ""
     /// Messages that could not be written down, each with its bot or group.
-    pub unsaid: Vec<(str, str)> = []
+    pub unsaid: Vec<Draft> = []
     /// What could not be created, for its form.
     pub unmade: Option<Order> = .None
+    /// The person's other Macs.
+    pub devices: Vec<Device> = []
+    /// Whether this Mac and the others are to reach each other. None when this app cannot do it.
+    pub linked: Option<bool> = .None
+    /// Why they do not, although they should. Empty when all is well.
+    pub link_trouble: str = ""
+    pub fetched: Option<Fetched> = .None
 }
 
 /// The files of a talk only grow, so they are read again when their length has changed.
@@ -157,11 +222,12 @@ priv fn new_message_name() -> str needs { std.sys.Clock } { "${std.sys.Clock.wal
 
 /// Looks and obeys until the channel is closed.
 pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.sync.Channel<Order>, seen: std.sync.Channel<Seen>)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, Bell } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, Bell, Tally } {
     let known: Vec<Known> = []
     let shown: Option<Seen> = .None
     let last_look: u64 = 0
     let last_status: u64 = 0
+    let carried: u64 = 0
     let signed_out: Vec<Service> = []
     let zone = own_zone()
     renew_login(home)
@@ -169,14 +235,17 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
     let away = false
     loop {
         let trouble = ""
-        let unsaid: Vec<(str, str)> = []
+        let unsaid: Vec<Draft> = []
         let unmade: Option<Order> = .None
         match orders.recv_timeout(if away { AWAY_PAUSE_NS } else { LOOK_PAUSE_NS }) {
             .Ok(order) => {
+                Tally.begins()
                 let done: Result<(), Trouble> = try obey(home, viewer, order)
+                carried += 1
+                Tally.ends(if done is .Err(wrong) { wrong.text.clone() } else { "" })
                 if done is .Err(wrong) {
                     trouble = wrong.text.clone()
-                    if order is .Say { id, text } { unsaid.push((id.clone(), text.clone())) }
+                    if order is .Say { id, text } { unsaid.push(Draft { id: id.clone(), text: text.clone() }) }
                     if order is .Create { .. } | .Gather { .. } { unmade = .Some(order.clone()) }
                 }
                 // The hand has to feel light, so looking has to wait for a while.
@@ -195,6 +264,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
         }
         if !now.plans { last_status = 0 }
         look.signed_out = signed_out.clone()
+        look.done = carried
         look.trouble = trouble
         look.unsaid = unsaid
         look.unmade = unmade
@@ -538,6 +608,9 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             }
             .NoSecret { id, browser, card } => { let _ = act_on(home.bot(id), viewer, "no_secret", browser, card) }
             .DropSecret { id, name } => ask_engine(home, id, ["secret", "remove", name.clone()])?
+            // A file of a bot on this Mac is here already.
+            .Fetch { .. } => {}
+            .Linked(on) => if on { if is_alone(home) { std.sys.Fs.remove("${home.folder}/$ALONE_FILE")? } } else { std.sys.Fs.write_atomic("${home.folder}/$ALONE_FILE", "")? }
         }
     } catch {
         std.sys.IoError { kind, path } => fail Trouble { text: why_not_saved(kind, path) }
@@ -558,7 +631,8 @@ pub fn hold_control(home: Home, viewer: str, wish: std.sync.Mutex<Wish>) needs {
     let held = ""
     while !std.tasks.scope_cancelled() {
         let now = std.sync.Mutex.with(wish) { mut wanted => wanted.clone() }
-        if now.control && now.browser != "" {
+        // Another Mac looks after its own.
+        if now.control && now.browser != "" && device_of(now.bot) == "" {
             let kept = act_on(home.bot(now.bot), viewer, if held == now.browser { "renew" } else { "take" }, now.browser, "")
             held = if kept { now.browser.clone() } else { "" }
             if !kept { std.sync.Mutex.with(wish) { mut wanted => if wanted == now { wanted.control = false } } }

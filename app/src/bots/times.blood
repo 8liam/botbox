@@ -3,7 +3,7 @@
 // limits.
 namespace botbox.bots
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Timed {
     /// Of its file, without the ending. Empty for one that does not exist yet.
     pub name: str = ""

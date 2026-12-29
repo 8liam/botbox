@@ -1,0 +1,140 @@
+// The person's other Macs in the window: which bot is on which, where a new bot can be, and the part of
+// the settings about them.
+namespace botbox
+
+const OTHER_MACS: str = "Your other Macs"
+const OTHER_MACS_HELP: str = "Macs on your tailnet that run Botbox find each other by themselves. Each one shows the bots of all of them, and you can use every bot from any Mac. Both Macs have to be on and signed in to Tailscale as you."
+const NO_OTHER_MACS: str = "No other Mac of yours is on this tailnet yet."
+const RUNS_ON: str = "Runs on"
+const RUNS_ON_HELP: str = "The bot stays on that Mac and works while it is on. You can use it from here."
+const THIS_MAC: str = "This Mac"
+const NOT_KNOWN: str = "Not known now"
+const ONE_MAC: str = "The bots of a group have to be on the same Mac."
+const ALLOW_LINK: str = "Allow"
+
+fn App.device(app: App, id: str) -> Option<botbox.bots.Device> { if app.seen.devices.find({ one => one.id == id }) is .Some(device) { .Some(device.clone()) } else { .None } }
+
+/// The name of the Mac that a bot or a group is on. Empty for this one.
+fn App.mac_of(app: App, id: str) -> str {
+    let device = botbox.bots.device_of(id)
+    if device == "" { "" } else if app.device(device) is .Some(found) { found.name.clone() } else { ANOTHER_MAC }
+}
+
+priv const ANOTHER_MAC: str = "another Mac"
+
+/// Whether the Mac of this bot or group answers. This one always does.
+fn App.can_reach(app: App, id: str) -> bool {
+    let device = botbox.bots.device_of(id)
+    device == "" || app.device(device) is .Some(found) && found.contact == .Here
+}
+
+/// After the name of the bot and its Mac.
+const CUT_OFF: str = "cannot be reached now."
+const LOST_DETAIL: str = "Its chat is on that Mac and comes back as soon as the Mac is on and connected to Tailscale."
+
+fn out_of_reach(mac: str) -> str { "$mac cannot be reached now." }
+
+/// The name of a bot in a sentence. Two Macs can have a bot with the same name.
+fn App.called(app: App, bot: botbox.bots.Bot) -> str {
+    let mac = app.mac_of(bot.id)
+    if mac != "" && app.seen.bots.any({ one => one.id != bot.id && one.name == bot.name }) { "${bot.name} on $mac" } else { bot.name.clone() }
+}
+
+/// The sentence about bots whose Macs cannot be reached, one part for each Mac.
+fn App.lost_words(app: App, bots: Vec<botbox.bots.Bot>) -> Vec<Phrase> {
+    let parts: Vec<Phrase> = []
+    for device in app.seen.devices {
+        let names = [Phrase.Name { id: bot.id.clone(), name: bot.name.clone() } for bot in bots if botbox.bots.device_of(bot.id) == device.id]
+        if names.is_empty() { continue }
+        if !parts.is_empty() { parts.push(.Words { text: " " }) }
+        parts.append_cloned(joined(names))
+        parts.push(.Words { text: "${if names.len() > 1 { " are" } else { " is" }} on ${device.name}, which cannot be reached now." })
+    }
+    parts
+}
+
+// Where a new bot can be.
+
+/// This Mac first, then the others that can take a new bot.
+fn App.hosts(app: App) -> Vec<(str, str)> {
+    let hosts: Vec<(str, str)> = [("", THIS_MAC.clone())]
+    for device in app.seen.devices { if device.contact == .Here && device.setup == .Ready { hosts.push((device.id.clone(), device.name.clone())) } }
+    hosts
+}
+
+/// The Mac that the form begins with: this one, unless only another one is set up for bots.
+fn App.usual_host(app: App) -> str {
+    let hosts = app.hosts()
+    if app.seen.setup is .Needed && hosts.len() > 1 { hosts[1].0.clone() } else { "" }
+}
+
+/// The Mac that the open form is about.
+fn App.form_host(app: App) -> str { if app.page == .New { app.on.clone() } else { botbox.bots.device_of(app.open) } }
+
+fn App.setup_there(app: App) -> botbox.bots.Setup { if app.on == "" { app.seen.setup.clone() } else if app.device(app.on) is .Some(device) { device.setup.clone() } else { .Needed } }
+
+fn App.services_there(app: App) -> Vec<botbox.bots.Service> { if app.device(app.form_host()) is .Some(device) { device.services.clone() } else { app.seen.services.clone() } }
+
+fn App.signed_out_there(app: App) -> Vec<botbox.bots.Service> { if app.device(app.form_host()) is .Some(device) { device.signed_out.clone() } else { app.seen.signed_out.clone() } }
+
+/// The chosen Mac can go away while the form is open. Then it is this one again, and what was typed stays.
+fn App.settle_host(mut app: App) {
+    if app.page != .New { return }
+    if app.on != "" && !app.hosts().any({ host => host.0 == app.on }) { app.on = "" }
+    // Nobody has chosen yet, and a Mac that is ready has just been found.
+    if !app.has_chosen_host && app.on == "" && app.usual_host() != "" { app.choose_host(app.usual_host()) }
+}
+
+fn App.choose_host(mut app: App, id: str) {
+    app.on = id.clone()
+    if !app.services_there().contains(botbox.bots.service_of(MODELS[app.model])) { app.model = first_model(app.services_there()) }
+}
+
+/// On the page for a new bot, when there is a choice.
+fn draw_host_choice(app: App, mut v: ui.View<Msg>) {
+    let hosts = app.hosts()
+    if hosts.len() < 2 { return }
+    v.col("host", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
+        botbox.widgets.field_label(mut v, app.kit, "label", RUNS_ON)
+        botbox.widgets.segments(mut v, app.kit, "macs", [name.clone() for (_, name) in hosts], hosts.find_index({ host => host.0 == app.on }) ?? 0) { at => .Host { id: hosts[at].0.clone() } }
+        if app.on != "" { botbox.widgets.paragraph(mut v, app.kit, "help", RUNS_ON_HELP, botbox.widgets.Line { text: .Small, color: app.kit.colors().dim }) }
+    }
+}
+
+/// Signing in happens on the Mac where the bot runs, and only there.
+fn sign_in_words(service: botbox.bots.Service, mac: str) -> str { "${if service == .Claude { "Claude Code" } else { "Codex" }} is not signed in on $mac. Open Botbox on that Mac and sign in there." }
+
+/// What is said of this Mac, for the one that a bot is on.
+fn on_mac(words: str, mac: str) -> str { if mac == "" { words.clone() } else { words.replace("this Mac", mac) } }
+
+// In the settings.
+
+fn contact_words(device: botbox.bots.Device) -> str {
+    match device.contact {
+        .Here => if device.setup == .Ready { "Connected" } else { "Connected, not set up for bots yet" }
+        .Calling => "Connecting"
+        .Off => "Off or asleep"
+        .Silent => "On, but Botbox does not answer there"
+        .OtherVersion => "Has another version of Botbox. Update both."
+        .NoWayBack => "Cannot reach this Mac. Check the access rules of your tailnet."
+    }
+}
+
+fn draw_other_macs(app: App, mut v: ui.View<Msg>) {
+    let .Some(on) = app.seen.linked else { return }
+    let kit = app.kit
+    botbox.widgets.group(mut v, kit, "macs") { mut v =>
+        botbox.widgets.setting(mut v, kit, "linked", botbox.widgets.Setting { title: OTHER_MACS, detail: OTHER_MACS_HELP, first: true }) { mut v =>
+            botbox.widgets.switch(mut v, kit, "switch", OTHER_MACS, on, .Linked { on: !on })
+        }
+        if !on { return }
+        if app.seen.link_trouble != "" {
+            let words = app.seen.link_trouble.clone()
+            let link = words.split(" ").find({ word => word.starts_with("https://") })
+            botbox.widgets.setting(mut v, kit, "trouble", botbox.widgets.Setting { title: words }) { mut v =>
+                if link is .Some(address) { botbox.widgets.button(mut v, kit, "allow", botbox.widgets.Button { label: ALLOW_LINK, kind: .Primary }, .Tap { tap: .Link { target: address.clone() } }) }
+            }
+        } else if app.seen.devices.is_empty() { botbox.widgets.group_note(mut v, kit, "none", NO_OTHER_MACS, false) }
+        for device in app.seen.devices { botbox.widgets.setting(mut v, kit, "mac-${device.id}", botbox.widgets.Setting { title: device.name.clone(), detail: contact_words(device) }) { mut v => v.spacer("none", .Fixed(0.0), .Fixed(0.0)) } }
+    }
+}

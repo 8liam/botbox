@@ -15,6 +15,7 @@ const NODES: u64 = 8_192
 const USAGE: str = """
     Usage: botbox-app            opens the window
            botbox-app keeper     looks after the bots without a window
+           botbox-app link       lets your other Macs on the tailnet reach these bots
            botbox-app picture FILE [--size WxH] [--light] [steps]
                                  draws the window into a file
 

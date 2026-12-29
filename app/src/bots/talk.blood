@@ -2,7 +2,7 @@
 namespace botbox.bots
 
 /// Something the bot did with one of its tools.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Deed {
     pub id: str
     pub tool: str
@@ -14,7 +14,7 @@ pub struct Deed {
 }
 
 /// A piece of the talk, as the window shows it.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub enum Piece {
     Person { text: str }
     Bot { text: str }
@@ -35,7 +35,7 @@ pub enum Piece {
     Fresh
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Part {
     /// Nanoseconds since 1970.
     pub at: i64

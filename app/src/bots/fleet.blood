@@ -1,0 +1,693 @@
+// All of the person's Macs in one window. This Mac is looked after as ever. For each of the others a
+// task keeps a connection to its link, and what they all show becomes one look.
+namespace botbox.bots
+
+/// More Macs than this are not looked at.
+priv const MOST_DEVICES: u64 = 8
+/// Between two questions to Tailscale, and the same while the person looks elsewhere.
+priv const FIND_NS: u64 = 10_000_000_000
+priv const FIND_AWAY_NS: u64 = 60_000_000_000
+priv const FIND_STEP_NS: u64 = 500_000_000
+/// Between two tries to reach a Mac. Doubled each time up to the longest.
+priv const CALL_AGAIN_NS: u64 = 250_000_000
+priv const LONGEST_CALL_AGAIN_NS: u64 = 15_000_000_000
+/// A connection that breaks and comes back within this time is nothing that the person has to see.
+priv const BLINK_NS: u64 = 6_000_000_000
+/// An order that could not be carried out for this long goes back to the person.
+priv const GIVE_UP_NS: u64 = 20_000_000_000
+/// The one who dials back needs its time too.
+priv const WELCOME_LIMIT_NS: u64 = 20_000_000_000
+priv const HOLD_NS: u64 = 1_000_000_000
+/// Between two notes of what a Mac shows.
+priv const KEEP_LOOK_NS: u64 = 10_000_000_000
+/// Orders that are on their way get this long when the window closes.
+priv const PARTING_NS: u64 = 2_000_000_000
+/// The clock on the wall goes ahead like this when the Mac has slept.
+priv const SLEPT_NS: i64 = 5_000_000_000
+priv const UNSENT_FILE: str = "unsent.json"
+priv const FETCHED_START: str = "fetched-"
+
+/// An order on its way to another Mac.
+struct Due {
+    /// 0 for one that is not worth repeating.
+    number: u64
+    order: Order
+    since: u64
+    sent: bool = false
+}
+
+/// A file on its way from another Mac.
+struct Coming {
+    id: str
+    file: GivenFile
+    path: str
+    got: u64 = 0
+    asked: bool = false
+    since: u64
+}
+
+/// Another Mac.
+struct Slot {
+    /// Goes up when a Mac leaves the place. A connection of before has nothing to say here any more.
+    visit: u64 = 0
+    peer: Option<Peer> = .None
+    contact: Contact = .Calling
+    /// When its connection was there last.
+    met: u64 = 0
+    /// What it showed last, with the names that the window has for its bots.
+    look: Option<Seen> = .None
+    kept: u64 = 0
+    due: Vec<Due> = []
+    /// Messages that went back to the person although the Mac may have had them.
+    doubtful: Vec<u64> = []
+    /// Files, one after the other. Only the first is asked for.
+    coming: Vec<Coming> = []
+    /// It has to hear that its last picture is on the screen.
+    shown: bool = false
+}
+
+/// Something that the window has to hear once.
+@derive(Eq, std.Json)
+struct News {
+    trouble: str = ""
+    unsaid: Option<Draft> = .None
+    unmade: Option<Order> = .None
+    fetched: Option<Fetched> = .None
+}
+
+struct Fleet {
+    own: Option<Seen> = .None
+    slots: Vec<Slot>
+    news: Vec<News> = []
+    linked: bool = true
+    /// Why no other Mac can be reached.
+    trouble: str = ""
+    /// Of the last order.
+    count: u64 = 0
+    /// What the file for the next window says.
+    kept: str = ""
+}
+
+/// Whether the Mac of this visit is still at its place.
+priv fn Fleet.is_there(fleet: Fleet, at: u64, visit: u64) -> bool { fleet.slots[at].visit == visit }
+
+/// What the window knows of a Mac while it is off.
+@derive(Eq, std.Json)
+priv struct KeptLook {
+    peer: Peer
+    seen: Seen
+}
+
+/// Looks and obeys, here and on the person's other Macs, until the channel is closed.
+pub fn attend_all(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.sync.Channel<Order>, seen: std.sync.Channel<Seen>, newest: std.sync.Mutex<Option<Picture>>)
+    needs { Bell, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let session = random_word(SESSION_BYTES) ?? ""
+    scope {
+        let holding = fork { hold_control(home, viewer, wish) }
+        let streaming = fork { stream_pictures(home, viewer, wish, newest) }
+        if home.link is .Some(link) && session != "" { attend_fleet(home, link, viewer, session, wish, orders, seen, newest) } else { provide { Tally = Uncounted } { attend(home, viewer, wish, orders, seen) } }
+        std.tasks.Task.cancel(move streaming)
+        std.tasks.Task.cancel(move holding)
+    }
+}
+
+priv fn attend_fleet(home: Home, link: LinkPlace, viewer: str, session: str, wish: std.sync.Mutex<Wish>, orders: std.sync.Channel<Order>, seen: std.sync.Channel<Seen>, newest: std.sync.Mutex<Option<Picture>>)
+    needs { Bell, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let kept = word_in("${home.folder}/$DEVICES_FOLDER/$UNSENT_FILE")
+    let before: Option<Vec<News>> = try std.json.decode<Vec<News>>(kept)
+    let fleet = std.sync.Mutex.new(Fleet { slots: known_devices(home), news: before ?? [], kept })
+    defer { let _ = std.sync.Mutex.into_inner(move fleet) }
+    let own_orders: std.sync.Channel<Order> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move own_orders)
+    let own_seen: std.sync.Channel<Seen> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move own_seen)
+    // One for each place, so that an order goes out at once.
+    let bells = Vec.new_linear<std.sync.Channel<()>>()
+    for _ in 0..MOST_DEVICES { bells.push_linear(std.sync.Channel.new<()>(1)) }
+    defer { std.Vec.drain_with(move bells) { move bell => std.sync.Channel.release(move bell) } }
+    scope {
+        let looking = fork { provide { Bell = Silent, Tally = Uncounted } { attend(home, viewer, wish, own_orders, own_seen) } }
+        let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        tasks.push_linear(fork { relay(own_seen, fleet, wish, seen) })
+        tasks.push_linear(fork { find_devices(home, link, fleet, bells, wish, seen) })
+        for at in 0..MOST_DEVICES { tasks.push_linear(fork { stay_with(home, link, session, at, fleet, bells[at], wish, seen, newest) }) }
+        while (try orders.recv()) is .Ok(order) { hand_out(home, order, own_orders, fleet, bells, wish, seen) }
+        std.sync.Channel.close(own_orders)
+        std.tasks.Task.join_ok(move looking)
+        std.sync.Channel.close(own_seen)
+        part(home, fleet)
+        std.Vec.drain_with(move tasks) { move task => std.tasks.Task.cancel(move task) }
+    }
+}
+
+/// Passes on what the one who looks after this Mac sees.
+priv fn relay(own: std.sync.Channel<Seen>, fleet: std.sync.Mutex<Fleet>, wish: std.sync.Mutex<Wish>, seen: std.sync.Channel<Seen>) needs { Bell } {
+    while (try own.recv()) is .Ok(look) {
+        std.sync.Mutex.with(fleet) { mut all => all.own = .Some(look.clone()) }
+        show_all(fleet, wish, seen)
+    }
+}
+
+/// Sends the window one look at everything.
+priv fn show_all(fleet: std.sync.Mutex<Fleet>, wish: std.sync.Mutex<Wish>, seen: std.sync.Channel<Seen>) needs { Bell } {
+    let open = std.sync.Mutex.with(wish) { mut now => now.clone() }
+    let sent = std.sync.Mutex.with(fleet) { mut all => if all.whole(open) is .Some(look) { seen.try_send(look.clone()).is_ok() } else { false } }
+    if sent { Bell.ring() }
+}
+
+/// None before this Mac has had its first look.
+fn Fleet.whole(mut fleet: Fleet, wish: Wish) -> Option<Seen> {
+    let .Some(own) = fleet.own else { return .None }
+    let look = own.clone()
+    // It was told now.
+    fleet.own = .Some(Seen { trouble: "", unsaid: [], unmade: .None, ..own.clone() })
+    look.done = 0
+    look.linked = .Some(fleet.linked)
+    look.link_trouble = fleet.trouble.clone()
+    let open = device_of(wish.bot)
+    // Nobody has the talk until its Mac has shown it.
+    if open != "" { look.talk_of = "" }
+    for slot in fleet.slots {
+        let .Some(peer) = slot.peer else { continue }
+        let .Some(there) = slot.look else {
+            look.devices.push(Device { id: peer.id.clone(), name: peer.name.clone(), contact: slot.contact })
+            continue
+        }
+        look.devices.push(Device { id: peer.id.clone(), name: peer.name.clone(), contact: slot.contact, setup: there.setup.clone(), services: there.services.clone(), signed_out: there.signed_out.clone() })
+        for bot in there.bots { look.bots.push(slot.bot_now(bot)) }
+        for group in there.groups { look.groups.push(slot.group_now(group)) }
+        // A new one stands in the list before its Mac has made it.
+        for due in slot.due {
+            if due.order is .Create { id, name: called, job, look: face, model, .. } && !there.bots.any({ bot => bot.id == id }) {
+                look.bots.push(Bot { id: id.clone(), name: called.clone(), job: job.clone(), model: model.clone(), look: .Some(face), sites: [], now: Now { phase: .Making }, unsent: [], last: "", last_at: time_of(name_there(id)) })
+            }
+            if due.order is .Gather { id, name: called, members } && !there.groups.any({ group => group.id == id }) {
+                look.groups.push(Group { id: id.clone(), name: called.clone(), members: members.clone(), unsent: [], last_at: time_of(name_there(id)) })
+            }
+        }
+        for plan in there.plans { if !look.plans.any({ one => one.service == plan.service }) { look.plans.push(plan.clone()) } }
+        if open == peer.id && there.talk_of == wish.bot && there.old == wish.old {
+            look.talk_of = there.talk_of.clone()
+            look.old = there.old.clone()
+            look.parts = there.parts.clone()
+            look.from = there.from
+            look.more = there.more.clone()
+        }
+    }
+    look.bots.sort_by_key({ one => -one.last_at })
+    look.groups.sort_by_key({ one => -one.last_at })
+    for one in std.mem.take(mut fleet.news) {
+        // One of each kind fits. The others come with the next look.
+        if one.trouble != "" && look.trouble != "" && look.trouble != one.trouble || one.unmade is .Some(_) && look.unmade is .Some(_) || one.fetched is .Some(_) && look.fetched is .Some(_) {
+            fleet.news.push(one.clone())
+            continue
+        }
+        if one.trouble != "" { look.trouble = one.trouble.clone() }
+        if one.unsaid is .Some(draft) { look.unsaid.push(draft.clone()) }
+        if one.unmade is .Some(order) { look.unmade = .Some(order.clone()) }
+        if one.fetched is .Some(file) { look.fetched = .Some(file.clone()) }
+    }
+    .Some(look)
+}
+
+/// Nobody knows what a bot does while its Mac cannot be reached. A message on its way is not lost.
+priv fn Slot.bot_now(slot: Slot, bot: Bot) -> Bot {
+    let now = bot.clone()
+    if slot.contact != .Here { now.now = Now {} }
+    for due in slot.due { if due.order is .Say { id, text } && id == bot.id { now.unsent.push(text.clone()) } }
+    now
+}
+
+priv fn Slot.group_now(slot: Slot, group: Group) -> Group {
+    let now = group.clone()
+    if slot.contact != .Here {
+        now.turns = []
+        now.next = []
+    }
+    for due in slot.due { if due.order is .Say { id, text } && id == group.id { now.unsent.push(text.clone()) } }
+    now
+}
+
+/// Gives an order to the Mac that it is for.
+priv fn hand_out(home: Home, order: Order, own: std.sync.Channel<Order>, fleet: std.sync.Mutex<Fleet>, bells: Vec<std.sync.Channel<()>>, wish: std.sync.Mutex<Wish>, seen: std.sync.Channel<Seen>) needs { Bell, std.sys.Fs, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if order == look_at_once() {
+        let _ = own.try_send(order.clone())
+        std.sync.Mutex.with(fleet) { mut all => for at in 0..all.slots.len() { if all.slots[at].contact == .Here { all.slots[at].due.push(Due { number: 0, order: order.clone(), since: now }) } } }
+        for at in 0..MOST_DEVICES { let _ = bells[at].try_send(()) }
+        // What is known of the talk that opens now can be shown before its Mac has looked again.
+        return show_all(fleet, wish, seen)
+    }
+    let device = device_of(order.whose())
+    if device == "" {
+        let _ = own.try_send(order.clone())
+        return
+    }
+    let place = std.sync.Mutex.with(fleet) { mut all =>
+        let place = all.slots.find_index({ slot => slot.peer is .Some(peer) && peer.id == device })
+        all.count += 1
+        if why_too_long(order) is .Some(why) { all.news.push(news_of(order, why)) } else if place is .Some(at) {
+            if order is .Fetch { id, file } { all.slots[at].coming.push(Coming { id: id.clone(), file: file.clone(), path: "${home.folder}/$DEVICES_FOLDER/$FETCHED_START${all.count}", since: now }) }
+            else { all.slots[at].due.push(Due { number: if order is .Hands { .. } { 0 } else { all.count }, order: order.clone(), since: now }) }
+        } else { all.news.push(news_of(order, "This Mac is not on your tailnet any more, so nothing was done.")) }
+        place
+    }
+    // Before it goes out, so that it is not lost with this window.
+    keep_left(home, fleet)
+    if place is .Some(at) { let _ = bells[at].try_send(()) }
+    show_all(fleet, wish, seen)
+}
+
+/// The other side ends a connection with an order that is longer than this.
+priv fn why_too_long(order: Order) -> Option<str> {
+    if order is .Say { text, .. } && text.len() > MOST_MESSAGE_BYTES { return .Some(MESSAGE_TOO_LONG.clone()) }
+    if frame_length(order) > MOST_ORDER_BYTES { .Some("This is too long to be sent to another Mac.") } else { .None }
+}
+
+/// Changes nothing. The one who looks after the files looks again after each order, so with this one it
+/// does not wait until its next look is due.
+pub fn look_at_once() -> Order { .DropTalk { id: "", name: "" } }
+
+/// What the person has to hear when an order was not carried out.
+priv fn news_of(order: Order, why: str) -> News {
+    News { trouble: why.clone(), unsaid: if order is .Say { id, text } { .Some(Draft { id: id.clone(), text: text.clone() }) } else { .None }, unmade: if order is .Create { .. } | .Gather { .. } { .Some(order.clone()) } else { .None } }
+}
+
+/// What becomes of an order that has no answer. The person must not think that nothing was done when
+/// nobody can know that.
+priv fn undone(reason: str, order: Order, sent: bool) -> str {
+    if order is .Say { .. } { return if sent { "$reason. Your message is in its box again, and it is not known whether it arrived." } else { "$reason. Your message is in its box again." } }
+    if sent { "$reason, and it is not known whether this was done." } else { "$reason, so this was not done." }
+}
+
+/// Gives orders back that have waited too long. Only while there is no connection.
+fn Slot.give_up(mut slot: Slot, now: u64) -> Vec<News> {
+    let news: Vec<News> = []
+    let name = if slot.peer is .Some(peer) { peer.name.clone() } else { "" }
+    let left: Vec<Due> = []
+    for due in std.mem.take(mut slot.due) {
+        if due.number == 0 { continue }
+        if slot.waited(due.since, now) < GIVE_UP_NS && slot.peer is .Some(_) {
+            left.push(due.clone())
+            continue
+        }
+        if due.order is .Say { .. } && due.sent { slot.doubtful.push(due.number) }
+        news.push(news_of(due.order, undone("$name cannot be reached", due.order, due.sent)))
+    }
+    slot.due = left
+    if slot.coming.any({ one => slot.waited(one.since, now) > GIVE_UP_NS }) {
+        slot.coming = []
+        news.push(News { trouble: "$name cannot be reached, so the file did not come." })
+    }
+    news
+}
+
+/// How long something has waited without a connection.
+priv fn Slot.waited(slot: Slot, since: u64, now: u64) -> u64 { now - std.num.min(std.num.max(since, slot.met), now) }
+
+/// The window closes. Orders that are on their way get a moment, and messages that are left wait for the
+/// next start.
+priv fn part(home: Home, fleet: std.sync.Mutex<Fleet>) needs { std.sys.Fs, std.sys.Clock } {
+    let began = std.sys.Clock.now()
+    while std.sys.Clock.now() - began < PARTING_NS {
+        let busy = std.sync.Mutex.with(fleet) { mut all => all.slots.any({ slot => slot.contact == .Here && slot.due.any({ due => due.number != 0 }) }) }
+        if !busy { break }
+        std.sys.Clock.sleep(std.time.millis(10))
+    }
+    keep_left(home, fleet)
+}
+
+/// Writes down what the next window has to say when this one ends now, however it ends.
+priv fn keep_left(home: Home, fleet: std.sync.Mutex<Fleet>) needs { std.sys.Fs } {
+    std.sync.Mutex.with(fleet) { mut all =>
+        let left = all.left()
+        let text = if left.is_empty() { "" } else { std.json.encode(left) }
+        if text == all.kept || text != "" && !make_devices(home) { return }
+        let place = "${home.folder}/$DEVICES_FOLDER/$UNSENT_FILE"
+        let done: Option<()> = if text == "" { try std.sys.Fs.remove(place) } else { try std.sys.Fs.write_atomic(place, text) }
+        if done is .Some(_) { all.kept = text }
+    }
+}
+
+/// Orders without an answer, and what the window has not heard yet.
+fn Fleet.left(fleet: Fleet) -> Vec<News> {
+    let left: Vec<News> = [News { fetched: .None, ..one.clone() } for one in fleet.news if one.fetched is .None]
+    for slot in fleet.slots {
+        let .Some(peer) = slot.peer else { continue }
+        for due in slot.due {
+            if due.number == 0 { continue }
+            left.push(news_of(due.order, undone("Botbox was closed before ${peer.name} answered", due.order, due.sent || slot.contact == .Here)))
+        }
+    }
+    left
+}
+
+// Which Macs there are.
+
+/// The Macs of the last time, as they were then. So the list is whole before any of them answers.
+priv fn known_devices(home: Home) -> Vec<Slot> needs { std.sys.Fs } {
+    let slots: Vec<Slot> = []
+    let folder = "${home.folder}/$DEVICES_FOLDER"
+    for name in names_in(folder) {
+        // A window that was cut off can have left half a file.
+        if name.starts_with(FETCHED_START) { let _: Option<()> = try std.sys.Fs.remove("$folder/$name") }
+        if !name.ends_with(LOOK_END) || !is_device_id(name[..name.len() - LOOK_END.len()].clone()) || slots.len() == MOST_DEVICES { continue }
+        let kept: Option<KeptLook> = try std.json.decode<KeptLook>(word_in("$folder/$name"))
+        if kept is .Some(one) && "${one.peer.id}$LOOK_END" == name { slots.push(Slot { peer: .Some(Peer { online: false, ..one.peer.clone() }), look: .Some(one.seen.clone()) }) }
+    }
+    while slots.len() < MOST_DEVICES { slots.push(Slot {}) }
+    slots
+}
+
+/// Writes down what a Mac shows, without the talks and without what holds only now.
+priv fn keep_look(home: Home, peer: Peer, look: Seen) needs { std.sys.Fs } {
+    let slim = Seen { parts: [], more: More {}, talk_of: "", old: "", from: 0, trouble: "", unsaid: [], unmade: .None, ..look.clone() }
+    for at in 0..slim.bots.len() { slim.bots[at].now = Now {} }
+    let _ = keep_word(home, peer.id, LOOK_END, std.json.encode(KeptLook { peer: peer.clone(), seen: slim }))
+}
+
+/// Asks Tailscale again and again which Macs there are.
+priv fn find_devices(home: Home, link: LinkPlace, fleet: std.sync.Mutex<Fleet>, bells: Vec<std.sync.Channel<()>>, wish: std.sync.Mutex<Wish>, seen: std.sync.Channel<Seen>)
+    needs { Bell, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    while !std.tasks.scope_cancelled() {
+        let alone = is_alone(home)
+        let found: Result<Tailnet, str> = if alone { .Err("") } else { look_at_tailnet(link) }
+        let gone = std.sync.Mutex.with(fleet) { mut all => all.take_in(found, alone) }
+        for id in gone { let _: Option<()> = try std.sys.Fs.remove(home.device_file(id, LOOK_END)) }
+        if !alone && found is .Ok(_) { std.sync.Mutex.with(fleet) { mut all => all.trouble = word_in("${home.folder}/$LINK_STATE") } }
+        for at in 0..MOST_DEVICES { let _ = bells[at].try_send(()) }
+        show_all(fleet, wish, seen)
+        let asked = std.sys.Clock.now()
+        // The switch in the settings works at once.
+        loop {
+            std.sys.Clock.sleep(std.time.nanos(FIND_STEP_NS))
+            keep_left(home, fleet)
+            let away = std.sync.Mutex.with(wish) { mut now => now.away }
+            if std.tasks.scope_cancelled() || is_alone(home) != alone || std.sys.Clock.now() - asked > if away { FIND_AWAY_NS } else { FIND_NS } { break }
+        }
+    }
+}
+
+/// Brings the places in line with what Tailscale says. Gives the IDs of Macs that are gone for good.
+fn Fleet.take_in(mut fleet: Fleet, found: Result<Tailnet, str>, alone: bool) -> Vec<str> {
+    let gone: Vec<str> = []
+    fleet.linked = !alone
+    let net = match found {
+        .Ok(net) => net.clone()
+        .Err(why) => {
+            fleet.trouble = why.clone()
+            for at in 0..fleet.slots.len() { if alone { fleet.slots[at].leave(mut fleet.news) } else if fleet.slots[at].peer is .Some(peer) { fleet.slots[at].peer = .Some(Peer { online: false, ..peer.clone() }) } }
+            return gone
+        }
+    }
+    fleet.trouble = ""
+    let macs = net.macs()
+    for at in 0..fleet.slots.len() {
+        let .Some(peer) = fleet.slots[at].peer else { continue }
+        if macs.find({ mac => mac.id == peer.id }) is .Some(mac) { fleet.slots[at].peer = .Some(mac.clone()) } else {
+            gone.push(peer.id.clone())
+            fleet.slots[at].leave(mut fleet.news)
+        }
+    }
+    for mac in macs {
+        if !mac.online || fleet.slots.any({ slot => slot.peer is .Some(peer) && peer.id == mac.id }) { continue }
+        if fleet.slots.find_index({ slot => slot.peer is .None }) is .Some(at) { fleet.slots[at].peer = .Some(mac.clone()) }
+    }
+    gone
+}
+
+/// The Mac is not looked at any more. What was still for it goes back to the person.
+fn Slot.leave(mut slot: Slot, mut news: Vec<News>) {
+    if slot.peer is .None { return }
+    let name = if slot.peer is .Some(peer) { peer.name.clone() } else { "" }
+    for due in slot.due { if due.number != 0 { news.push(news_of(due.order, undone("$name is not linked any more", due.order, due.sent))) } }
+    if !slot.coming.is_empty() { news.push(News { trouble: "$name is not linked any more, so the file did not come." }) }
+    slot = Slot { visit: slot.visit + 1 }
+}
+
+// The connection to one Mac.
+
+/// Keeps a connection to the Mac at this place, for as long as there is one.
+priv fn stay_with(home: Home, link: LinkPlace, session: str, at: u64, fleet: std.sync.Mutex<Fleet>, bell: std.sync.Channel<()>, wish: std.sync.Mutex<Wish>, seen: std.sync.Channel<Seen>, newest: std.sync.Mutex<Option<Picture>>)
+    needs { Bell, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let pause = CALL_AGAIN_NS
+    let next: u64 = 0
+    while !std.tasks.scope_cancelled() {
+        let (peer, visit) = std.sync.Mutex.with(fleet) { mut all => (all.slots[at].peer.clone(), all.slots[at].visit) }
+        let now = std.sys.Clock.now()
+        if peer is .Some(mac) && mac.online && now >= next {
+            let contact = meet(home, link, session, mac, at, visit, fleet, bell, wish, seen, newest)
+            pause = if contact == .Here { CALL_AGAIN_NS } else { std.num.min(pause * 2, LONGEST_CALL_AGAIN_NS) }
+            next = std.sys.Clock.now() + pause
+            settle_contact(at, visit, contact, fleet, wish, seen)
+        } else {
+            if peer is .Some(mac) && !mac.online {
+                settle_contact(at, visit, .Off, fleet, wish, seen)
+                // It is called as soon as it is back.
+                pause = CALL_AGAIN_NS
+                next = 0
+            }
+            let _ = bell.recv_timeout(if next > now { std.num.min(next - now, FIND_STEP_NS) } else { FIND_STEP_NS })
+        }
+        let news = std.sync.Mutex.with(fleet) { mut all =>
+            let news = all.slots[at].give_up(std.sys.Clock.now())
+            for one in news { all.news.push(one.clone()) }
+            !news.is_empty()
+        }
+        if news { show_all(fleet, wish, seen) }
+    }
+}
+
+/// Says how it stands with a Mac, but not when it was here a moment ago.
+priv fn settle_contact(at: u64, visit: u64, contact: Contact, fleet: std.sync.Mutex<Fleet>, wish: std.sync.Mutex<Wish>, seen: std.sync.Channel<Seen>) needs { Bell, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    let changed = std.sync.Mutex.with(fleet) { mut all =>
+        if !all.is_there(at, visit) { return false }
+        let before = all.slots[at].contact
+        let blinks = before == .Here && now - all.slots[at].met < BLINK_NS
+        if contact != .Here && !blinks { all.slots[at].contact = contact }
+        before != all.slots[at].contact
+    }
+    if changed { show_all(fleet, wish, seen) }
+}
+
+/// One connection from its beginning to its end, and what came of it.
+priv fn meet(home: Home, link: LinkPlace, session: str, peer: Peer, at: u64, visit: u64, fleet: std.sync.Mutex<Fleet>, bell: std.sync.Channel<()>, wish: std.sync.Mutex<Wish>, seen: std.sync.Channel<Seen>, newest: std.sync.Mutex<Option<Picture>>) -> Contact
+    needs { Bell, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    // The second time is for when the key had to come first.
+    for _ in 0..2u64 {
+        let .Some(ask) = new_ask(home, peer.id) else { return .NoWayBack }
+        let .Some(line) = call_device(peer) else { return .Silent }
+        let over = std.sync.Mutex.new(false)
+        let contact = talk_with(home, link, session, peer, ask, line, at, visit, fleet, bell, wish, seen, newest, over)
+        let _ = std.sync.Mutex.into_inner(move over)
+        std.sys.Net.close_quiet(move line)
+        if contact is .Some(known) { return known }
+    }
+    .Calling
+}
+
+/// None when it is worth another try at once.
+priv fn talk_with(
+    home: Home, link: LinkPlace, session: str, peer: Peer, ask: str, line: std.os.Fd, at: u64, visit: u64, fleet: std.sync.Mutex<Fleet>, bell: std.sync.Channel<()>, wish: std.sync.Mutex<Wish>, seen: std.sync.Channel<Seen>,
+    newest: std.sync.Mutex<Option<Picture>>, over: std.sync.Mutex<bool>,
+) -> Option<Contact> needs { Bell, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.tasks.Tasks } {
+    let key = word_in(home.device_file(peer.id, KEY_END))
+    if !send_word(line, .Hello { version: WIRE_VERSION, session: session.clone(), key, ask: ask.clone(), port: link.port }, over) { return .Some(.Silent) }
+    let incoming = new_incoming()
+    let .Some(.Words(word)) = read_frame(line, mut incoming, MOST_ORDER_BYTES, WELCOME_LIMIT_NS, over) else { return .Some(.Silent) }
+    match word {
+        .KeyCame => .None
+        .Refuse(why) => .Some(match why { .Version => .OtherVersion, .NoWayBack => .NoWayBack, .Busy => .Calling })
+        .Welcome { done, failed } => {
+            let is_there = std.sync.Mutex.with(fleet) { mut all =>
+                if !all.is_there(at, visit) { return false }
+                all.slots[at].contact = .Here
+                let (late, news) = all.slots[at].begin(done, failed)
+                all.news.append_cloned(news)
+                if late { all.news.push(News { trouble: "${peer.name} had your message after all. It is in the chat, so do not send it again." }) }
+                true
+            }
+            if !is_there { return .Some(.Calling) }
+            show_all(fleet, wish, seen)
+            scope {
+                let telling = fork {
+                    tell_device(peer, at, visit, line, fleet, bell, wish, over)
+                    end_it(over)
+                }
+                hear_device(home, peer, at, visit, line, mut incoming, fleet, bell, wish, seen, newest, over)
+                end_it(over)
+                let _ = bell.try_send(())
+                std.tasks.Task.join_ok(move telling)
+            }
+            let now = std.sys.Clock.now()
+            std.sync.Mutex.with(fleet) { mut all => if all.is_there(at, visit) { all.slots[at].met = now } }
+            .Some(.Here)
+        }
+        _ => .Some(.Silent)
+    }
+}
+
+/// A new connection: what the Mac has done already is forgotten, and the rest is sent again. True when
+/// it has a message that went back to the person. Of what went wrong the person only hears when that was
+/// not said before the break.
+fn Slot.begin(mut slot: Slot, done: u64, failed: Vec<Failure>) -> (bool, Vec<News>) {
+    let news: Vec<News> = []
+    for failure in failed { if slot.fail(failure) is .Some(one) { news.push(one.clone()) } }
+    slot.due.retain({ due => due.number > done })
+    for at in 0..slot.due.len() { slot.due[at].sent = false }
+    for at in 0..slot.coming.len() { slot.coming[at].asked = false }
+    let late = slot.doubtful.any({ number => number <= done && !failed.any({ failure => failure.number == number }) })
+    slot.doubtful = []
+    slot.shown = false
+    (late, news)
+}
+
+/// Takes out an order that went wrong over there. None when the person has heard of it.
+fn Slot.fail(mut slot: Slot, failure: Failure) -> Option<News> {
+    if failure.number == 0 { return .Some(News { trouble: failure.why.clone() }) }
+    let news: Option<News> = if slot.due.find({ due => due.number == failure.number }) is .Some(due) { .Some(news_of(due.order, failure.why)) } else { .None }
+    slot.due.retain({ due => due.number != failure.number })
+    news
+}
+
+/// Tells the Mac what the window wants, until the connection is over.
+priv fn tell_device(peer: Peer, at: u64, visit: u64, line: std.os.Fd, fleet: std.sync.Mutex<Fleet>, bell: std.sync.Channel<()>, wish: std.sync.Mutex<Wish>, over: std.sync.Mutex<bool>)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let wished: Option<Wish> = .None
+    let wished_at: u64 = 0
+    let last = std.sys.Clock.now()
+    let (woke, wall) = (last, std.sys.Clock.wall().ns)
+    loop {
+        let now = std.sys.Clock.now()
+        // The Mac has slept. The connection may look fine and be long gone.
+        let slept = std.sys.Clock.wall().ns - wall - (now - woke).to_i64()
+        if slept > SLEPT_NS || now - woke > SILENCE_NS || is_over(over) || std.tasks.scope_cancelled() { return }
+        woke = now
+        wall = std.sys.Clock.wall().ns
+        let mine = std.sync.Mutex.with(wish) { mut now => now.at(peer.id) }
+        // The other side drops the control when it does not get it, and has to try again.
+        if wished != .Some(mine.clone()) || mine.control && now - wished_at > HOLD_NS {
+            if !send_word(line, .Wish { wish: mine.clone() }, over) { return }
+            wished = .Some(mine)
+            wished_at = now
+            last = now
+        }
+        let words: Option<Vec<Word>> = std.sync.Mutex.with(fleet) { mut all => if all.is_there(at, visit) { .Some(all.slots[at].next_words()) } else { .None } }
+        let .Some(next) = words else { return }
+        for word in next {
+            if !send_word(line, word, over) { return }
+            last = std.sys.Clock.now()
+        }
+        if std.sys.Clock.now() - last >= BEAT_NS {
+            if !send_word(line, .Beat, over) { return }
+            last = std.sys.Clock.now()
+        }
+        let _ = bell.recv_timeout(LOOK_PAUSE_NS)
+    }
+}
+
+/// Orders that were not sent on this connection, and the file that is wanted.
+fn Slot.next_words(mut slot: Slot) -> Vec<Word> {
+    let words: Vec<Word> = []
+    if std.mem.replace(mut slot.shown, false) { words.push(.Shown) }
+    for at in 0..slot.due.len() {
+        if slot.due[at].sent { continue }
+        words.push(.Order { number: slot.due[at].number, order: slot.due[at].order.there() })
+        slot.due[at].sent = true
+    }
+    slot.due.retain({ due => due.number != 0 })
+    if !slot.coming.is_empty() && !slot.coming[0].asked {
+        words.push(.Fetch { bot: name_there(slot.coming[0].id), place: slot.coming[0].file.place.clone(), from: slot.coming[0].got })
+        slot.coming[0].asked = true
+    }
+    words
+}
+
+/// Takes in what the Mac shows, until it is gone.
+priv fn hear_device(
+    home: Home, peer: Peer, at: u64, visit: u64, line: std.os.Fd, mut incoming: Incoming, fleet: std.sync.Mutex<Fleet>, bell: std.sync.Channel<()>, wish: std.sync.Mutex<Wish>, seen: std.sync.Channel<Seen>,
+    newest: std.sync.Mutex<Option<Picture>>, over: std.sync.Mutex<bool>,
+) needs { Bell, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let parts: Vec<Part> = []
+    let before: Option<Picture> = .None
+    while read_frame(line, mut incoming, MOST_FRAME_BYTES, SILENCE_NS, over) is .Some(frame) {
+        // Only this task puts a look or a piece into the place, and it ends here when the Mac has left it.
+        let is_there = std.sync.Mutex.with(fleet) { mut all => all.is_there(at, visit) }
+        if !is_there { return }
+        match frame {
+            .Words(.Beat) => {}
+            .Words(.Failed(failure)) => {
+                std.sync.Mutex.with(fleet) { mut all => if all.is_there(at, visit) && all.slots[at].fail(failure) is .Some(news) { all.news.push(news.clone()) } }
+                show_all(fleet, wish, seen)
+            }
+            .Words(.Look { done, keep, seen: look }) => {
+                if keep > parts.len() { return }
+                parts.truncate(keep)
+                parts.append_cloned(look.parts)
+                let now = std.sys.Clock.now()
+                let is_due = std.sync.Mutex.with(fleet) { mut all =>
+                    if !all.is_there(at, visit) { return false }
+                    all.take_look(at, peer, done, Seen { parts: parts.clone(), ..look.clone() })
+                    now - all.slots[at].kept > KEEP_LOOK_NS || all.slots[at].kept == 0
+                }
+                show_all(fleet, wish, seen)
+                if is_due {
+                    let shown: Option<Seen> = std.sync.Mutex.with(fleet) { mut all =>
+                        if !all.is_there(at, visit) { return .None }
+                        all.slots[at].kept = now
+                        all.slots[at].look.clone()
+                    }
+                    if shown is .Some(whole) { keep_look(home, peer, whole) }
+                }
+            }
+            .Picture(body) => {
+                let .Some(picture) = unpack_picture(body, before) else { return }
+                let bot = name_here(peer.id, picture.bot)
+                let is_wanted = std.sync.Mutex.with(wish) { mut now => now.viewed == bot && now.browser == picture.browser }
+                if is_wanted {
+                    std.sync.Mutex.with(newest) { mut place => place = .Some(Picture { bot: bot.clone(), ..picture.clone() }) }
+                    Bell.ring()
+                }
+                before = .Some(picture)
+                // Only one task writes to the line.
+                std.sync.Mutex.with(fleet) { mut all => if all.is_there(at, visit) { all.slots[at].shown = true } }
+                let _ = bell.try_send(())
+            }
+            .Piece { bytes, last, good } => if take_piece(at, bytes, last, good, fleet) { show_all(fleet, wish, seen) }
+            _ => return
+        }
+    }
+}
+
+/// What a Mac shows now.
+priv fn Fleet.take_look(mut fleet: Fleet, at: u64, peer: Peer, done: u64, move look: Seen) {
+    fleet.slots[at].look = .Some(look.here(peer.id))
+    fleet.slots[at].due.retain({ due => due.number == 0 || due.number > done })
+}
+
+/// Puts a piece behind those that are here. True when the window has to hear of it.
+priv fn take_piece(at: u64, bytes: Vec<u8>, last: bool, good: bool, fleet: std.sync.Mutex<Fleet>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let coming: Option<Coming> = std.sync.Mutex.with(fleet) { mut all => if all.slots[at].coming.is_empty() { .None } else { .Some(all.slots[at].coming[0].clone()) } }
+    let .Some(file) = coming else { return false }
+    let written: Option<()> = try {
+        let place = std.sys.Fs.open(file.path, .ReadWriteCreateNoFollow)?
+        defer std.sys.Fs.close_quiet(move place)
+        let gone: u64 = 0
+        while gone < bytes.len() { gone += std.sys.Fs.write_at(place, file.got + gone, bytes.view_of()[gone..])? }
+    }
+    let ok = good && written is .Some(_)
+    let now = std.sys.Clock.now()
+    std.sync.Mutex.with(fleet) { mut all =>
+        // The Mac can have left the tailnet in between.
+        if all.slots[at].coming.is_empty() || all.slots[at].coming[0].path != file.path { return false }
+        if ok && !last {
+            all.slots[at].coming[0].got += bytes.len()
+            all.slots[at].coming[0].since = now
+            return false
+        }
+        all.slots[at].coming = all.slots[at].coming[1..].to_vec()
+        all.news.push(if ok { News { fetched: .Some(Fetched { path: file.path.clone(), name: file.file.name.clone() }) } } else { News { trouble: "The file did not come. The bot may be deleted, or this disk is full." } })
+        true
+    }
+}

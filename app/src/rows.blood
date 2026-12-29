@@ -119,6 +119,8 @@ fn shown_height(laid: Laid, room: f32) -> f32 { if laid.row is .Secret { .. } { 
 /// The engine writes when a plan starts again in universal time.
 fn App.in_own_time(app: App, part: botbox.bots.Part) -> botbox.bots.Part {
     let .Ended { why, text } = part.piece else { return part.clone() }
+    // The button for it would sign in on this Mac.
+    if botbox.bots.device_of(app.open) != "" && signed_out(why) is .Some(service) { return botbox.bots.Part { piece: .Ended { why: botbox.bots.WHY_BROKEN.clone(), text: sign_in_words(service, app.mac_of(app.open)) }, ..part.clone() } }
     botbox.bots.Part { piece: .Ended { why: why.clone(), text: in_own_time(text, app.wall_ns, app.seen.ahead) }, ..part.clone() }
 }
 
@@ -332,7 +334,7 @@ fn box_height(pages: Vec<botbox.prose.Page>, fields: u64) -> f32 {
 /// else about where it all goes. So those on the button are the first field.
 fn shown_fields(step: botbox.bots.Step) -> Vec<(str, str)> {
     let fields: Vec<(str, str)> = [(BUTTON_WORDS, if step.act.trim() == "" { "a button without words" } else { on_one_line(step.act.trim()) })]
-    for (name, value) in step.fields { fields.push((on_one_line(name), value.clone())) }
+    for field in step.fields { fields.push((on_one_line(field.name), field.value.clone())) }
     fields
 }
 

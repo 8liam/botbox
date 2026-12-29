@@ -2,7 +2,7 @@
 namespace botbox.bots
 
 /// What a bot and its machine are doing.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Phase {
     /// Its machine is being made.
     Making
@@ -23,8 +23,15 @@ priv const PHASES: [(Phase, str); 7] = [
 
 pub fn Phase.is_awake(phase: Phase) -> bool { phase is .Starting | .Ready | .Working }
 
+/// What a page sends, as the person reads it.
+@derive(Eq, Show, std.Json)
+pub struct PageField {
+    pub name: str
+    pub value: str
+}
+
 /// A step that waits for the person's yes or no.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Step {
     /// Names exactly this step with exactly this content.
     pub id: str
@@ -33,13 +40,13 @@ pub struct Step {
     pub to: str
     /// The words on the button.
     pub act: str
-    pub fields: Vec<(str, str)>
+    pub fields: Vec<PageField>
     /// Fields that the page sends and does not show.
     pub hidden: u64
 }
 
 /// A browser that runs in a bot's machine.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Browser {
     pub name: str
     /// The site that asks for a person, or none.
@@ -63,7 +70,7 @@ pub struct Browser {
 }
 
 /// The keeper's word on a bot.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Now {
     pub phase: Phase = .Resting
     /// Why it failed, or why there is no machine for it now, as a sentence for the person.
@@ -78,10 +85,10 @@ pub struct Now {
 }
 
 /// Who said the last word in a talk.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Speaker { Nobody, Person, Bot }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Bot {
     pub id: str
     pub name: str

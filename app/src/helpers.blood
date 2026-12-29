@@ -1,53 +1,22 @@
 // The tasks beside the window, and what they and the window hand to each other.
 namespace botbox
 
-priv const VIEWER_BYTES: u64 = 8
-priv const HEX: str = "0123456789abcdef"
-
 /// The name of this window for the engine: only one viewer at a time has the control of a browser.
 /// It has to be sixteen hexadecimal digits.
-fn new_viewer() -> str needs { std.sys.Random } fails { WindowFailed } {
-    let viewer = ""
-    let bytes = std.sys.Random.bytes(VIEWER_BYTES) ?? fail WindowFailed { reason: "the system gives no random numbers" }
-    for byte in bytes {
-        let number = byte.to_u64()
-        for digit in [number / 16, number % 16] { viewer.push(HEX[digit..digit + 1]) }
-    }
-    viewer
-}
+fn new_viewer() -> str needs { std.sys.Random } fails { WindowFailed } { botbox.bots.random_word(VIEWER_BYTES) ?? fail WindowFailed { reason: "the system gives no random numbers" } }
 
-/// Without a window on the screen nothing has to be woken.
-priv layer Silent: botbox.bots.Bell {
-    fn ring() {}
-}
+priv const VIEWER_BYTES: u64 = 8
 
 /// Runs until the channel of the orders is closed, and rings at the port, if there is one.
 fn help(
     home: botbox.bots.Home, viewer: str, bell: Option<u16>, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
     seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
-) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     match bell {
-        .Some(port) => provide { botbox.bots.Bell = Doorbell(port) } { help_with(home, viewer, wish, orders, seen, newest) }
-        .None => provide { botbox.bots.Bell = Silent } { help_with(home, viewer, wish, orders, seen, newest) }
+        .Some(port) => provide { botbox.bots.Bell = Doorbell(port) } { botbox.bots.attend_all(home, viewer, wish, orders, seen, newest) }
+        .None => provide { botbox.bots.Bell = botbox.bots.Silent } { botbox.bots.attend_all(home, viewer, wish, orders, seen, newest) }
     }
 }
-
-priv fn help_with(
-    home: botbox.bots.Home, viewer: str, wish: std.sync.Mutex<botbox.bots.Wish>, orders: std.sync.Channel<botbox.bots.Order>,
-    seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
-) needs { botbox.bots.Bell, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
-    scope {
-        let holding = fork { botbox.bots.hold_control(home, viewer, wish) }
-        let streaming = fork { botbox.bots.stream_pictures(home, viewer, wish, newest) }
-        botbox.bots.attend(home, viewer, wish, orders, seen)
-        std.tasks.Task.cancel(move streaming)
-        std.tasks.Task.cancel(move holding)
-    }
-}
-
-/// Changes nothing. The task looks at everything again after each order, so with this one it does not
-/// wait until its next look is due.
-fn look_at_once() -> botbox.bots.Order { .DropTalk { id: "", name: "" } }
 
 /// The person waits for something that the last look did not go through.
 priv fn is_urgent(before: botbox.bots.Wish, now: botbox.bots.Wish) -> bool {
@@ -76,7 +45,7 @@ fn exchange(
         if wanted != wished { wanted = wished.clone() }
         urgent
     }
-    if urgent { let _ = orders.try_send(look_at_once()) }
+    if urgent { let _ = orders.try_send(botbox.bots.look_at_once()) }
     let newest = std.sync.Mutex.with(newest) { mut place => place.take() }
     if newest is .Some(picture) && picture.bot == wished.viewed && picture.browser == wished.browser {
         let id = ui.WindowHost.image(host, app.image, picture.pixels.view_of(), picture.width, picture.height)

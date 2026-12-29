@@ -2,7 +2,7 @@
 // the time, and from then on nobody writes in it.
 namespace botbox.bots
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct OldTalk {
     /// Of its file, without the ending: when it was put away, in nanoseconds since 1970.
     pub name: str

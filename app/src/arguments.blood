@@ -6,6 +6,8 @@ enum Mode {
     Window
     /// Looks after the bots without a window.
     Keeper
+    /// Lets the person's other Macs reach the bots of this one.
+    Link
     Picture(PictureRequest)
     Help
 }
@@ -42,6 +44,7 @@ fn parse_arguments(arguments: Vec<str>) -> Mode fails { BadArguments } {
     if arguments.is_empty() { return .Window }
     match arguments[0] {
         "keeper" => if arguments.len() == 1 { return .Keeper }
+        "link" => if arguments.len() == 1 { return .Link }
         "picture" => return .Picture(parse_picture(arguments)?)
         "help" | "--help" | "-h" => return .Help
         _ => {}

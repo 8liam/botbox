@@ -1,0 +1,132 @@
+// The person's own devices, as Tailscale knows them. Tailscale says who is at an address, so nobody has
+// to pair anything or type an address.
+namespace botbox.bots
+
+/// A device on the tailnet.
+@derive(Eq, Show, std.Json)
+struct Peer {
+    /// Tailscale's own name for it. It stays when the device gets another name or address.
+    id: str
+    /// What the person calls it.
+    name: str
+    address: str
+    port: u16 = LINK_PORT
+    /// The number of the account that it belongs to.
+    user: str = ""
+    system: str = ""
+    online: bool = false
+    /// It belongs to a tag and not to a person, or somebody else shared it.
+    foreign: bool = false
+}
+
+struct Tailnet {
+    me: Peer
+    others: Vec<Peer>
+}
+
+/// Of this account, and a Mac. Botbox runs on nothing else.
+priv fn Tailnet.is_own(net: Tailnet, peer: Peer) -> bool { !net.me.foreign && !peer.foreign && peer.system == MAC_SYSTEM && peer.user != "" && peer.user == net.me.user }
+
+/// The other Macs that can have bots.
+fn Tailnet.macs(net: Tailnet) -> Vec<Peer> { [peer.clone() for peer in net.others if net.is_own(peer) && peer.id != net.me.id] }
+
+/// The one of the person's Macs that has this address. A server or a phone of theirs has no bots, so it gets no answer.
+fn Tailnet.device_at(net: Tailnet, address: str) -> Option<Peer> {
+    for peer in net.others { if peer.address == address && net.is_own(peer) { return .Some(peer.clone()) } }
+    .None
+}
+
+priv const MAC_SYSTEM: str = "macOS"
+priv const RUNNING: str = "Running"
+
+pub const NO_TAILSCALE: str = "Tailscale is not on this Mac."
+pub const TAILSCALE_OFF: str = "Tailscale is not connected on this Mac."
+
+/// What `tailscale status --json` prints, or why there is no tailnet.
+fn tailnet_in(text: str) -> Result<Tailnet, str> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(value) = parsed else { return .Err(TAILSCALE_OFF) }
+    if text_at(value, "BackendState") != RUNNING { return .Err(TAILSCALE_OFF) }
+    let .Some(own) = value.get_view("Self") else { return .Err(TAILSCALE_OFF) }
+    let .Some(me) = peer_in(own) else { return .Err(TAILSCALE_OFF) }
+    let others: Vec<Peer> = []
+    if value.get_view("Peer") is .Some(.Object { values, .. }) { for at in 0..values.len() { if peer_in(values[at]) is .Some(peer) { others.push(peer.clone()) } } }
+    .Ok(Tailnet { me, others })
+}
+
+priv fn peer_in(value: std.json.Value) -> Option<Peer> {
+    let id = text_at(value, "ID")
+    // It goes into the names of files.
+    if !is_device_id(id) { return .None }
+    let address = ""
+    for one in words_in(value, "TailscaleIPs") {
+        let read: Option<std.sys.Ipv4Addr> = try std.sys.Ipv4Addr.parse(one)
+        if read is .Some(_) && address == "" { address = one.clone() }
+    }
+    if address == "" { return .None }
+    // The first part of `studio.tail1234.ts.net` is the name that the person gave it.
+    let full = text_at(value, "DNSName").split(".")[0].clone()
+    let user = if value.get_view("UserID") is .Some(number) { number.encode() } else { "" }
+    .Some(Peer {
+        id, name: if full == "" { text_at(value, "HostName") } else { full }, address, user, system: text_at(value, "OS"), online: flag_at(value, "Online")
+        foreign: !words_in(value, "Tags").is_empty() || flag_at(value, "ShareeNode")
+    })
+}
+
+/// Letters and digits.
+fn is_device_id(id: str) -> bool {
+    for letter in std.text.ascii_lower_str(id).chars() { if !(letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9') { return false } }
+    id != "" && id.len() <= MOST_DEVICE_ID
+}
+
+priv const MOST_DEVICE_ID: u64 = 64
+
+/// Where the program of Tailscale is, whichever way it was installed.
+priv const TAILSCALE_PLACES: [str; 3] = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale"]
+priv const STATUS_WAIT_NS: u64 = 5_000_000_000
+/// The app itself only takes orders when it is told that a program calls it.
+priv const STATUS_SCRIPT: str = "TAILSCALE_BE_CLI=1 exec \"$0\" status --json"
+
+priv fn tailscale_program() -> Option<str> needs { std.sys.Fs } {
+    for place in TAILSCALE_PLACES { if is_there(place) { return .Some(place.clone()) } }
+    .None
+}
+
+/// Asks Tailscale. With a trial, the devices are other folders on this Mac, each at a port of its own.
+fn look_at_tailnet(link: LinkPlace) -> Result<Tailnet, str> needs { std.sys.Fs, std.sys.Process } {
+    let .Some(program) = tailscale_program() else { return .Err(NO_TAILSCALE) }
+    let command = std.sys.argv_command([SHELL, "-c", STATUS_SCRIPT, program])
+    command.stdout = .Capture
+    std.sys.timeout(mut command, STATUS_WAIT_NS)
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    let .Some(output) = ran else { return .Err(TAILSCALE_OFF) }
+    if output.status != .Code(0) { return .Err(TAILSCALE_OFF) }
+    let found = tailnet_in(output.stdout)
+    if link.trial.is_empty() { return found }
+    match found {
+        .Ok(net) => .Ok(Tailnet { me: trial_peer(net.me, link.port), others: [trial_peer(net.me, port) for port in link.trial] })
+        .Err(why) => .Err(why.clone())
+    }
+}
+
+priv fn trial_peer(me: Peer, port: u16) -> Peer { Peer { id: "trial$port", name: "trial-$port", port, online: true, system: MAC_SYSTEM, ..me.clone() } }
+
+/// How this Mac is reached by the others.
+pub struct LinkPlace {
+    pub port: u16 = LINK_PORT
+    /// For tests: the ports of other folders on this same Mac.
+    pub trial: Vec<u16> = []
+}
+
+/// The words of `BOTBOX_LINK`: the own port, and then those of the others.
+priv fn trial_of(words: str) -> Option<LinkPlace> {
+    let ports: Vec<u16> = []
+    for word in words.split(" ") {
+        let number: Option<u64> = try std.text.parse_u64(word)
+        let .Some(port) = number else { return .None }
+        if port == 0 || port > 65_535 { return .None }
+        ports.push(port.to_u16())
+    }
+    if ports.len() < 2 { return .None }
+    .Some(LinkPlace { port: ports[0], trial: ports[1..].to_vec() })
+}

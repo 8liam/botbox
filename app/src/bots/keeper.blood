@@ -102,6 +102,7 @@ pub fn keep(home: Home) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.P
     let room = Room {}
     while build_of(home) == build {
         keep_turn(home, mut kept, mut room)
+        wake_link(home)
         std.sys.Clock.sleep(std.time.millis(KEEPER_PAUSE_MS))
     }
 }

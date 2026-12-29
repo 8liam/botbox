@@ -23,6 +23,7 @@ fn place_of_bot(bot: botbox.bots.Bot, read_at: i64) -> Place {
 
 /// A bot without a word of its own still waits for its first message, unless it has talked in a group.
 fn App.place_of(app: App, bot: botbox.bots.Bot) -> Place {
+    if !app.can_reach(bot.id) { return .Away }
     let place = place_of_bot(bot, app.read_at(bot))
     let silent = bot.last_by == .Nobody && bot.unsent.is_empty() && bot.now.phase is .Resting | .Ready
     if place == .Busy && silent && app.seen.groups.any({ group => group.last_by != .Nobody && group.members.contains(bot.id) }) { .Away } else { place }
@@ -138,7 +139,7 @@ enum Phrase {
     Name { id: str, name: str }
 }
 
-priv fn joined(names: Vec<Phrase>) -> Vec<Phrase> {
+fn joined(names: Vec<Phrase>) -> Vec<Phrase> {
     let parts: Vec<Phrase> = []
     for at in 0..names.len() {
         if at > 0 { parts.push(.Words { text: if at + 1 == names.len() { " and " } else { ", " } }) }

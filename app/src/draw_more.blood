@@ -31,8 +31,10 @@ fn draw_facts(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>) {
     let more = app.seen.more
     v.col("facts", ui.Box { w: .Fixed(width), h: .Hug }) { mut v =>
         v.row("head", ui.Box { h: .Fixed(DETAIL), align: .Center }) { mut v => heading(kit, ABOUT, mut v) }
-        let (word, tone) = state_of(bot.now.phase)
+        let mac = app.mac_of(bot.id)
+        let (word, tone): (str, botbox.widgets.Tone) = if app.can_reach(bot.id) { state_of(bot.now.phase) } else { (NOT_KNOWN, .Quiet) }
         let plan = plan_words(more.plan)
+        if mac != "" { fact(kit, "mac", RUNS_ON, mac, .Quiet, width, mut v) }
         fact(kit, "computer", "Computer", word, tone, width, mut v)
         fact(kit, "sites", SITES_LABEL, site_words(bot.sites), .Quiet, width, mut v)
         fact(kit, "today", "Today", "${money(more.used)} of ${money(more.share)}", if more.used >= more.share { .Warning } else { .Quiet }, width, mut v)

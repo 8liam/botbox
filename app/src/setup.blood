@@ -11,20 +11,23 @@ fn draw_setup(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let colors = kit.colors()
     v.scroll("form", app.form_page(layout)) { mut v =>
         v.col("fields", app.form_fields()) { mut v =>
-            let (title, detail) = setup_words(app.seen.setup)
+            let (title, detail) = setup_words(app.setup_there())
             v.col("words", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
                 botbox.widgets.line(mut v, kit, "title", title, botbox.widgets.Line { text: .Display, color: colors.ink, max_w: FORM })
                 botbox.widgets.paragraph(mut v, kit, "detail", detail, botbox.widgets.Line { color: colors.dim })
             }
-            match app.seen.setup {
+            match app.setup_there() {
                 .Ready => {}
-                .Needed => draw_offer(kit, mut v)
+                .Needed => {
+                    draw_offer(kit, mut v)
+                    draw_host_choice(app, mut v)
+                }
                 .Working { step, percent } => draw_progress(kit, step, percent, mut v)
                 .Failed { why, log, .. } => draw_reason(kit, why, log, mut v)
             }
             v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>
-                if app.open != "" { botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: if app.seen.setup is .Working { .. } { BACK } else { CANCEL } }, .ClosePage) }
-                if setup_action(app.seen.setup) is .Some(label) { botbox.widgets.button(mut v, kit, "go", botbox.widgets.Button { label, kind: .Primary }, .SetUp) }
+                if app.open != "" { botbox.widgets.button(mut v, kit, "cancel", botbox.widgets.Button { label: if app.setup_there() is .Working { .. } { BACK } else { CANCEL } }, .ClosePage) }
+                if setup_action(app.setup_there()) is .Some(label) { botbox.widgets.button(mut v, kit, "go", botbox.widgets.Button { label, kind: .Primary }, .SetUp) }
             }
         }
     }
