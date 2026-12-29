@@ -7,7 +7,7 @@ namespace botbox
 /// interface for people who cannot see a screen). It takes one line of JSON at a time over a socket. All
 /// that it says is the machine's word: the desk on the Mac makes the lines and chooses the parts.
 priv const APPS_PROGRAM: str = r#"
-import fcntl, glob, gzip, json, os, re, select, shlex, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
+import concurrent.futures, fcntl, glob, gzip, hashlib, json, os, re, select, shlex, shutil, socket, subprocess, sys, tempfile, threading, time, urllib.parse, urllib.request
 WORK, RUN = os.path.expanduser("~/desk"), "/run/user/%d/" % os.getuid()
 LISTS, ENTRIES = "/var/lib/apt/lists/", ["/usr/share/applications", "/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications", os.path.expanduser("~/.local/share/applications")]
 FLATHUB = "https://flathub.org/api/v2/"
@@ -115,6 +115,40 @@ def bytes_in(text, what):
     found = re.search("(?:" + what + r")\D*([\d.,]+)\s*([kMG]?B)", text)
     return int(float(found[1].replace(",", "")) * dict(B=1e-6, kB=1e-3, MB=1, GB=1000)[found[2]]) if found else 0
 
+# `apt` loads one package after another, and each costs a new connection here. So the packages come side by side
+# first, big ones in slices of so many bytes, with so many connections and tries. The list of Ubuntu, which
+# `apt` has checked, says what each has to be. What fails here `apt` loads by itself.
+SIDE, SLICE, TRIES, LOADED = 8, 4000000, 3, "/var/cache/apt/archives/"
+def slices(size, most): return [(at, min(at + most, size)) for at in range(0, size, most)]
+def packages_in(told): return [(address, name, int(size), mark) for address, name, size, mark in re.findall(r"^'(http://[^']+)' ([^/\s]+) (\d+) SHA256:([0-9a-f]{64})$", told, re.M)]
+
+def load_slice(address, file, start, end):
+    for turn in range(TRIES):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(address, headers={"Range": f"bytes={start}-{end - 1}"}), timeout=20) as answer: part = answer.read(end - start + 1)
+            if len(part) != end - start: return
+            with open(file, "r+b") as out:
+                out.seek(start)
+                out.write(part)
+            return
+        except OSError: time.sleep(turn)
+
+def load_ahead(names):
+    packages = packages_in(run(APT + ["-o", "Acquire::ForceHash=SHA256", "--print-uris", "-y", "install"] + names))
+    folder = tempfile.mkdtemp(prefix=os.path.basename(LOADS), dir=os.path.dirname(LOADS)) + "/"
+    try:
+        for _, name, size, _ in packages:
+            with open(folder + name, "wb") as out: out.truncate(size)
+        parts = sorted(((address, folder + name, start, end) for address, name, size, _ in packages for start, end in slices(size, SLICE)), key=lambda part: part[2] - part[3])
+        with concurrent.futures.ThreadPoolExecutor(SIDE) as side: list(side.map(lambda part: load_slice(*part), parts))
+        good = []
+        for _, name, _, mark in packages:
+            with open(folder + name, "rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() == mark: good.append(folder + name)
+        if good and ran(["sudo", "-n", "chown", "root:root"] + good).returncode == 0: run(["sudo", "-n", "mv", "-f"] + good + [LOADED])
+    except OSError: pass
+    finally: shutil.rmtree(folder, ignore_errors=True)
+
 def install_packages(names, spare):
     for turn in range(2):
         tried = run(APT + ["--assume-no", "install"] + names)
@@ -126,6 +160,7 @@ def install_packages(names, spare):
                 continue
             return tell("missing", said=tried[-300:])
         if need + load + spare > room()["disk"]: return tell("disk", need=need + load + spare, free=room()["disk"])
+        if load: load_ahead(names)
         done = ran(APT + ["-y", "install"] + names)
         if done.returncode == 0:
             run(["sudo", "-n", "apt-get", "clean"])

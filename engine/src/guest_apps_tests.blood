@@ -77,10 +77,16 @@ offices.append(dict(place=second, child=Office(), began=400))
 assert office_settings(300) == second and office_settings(100) == first
 offices[0]["child"].ended = 0
 assert office_settings(500) == first
+# The packages that `apt` names, with their marks, in slices.
+mark = "a" * 64
+told = f"Reading\n'http://archive.ubuntu.com/a_1%3a2.deb' a_1%3a2_arm64.deb 9 SHA256:{mark}\n'http://x/b' ../b 9 SHA256:{mark}\n'file:/c.deb' c.deb 9 SHA256:{mark}\n'http://x/d.deb' d.deb 9 MD5Sum:{mark}\n"
+assert packages_in(told) == [("http://archive.ubuntu.com/a_1%3a2.deb", "a_1%3a2_arm64.deb", 9, mark)]
+assert slices(9, 4) == [(0, 4), (4, 8), (8, 9)] and slices(4, 4) == [(0, 4)]
+
 print("right")
 "#
 
-test "the program for the apps finds names, keys, kinds of files and offices" {
+test "the program for the apps finds names, keys, kinds of files, packages and offices" {
     let command = std.sys.argv_command(["/usr/bin/python3", "-I", "-c", TRY_APPS, APPS_PROGRAM])
     provide { std.sys.SystemProcess } {
         command.stdout = .Capture
