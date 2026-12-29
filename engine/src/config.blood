@@ -86,7 +86,7 @@ pub const LOAD_PATIENCE_MS: u64 = 5000
 /// Width and height of the screen that a browser has for itself, and its pictures in a second.
 pub const SCREEN_WIDTH: u64 = 1440
 pub const SCREEN_HEIGHT: u64 = 1000
-pub const SCREEN_RATE: u64 = 10
+pub const SCREEN_RATE: u64 = 30
 /// Where the sockets of these screens begin. The user of the machine has this number.
 pub const GUEST_SCREENS: str = "/run/user/1001/botbox-"
 /// The name that the agent knows its browser by.
