@@ -1,0 +1,85 @@
+// How many machines may run at once. The memory that is free now decides, for a Mac that swaps is slow
+// for the person too.
+namespace botbox.bots
+
+/// How this Mac stands with its memory.
+@derive(Copy, Eq, Show)
+struct Strain {
+    /// In the words of macOS: 1 is fine, 2 is a warning, 4 is bad.
+    pressure: u64
+    /// Bytes that macOS can give away at once: empty ones, and copies of what is on the disk.
+    free: u64
+    /// Bytes that lie on the disk because the memory was full.
+    swapped: u64
+}
+
+/// What the keeper remembers of its looks at the memory.
+struct Room {
+    looked: u64 = 0
+    /// Machines that may run.
+    most: u64 = 1
+    swapped: u64 = 0
+    /// Until then no further machine starts, because the Mac has begun to swap.
+    strained_until: u64 = 0
+}
+
+priv const MEMORY_WORDS: [str; 7] = ["hw.pagesize", "vm.page_free_count", "vm.page_speculative_count", "vm.page_pageable_external_count", "vm.page_purgeable_count", "kern.memorystatus_vm_pressure_level", "vm.swapusage"]
+
+/// None when macOS does not say.
+priv fn strain_now() -> Option<Strain> needs { std.sys.Process } {
+    let words: Vec<str> = [MEMORY_PROGRAM]
+    for word in MEMORY_WORDS { words.push(word.clone()) }
+    let command = std.sys.argv_command(words)
+    command.stdout = .Capture
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    if ran is .Some(output) { strain_in(output.stdout) } else { .None }
+}
+
+/// Reads lines such as `vm.page_free_count: 189902`.
+fn strain_in(text: str) -> Option<Strain> {
+    let page = count_in(text, "hw.pagesize") ?? 0
+    let (.Some(free), .Some(copies), .Some(pressure)) = (count_in(text, "vm.page_free_count"), count_in(text, "vm.page_pageable_external_count"), count_in(text, "kern.memorystatus_vm_pressure_level")) else { return .None }
+    if page == 0 { return .None }
+    let pages = free + copies + (count_in(text, "vm.page_speculative_count") ?? 0) + (count_in(text, "vm.page_purgeable_count") ?? 0)
+    .Some(Strain { pressure, free: pages * page, swapped: swapped_in(text) })
+}
+
+priv fn count_in(text: str, name: str) -> Option<u64> {
+    for line in text.lines() { if line.starts_with("$name: ") { return try std.text.parse_u64(line[name.len() + 2..].trim()) } }
+    .None
+}
+
+/// Out of `vm.swapusage: total = 3072.00M  used = 1577.62M  free = 1494.38M`.
+priv fn swapped_in(text: str) -> u64 {
+    let parts = text.split("used = ")
+    if parts.len() < 2 { return 0 }
+    let whole = parts[1].split(".")[0].clone()
+    let count: Option<u64> = try std.text.parse_u64(whole)
+    (count ?? 0) * MEGABYTE
+}
+
+/// Works out how many machines may run. `running` are on now, and `young` of them have started so short a
+/// time ago that they will still take more. One may always run, or a Mac with little memory had no bots.
+fn Room.weigh(mut room: Room, strain: Strain, running: u64, young: u64, now: u64) {
+    if strain.pressure > CALM || room.looked > 0 && strain.swapped > room.swapped { room.strained_until = now + STRAIN_REST_NS }
+    room.swapped = strain.swapped
+    room.looked = now
+    // One of those that have nothing to do rests then.
+    if strain.pressure > CALM { return room.set(running.saturating_sub(1)) }
+    if now < room.strained_until { return room.set(running) }
+    // The first two ask for nothing beside their own room. That was right for each Mac so far.
+    let few = std.num.min(strain.free / MACHINE_BYTES, FEW_AWAKE.saturating_sub(running) + young)
+    let fitting = std.num.max(strain.free.saturating_sub(SPARE_BYTES) / MACHINE_BYTES, few)
+    room.set(running + fitting.saturating_sub(young))
+}
+
+priv fn Room.set(mut room: Room, most: u64) { room.most = std.num.max(1, std.num.min(most, MOST_AWAKE)) }
+
+/// Looks at the memory, more often when a bot wants a machine.
+fn Room.look(mut room: Room, running: u64, young: u64, wanted: bool, now: u64) needs { std.sys.Process } {
+    if room.looked > 0 && now - room.looked < (if wanted { ROOM_PAUSE_NS } else { CALM_PAUSE_NS }) { return }
+    if strain_now() is .Some(strain) { room.weigh(strain, running, young, now) } else {
+        room.looked = now
+        room.most = FEW_AWAKE
+    }
+}

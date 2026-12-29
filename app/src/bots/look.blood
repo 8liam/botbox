@@ -276,7 +276,11 @@ priv fn look_at_groups(home: Home, wish: Wish, has_keeper: bool, mut seen: Seen,
         let state: Option<Round> = if has_keeper { round_in(word_in("$folder/$STATE_FILE")) } else { .None }
         let (parts, _) = read_talk(folder, id, wish, mut known)
         let group = Group { id: id.clone(), name: word_in("$folder/$NAME_FILE"), members: [bot.clone() for bot in members_in(folder) if seen.bots.any({ one => one.id == bot })], unsent: unsent_in(folder), last_at: time_of(id) }
-        if state is .Some(round) { group.turn = round.turn.clone() }
+        if state is .Some(round) {
+            for bot in group.members { if round.turns.find({ turn => turn.bot == bot }) is .Some(turn) { group.turns.push(turn.clone()) } }
+            group.turn = turn_to_show(group.turns, seen.bots)
+            group.next = round.line()
+        }
         if last_said(parts) is .Some((at, text, by)) {
             group.last = text.clone()
             group.last_by = by
@@ -289,11 +293,18 @@ priv fn look_at_groups(home: Home, wish: Wish, has_keeper: bool, mut seen: Seen,
             seen.more.times = times_in(folder)
             read_old(folder, id, wish, mut known)
             show_talk(id, wish.old, parts, known, mut seen)
-            if wish.old == "" && group.turn is .Some(turn) && turn.handed { seen.parts.append_cloned(work_of(tail_of(room_file(home, turn), MOST_TALK_BYTES), turn)) }
+            if wish.old == "" { for turn in group.turns { if turn.handed { seen.parts.append_cloned(work_of(tail_of(room_file(home, turn), MOST_TALK_BYTES), turn)) } } }
         }
         seen.groups.push(group)
     }
     seen.groups.sort_by_key({ one => -one.last_at })
+}
+
+/// One that needs the person comes first, then one that is worked on.
+fn turn_to_show(turns: Vec<Turn>, bots: Vec<Bot>) -> Option<Turn> {
+    for turn in turns { if bots.any({ bot => bot.browsers_in(turn).any({ browser => browser.asks() }) }) { return .Some(turn.clone()) } }
+    for turn in turns { if turn.handed && bots.any({ bot => bot.id == turn.bot && (bot.now.room == "" || bot.now.room == turn.room) }) { return .Some(turn.clone()) } }
+    if turns.is_empty() { .None } else { .Some(turns[0].clone()) }
 }
 
 /// What a bot has done and said in its turn so far.
@@ -477,7 +488,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .Clear(id) => if is_group(home, id) {
                 let folder = home.group(id)
                 let state = round_in(word_in("$folder/$STATE_FILE"))
-                let busy = state is .Some(round) && (round.turn is .Some(_) || !round.queue.is_empty())
+                let busy = state is .Some(round) && !round.is_over()
                 if busy || !names_in("$folder/$OUTBOX").is_empty() { fail Trouble { text: CLEAR_GROUP_LATER } }
                 std.sys.Fs.write_atomic("$folder/$CLEAR_FILE", "")?
             } else {

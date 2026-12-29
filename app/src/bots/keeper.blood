@@ -21,6 +21,10 @@ priv struct Kept {
     note: str = ""
     /// The room of a group that it works in, as the engine calls it.
     room: str = ""
+    /// When its machine was started last, or 0.
+    born: u64 = 0
+    /// Since when it waits for a machine, on the clock of the wall, or 0.
+    waits_since: i64 = 0
     /// What the file says now.
     told: str = ""
 }
@@ -94,8 +98,9 @@ pub fn keep(home: Home) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.P
     let build = build_of(home)
     sweep(home)
     let kept: Vec<Kept> = []
+    let room = Room {}
     while build_of(home) == build {
-        keep_turn(home, mut kept)
+        keep_turn(home, mut kept, mut room)
         std.sys.Clock.sleep(std.time.millis(KEEPER_PAUSE_MS))
     }
 }
@@ -117,7 +122,7 @@ priv fn sweep(home: Home) needs { std.sys.Fs } {
     }
 }
 
-priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
+priv fn keep_turn(home: Home, mut kept: Vec<Kept>, mut room: Room) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
     let making = make_bots(home) + tend_setup(home)
     let now = std.sys.Clock.now()
     let known: Vec<Kept> = []
@@ -127,7 +132,7 @@ priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.N
         if !is_there("${home.bot(id)}/$PLACES_FILE") { continue }
         if !is_there("${home.bot(id)}/$GONE_FILE") { send_due(home.bot(id)) }
         let before = kept.find({ one => one.id == id })
-        known.push(if before is .Some(one) { one.clone() } else { Kept { id: id.clone(), quiet_since: now } })
+        known.push(if before is .Some(one) { one.clone() } else { Kept { id: id.clone(), quiet_since: now, waits_since: now_in(word_in("${home.bot(id)}/$NOW_FILE")).since } })
     }
     kept = known
     let facts: Vec<Facts> = []
@@ -138,18 +143,50 @@ priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.N
         browsers.push(open)
     }
     let stands = [Stand { id: kept[at].id.clone(), facts: facts[at], note: kept[at].note.clone() } for at in 0..kept.len()]
-    let (turns, next) = tend_groups(home, stands)
+    let wanted = tend_groups(home, stands)
     for at in 0..kept.len() {
-        facts[at].soon = next.contains(kept[at].id)
-        if !turns.contains(kept[at].id) { continue }
-        facts[at].due = true
-        kept[at].quiet_since = now
+        facts[at].soon = wanted.soon.contains(kept[at].id)
+        if wanted.due.contains(kept[at].id) {
+            facts[at].due = true
+            kept[at].quiet_since = now
+        } else if wanted.done.contains(kept[at].id) {
+            // Nobody writes to it next, so it makes room at once when another one waits.
+            kept[at].quiet_since = now.saturating_sub(YIELD_AFTER_NS)
+            facts[at].idle_ns = YIELD_AFTER_NS
+        }
     }
-    let moves = moves_for(facts, making, MOST_AWAKE)
+    line_up(mut kept, mut facts, wanted.due)
+    let running = making + facts.filter({ one => one.awake }).len()
+    let young = kept.filter({ one => one.born > 0 && now - one.born < YOUNG_NS }).len()
+    room.look(running, young, facts.any({ one => !one.awake && (one.due || one.soon) }), now)
+    let moves = moves_for(facts, making, room.most)
+    let why = why_no_room(running, room.most)
     for at in 0..kept.len() {
         take_move(home, mut kept[at], moves[at], now)
-        tell(home, mut kept[at], facts[at], moves[at], browsers[at])
+        tell(home, mut kept[at], facts[at], moves[at], browsers[at], why)
     }
+}
+
+/// Whoever waits longest for a machine gets the next one. Of those that began at the same time, the
+/// members of a group come in its order.
+priv fn line_up(mut kept: Vec<Kept>, mut facts: Vec<Facts>, first: Vec<str>) needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns
+    let line: Vec<(i64, u64, u64)> = []
+    for at in 0..kept.len() {
+        let waits = facts[at].due && !facts[at].awake && !facts[at].told_to_rest && !facts[at].held_back
+        if !waits { kept[at].waits_since = 0 } else {
+            if kept[at].waits_since == 0 { kept[at].waits_since = now }
+            line.push((kept[at].waits_since, first.find_index({ id => id == kept[at].id }) ?? first.len(), at))
+        }
+    }
+    line.sort()
+    for place in 0..line.len() { facts[line[place].2].place = place }
+}
+
+/// Why a bot waits, in words for the person.
+fn why_no_room(running: u64, most: u64) -> str {
+    if most >= MOST_AWAKE { "$MOST_AWAKE bots are at work, and more at once would be too much for this Mac." }
+    else { "This Mac has too little free memory for one more bot beside the ${if running == 1 { "one that is" } else { "$running that are" }} on." }
 }
 
 /// Finds out what holds for one bot.
@@ -159,6 +196,7 @@ priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) ne
     let state: Option<str> = if locked && one.leaving == 0 { give_order(folder, "{\"do\":\"state\"}") } else { .None }
     // The program that stops the machine takes a moment before it holds the lock.
     if !locked && now - one.leaving > LEAVE_GRACE_NS { one.leaving = 0 }
+    if !locked && one.started == 0 { one.born = 0 }
     if locked { one.tidied = false } else if !one.tidied && one.started == 0 && one.leaving == 0 {
         one.tidied = true
         // An engine that was killed leaves its machine running, with nobody to look after it.
@@ -223,6 +261,7 @@ priv fn take_move(home: Home, mut one: Kept, next: Move, now: u64) needs { std.s
         .Start => {
             one.note = ""
             one.started = now
+            one.born = now
             if !run_script(START_SCRIPT, [home.engine.clone(), folder.clone()]) { one.started = 1 }
         }
         .Rest => {
@@ -260,10 +299,15 @@ priv fn hand_over(folder: str) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, st
 }
 
 /// Writes the word on a bot down when it is a new one.
-priv fn tell(home: Home, mut one: Kept, facts: Facts, next: Move, browsers: Vec<Browser>) needs { std.sys.Fs } {
+priv fn tell(home: Home, mut one: Kept, facts: Facts, next: Move, browsers: Vec<Browser>, why: str) needs { std.sys.Fs } {
     let phase: Phase = if one.leaving > 0 { .Resting } else if one.started > 0 { .Starting } else if facts.ready { if facts.busy { .Working } else { .Ready } } else if facts.awake { .Starting }
         else if next == .Wait { .Waiting } else if one.note != "" && facts.due { .Failed } else { .Resting }
-    let text = now_text(Now { phase, note: if phase == .Failed { one.note.clone() } else { "" }, browsers: browsers.clone(), room: if one.room == ENGINE_IS_OLD { "" } else { one.room.clone() } })
+    let room = if one.room == ENGINE_IS_OLD { "" } else { one.room.clone() }
+    // In a group the browser of a price watch would pass for the one of the turn.
+    let shown = [browser.clone() for browser in browsers if !browser.watch || browser.asks() || room == "" || room == OWN_ROOM]
+    let note = if phase == .Failed { one.note.clone() } else if phase == .Waiting { why.clone() } else { "" }
+    let (since, ahead): (i64, u64) = if phase == .Waiting { (one.waits_since, facts.place) } else { (0, 0) }
+    let text = now_text(Now { phase, note, browsers: shown, room, since, ahead })
     if text == one.told { return }
     let kept: Option<()> = try std.sys.Fs.write_atomic("${home.bot(one.id)}/$NOW_FILE", text)
     if kept.is_some() { one.told = text }

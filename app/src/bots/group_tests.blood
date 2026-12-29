@@ -5,17 +5,27 @@ priv fn crew() -> Vec<Member> { [Member { id: "w", name: "Wick" }, Member { id: 
 
 priv fn from_person(id: str, text: str) -> GroupLine { GroupLine { by: .Person, id: id.clone(), text: text.clone() } }
 
-/// Lets the turn end with this answer, and writes down what the group gets of it.
+/// Lets the first turn end with this answer, and writes down what the group gets of it.
 priv fn answer(mut round: Round, mut talk: Vec<GroupLine>, text: str) {
-    let .Some(turn) = round.turn.clone() else { return }
+    if round.turns.is_empty() { return }
+    let turn = round.turns[0].clone()
     turn.upto = talk.len()
-    round.turn = .Some(turn.clone())
+    end_with(mut round, mut talk, turn, text)
+}
+
+priv fn end_with(mut round: Round, mut talk: Vec<GroupLine>, turn: Turn, text: str) {
     if line_of(turn, TurnEnd { why: WHY_DONE, answer: text.clone() }) is .Some(line) { talk.push(line.clone()) }
-    round.finish(WHY_DONE)
+    round.finish(turn, WHY_DONE)
     round.hear(talk, crew())
 }
 
-priv fn at_work(round: Round) -> str { if round.turn is .Some(turn) { turn.bot.clone() } else { "" } }
+/// Those that have a turn.
+priv fn at_work(round: Round) -> str { std.text.join([turn.bot.clone() for turn in round.turns], " ") }
+
+/// Every bot with a turn takes what was said so far.
+priv fn take_all(mut round: Round, talk: Vec<GroupLine>) {
+    for turn in round.turns.clone() { round.keep(Turn { upto: talk.len(), handed: true, note: round.note_for(turn, crew()), ..turn.clone() }) }
+}
 
 test "an @ names a member, and the longest name wins" {
     assert named_in("@wick, ask @FÄHRMANN and @Wick again", crew()) == ["w", "f"]
@@ -40,17 +50,77 @@ test "a message goes to those that it names, or to all in their order" {
     assert round == before
 }
 
-test "each bot gets what the others said since its last turn, and who said it" {
+test "those whom the person asked work at the same time, and each gets the message once" {
     let round = Round { room: "g" }
     let talk: Vec<GroupLine> = [from_person("1", "a boat?")]
     round.hear(talk, crew())
-    assert !round.begin(talk, crew(), "7") && round.turn == .Some(Turn { bot: "w", name: "Wick", id: "7-w", room: "g" })
-    answer(mut round, mut talk, "At 9.")
-    assert !round.begin(talk, crew(), "8") && at_work(round) == "wl"
-    assert round.news_for("wl", talk, talk.len()) == [("", "a boat?"), ("Wick", "At 9.")]
-    assert round.news_for("w", talk, talk.len()) == []
+    assert !round.begin(talk, crew(), "7") && at_work(round) == "w wl f" && round.left == MOST_TURNS - 3 && round.line() == []
+    assert round.turns[0] == Turn { bot: "w", name: "Wick", id: "7-w", room: "g" }
+    take_all(mut round, talk)
+    // Nobody gets a second turn meanwhile, and who is faster speaks first.
+    end_with(mut round, mut talk, round.turns[1].clone(), "At 9.")
+    assert !round.begin(talk, crew(), "8") && at_work(round) == "w f"
+    end_with(mut round, mut talk, round.turns[0].clone(), "At 10.")
+    assert round.news_for("w", talk, talk.len()) == [("Wick Lee", "At 9.")]
+    assert round.news_for("wl", talk, talk.len()) == [("Wick", "At 10.")]
     // Lines that came after the turn was settled wait for the next one.
-    assert round.news_for("wl", talk, 1) == [("", "a boat?")]
+    assert round.news_for("f", talk, 1) == [("", "a boat?")]
+}
+
+test "several bots divide the work, and the last one gives one answer" {
+    let round = Round { room: "g" }
+    let talk: Vec<GroupLine> = [from_person("1", "the lamp, cheapest shop?")]
+    round.hear(talk, crew())
+    let _ = round.begin(talk, crew(), "1")
+    take_all(mut round, talk)
+    let notes = [turn.note.clone() for turn in round.turns]
+    assert notes[0].contains("begins with A to H or a digit") && notes[1].contains("begins with I to Q") && notes[2].contains("begins with R to Z")
+    assert notes[0].contains("end your message with @Fährmann.") && notes[1].contains("number 2 of that list") && !notes[2].contains("with @")
+    assert turn_order(round.turns[0], crew(), [("", "x")]).contains("A note of the app")
+    let turns = round.turns.clone()
+    end_with(mut round, mut talk, turns[2], "R: 9 dollars.")
+    end_with(mut round, mut talk, turns[0], "A: 8 dollars. @Fährmann")
+    // Not before all are done.
+    assert !round.begin(talk, crew(), "2") && at_work(round) == "wl" && round.line() == ["f"]
+    end_with(mut round, mut talk, turns[1], "I: 7 dollars. @Fährmann")
+    assert !round.begin(talk, crew(), "3") && at_work(round) == "f" && round.turns[0].joins
+    take_all(mut round, talk)
+    assert round.turns[0].note == JOIN_NOTE && round.news_for("f", talk, talk.len()).len() == 2
+    answer(mut round, mut talk, "The cheapest is I with 7 dollars.")
+    assert !round.begin(talk, crew(), "4") && round.is_over()
+}
+
+test "one that begins when the others are done needs no second turn for the joint answer" {
+    let round = Round { room: "g" }
+    let talk: Vec<GroupLine> = [from_person("1", "the lamp?")]
+    round.hear(talk, crew())
+    let _ = round.begin(talk, crew(), "1")
+    // There were machines for two.
+    for at in 0..2 { round.turns[at].upto = 1 }
+    for text in ["A. @Fährmann", "B. @Fährmann"] {
+        let turn = round.turns[0].clone()
+        end_with(mut round, mut talk, turn, text)
+    }
+    assert !round.begin(talk, crew(), "2")
+    take_all(mut round, talk)
+    assert round.turns[0].note.contains(ALL_ELSE_DONE)
+    answer(mut round, mut talk, "All of it.")
+    assert !round.begin(talk, crew(), "3") && round.is_over() && talk.len() == 4
+}
+
+test "one alone gets no note, and everybody has letters of their own" {
+    let round = Round { room: "g" }
+    round.hear([from_person("1", "@Wick, when?")], crew())
+    let _ = round.begin([from_person("1", "@Wick, when?")], crew(), "1")
+    assert round.note_for(round.turns[0], crew()) == ""
+    for count in 2..MOST_MEMBERS + 1 {
+        let next: u64 = 0
+        for at in 0..count {
+            assert letters_of(at, count).starts_with(LETTERS[next..next + 1])
+            next = (at + 1) * LETTERS.len() / count
+        }
+        assert next == LETTERS.len()
+    }
 }
 
 test "a bot that is named gets a turn, once" {
@@ -59,11 +129,11 @@ test "a bot that is named gets a turn, once" {
     round.hear(talk, crew())
     let _ = round.begin(talk, crew(), "1")
     answer(mut round, mut talk, "@Fährmann knows, @Fährmann does. I am @Wick.")
-    assert round.queue == ["f"]
+    assert round.named == ["f"] && round.queue.is_empty()
     let _ = round.begin(talk, crew(), "2")
     assert at_work(round) == "f" && round.left == MOST_TURNS - 2
     answer(mut round, mut talk, "Nine.")
-    assert !round.begin(talk, crew(), "3") && round.turn is .None && round.queue.is_empty()
+    assert !round.begin(talk, crew(), "3") && round.is_over()
 }
 
 test "PASS is neither shown nor passed on" {
@@ -75,7 +145,6 @@ test "PASS is neither shown nor passed on" {
     let _ = round.begin(talk, crew(), "1")
     answer(mut round, mut talk, "PASS")
     assert talk.len() == 1
-    let _ = round.begin(talk, crew(), "2")
     assert at_work(round) == "f" && round.news_for("f", talk, 1) == [("", "@Wick @Fährmann")]
 }
 
@@ -88,7 +157,7 @@ test "two bots that name each other stop after some turns, until the person writ
         assert at_work(round) == if turn % 2 == 0 { "w" } else { "f" }
         answer(mut round, mut talk, if turn % 2 == 0 { "@Fährmann?" } else { "@Wick?" })
     }
-    assert round.begin(talk, crew(), "x") && round.turn is .None && round.queue.is_empty()
+    assert round.begin(talk, crew(), "x") && round.is_over()
     talk.push(from_person("2", "@Wick go on"))
     round.hear(talk, crew())
     assert !round.begin(talk, crew(), "y") && at_work(round) == "w" && round.left == MOST_TURNS - 1
@@ -99,10 +168,12 @@ test "a message in the middle of a turn puts the bot in line again" {
     let talk: Vec<GroupLine> = [from_person("1", "@Wick one")]
     round.hear(talk, crew())
     let _ = round.begin(talk, crew(), "1")
-    round.turn = .Some(Turn { bot: "w", name: "Wick", id: "1-w", room: "g", upto: 1, handed: true })
+    round.turns = [Turn { bot: "w", name: "Wick", id: "1-w", room: "g", upto: 1, handed: true }]
     talk.push(from_person("2", "@Wick two"))
     round.hear(talk, crew())
-    round.finish(WHY_DONE)
+    // It is at work, so the second one waits.
+    assert !round.begin(talk, crew(), "2") && round.turns.len() == 1 && round.line() == [] && round.queue == ["w"]
+    round.finish(round.turns[0].clone(), WHY_DONE)
     let _ = round.begin(talk, crew(), "2")
     assert at_work(round) == "w" && round.news_for("w", talk, talk.len()) == [("", "@Wick two")]
 }
@@ -115,7 +186,7 @@ test "a message before the bot could take the first goes along, and costs no fur
     talk.push(from_person("2", "@Wick two"))
     round.hear(talk, crew())
     answer(mut round, mut talk, "Both done.")
-    assert !round.begin(talk, crew(), "2") && round.turn is .None && round.left == MOST_TURNS
+    assert !round.begin(talk, crew(), "2") && round.is_over() && round.left == MOST_TURNS
 }
 
 test "what the person stopped reaches the bot later, and with a note" {
@@ -123,9 +194,9 @@ test "what the person stopped reaches the bot later, and with a note" {
     let talk: Vec<GroupLine> = [from_person("1", "@Wick PLAN")]
     round.hear(talk, crew())
     let _ = round.begin(talk, crew(), "1")
-    round.turn = .Some(Turn { bot: "w", name: "Wick", id: "1-w", room: "g", upto: 1, handed: true })
+    round.turns = [Turn { bot: "w", name: "Wick", id: "1-w", room: "g", upto: 1, handed: true }]
     for id in ["1-w", "2-w"] { talk.push(GroupLine { id: id.clone(), bot: "w", name: "Wick", why: WHY_STOPPED }) }
-    round.finish(WHY_STOPPED)
+    round.finish(round.turns[0].clone(), WHY_STOPPED)
     talk.push(from_person("2", "@Wick go on"))
     assert round.news_for("w", talk, talk.len()) == [("", "@Wick PLAN"), ("", STOPPED_NOTE), ("", "@Wick go on")]
     // Without words above it the note says nothing, and is no news.
@@ -138,11 +209,11 @@ test "in a big group everybody gets a turn" {
     let round = Round { room: "g" }
     let talk: Vec<GroupLine> = [from_person("1", "hello")]
     round.hear(talk, all)
-    for at in 0..MOST_MEMBERS {
-        assert !round.begin(talk, all, "$at") && at_work(round) == "b$at"
-        round.finish(WHY_DONE)
-    }
-    assert !round.begin(talk, all, "x") && round.turn is .None
+    assert !round.begin(talk, all, "1") && round.turns.len() == MOST_MEMBERS && round.left == 0
+    // Nothing is left for a joint answer.
+    assert !round.note_for(round.turns[0], all).contains("@")
+    for turn in round.turns.clone() { round.finish(turn, WHY_DONE) }
+    assert !round.begin(talk, all, "x") && round.is_over()
 }
 
 test "a bot that is gone loses its place in line" {
@@ -150,7 +221,7 @@ test "a bot that is gone loses its place in line" {
     let talk: Vec<GroupLine> = [from_person("1", "hello")]
     round.hear(talk, crew())
     let _ = round.begin(talk, crew()[1..].to_vec(), "1")
-    assert at_work(round) == "wl"
+    assert at_work(round) == "wl f"
 }
 
 test "a turn that broke off says why, and the bot gets the lines again" {
@@ -166,9 +237,9 @@ test "a turn that broke off says why, and the bot gets the lines again" {
     assert broken_off(waiting, Facts { awake: false }, "") is .None
     assert broken_off(waiting, Facts { awake: false, held_back: true }, "no disk") == .Some(TurnEnd { why: WHY_NO_START, text: "no disk" })
     let talk: Vec<GroupLine> = [from_person("1", "@Wick one")]
-    let round = Round { room: "g", seen: 1, turn: .Some(turn.clone()) }
-    round.finish(WHY_LOST)
-    assert round.turn is .None && round.news_for("w", talk, 1).len() == 1
+    let round = Round { room: "g", seen: 1, turns: [turn.clone()] }
+    round.finish(turn, WHY_LOST)
+    assert round.is_over() && round.news_for("w", talk, 1).len() == 1
     assert line_of(turn, TurnEnd { why: WHY_LOST, text: "x" }) is .Some(line) && line.by == .Nobody && line.bot == "w"
 }
 
@@ -204,10 +275,14 @@ test "very much to read is cut from its old end" {
 }
 
 test "the state and the lines survive their files" {
-    let round = Round { room: "g", seen: 3, left: 5, queue: ["a", "b"], read: [("a", 2)], turn: .Some(Turn { bot: "c", name: "C \"x\"", id: "9-c", room: "g", upto: 3, handed: true }) }
+    let round = Round { room: "g", seen: 3, left: 5, queue: ["a", "b"], named: ["d"], asked: ["a", "c"], read: [("a", 2)], turns: [Turn { bot: "c", name: "C \"x\"", id: "9-c", room: "g", upto: 3, handed: true, note: "two\nlines" }, Turn { bot: "e", name: "E", id: "9-e", room: "g", joins: true }] }
     assert round_in(round_text(round)) == .Some(round)
     assert round_in(round_text(Round { room: "g" })) == .Some(Round { room: "g" })
     assert round_in("nonsense") is .None
+    // From before several could work at once.
+    let old = round_in("{\"room\":\"g\",\"seen\":1,\"left\":7,\"queue\":[\"b\"],\"turn\":{\"bot\":\"a\",\"name\":\"A\",\"id\":\"1-a\",\"room\":\"g\",\"upto\":1,\"handed\":true},\"read\":[]}")
+    assert old is .Some(round) && round.turns == [Turn { bot: "a", name: "A", id: "1-a", room: "g", upto: 1, handed: true }] && round.queue == ["b"]
+    assert round_in("{\"room\":\"g\",\"queue\":[],\"turn\":null,\"read\":[]}") == .Some(Round { room: "g" })
     let line = GroupLine { by: .Bot, id: "9-c", bot: "c", name: "C", text: "two\nlines" }
     let end = GroupLine { id: "8-c", bot: "c", name: "C", why: WHY_LOST, text: "off" }
     let text = "${group_line_text(line, "2026-12-28T07:00:00Z")}torn\n${group_line_text(end, "2026-12-28T07:00:01Z")}"
@@ -221,7 +296,7 @@ test "after a clear the bots get a talk that they do not know" {
     let talk: Vec<GroupLine> = [from_person("1", "hello")]
     round.hear(talk, crew())
     round.begin(talk, crew(), "7")
-    assert round.turn is .Some(turn) && turn_order(turn, crew(), []).contains("\"room\":\"abc12-1798475\"")
+    assert turn_order(round.turns[0], crew(), []).contains("\"room\":\"abc12-1798475\"")
     // The rooms of before and after belong to the same group.
     assert group_of_room(round.room) == "abc12" && group_of_room("abc12") == "abc12"
 }
