@@ -323,6 +323,13 @@ pub const SECRETS_LOCK_FILE: str = "secrets.lock"
 pub const SECRET_MARK: str = "v1-"
 pub const LEAST_SECRET_BYTES: u64 = 4
 pub const MOST_SECRET_BYTES: u64 = 1000
+/// A value with fewer letters than this could be a word of any page. Then only the whole word is hidden, and
+/// nothing in an address. The app says so on the card, with the same number.
+pub const LEAST_CLEAR_LETTERS: u64 = 8
+/// Longer words that people take for a password and that pages have too. They are hidden in the same way.
+pub const EVERYDAY_WORDS: str = "|football|baseball|basketball|princess|superman|computer|internet|whatever|birthday|chocolate|butterfly|september|november|december|february|wednesday|thursday|saturday|firewall|homepage|customer|administrator|"
+/// Longer than any part of an address that is looked at around a hidden word.
+pub const MAX_ADDRESS_BYTES: u64 = 2000
 /// How long a code can be used, and how long it stays hidden after that.
 pub const CODE_LIFE_NS: u64 = 600 * SECOND_NS
 /// Hosts that a card offers to open, and how long ago the machine can have asked for them.
@@ -331,6 +338,20 @@ pub const MOST_WANTED_HOSTS: u64 = 12
 pub const CHROME_OWN: [str; 4] = ["content-autofill.googleapis.com", "passwordsleakcheck-pa.googleapis.com", "update.googleapis.com", "optimizationguide-pa.googleapis.com"]
 pub const WANTED_SPAN_NS: i64 = 600 * 1_000_000_000
 pub const LOG_TAIL_BYTES: u64 = 65536
+/// Hosts that count visitors or show advertising. A card does not offer them, and no sign-in fails without them.
+pub const TRACKERS: [str; 22] = [
+    "google-analytics.com", "googletagmanager.com", "doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com", "adtrafficquality.google", "facebook.net", "hotjar.com", "clarity.ms", "bat.bing.com",
+    "segment.io", "segment.com", "mixpanel.com", "amplitude.com", "newrelic.com", "nr-data.net", "sentry.io", "cloudflareinsights.com", "criteo.com", "taboola.com", "scorecardresearch.com",
+]
+/// A closed host counts for a sign-in when it was asked for this short a time ago, and when something secret was
+/// filled in no longer ago than the second. The person can take a while to allow the step.
+pub const CALLED_SPAN_NS: i64 = 20 * 1_000_000_000
+pub const SIGN_IN_SPAN_NS: i64 = 900 * 1_000_000_000
+pub const MOST_CALLED_HOSTS: u64 = 4
+/// What an agent asks for when it wants a closed site opened, beside the kinds of secrets.
+pub const OPEN_WHAT: str = "site"
+/// The search engine that lets the browser in.
+pub const SEARCH_HOST: str = "www.bing.com"
 /// The agent's reason on a card.
 pub const MOST_WHY_BYTES: u64 = 300
 
@@ -443,6 +464,9 @@ pub const LONGEST_WAY: u64 = 500
 /// cannot flood the person.
 pub const ASK_REST_NS: u64 = 3600 * SECOND_NS
 pub const MOST_ASKS: u64 = 10
+/// How often a bot may ask for the same closed site in that time. After a no it also waits until the person
+/// writes to it again.
+pub const MOST_SITE_ASKS: u64 = 3
 /// Requests of one agent that wait for their turn, and the longest one.
 pub const MOST_WAITING: u64 = 32
 pub const MAX_REQUEST_BYTES: u64 = 2_000_000

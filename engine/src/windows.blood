@@ -62,6 +62,21 @@ pub fn may_ask(asks: std.sync.Mutex<Vec<Ask>>, site: str, now: u64) -> bool {
     }
 }
 
+/// The same for something secret and for a closed site. A no, or no answer, holds until the person wrote to the
+/// bot again, at `heard`. `most` is how often the same can come in an hour, however often they write.
+pub fn may_ask_anew(asks: std.sync.Mutex<Vec<Ask>>, site: str, heard: u64, most: u64, now: u64) -> bool {
+    std.sync.Mutex.with(asks) { mut all =>
+        all = [ask.clone() for ask in all if now < ask.at + ASK_REST_NS]
+        let same = all.filter({ ask => ask.site == site })
+        let open = all.len() < MOST_ASKS && same.len() < most && !same.any({ ask => ask.at >= heard })
+        if open { all.push(Ask { site: site.clone(), at: now }) }
+        open
+    }
+}
+
+/// Whether the person was asked about this since they wrote last.
+pub fn was_asked(asks: std.sync.Mutex<Vec<Ask>>, site: str, heard: u64) -> bool { std.sync.Mutex.with(asks) { mut all => all.any({ ask => ask.site == site && ask.at >= heard }) } }
+
 /// Lets a person be asked about this again.
 pub fn forget_ask(asks: std.sync.Mutex<Vec<Ask>>, site: str) {
     std.sync.Mutex.with(asks) { mut all => all = [ask.clone() for ask in all if ask.site != site] }

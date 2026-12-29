@@ -140,3 +140,34 @@ test "a password with an everyday word in it leaves that word and the names of s
     assert once == "a [hidden shop.example/password] b shop.example/password" && veil.cover(once) == once
     assert veil_over("password").cover("the password of shop.example/password") == "the [hidden shop.example/password] of shop.example/password"
 }
+
+priv fn veil_with(value: str) -> Veil { Veil { covers: [cover_of("a", value, false)] } }
+
+test "a short or everyday password leaves the words and addresses of a page alone" {
+    for (value, text) in [
+        ("spring", "Springfield, offspring and springs <https://shop.example/spring/spring-sale?q=spring> [r4] Boots </spring>"), ("2024", "Model A2024B, 120245 <https://shop.example/2024/05/a>")
+        ("password", "passwords and mypassword"), ("football", "footballs at www.shop.example/football"), ("test", "tested, latest, spring.test.example/test")
+    ] {
+        assert veil_with(value).cover(text) == text
+    }
+    assert veil_with("spring").cover("spring.example") == "spring.example"
+    assert veil_with("spring").cover("in Spring we had \"spring\".") == "in [hidden a] we had \"[hidden a]\"."
+    assert veil_with("football").cover("your word: FOOTBALL") == "your word: [hidden a]"
+}
+
+test "a short password is still hidden where a page or a program writes it back" {
+    for text in ["pw=4821", "\u{201c}4821\u{201d}", "{\"pw\":\"4821\"}", "a\\n4821", "\\u00204821", "%204821", "\u{1b}[31m4821\u{1b}[0m", "user_4821", "id/4821", "4821\u{e9}", "you wrote:4821,", "4821.", "\\x34821".replace("\\x3", "\\x20")] {
+        assert !veil_with("4821").cover(text).contains("4821")
+    }
+    for form in ["%34%38%32%31", "&#52;&#56;&#50;&#49;", "\\u0034821", "NDgyMQ=="] { assert veil_with("4821").hides("<https://shop.example/$form>") }
+    // A long one is hidden in every place, as before.
+    assert veil_with("made-up-Pa55/word").hides("<https://shop.example/xmade-up-Pa55/wordx>")
+    // A user name says who the person is, also in an address.
+    assert Veil { covers: [cover_of("a", "clara", true)] }.cover("<https://shop.example/clara> declaration") == "<https://shop.example/[hidden a]> declaration"
+}
+
+test "the person's own card keeps everyday words and their name, and no long password" {
+    let veil = Veil { covers: [cover_of("a", "spring", false), cover_of("b", "clara", true), cover_of("c", "made-up-Pa55word", false)] }.for_person()
+    assert veil.cover("Sign in as clara for the spring sale") == "Sign in as clara for the spring sale"
+    assert veil.cover("It is made-up-Pa55word") == "It is [hidden c]"
+}

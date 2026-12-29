@@ -12,12 +12,16 @@ priv const ORDINARY_WORDS: str = "|password|passwords|passwort|passcode|passwör
 /// Parts of a message that say how to read it. A program would not understand it without them. What a
 /// page or a program says never stands in one of these, or in the name of a part.
 priv const FRAME_KEYS: [str; 7] = ["jsonrpc", "id", "type", "method", "progressToken", "requestId", "mimeType"]
+/// Before a word in text that a program wrote with escapes, and how many digits belong to each sign.
+priv const SIGNS_BEFORE: [(str, u64); 9] = [("\\n", 0), ("\\r", 0), ("\\t", 0), ("\\b", 0), ("\\f", 0), ("\\v", 0), ("\\x", 2), ("\\u", 4), ("%", 2)]
 priv const NAMED_SIGNS: [(str, u32); 5] = [("amp;", '&'), ("lt;", '<'), ("gt;", '>'), ("quot;", '"'), ("apos;", '\'')]
 
 /// One value that stays hidden, and the name that stands in its place.
 pub struct Cover {
     pub name: str
     letters: Vec<std.text.Char>
+    /// In bytes.
+    length: u64
     /// The value as base64, in the three ways that it can lie in a longer text: only what its own bytes
     /// decide. `-` and `_` are written as `+` and `/`.
     cores: Vec<str>
@@ -26,9 +30,17 @@ pub struct Cover {
     piece: u64
     /// Which bytes one of its forms can begin with.
     begins: Vec<bool>
+    /// The value could be a word or a number of any page, so in plain letters only a whole word is it.
+    loose: bool
+    /// A name is hidden in an address too: it says who the person is, and few addresses hold it by chance.
+    in_addresses: bool
 }
 
-pub struct Veil { covers: Vec<Cover> = [] }
+pub struct Veil {
+    covers: Vec<Cover> = []
+    /// What Botbox keeps closed, for the words about a page that did not open.
+    shut: Shut = Shut {}
+}
 
 priv fn folded(byte: u8) -> u8 { if byte >= 'A' && byte <= 'Z' { byte + 32 } else { byte } }
 
@@ -45,6 +57,9 @@ priv fn core_of(value: str, before: u64) -> str {
 /// Whether the bytes between are only a word that stands everywhere. A number or another sign beside it
 /// belongs to the value.
 priv fn is_ordinary(text: [u8], from: u64, to: u64) -> bool { ORDINARY_WORDS.contains("|${std.text.lower(std.text.from_utf8_lossy(text[from..to]).trim())}|") }
+
+/// Whether the whole value is a word that many pages have.
+priv fn is_everyday(value: str) -> bool { "$ORDINARY_WORDS$EVERYDAY_WORDS".contains("|${std.text.lower(value.trim())}|") }
 
 /// `whole` is for a value such as a name, of which a part can be an ordinary word.
 pub fn cover_of(name: str, value: str, whole: bool) -> Cover {
@@ -64,7 +79,8 @@ pub fn cover_of(name: str, value: str, whole: bool) -> Cover {
         begins[small.to_u64()] = true
         if small >= 'a' && small <= 'z' { begins[small.to_u64() - 32] = true }
     }
-    Cover { name: name.clone(), letters, cores, hex, piece, begins }
+    let loose = letters.len() < LEAST_CLEAR_LETTERS || is_everyday(value)
+    Cover { name: name.clone(), letters, length: value.len(), cores, hex, piece: if is_everyday(value) { 0 } else { piece }, begins, loose, in_addresses: whole }
 }
 
 /// `-` and `_` do in addresses what `+` and `/` do elsewhere.
@@ -227,12 +243,59 @@ priv fn hex_end(text: [u8], at: u64, hex: [u8]) -> Option<u64> {
 /// Whether a letter of base64 stands there.
 priv fn is_base64(text: [u8], at: u64) -> bool { at < text.len() && (std.text.is_ascii_alnum(text[at]) || text[at] == '+' || text[at] == '/' || text[at] == '-' || text[at] == '_') }
 
+/// Whether the place is right behind an escape such as `\\n`, `\\u0020`, `%20` or the colour of a terminal.
+/// The letters of that sign are no part of the word after it.
+priv fn follows_sign(text: [u8], at: u64) -> bool {
+    for (sign, digits) in SIGNS_BEFORE {
+        let length = sign.len() + digits
+        if at < length || !has_at(text, at - length, std.bytes.of_str(sign)) { continue }
+        let whole = true
+        for place in at - digits..at { whole = whole && std.enc.hex_nibble(text[place]) is .Some(_) }
+        if whole { return true }
+    }
+    if text[at - 1] != 'm' { return false }
+    let place = at - 1
+    while place > 0 && (std.text.is_ascii_digit(text[place - 1]) || text[place - 1] == ';') { place -= 1 }
+    place > 1 && text[place - 1] == '['
+}
+
+/// Whether these bytes are a word by themselves. A sign, a gap and any letter beyond ASCII end a word.
+priv fn is_whole_word(text: [u8], from: u64, to: u64) -> bool {
+    if to < text.len() && std.text.is_ascii_alnum(text[to]) && std.text.is_ascii_alnum(text[to - 1]) { return false }
+    from == 0 || !std.text.is_ascii_alnum(text[from - 1]) || !std.text.is_ascii_alnum(text[from]) || follows_sign(text, from)
+}
+
+priv fn ends_address(byte: u8) -> bool { byte <= ' ' || byte == '<' || byte == '>' || byte == '"' || byte == '\'' || byte == '(' || byte == ')' || byte == '[' || byte == ']' || byte == '\\' }
+
+/// Whether the place is inside a web address: one with its scheme, a path from the front of its site, a host with
+/// a path, or a text that is nothing but a host.
+priv fn is_in_address(text: [u8], at: u64) -> bool {
+    let from = at
+    while from > 0 && at - from < MAX_ADDRESS_BYTES && !ends_address(text[from - 1]) { from -= 1 }
+    let to = at
+    while to < text.len() && to - at < MAX_ADDRESS_BYTES && !ends_address(text[to]) { to += 1 }
+    let run = std.text.from_utf8_lossy(text[from..to])
+    let scheme: Option<u64> = try run.find("://")
+    if scheme is .Some(place) { return from + place < at }
+    // As the desk writes the ways of a page: `</login>`.
+    if run.starts_with("/") { return from > 0 && text[from - 1] == '<' }
+    let host = run.split("/")[0]
+    site_rule(host) == .Some(host.clone()) && (host.len() < run.len() || from == 0 && to == text.len())
+}
+
+/// Whether a match in plain letters is the value and not a word of the page.
+priv fn Cover.is_meant(cover: Cover, text: [u8], from: u64, to: u64) -> bool {
+    // Written in another way, it is no word that stands there by chance.
+    if !cover.loose || to - from != cover.length { return true }
+    is_whole_word(text, from, to) && (cover.in_addresses || !is_in_address(text, from))
+}
+
 /// Where the value ends when it begins at `at` in one of its forms, or `at`. The second answer says that
 /// the letter before it holds a part of it too: base64 cuts the bytes in the middle.
 priv fn Cover.reach(cover: Cover, text: [u8], at: u64) -> (u64, bool) {
     if !cover.begins[text[at].to_u64()] { return (at, false) }
     let (count, reached) = run_of(text, at, cover.letters, 0)
-    let end = if count == cover.letters.len() || cover.piece > 0 && count >= cover.piece && !is_ordinary(text, at, reached) { reached } else { at }
+    let end = if count == cover.letters.len() && cover.is_meant(text, at, reached) || cover.piece > 0 && count >= cover.piece && !is_ordinary(text, at, reached) { reached } else { at }
     if cover.piece > 0 && end == at {
         for from in 1..cover.letters.len() - cover.piece + 1 {
             let (some, there) = run_of(text, at, cover.letters, from)
@@ -316,6 +379,10 @@ pub fn Veil.cover_cut(veil: Veil, text: str, at_start: bool, at_end: bool) -> st
 /// Whether one of the values is in the text.
 pub fn Veil.hides(veil: Veil, text: str) -> bool { !veil.covers.is_empty() && veil.cover(text) != text }
 
+/// For what the bot says on a card that only the person sees. Words that could be of any page stay, and so
+/// does a user name: "Sign in as" and a hidden name says nothing to them.
+fn Veil.for_person(veil: Veil) -> Veil { Veil { covers: [one.clone() for one in veil.covers if !one.loose && !one.in_addresses] } }
+
 priv fn Veil.over(veil: Veil, value: std.json.Value) -> str {
     match value {
         .Str { value } => quote(veil.cover(value))
@@ -327,9 +394,10 @@ priv fn Veil.over(veil: Veil, value: std.json.Value) -> str {
         .Object { keys, values } => {
             let parts: Vec<str> = []
             let picture = text_at(value, "type") == "image"
+            let words = text_at(value, "type") == "text"
             for at in 0..keys.len() {
                 let frame = picture || FRAME_KEYS.any({ key => key == keys[at] })
-                parts.push("${quote(keys[at])}:${if frame { values[at].encode() } else { veil.over(values[at]) }}")
+                parts.push("${quote(keys[at])}:${if frame { values[at].encode() } else if words && keys[at] == "text" { quote(veil.shut.tell(veil.cover(text_at(value, "text")))) } else { veil.over(values[at]) }}")
             }
             "{${std.text.join(parts, ",")}}"
         }
@@ -354,7 +422,7 @@ pub fn Veil.shown(veil: Veil, answer: std.json.Value) -> std.json.Value {
 
 /// A whole message without any of the values. All that goes to an agent passes here.
 pub fn Veil.message(veil: Veil, line: str) -> str {
-    if veil.covers.is_empty() { return line.clone() }
+    if veil.covers.is_empty() && !veil.shut.has_word(line) { return line.clone() }
     let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
     if parsed is .Some(message) { veil.over(message) } else { veil.cover(line) }
 }

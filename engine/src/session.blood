@@ -277,6 +277,7 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
     // Without its list the bot has nothing secret to use, and the whole web stays closed.
     if opened is .Err(problem) { std.sys.Stdio.eprintln("botbox: ${problem.text}") }
     let vault = std.sync.Mutex.new(opened.ok() ?? Vault { folder: bot.folder.clone() })
+    defer close_vault(bot.folder)
     defer { let _ = std.sync.Mutex.into_inner(move vault) }
     let trial: Vec<u16> = match task {
         .Check { port, .. } => [port]
