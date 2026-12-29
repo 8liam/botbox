@@ -122,6 +122,25 @@ A bot is a folder with a machine, ports, a list of sites, a browser profile and 
 - `botbox check beside FOLDER` tries to get from one bot to the other: its SSH, its page with the browsers, its proxy, its tokens, its files and its disk, from the machine and from the machine's process on the Mac. Each try has a control. In December 2026 21 of 21 held in both directions, and `botbox selftest beside` noticed all three protections that it took away.
 - The path of a bot's folder may have 55 letters. macOS allows 103 for the name of a socket, and the longest one lies deep in there.
 
+### When something breaks
+
+`botbox up` asks the machine every 30 seconds whether it is there. The same visit sets its clock and looks after its disk. A machine that ended, or missed three questions in a row, is started again under the seal while the talk, the desk and the proxy go on. After four such starts within ten minutes botbox gives up and says so. A page that was open is lost. The profile of the browser stays.
+
+Tried in December 2026, each time until a page opened again. The bot's first try in between fails, and the next one works.
+
+| What broke | Back after |
+| --- | --- |
+| Tunnel | 4 s |
+| Chrome, the program that steers it, the screen or sshd | 3 s |
+| The machine's process on the Mac, or a machine that was turned off | 4 to 5 s |
+| A machine that restarts itself, or whose kernel fell over | 6 to 8 s |
+| A machine that hangs | 21 s, up to a minute |
+| A wrong clock | 30 s at most, and pages open meanwhile |
+| A full disk | 30 s at most, as long as old packages and logs can go. After that the log says that the bot has to delete files |
+| botbox itself | not by itself. The next `botbox up` takes 4 s and first stops the machine that was left without a proxy |
+
+Without internet at the start, the bot starts all the same and opens no site until the Mac knows its own public address.
+
 ## The first machine
 
 `botbox setup FOLDER SSH WATCH` makes a machine that no agent has used, ready for `botbox new`. The port's own program does the work: botbox fetches the port at one commit, which was tried, has it build and test the machine and install Chrome, and then cleans the machine for its copies.
@@ -133,6 +152,13 @@ A bot is a folder with a machine, ports, a list of sites, a browser profile and 
 - `setup.txt` says how far the folder is. It names a stage only while the machine is shut down well, and says `begun` while a step runs. So after a power cut the machine is built anew, and after a failed download of Chrome only that step is done again. The image of Ubuntu is kept either way, unless Lima refused it when all of it was there. A folder is only emptied when this file in it is the note of a setup and neither the checkout nor its `.local` is a link.
 - A setup that was killed leaves programs running. The next one holds the lock of the folder, so all programs from this checkout are its own, and it ends them first. `botbox setup-end FOLDER` does only that.
 - `setup.log` has all that the programs printed.
+
+### A lean machine
+
+A machine runs a browser and a shell, so botbox leaves out of its start what serves neither: snaps, modems, disk arrays, the boot picture and cloud-init. It is ready 2.2 seconds after `botbox up` and not 5.3, the median of 5 starts each. An older bot gets the same at its next start, and it counts from the one after. `src/guest_lean.blood` has the list.
+
+- Ubuntu's own security updates stay on. They arrive only where the sites of Ubuntu are open.
+- It has 3 GiB of memory and a compressed swap of 3 GiB in it, not the 6 GiB of the reviewed settings. The Mac never gets back what the machine once used, so this is also the most that it takes. Four browsers with four heavy pages each filled the swap and loaded about as fast as with 6 GiB. More than that was not tried. A botbox from before December 2026 refuses a machine with this setting.
 
 ## The broker
 

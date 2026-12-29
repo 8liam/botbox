@@ -1,0 +1,26 @@
+namespace botbox
+
+test "a machine that ended long ago does not count against it" {
+    let now = RETURNS_SPAN_NS * 3
+    assert recent_returns([], now).is_empty()
+    assert recent_returns([1, now - RETURNS_SPAN_NS, now - RETURNS_SPAN_NS + 1, now], now) == [now - RETURNS_SPAN_NS + 1, now]
+}
+
+test "a home that nobody knows has no address" {
+    assert home_in("ip=\n") is .None
+    assert home_in("ip=203.0.113.7\n") is .Some(_)
+}
+
+test "a visit gives each part a shell of its own and names the one that fails" {
+    let script = visit_script("ab12")
+    assert script.contains("the machine did not take its proxy settings")
+    assert script.contains("the machine did not take its browser settings")
+    assert script.contains("echo 'ab12  $GUEST_DRIVER' | sha256sum --check --status >/dev/null 2>&1 || echo $LACKS_DRIVER\n")
+}
+
+test "a lean machine keeps what botbox and the sandbox of Chrome need" {
+    // The console tells whether a machine hangs at its start.
+    for needed in ["apparmor.service", "serial-getty@hvc0.service", "ssh.service", "ssh.socket", "systemd-networkd.service"] { assert !LEFT_OUT.to_vec().contains(needed) }
+    assert lean_script().contains("cat $LEAN_MARK")
+    assert lean_script().ends_with("|| true\n")
+}

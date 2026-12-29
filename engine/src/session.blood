@@ -65,12 +65,6 @@ priv fn open_tunnel(bot: Bot) -> std.sys.IoChild needs { std.sys.Process } fails
     } catch { error => fail problem_of("the tunnel", error) }
 }
 
-/// Waits until the machine finds the proxy behind its port.
-priv fn await_tunnel(bot: Bot) needs { std.sys.Process } fails { Problem } {
-    let script = "for i in $$(seq 100); do (exec 3<>/dev/tcp/127.0.0.1/$GUEST_PROXY_PORT) 2>/dev/null && exit 0; sleep 0.1; done; exit 1\n"
-    if run_in_guest(bot, script, TUNNEL_LIMIT_NS)?.status != .Code(0) { fail Problem { text: "the tunnel to the proxy does not stand" } }
-}
-
 /// What a run does once the machine has its proxy.
 priv enum Task {
     /// With the port of a stand-in for the model's service, if this is a test.
@@ -80,35 +74,106 @@ priv enum Task {
     Beside { other: Bot, port: u16 }
 }
 
-/// Watches over the machine until a person ends it. Whatever breaks ends the run.
+/// The times at which a machine had to be started again, without those that are long ago.
+fn recent_returns(returns: Vec<u64>, now: u64) -> Vec<u64> { [at for at in returns if now < at + RETURNS_SPAN_NS] }
+
+/// Starts a machine that ended or hangs again, under the seal. The talk, the desk of the browsers and the
+/// proxy go on meanwhile, so a bot in the middle of its work only finds its browser empty.
+priv fn bring_back(bot: Bot, mut tunnel: std.sys.IoChild) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
+    end_failed(bot)?
+    start_machine(bot, .None, BOOT_WAIT_SEC, .Answers)?
+    let next = open_tunnel(bot)?
+    std.sys.IoChild.abort(std.mem.replace(mut tunnel, move next))
+    settle_guest(bot)?
+}
+
+/// What the watch over a machine remembers.
+priv struct Watched {
+    /// When the machine was last asked, on both clocks of this Mac.
+    asked: u64
+    ticked: i64
+    /// Questions in a row that it did not answer.
+    missed: u64 = 0
+    returns: Vec<u64> = []
+    /// The last time it did not come back.
+    failed: bool = false
+    /// Its disk was full at the last question.
+    full: bool = false
+}
+
+/// Asks the machine now and then whether it is there, and sets its clock. False when it hangs.
+priv fn still_answers(bot: Bot, mut watched: Watched) -> bool needs { std.sys.Process, std.sys.Clock, std.sys.Stdio } {
+    let wall = std.sys.Clock.wall().ns
+    let jumped = (wall - watched.ticked).abs() > CLOCK_JUMP_NS.to_i64()
+    watched.ticked = wall
+    if !jumped && watched.missed == 0 && std.sys.Clock.now() - watched.asked < PULSE_NS { return true }
+    let answered: Result<bool, Problem> = try tend_guest(bot)
+    if answered is .Ok(roomy) {
+        if !roomy && !watched.full { std.sys.Stdio.eprintln("botbox: the disk of the machine is full. Ask the bot to delete files that it no longer needs.") }
+        watched.full = !roomy
+    }
+    watched.asked = std.sys.Clock.now()
+    // The question itself takes time, which is no jump.
+    watched.ticked = std.sys.Clock.wall().ns
+    watched.missed = if answered.is_ok() { 0 } else { watched.missed + 1 }
+    watched.missed < MOST_MISSED
+}
+
+/// Watches over the machine until a person ends it, and starts it again when it ends or hangs.
 priv fn keep_watch(bot: Bot, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>, mut tunnel: std.sys.IoChild)
-    needs { std.sys.Process, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
+    needs { std.sys.Process, std.sys.Fs, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt } fails { Problem } {
     std.sys.Stdio.eprintln("The machine is ready. Ctrl-C stops it.")
-    let looked = std.sys.Clock.now()
-    let ticked = std.sys.Clock.wall().ns
+    let watched = Watched { asked: std.sys.Clock.now(), ticked: std.sys.Clock.wall().ns }
     loop {
-        if std.sys.Clock.now() - looked > HOME_LOOK_NS {
-            looked = std.sys.Clock.now()
-            let learned: Result<(), Problem> = try learn_home(bot.folder)
-            if learned is .Err(problem) { std.sys.Stdio.eprintln("botbox: ${problem.text}. The last one is still in use.") }
-        }
         let signal = try { std.sys.Signals.wait(signals, .Some(LOOK_NS))? } catch { error => fail problem_of("the signals", error) }
         if signal is .Some(_) { return }
-        let passed = std.sys.Clock.wall().ns - ticked
-        if passed.abs() > CLOCK_JUMP_NS.to_i64() {
-            let set: Result<(), Problem> = try set_guest_clock(bot)
-            std.sys.Stdio.eprintln(if set is .Err(problem) { "botbox: ${problem.text}" } else { "The clock of the machine was set, for ${passed / SECOND_NS.to_i64()} seconds passed since the last look." })
-        }
-        ticked = std.sys.Clock.wall().ns
         if proxy_ended.load(.Acquire) { fail Problem { text: "a part of botbox broke down, so the machine was stopped" } }
-        if !is_sealed(bot) { fail Problem { text: "the machine ended or lost its seal, so it was stopped" } }
+        let why = if !is_sealed(bot) { "ended" } else if watched.failed { "was not ready" } else if !still_answers(bot, mut watched) { "did not answer any more" } else { "" }
+        if why != "" {
+            let now = std.sys.Clock.now()
+            watched.returns = recent_returns(watched.returns, now)
+            if watched.returns.len() >= MOST_RETURNS { fail Problem { text: "its computer $why again and again, so it was stopped. Send the bot a message to start it anew." } }
+            watched.returns.push(now)
+            std.sys.Stdio.eprintln("The machine $why. It starts again.")
+            let back: Result<(), Problem> = try bring_back(bot, mut tunnel)
+            if back is .Err(problem) && watched.failed { fail Problem { text: problem.text.clone() } }
+            watched = Watched { asked: std.sys.Clock.now(), ticked: std.sys.Clock.wall().ns, returns: watched.returns.clone(), failed: back.is_err() }
+            std.sys.Stdio.eprintln(if back is .Err(problem) { "botbox: ${problem.text}" } else { "The machine is back after ${(std.sys.Clock.now() - now) / SECOND_NS} seconds." })
+            continue
+        }
         let ended: Option<Option<std.sys.Exit>> = try std.sys.IoChild.try_wait(mut tunnel)
         if ended is .Some(.None) { continue }
-        // A Mac that slept has lost its tunnel.
-        std.sys.Clock.sleep(std.time.seconds(1))
+        // A Mac that slept has lost its tunnel. One that cannot stand ends by itself, and the next look sees it.
         let next = open_tunnel(bot)?
         std.sys.IoChild.abort(std.mem.replace(mut tunnel, move next))
     }
+}
+
+/// Keeps the address of this home right. The proxy opens nothing while nobody knows it, so a Mac without
+/// internet asks more often.
+priv fn keep_home(bot: Bot) needs { std.sys.Process, std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let looked = std.sys.Clock.now()
+    let good = kept_home(bot.folder) is .Some(_)
+    while !std.tasks.scope_cancelled() {
+        std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
+        if std.sys.Clock.now() - looked < (if good { HOME_LOOK_NS } else { HOME_RETRY_NS }) { continue }
+        let learned: Result<(), Problem> = try learn_home(bot.folder)
+        looked = std.sys.Clock.now()
+        if learned is .Err(problem) && good { std.sys.Stdio.eprintln("botbox: ${problem.text}. botbox asks again.") }
+        good = learned.is_ok()
+    }
+}
+
+/// Whether a part of botbox that broke off may begin again. Somebody who hangs up too early can be enough
+/// for that. One that breaks off over and over is broken.
+priv fn begins_again(what: str, broke_off: Result<(), std.sys.IoError>, mut breaks: Vec<u64>) -> bool needs { std.sys.Clock, std.sys.Stdio } {
+    if std.tasks.scope_cancelled() { return false }
+    if broke_off is .Err(error) { std.sys.Stdio.eprintln("botbox: ${problem_of(what, error).text}") }
+    let now = std.sys.Clock.now()
+    breaks = recent_returns(breaks, now)
+    breaks.push(now)
+    std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
+    breaks.len() <= MOST_RETURNS
 }
 
 /// From here on a stand-in can start an agent. A check never opens the desk.
@@ -127,18 +192,31 @@ priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, 
     let person = person_home()
     let watched: Result<(), Problem> = scope {
         let desk = fork {
-            let _: Result<(), std.sys.IoError> = try serve_desk(listener, bot, passes)
+            let breaks: Vec<u64> = []
+            loop {
+                let broke_off: Result<(), std.sys.IoError> = try serve_desk(listener, bot, passes)
+                if !begins_again("the desk", broke_off, mut breaks) { break }
+            }
             broke.store(true, .Release)
         }
         let browsers = fork {
-            let _: Result<(), std.sys.IoError> = try serve_browsers(browser_listener, bot, windows)
+            let breaks: Vec<u64> = []
+            loop {
+                let broke_off: Result<(), std.sys.IoError> = try serve_browsers(browser_listener, bot, windows)
+                if !begins_again("the desk of the browsers", broke_off, mut breaks) { break }
+            }
             broke.store(true, .Release)
         }
         let page = fork {
-            let _: Result<(), std.sys.IoError> = try serve_viewers(viewers, bot, token, windows)
+            let breaks: Vec<u64> = []
+            loop {
+                let broke_off: Result<(), std.sys.IoError> = try serve_viewers(viewers, bot, token, windows)
+                if !begins_again("the page to watch on", broke_off, mut breaks) { break }
+            }
             broke.store(true, .Release)
         }
         let routines = fork { serve_routines(bot, errand) }
+        let home = fork { keep_home(bot) }
         let agent = fork {
             // Without it the browsers and an agent in the machine still work.
             let served: Result<(), Problem> = try serve_agent_on_mac(bot, person, stand_in, errand)
@@ -146,6 +224,7 @@ priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, 
         }
         let result: Result<(), Problem> = try keep_watch(bot, signals, broke, mut tunnel)
         std.tasks.Task.cancel(move agent)
+        std.tasks.Task.cancel(move home)
         std.tasks.Task.cancel(move routines)
         std.tasks.Task.cancel(move page)
         std.tasks.Task.cancel(move browsers)
@@ -163,9 +242,7 @@ priv fn do_task(bot: Bot, browser_listener: std.os.Fd, gap: Gap, task: Task, sig
     needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.tasks.Tasks, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
     let tunnel = open_tunnel(bot)?
     let done: Result<Vec<Finding>, Problem> = try {
-        await_tunnel(bot)?
-        point_at_proxy(bot)?
-        give_browser(bot)?
+        settle_guest(bot)?
         match task {
             .Serve { stand_in } => {
                 open_desk(bot, stand_in, browser_listener, signals, proxy_ended, passes, mut tunnel)?
@@ -205,11 +282,19 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
     let ended = std.sync.Atomic.new(false)
     let done: Result<Vec<Finding>, Problem> = scope {
         let proxy = fork {
-            let _: Result<(), std.sys.IoError> = try serve_proxy(listener, gate)
+            let breaks: Vec<u64> = []
+            loop {
+                let broke_off: Result<(), std.sys.IoError> = try serve_proxy(listener, gate)
+                if !begins_again("the proxy", broke_off, mut breaks) { break }
+            }
             ended.store(true, .Release)
         }
         let brokerage = fork {
-            let _: Result<(), std.sys.IoError> = try serve_broker(broker_listener, broker, passes)
+            let breaks: Vec<u64> = []
+            loop {
+                let broke_off: Result<(), std.sys.IoError> = try serve_broker(broker_listener, broker, passes)
+                if !begins_again("the broker", broke_off, mut breaks) { break }
+            }
             ended.store(true, .Release)
         }
         let result: Result<Vec<Finding>, Problem> = try do_task(bot, browser_listener, gap, task, signals, ended, passes)
@@ -229,8 +314,27 @@ priv fn run(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatcher) -> V
     fails { Problem } {
     // A machine that still runs was left behind, and nobody knows with which rules.
     stop_machine(bot)?
-    learn_home(bot.folder)?
-    start_machine(bot, gap, BOOT_WAIT_SEC)?
+    // Neither waits for the other.
+    let begun: (Result<(), Problem>, Result<(), Problem>) = scope {
+        let home = fork { learn_home(bot.folder)? }
+        let started: Result<(), Problem> = try start_machine(bot, gap, BOOT_WAIT_SEC, .Answers)
+        (started, std.tasks.Task.join(move home))
+    }
+    if begun.0 is .Err(problem) { fail Problem { text: problem.text.clone() } }
+    if begun.1 is .Err(problem) {
+        if task is .Serve(_) {
+            // The bot can say so itself, and it goes on when the internet is back. Until then no site opens.
+            let forgotten: Result<(), Problem> = try forget_home(bot.folder)
+            if forgotten is .Err(unforgotten) {
+                stop_machine(bot)?
+                fail Problem { text: unforgotten.text.clone() }
+            }
+            std.sys.Stdio.eprintln("botbox: ${problem.text}. botbox asks again.")
+        } else {
+            stop_machine(bot)?
+            fail Problem { text: problem.text.clone() }
+        }
+    }
     let done: Result<Vec<Finding>, Problem> = try with_proxy(bot, gap, task, signals)
     let stopped: Result<(), Problem> = try stop_machine(bot)
     if stopped is .Err(problem) { fail Problem { text: problem.text.clone() } }

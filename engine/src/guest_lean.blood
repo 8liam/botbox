@@ -1,0 +1,87 @@
+// What the machine leaves out of its start. It runs a browser and a shell, and Ubuntu's image for servers
+// brings much that serves neither. The change is made once in each machine and counts from its next start on.
+namespace botbox
+
+/// Services and timers that nothing here uses. The timers for security updates (apt-daily) stay.
+priv const LEFT_OUT: [str; 60] = [
+    "snapd.service", "snapd.socket", "snapd.seeded.service", "snapd.apparmor.service", "snapd.autoimport.service", "snapd.core-fixup.service",
+    "snapd.recovery-chooser-trigger.service", "snapd.system-shutdown.service", "snapd.snap-repair.timer", "ModemManager.service", "multipathd.service", "multipathd.socket",
+    "udisks2.service", "networkd-dispatcher.service", "unattended-upgrades.service", "open-iscsi.service", "iscsid.socket", "open-vm-tools.service",
+    "vgauth.service", "lvm2-monitor.service", "lvm2-lvmpolld.socket", "dm-event.socket", "blk-availability.service", "lxd-installer.socket",
+    "apport.service", "apport-autoreport.path", "apport-autoreport.timer", "apport-forward.socket", "sysstat.service", "sysstat-collect.timer",
+    "sysstat-rotate.timer", "sysstat-summary.timer", "rsyslog.service", "chrony.service", "ua-timer.timer", "ua-reboot-cmds.service",
+    "ubuntu-advantage.service", "update-notifier-download.timer", "update-notifier-motd.timer", "motd-news.timer", "fwupd-refresh.timer",
+    "man-db.timer", "e2scrub_all.timer", "e2scrub_reap.service", "xfs_scrub_all.timer", "secureboot-db.service",
+    "finalrd.service", "console-setup.service", "keyboard-setup.service", "setvtrgb.service", "systemd-networkd-wait-online.service", "getty@tty1.service",
+    "plymouth-start.service", "plymouth-quit.service", "plymouth-quit-wait.service", "plymouth-read-write.service", "netplan-configure.service", "systemd-binfmt.service",
+    "proc-sys-fs-binfmt_misc.automount", "ufw.service",
+]
+
+/// Runs at each start in place of cloud-init, which took the machine for a new one every time and spent
+/// more than a second on it. Lima writes a disk with the name of this start and the key that opens the
+/// machine, which a copy does not know yet. The swap lies compressed in memory, not on the disk.
+priv const BOOT_PROGRAM: str = """
+    #!/bin/sh
+    disk=/dev/disk/by-label/cidata
+    key=$$(grep -aom1 'ssh-ed25519 [A-Za-z0-9+/=]* $KEY_OWNER' $$disk)
+    keys=/home/tester/.ssh/authorized_keys
+    if [ -n "$$key" ] && [ "$$(cat $$keys)" != "$$key" ]; then
+      printf '%s\\n' "$$key" >$$keys.new && chown tester: $$keys.new && chmod 600 $$keys.new && mv -T $$keys.new $$keys
+    fi
+    grep -aom1 'LIMA_CIDATA_IID=iid-[0-9]*' $$disk | cut -d= -f2 >/run/lima-boot-done
+    modprobe zram && echo zstd >/sys/block/zram0/comp_algorithm && echo $GUEST_SWAP >/sys/block/zram0/disksize && mkswap -q /dev/zram0 && swapon -p 100 /dev/zram0
+
+    """
+
+priv const BOOT_UNIT: str = """
+    [Unit]
+    Description=Tell Lima that the machine is up
+    Wants=dev-disk-by\\x2dlabel-cidata.device
+    After=dev-disk-by\\x2dlabel-cidata.device
+    [Service]
+    Type=oneshot
+    RemainAfterExit=yes
+    ExecStart=/usr/local/sbin/$PROGRAM_NAME-boot
+    [Install]
+    WantedBy=multi-user.target
+
+    """
+
+/// Any address will do for the card, so a copy needs no other settings.
+priv const NETWORK_SETTINGS: str = "[Match]\nName=eth0\n[Network]\nDHCP=ipv4\nLinkLocalAddressing=no\nIPv6AcceptRA=no\n[DHCPv4]\nRouteMetric=200\nClientIdentifier=mac\n"
+
+/// A kernel that fell over starts the machine again by itself.
+priv const KERNEL_SETTINGS: str = "kernel.panic=1\nkernel.panic_on_oops=1\nvm.swappiness=100\nvm.page-cluster=0\n"
+
+/// Ubuntu's own way to start without a first small system. When the kernel cannot do that, the next start
+/// takes the usual way by itself.
+priv fn lean_steps() -> str {
+    """
+    put() { mkdir -p "$$(dirname "$$1")"; cat >"$$1.new"; chmod "$$2" "$$1.new"; mv -T "$$1.new" "$$1"; }
+    printf %s ${std.os.shell_quote(NETWORK_SETTINGS)} | put /etc/systemd/network/10-$PROGRAM_NAME.network 644
+    printf %s ${std.os.shell_quote(KERNEL_SETTINGS)} | put /etc/sysctl.d/90-$PROGRAM_NAME.conf 644
+    printf '[Journal]\\nSystemMaxUse=50M\\n' | put /etc/systemd/journald.conf.d/90-$PROGRAM_NAME.conf 644
+    printf %s ${std.os.shell_quote(BOOT_PROGRAM)} | put /usr/local/sbin/$PROGRAM_NAME-boot 755
+    printf %s ${std.os.shell_quote(BOOT_UNIT)} | put /etc/systemd/system/$PROGRAM_NAME-boot.service 644
+    # Before anything is left out, so a cut in the middle never leaves a machine without either. It also brings the swap at once.
+    systemctl daemon-reload
+    systemctl enable --now --quiet $PROGRAM_NAME-boot.service
+    for unit in ${std.text.join(LEFT_OUT.to_vec(), " ")}; do ln -sfn /dev/null "/etc/systemd/system/$$unit"; done
+    # The start does not wait for the folder of the kernels, but whatever notes a good start there does.
+    sed -i -E '/nofail/!s#^(LABEL=(BOOT|UEFI)[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+)([^[:space:]]+).*#\\1nofail,\\3 0 0#' /etc/fstab
+    for unit in grub-initrd-fallback grub2-common; do printf '[Unit]\\nRequiresMountsFor=/boot\\n' | put /etc/systemd/system/$$unit.service.d/$PROGRAM_NAME.conf 644; done
+    printf 'GRUB_FORCE_PARTUUID=%s\\nGRUB_TIMEOUT=0\\nGRUB_RECORDFAIL_TIMEOUT=0\\n' "$$(blkid -s PARTUUID -o value "$$(findmnt -no SOURCE /)")" | put /etc/default/grub.d/90-$PROGRAM_NAME.cfg 644
+    update-grub >/dev/null 2>&1
+    touch /etc/cloud/cloud-init.disabled
+    rm -f /etc/netplan/50-cloud-init.yaml
+
+    """
+}
+
+/// Makes the start of a machine lean, unless exactly this was done before. The mark is written last. A machine
+/// that cannot be made lean works too, only slower, so this never fails.
+pub fn lean_script() -> str {
+    let steps = lean_steps()
+    let mark = hex(std.crypto.sha256(steps).to_vec())
+    "[ \"$$(cat $LEAN_MARK 2>/dev/null)\" = $mark ] || sudo -n sh -euc ${std.os.shell_quote("${steps}sync\necho $mark >$LEAN_MARK\n")} </dev/null >/dev/null 2>&1 || true\n"
+}

@@ -1,5 +1,5 @@
-// A group of bots: its files, and what the keeper does with them. One bot has the turn at a time. All
-// that must not happen twice is written down before the next thing is done.
+// A group of bots: its files, and what the keeper does with them. All that must not happen twice is
+// written down before the next thing is done.
 namespace botbox.bots
 
 /// What the window knows about a group.
@@ -17,8 +17,10 @@ pub struct Group {
     pub last_name: str = ""
     pub last_at: i64 = 0
     pub read_at: i64 = 0
-    /// The bot that has the turn.
-    pub turn: Option<Turn> = .None
+    /// All turns that go on now, in the order of the group.
+    pub turns: Vec<Turn> = []
+    /// Bots that get a turn after these.
+    pub next: Vec<str> = []
 }
 
 /// What the keeper knows about a bot before it looks after the groups.
@@ -44,55 +46,73 @@ priv fn members_in(folder: str) -> Vec<str> needs { std.sys.Fs } {
 /// The bot's side of the turn.
 priv fn room_file(home: Home, turn: Turn) -> str { "${home.bot(turn.bot)}/$ROOMS_FOLDER/${turn.room}/$TALK_FILE" }
 
-/// Goes on with every group. Returns the bots that have a turn, whose machines have to run, and those that
-/// come next.
-priv fn tend_groups(home: Home, stands: Vec<Stand>) -> (Vec<str>, Vec<str>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
-    let due: Vec<str> = []
-    let soon: Vec<str> = []
-    for id in names_in("${home.folder}/$GROUPS_FOLDER") {
-        let done: Result<Vec<str>, std.sys.IoError> = try tend_group(home, id, stands)
-        // One whose files cannot be written waits for the next look.
-        let .Ok(bots) = done else { continue }
-        if bots.len() > 0 { due.push(bots[0].clone()) }
-        if bots.len() > 1 { soon.push(bots[1].clone()) }
-    }
-    (due, soon)
+/// What the groups want of the machines.
+priv struct Wanted {
+    /// Bots that have a turn, whose machines have to run. Those that come first in their group come first.
+    due: Vec<str> = []
+    /// Those that come next.
+    soon: Vec<str> = []
+    /// Those whose turn has just ended.
+    done: Vec<str> = []
 }
 
-/// One step further with a group. Returns the bot that has the turn, and then the next one in line.
-priv fn tend_group(home: Home, id: str, stands: Vec<Stand>) -> Vec<str> needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } fails { std.sys.IoError } {
+/// Goes on with every group.
+priv fn tend_groups(home: Home, stands: Vec<Stand>) -> Wanted needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+    let wanted = Wanted {}
+    for id in names_in("${home.folder}/$GROUPS_FOLDER") {
+        // One whose files cannot be written waits for the next look.
+        let tended: Result<(), std.sys.IoError> = try tend_group(home, id, stands, mut wanted)
+        if tended.is_err() { continue }
+    }
+    wanted
+}
+
+/// One step further with a group.
+priv fn tend_group(home: Home, id: str, stands: Vec<Stand>, mut wanted: Wanted) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } fails { std.sys.IoError } {
     let folder = home.group(id)
     // The window writes the name last.
-    if !is_there("$folder/$NAME_FILE") { return [] }
+    if !is_there("$folder/$NAME_FILE") { return }
     let round = round_of(folder, id)?
     if is_there("$folder/$GONE_FILE") {
-        if round.turn is .Some(turn) { stop_turn(home, turn) }
+        for turn in round.turns { stop_turn(home, turn) }
         discard("${home.folder}/$GROUPS_FOLDER", id)?
-        return []
+        return
     }
     let messages = names_in("$folder/$OUTBOX")
-    let clears = is_there("$folder/$CLEAR_FILE")
+    // A planned message can come between the click and this look. It gets its answer first.
+    let clears = is_there("$folder/$CLEAR_FILE") && round.is_over()
     let stops = clears || is_there("$folder/$STOP_FILE")
-    if round.turn is .None && round.queue.is_empty() && messages.is_empty() && !stops { return [] }
+    if round.is_over() && messages.is_empty() && !stops { return }
     let members = members_of(home, folder, stands)
     let talk = group_lines_in(whole_text("$folder/$TALK_FILE")?)
 
-    // The turn that runs. Its answer is written down before the state says that it is over.
-    if round.turn is .Some(turn) && how_it_ended(home, turn, members, stands) is .Some(end) {
+    // The turns that run. An answer is written down before the state says that its turn is over.
+    for turn in round.turns.clone() {
+        // An earlier keeper ended between the two. Another try would run for an answer that nobody gets.
+        if talk.find({ line => line.id == turn.id }) is .Some(told) {
+            round.finish(turn, if told.by == .Bot { WHY_DONE } else { told.why })
+            round.hear(talk, members)
+            save_round(folder, round)?
+            continue
+        }
+        let .Some(end) = how_it_ended(home, turn, members, stands) else { continue }
         add_files(home, folder, mut talk, turn)?
         if line_of(turn, end) is .Some(line) { add_group_line(folder, mut talk, line)? }
-        round.finish(end.why)
+        round.finish(turn, end.why)
         round.hear(talk, members)
         save_round(folder, round)?
+        wanted.done.push(turn.bot.clone())
     }
     if stops {
-        if round.turn is .Some(turn) {
+        for turn in round.turns.clone() {
             stop_turn(home, turn)
             add_files(home, folder, mut talk, turn)?
             if line_of(turn, TurnEnd { why: WHY_STOPPED }) is .Some(line) { add_group_line(folder, mut talk, line)? }
+            round.finish(turn, WHY_STOPPED)
+            wanted.done.push(turn.bot.clone())
         }
-        round.finish(WHY_STOPPED)
         round.queue = []
+        round.named = []
         round.seen = talk.len()
         save_round(folder, round)?
         if is_there("$folder/$STOP_FILE") { std.sys.Fs.remove("$folder/$STOP_FILE")? }
@@ -110,7 +130,7 @@ priv fn tend_group(home: Home, id: str, stands: Vec<Stand>) -> Vec<str> needs { 
         std.sys.Fs.remove("$folder/$CLEAR_FILE")?
     }
     for name in messages {
-        let text = word_in("$folder/$OUTBOX/$name")
+        let text = whole_text("$folder/$OUTBOX/$name")?.trim().clone()
         if text != "" { add_group_line(folder, mut talk, GroupLine { by: .Person, id: name.clone(), text })? }
         round.hear(talk, members)
         save_round(folder, round)?
@@ -118,15 +138,13 @@ priv fn tend_group(home: Home, id: str, stands: Vec<Stand>) -> Vec<str> needs { 
         if is_there("$folder/$OUTBOX/$name") { std.sys.Fs.remove("$folder/$OUTBOX/$name")? }
     }
     let before = round.clone()
-    if round.begin(talk, members, "${std.sys.Clock.wall().ns / 1_000_000}") {
+    if round.begin(talk, members, "${std.sys.Clock.wall().ns / 1_000_000}-$id") {
         add_group_line(folder, mut talk, GroupLine { id: "$WHY_TURNS-${round.seen}", why: WHY_TURNS, text: TURNS_USED })?
     }
     if round != before { save_round(folder, round)? }
-    if round.turn.clone() is .Some(turn) && !turn.handed { hand_turn(home, id, mut round, turn, talk, members, stands)? }
-    let .Some(turn) = round.turn else { return [] }
-    let bots: Vec<str> = [turn.bot.clone()]
-    if !round.queue.is_empty() { bots.push(round.queue[0].clone()) }
-    bots
+    for turn in round.turns.clone() { if !turn.handed { hand_turn(home, id, mut round, turn, talk, members, stands)? } }
+    for turn in round.turns { if !wanted.due.contains(turn.bot) { wanted.due.push(turn.bot.clone()) } }
+    for bot in round.line() { if !wanted.soon.contains(bot) { wanted.soon.push(bot.clone()) } }
 }
 
 /// The members that exist. A deleted bot is in no group any more.
@@ -142,11 +160,12 @@ priv fn members_of(home: Home, folder: str, stands: Vec<Stand>) -> Vec<Member> n
 
 /// None while the turn goes on.
 priv fn how_it_ended(home: Home, turn: Turn, members: Vec<Member>, stands: Vec<Stand>) -> Option<TurnEnd> needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+    // First, so that the answer of a bot that was deleted just now is not lost.
+    if turn.upto > 0 && end_of_turn(tail_of(room_file(home, turn), MOST_TALK_BYTES), turn.id) is .Some(end) { return .Some(end.clone()) }
     if !members.any({ member => member.id == turn.bot }) {
         stop_turn(home, turn)
         return .Some(TurnEnd { why: WHY_LEFT, text: LEFT_GROUP })
     }
-    if turn.upto > 0 && end_of_turn(tail_of(room_file(home, turn), MOST_TALK_BYTES), turn.id) is .Some(end) { return .Some(end.clone()) }
     let known = stands.find({ one => one.id == turn.bot })
     if known is .Some(stand) { broken_off(turn, stand.facts, stand.note) } else { .None }
 }
@@ -164,20 +183,21 @@ priv fn hand_turn(home: Home, group: str, mut round: Round, turn: Turn, talk: Ve
     let next = turn.clone()
     if next.upto == 0 {
         next.upto = talk.len()
-        round.turn = .Some(next.clone())
+        next.note = round.note_for(next, members)
+        round.keep(next)
         save_round(folder, round)?
     }
     match give_order(home.bot(next.bot), turn_order(next, members, round.news_for(next.bot, talk, next.upto))) {
         .Some("taken") => {
             next.handed = true
-            round.turn = .Some(next)
+            round.keep(next)
         }
         // It has no room, or did not answer. The next look tries again.
         .None | .Some("full") => return
         .Some(_) => {
             let lines = talk.clone()
             if line_of(next, TurnEnd { why: WHY_REFUSED, text: REFUSED_TURN }) is .Some(line) { add_group_line(folder, mut lines, line)? }
-            round.finish(WHY_REFUSED)
+            round.finish(next, WHY_REFUSED)
         }
     }
     save_round(folder, round)?
@@ -190,7 +210,7 @@ priv fn round_of(folder: str, id: str) -> Round needs { std.sys.Fs } fails { std
         let round = known.clone()
         // The first groups had no name for their room.
         if round.room == "" { round.room = id.clone() }
-        if round.turn is .Some(turn) && turn.room == "" { round.turn = .Some(Turn { room: round.room.clone(), ..turn.clone() }) }
+        for at in 0..round.turns.len() { if round.turns[at].room == "" { round.turns[at].room = round.room.clone() } }
         return round
     }
     let round = Round { room: id.clone(), seen: group_lines_in(whole_text("$folder/$TALK_FILE")?).len() }

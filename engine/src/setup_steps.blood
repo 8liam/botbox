@@ -76,18 +76,22 @@ pub fn hear_line(mut progress: Progress, line: str) {
     else if progress.step == .Programs && (line.starts_with("Unpacking ") || line.starts_with("Setting up ")) { progress.done += 1 }
 }
 
-/// Why a step can have broken off, in plain words.
+/// What the person does after a step that broke off. The setup keeps what it has.
+priv const ONCE_MORE: str = "then start the setup again. It goes on from what is there"
+priv const NEEDS_INTERNET: str = "Check that this Mac is on the internet, $ONCE_MORE"
+
+/// Why a step can have broken off, in plain words, and what to do.
 pub fn broken_text(progress: Progress) -> str {
-    if progress.full { return "the disk ran full" }
+    if progress.full { return "the disk ran full. Free some room, $ONCE_MORE" }
     match progress.step {
-        .Check | .Finish => "the machine could not be made ready"
-        .Code => "the download from github.com broke off. Is this Mac on the internet?"
-        .Tools => "the download of Lima from github.com broke off. Is this Mac on the internet?"
-        .System => "the download of Ubuntu broke off. Is this Mac on the internet?"
-        .Start => "the new machine did not start"
-        .Programs => "the programs could not be installed in the machine. Is this Mac on the internet?"
-        .Tests => "the new machine did not pass its tests"
-        .Browser => "Chrome could not be installed in the machine. Is this Mac on the internet?"
+        .Check | .Finish => "the machine could not be made ready. Restart this Mac, $ONCE_MORE"
+        .Code => "the download from github.com broke off. $NEEDS_INTERNET"
+        .Tools => "the download of Lima from github.com broke off. $NEEDS_INTERNET"
+        .System => "the download of Ubuntu broke off. $NEEDS_INTERNET"
+        .Start => "the new machine did not start. Quit programs that need much memory, $ONCE_MORE"
+        .Programs => "the programs could not be installed in the machine. $NEEDS_INTERNET"
+        .Tests => "the new machine did not pass its tests. Start the setup again, and it makes a new one"
+        .Browser => "Chrome could not be installed in the machine. $NEEDS_INTERNET"
     }
 }
 
@@ -125,7 +129,7 @@ pub fn free_in(answer: str) -> Option<u64> {
 pub fn room_problem(free: u64, needed: u64) -> Option<str> {
     if free >= needed { return .None }
     // Rounded up and down, so that the two numbers never read the same.
-    .Some("the disk needs ${(needed + GIGABYTE - 1) / GIGABYTE} GB free to begin, and it has ${free / GIGABYTE} GB")
+    .Some("the disk needs ${(needed + GIGABYTE - 1) / GIGABYTE} GB free to begin, and it has ${free / GIGABYTE} GB. Empty the Trash or move large files to another disk")
 }
 
 /// The first number of a version such as `15.6.1`.
