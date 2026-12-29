@@ -56,6 +56,8 @@ pub struct Browser {
     pub watch: bool = false
     /// The app that lies over the pages, or nothing. An older engine does not say.
     pub shows: str = ""
+    /// The app that is being installed, or nothing.
+    pub installs: str = ""
 }
 
 /// The keeper's word on a bot.
