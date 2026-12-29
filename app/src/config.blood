@@ -7,7 +7,8 @@ const WIDTH: f32 = 1284.0
 const HEIGHT: f32 = 903.0
 /// Room for a form beside the list.
 const MIN_WIDTH: f32 = 840.0
-const MIN_HEIGHT: f32 = 480.0
+/// Room for a card that asks for a user name and a password, above the message box.
+const MIN_HEIGHT: f32 = 540.0
 const WINDOW_ID: u64 = 1
 /// Nodes a frame starts with room for.
 const NODES: u64 = 8_192
