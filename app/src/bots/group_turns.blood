@@ -1,5 +1,5 @@
-// Whose turn it is in a group. Several bots can have one at the same time. This is the plain part: it knows the talk of the group and what is known
-// about the running turn, and touches no file.
+// Whose turn it is in a group. Several bots can have one at the same time. This is the plain part: it
+// knows the talk of the group and what is known about the running turns, and touches no file.
 namespace botbox.bots
 
 /// A bot in a group.
