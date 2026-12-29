@@ -114,3 +114,11 @@ test "a closed site is asked for a few times in an hour at most" {
     assert may_ask_anew(asks, "site b.example", T + 1_000, MOST_SITE_ASKS, T + 1_001)
     assert may_ask_anew(asks, "site a.example", T + ASK_REST_NS, MOST_SITE_ASKS, T + 2 * ASK_REST_NS)
 }
+
+test "the agent hears once that a person had control" {
+    let windows = std.sync.Mutex.new<Vec<Window>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move windows) }
+    open_window(windows, "w")
+    assert !was_held(windows, "w") && take_control(windows, "w", "me", T) && take_control(windows, "w", "me", T + 1)
+    assert was_held(windows, "w") && !was_held(windows, "w")
+}
