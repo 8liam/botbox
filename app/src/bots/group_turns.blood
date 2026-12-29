@@ -100,6 +100,19 @@ pub fn named_in(text: str, members: Vec<Member>) -> Vec<str> {
     }
 }
 
+/// The name with an `@` that a message begins with, when no member has it. Further on in a text it can be
+/// anything.
+pub fn unknown_name(text: str, members: Vec<Member>) -> Option<str> {
+    let start = text.trim()
+    if !start.starts_with("@") || !named_in(text, members).is_empty() { return .None }
+    let name = ""
+    for letter in start[1..].chars() {
+        if !std.text.is_alphanumeric(letter) { break }
+        name.push_char(letter)
+    }
+    if name == "" { .None } else { .Some(name) }
+}
+
 /// Whether a letter or a digit begins at this place.
 priv fn is_in_word(text: str, at: u64) -> bool {
     if at >= text.len() { return false }
@@ -224,7 +237,7 @@ fn Round.note_for(round: Round, turn: Turn, members: Vec<Member>) -> str {
     if asked.len() < 2 { return "" }
     let others = [quote(member.name) for member in asked if member.id != turn.bot]
     let count = asked.len()
-    let split = "${std.text.join(others, " and ")} got the same message at the same time as you, and each of you does another share. When the message lists several things to look at, do only those at place ${at + 1}, ${at + 1 + count}, ${at + 1 + 2 * count} and so on, counted in the order in which they are written, and all of these. Only when it lists nothing, take the shops and sites whose name begins with ${letters_of(at, count)}. Leave the shares of the others alone, also when you know something about them. When there is nothing to divide, answer for yourself in a sentence or two."
+    let split = "${std.text.join(others, " and ")} got the same message at the same time as you, and each of you does another share. When the person gives you a part, such as to look, to check or to write up, do only that one, and if it needs what the others find, say so in one line: you put it together or hear of it later. Else, when the message lists several things to look at, do only those at place ${at + 1}, ${at + 1 + count}, ${at + 1 + 2 * count} and so on, counted in the order in which they are written, and all of these. Only when it lists nothing, take the shops and sites whose name begins with ${letters_of(at, count)}. Leave the shares of the others alone, also when you know something about them. When there is nothing to divide, answer for yourself in a sentence or two."
     let last = asked.len() - 1
     let others_done = !asked.any({ member => member.id != turn.bot && (round.has_turn(member.id) || round.queue.contains(member.id)) })
     let end = if at == last {

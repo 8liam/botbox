@@ -107,6 +107,9 @@ test "a bot whose passwords stay in the Keychain is not deleted, and says so" {
 
 test "text that hides something shows it" {
     assert plain("a\u{202e}b") == "a[U+202E]b"
+    // A family and a coloured heart are pictures. The same signs between letters could hide something.
+    for picture in ["\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}", "\u{2764}\u{fe0f}", "\u{2764}\u{fe0f}\u{200d}\u{1f525}"] { assert plain(picture) == picture }
+    assert plain("a\u{200d}b\u{fe0f}\u{200d}") == "a[U+200D]b[U+FE0F][U+200D]"
     assert plain("two\nlines, caf\u{e9}") == "two\nlines, caf\u{e9}"
 }
 

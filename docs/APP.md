@@ -165,6 +165,7 @@ A group is a talk of the person with 2 to 16 bots. The keeper runs it, so it goe
   it does both in one turn. The notes for this are in `note_for` in `app/src/bots/group_turns.blood`. They are
   a request to a model, and it can happen that two look at the same shop, or that no joint answer comes. A
   word to one bot in the middle leaves the shares of the others as they are.
+- A message that begins with `@` and a name that nobody in the group has is not sent, and a note says so.
 - A bot that another bot names comes in line, and starts when nobody is at work any more. After a message of
   the person there are at most 8 turns, or one for each bot and one for the joint answer when that is more,
   then a line says so and the group waits. A new message starts the count again.

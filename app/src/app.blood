@@ -96,6 +96,8 @@ enum Msg {
     AskClear
     Clear
     /// Opens the menu with the models, or closes it.
+    /// A click beside the text in the box, which is meant for the text.
+    WriteOn
     Models
     /// Opens a talk that was put away.
     OpenOld { name: str }
@@ -105,7 +107,6 @@ enum Msg {
     AskDelete
     Delete
     CloseDialog
-    Remove { id: str }
     CloseToast
     OpenSettings
 }
@@ -487,6 +488,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         }
         .Pick(id) => app.pick(id)
         .Menu(event) => app.hear_menu(event)
+        .WriteOn => app.focus = .Some(box_id())
         .Models => app.open_models()
         .OpenFind => app.open_find()
         .Earlier => app.earlier += 1
@@ -609,7 +611,6 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.clearing = false
             if app.old == "" { app.focus = .Some(box_id()) }
         }
-        .Remove(id) => app.orders.push(.Forget { id: id.clone() })
         .CloseToast => app.toast = .None
         .OpenSettings => app.wants_settings = true
     }
@@ -623,6 +624,10 @@ fn App.scroll(mut app: App, down: f32) {
 fn App.send(mut app: App) needs { botbox.input.Glyphs } {
     let text = app.text.text().trim()
     if text == "" || app.bot() is .None && app.group() is .None { return }
+    if app.group() is .Some(group) && botbox.bots.unknown_name(text, [botbox.bots.Member { id: bot.id.clone(), name: bot.name.clone() } for bot in app.seen.bots if group.members.contains(bot.id)]) is .Some(name) {
+        app.say("Nobody in this group is called $name.")
+        return
+    }
     app.orders.push(.Say { id: app.open.clone(), text })
     app.text.set_text("")
     app.lane.follows = true
