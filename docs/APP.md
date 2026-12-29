@@ -237,6 +237,10 @@ goes on from the same line while the chat grows, and begins later only when a me
 The form of a new bot has the same choice and begins with a plan whose program is on this Mac. When
 nobody is signed in there, it says so and has the button for it.
 
+**Finds** (`app/src/finds.blood`): under a price watch at the right stand up to 3 offers it led to, no older than 3 days.
+They are the lines with an `https` address in what the bot last said about that watch, in the open chat. No model
+is asked for them. A click opens the page.
+
 **Rest** (`run_loop` in `app/src/window.blood`): the window is drawn again only when something changed. What moves by
 itself says when it moves next: a spinner 12 times a second, the seconds of a run, the caret. The caret stands still
 after 20 seconds without a key and is gone while another app has the keyboard. When nobody can see the window,
