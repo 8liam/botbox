@@ -364,6 +364,8 @@ pub const BROWSER_WORKERS: u64 = 4
 pub const MAX_MESSAGE_BYTES: u64 = 32_000_000
 /// A page of a guard is short. More text than this makes it a page with content.
 pub const GUARD_PAGE_LENGTH: u64 = 1500
+/// With this status a server says that it is down for now.
+pub const DOWN_STATUS: u64 = 503
 pub const GUARD_PAGE_LINKS: u64 = 10
 pub const GUARD_PAGE_BUTTONS: u64 = 3
 /// A page that still checks the browser after so long does not open by itself.
@@ -438,6 +440,8 @@ pub const SHARED_PAGE_ROOM: u64 = 4500
 /// The same for an answer to a question, and the size of a page that comes whole all the same.
 pub const ABOUT_ROOM: u64 = 2400
 pub const SHARED_ABOUT_ROOM: u64 = 1400
+/// So much of a page is told when the search of its site gave nothing.
+pub const LOST_PAGE_ROOM: u64 = 700
 pub const SMALL_PAGE_BYTES: u64 = 2000
 /// With more links than this, a list has refs and no addresses.
 pub const SHOWN_PLACES: u64 = 4

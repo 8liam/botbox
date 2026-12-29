@@ -70,10 +70,9 @@ priv const BROWSER_ADVICE: str = """
     - No loops that fetch dozens of pages.
     - A page that checks the browser is waited for before you see it. When an answer ends with a state
       of the site, do what it says. Never solve or trick a check.
-    - A shop that refuses still lists its prices elsewhere. Search https://www.bing.com/shop?cc=au&q=
-      with the shop's name and the item: one page has the prices of many shops side by side, which
-      also finds a price that stands out. Price Hipster and the shop's page on OzBargain help too. Say
-      where you saw such a price, and that the shop's own page did not confirm it.
+    - Take a price, a flight or another fact from the page of the shop, the airline or the maker
+      itself, never from a search engine or its shopping and flight pages. When a site refuses, say so
+      and look at another one that has the same.
     - Do not sign in, buy, post or send anything unless the person asked for exactly that.
 
     """

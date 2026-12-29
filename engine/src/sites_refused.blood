@@ -145,7 +145,7 @@ priv fn before_page(all: Vec<ShutSite>, address: str, now: u64) -> Option<(str, 
         let what = if one.asks { "asked for a person" } else { "refused this browser" }
         let state = if one.asks { "check" } else { "blocked" }
         let again = if one.asks { "If none of them gives what the task needs, open the same address again: it is opened then, and browser_ask_person can ask the person." } else { "If the task is about this very site, open the same address again: it is opened then." }
-        said = .Some("The page was not opened, and the browser still shows the one before. $place $what ${hours(now - one.at)} ago, ${one.times} ${if one.times == 1 { "time" } else { "times" }} in a row.\n$STATE_WORDS $state\nTake another route now: a public interface or feed of the site, a shopping search, another shop. $again Otherwise it is tried anew in ${hours(one.at + rest_of(one) - now)}.")
+        said = .Some("The page was not opened, and the browser still shows the one before. $place $what ${hours(now - one.at)} ago, ${one.times} ${if one.times == 1 { "time" } else { "times" }} in a row.\n$STATE_WORDS $state\nTake another route now: a public interface or feed of the site, or another site that has the same. What a search engine says about this site is no such route. $again Otherwise it is tried anew in ${hours(one.at + rest_of(one) - now)}.")
         kept.push(ShutSite { told: now, ..one.clone() })
     }
     if said is .Some(words) { .Some((words, kept)) } else { .None }

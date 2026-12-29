@@ -60,6 +60,14 @@ test "a click finds a field by the name that its label gives it" {
     }
 }
 
+test "a field is found by the words that the page text has for it" {
+    provide { std.sys.SystemProcess } {
+        for words in ["field \"Text input\"", "[r12] field \"Text input\""] { assert sheet_of(found_by(LABELLED, LINK_KIND, words)?).marks[0].path == "#typed" }
+        let bare = "const bare = make('input', { id: 'pick-2-input' }); body.children.push(bare); bare.parentElement = body;"
+        for kind in ["field", LINK_KIND] { assert sheet_of(found_by(bare, kind, "pick-2-input")?).marks[0].path == "#pick-2-input" }
+    }
+}
+
 /// Suggestions of plain boxes that lie over the page. The one at `far` belongs to something else.
 priv const PLAIN_LIST: str = r#"
   const row = (id, words) => { const one = make('div', { id, class: 'option' }, words); one.classList = ['option']; return one; };

@@ -54,9 +54,11 @@ priv const NAMED_SCRIPT: str = r#"() => {
   kinds.any = kinds.press + ',' + kinds.field;
   // The words in it are its name, and not what is filled in.
   const speaks = one => ['press', 'any', 'offer'].includes(KIND) || KIND === 'list' && one.tagName !== 'SELECT' || one.isContentEditable;
-  const plain = text => clean(text).toLowerCase().replace(/^\W+|[\s:*]+$/g, ''), want = plain(TEXT);
+  const plain = text => clean(text).toLowerCase().replace(/^\W+|[\s:*]+$/g, ''), want = plain(TEXT.replace(/^(?:\[r\d+\]\s*)?(?:field|choice)\s+"(.*)"$/i, '$1'));
   const all = (root, what, found = []) => { for (const one of root.querySelectorAll('*')) { if (one.matches(what)) found.push(one); if (one.shadowRoot) all(one.shadowRoot, what, found); } return found; };
-  const names = one => [speaks(one) ? one.innerText : '', one.getAttribute('aria-label'), namedBy(one), labelWords(one), one.placeholder, one.title, one.getAttribute('name'), speaks(one) && one.matches('input[type=submit],input[type=button]') ? one.value : '', speaks(one) && !clean(one.innerText) ? (one.querySelector('img[alt]') || {}).alt : ''].map(plain).filter(Boolean);
+  // A field is told as `field "Name"`, and by its id when it has no name.
+  const names = one => { const own = ownNames(one); return own.length || !one.matches(kinds.field) ? own : [plain(one.id)].filter(Boolean); };
+  const ownNames = one => [speaks(one) ? one.innerText : '', one.getAttribute('aria-label'), namedBy(one), labelWords(one), one.placeholder, one.title, one.getAttribute('name'), speaks(one) && one.matches('input[type=submit],input[type=button]') ? one.value : '', speaks(one) && !clean(one.innerText) ? (one.querySelector('img[alt]') || {}).alt : ''].map(plain).filter(Boolean);
   // The label of a field is no button of its own, and that of a box stands for the box.
   const isAim = one => canBeSeen(one) && !(one.tagName === 'LABEL' && one.control && !/^(checkbox|radio)$/.test(one.control.type));
   let visible = all(doc, kinds[KIND]).filter(isAim), seen = visible.filter(one => !shutPart(one));

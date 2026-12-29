@@ -20,6 +20,14 @@ test "an ordinary page is clear, also with a form that has a robot question" {
     assert standing("", 0, "", "", []) == .Checking
 }
 
+test "a site that is down for everybody is read, and a guard with the same status is not" {
+    assert standing("Shop", 503, "Our website and app are temporarily unavailable. ".repeat(60), "", []) == .Clear
+    assert standing("Page", 503, "", "", []) == .Blocked
+    assert standing("Shop", 403, "All our stores are open. ".repeat(100), "", []) == .Blocked
+    assert standing("500 - An error occurred", 0, "We're sorry. An error occurred when we tried to process your request.", "", []) == .Blocked
+    assert standing("Shop", 200, "To continue, please click the “Continue shopping” button below.", "", []) == .Check
+}
+
 test "a page that looks at the browser is checking" {
     assert standing("Just a moment...", 403, VERIFYING, "", ["https://shop.example/cdn-cgi/challenge-platform/h/g/orchestrate/chl_page/v1?ray=1"]) == .Checking
     assert standing("", 200, "", "", ["https://shop.example/_Incapsula_Resource?SWJIYLWA=1"]) == .Checking

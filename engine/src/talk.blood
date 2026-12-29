@@ -97,7 +97,7 @@ pub fn setting(folder: str, name: str, otherwise: str) -> str needs { std.sys.Fs
 /// Where the agent searches. A bot with something secret has only the sites on its list, `open`, and a search
 /// engine is no way around that. An empty list means that nothing is sealed.
 priv fn search_text(open: Vec<str>) -> str {
-    if open.is_empty() || is_open(open, SEARCH_HOST) { return "- Do not guess the address of a page. Google turns this browser away: search with\n  https://$SEARCH_HOST/search?q= and, for the prices of many shops, https://$SEARCH_HOST/shop?q=" }
+    if open.is_empty() || is_open(open, SEARCH_HOST) { return "- Do not guess the address of a page. Google turns this browser away: search with\n  https://$SEARCH_HOST/search?q= to find pages. Take a price, a flight or another fact from the page of\n  the shop, the airline or the maker itself, never from the search engine or its shopping and flight\n  pages. For a flight fill in the search form on the airlines' own sites, or on that of a travel agent\n  who sells them all, and read the fare of that very day. When a site refuses, say so." }
     "- Botbox keeps all sites closed but these, for the person chose so or gave you a password or a code:\n  ${std.text.join(open, ", ")}.\n  Search engines are closed too. A page that does not open for this reason has no fault. When the task\n  needs another host, ask the person to open it: $ASK_SECRET_TOOL with what $OPEN_WHAT."
 }
 

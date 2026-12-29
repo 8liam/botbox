@@ -179,6 +179,11 @@ async () => {
     if (!money.test(text) && /\b(add to (cart|bag|basket|trolley)|wishlist|sort by|out of stock|in stock)\b/i.test(text)) return true;
     return !hadTime() && [...main.querySelectorAll('[aria-busy=true],[class*=skeleton i],[class*=shimmer i]')].slice(0, 40).some(one => one.checkVisibility({ visibilityProperty: true }) && one.getBoundingClientRect().height > 8);
   };
+  // Nothing is there but the sign that something comes.
+  const promises = () => {
+    const main = doc.querySelector('main,[role=main]') || doc.body;
+    return !!main && !clean(main.innerText) && [...doc.querySelectorAll('[role=progressbar]')].some(one => one.checkVisibility({ visibilityProperty: true }));
+  };
   // The page is about to go: it is the one that was left, or the link that was just used leads away.
   const leaving = () => {
     if (given.left) return location.href === given.left;
@@ -195,7 +200,7 @@ async () => {
     const now = performance.now(), here = size();
     if (here !== last) { last = here; still = now; }
     const quiet = now - still, done = doc.readyState === 'complete' || now > given.old;
-    const wanted = leaving() ? (given.left ? 1e9 : 1500) : awaits() ? 1500 : busy() ? 1500 : done || given.calm ? given.quiet : given.quiet * 2;
+    const wanted = leaving() ? (given.left ? 1e9 : 1500) : promises() ? 1e9 : awaits() ? 1500 : busy() ? 1500 : done || given.calm ? given.quiet : given.quiet * 2;
     if (doc.readyState !== 'loading' && !isYoung() && (quiet >= wanted || hadTime() && !leaving() && !busy()) || now - began > given.most) break;
     await wait(25);
   }
@@ -596,7 +601,7 @@ priv const SEARCH_SCRIPT: str = r#"async () => {
   let to = '';
   while (performance.now() - began < MOST && location.protocol !== 'chrome-error:') {
     if (location.href !== 'about:blank') to = form() || (document.readyState !== 'loading' ? data() : '');
-    if (to || document.readyState === 'complete' && performance.now() - began > MOST / 2) break;
+    if (to || document.readyState === 'complete' && (performance.now() - began > MOST / 2 || (performance.getEntriesByType('navigation')[0] || {}).responseStatus >= 400)) break;
     await new Promise(done => setTimeout(done, 100));
   }
   const left = location.href;

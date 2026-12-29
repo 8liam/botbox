@@ -83,9 +83,10 @@ priv const FINAL_SOURCE: str = "captcha-delivery.com/captcha"
 priv const FINAL_MARK: str = "&t=bv"
 
 /// Words that no page but a guard's has, on a page with little text.
-priv const PERSON_WORDS: [str; 10] = [
+priv const PERSON_WORDS: [str; 11] = [
     "select all squares", "made by a human", "press & hold", "press and hold", "verify you are human", "verify that you are human", "are you a robot", "unusual traffic",
     "additional security check", "solve the challenge below to continue",
+    "please click the “continue shopping” button below",
 ]
 priv const BLOCKED_WORDS: [str; 6] = ["access denied", "request blocked", "you have been blocked", "you've been blocked", "request could not be satisfied", "blocked by our security service"]
 /// Words that an ordinary page could have too, in the languages of large shops. They count on a page
@@ -103,7 +104,8 @@ priv const CHECKING_HINTS: [str; 32] = [
     "browser wordt gecontroleerd", "beveiligingsverificatie", "sprawdzanie przeglądarki", "weryfikacja bezpieczeństwa", "проверка браузера", "проверяем ваш браузер", "проверка безопасности",
     "tarayıcınız kontrol ediliyor", "güvenlik doğrulaması", "ブラウザを確認しています", "セキュリティ検証", "正在检查您的浏览器", "브라우저를 확인",
 ]
-priv const BLOCKED_HINTS: [str; 16] = [
+priv const BLOCKED_HINTS: [str; 17] = [
+    "an error occurred when we tried to process your request",
     "zugriff verweigert", "accès refusé", "accès bloqué", "acceso denegado", "accesso negato", "acesso negado", "toegang geweigerd", "dostęp zabroniony", "доступ ограничен", "доступ запрещен",
     "erişim engellendi", "アクセスが拒否", "访问被拒绝", "拒絕存取", "접근이 거부", "접근이 차단",
 ]
@@ -157,7 +159,8 @@ pub fn standing_of(page: Page) -> Standing {
         if page.age < CHECKING_PATIENCE_SEC { return .Checking }
         return if page.asks || page.buttons > 0 { .Check } else { .Blocked }
     }
-    if refused { return if page.asks || has_captcha(page) { .Check } else { .Blocked } }
+    // A guard that refuses says little. A site that is down for everybody can say a lot, and the agent has to read it.
+    if refused { return if page.asks || has_captcha(page) { .Check } else if page.status == DOWN_STATUS && page.length > GUARD_PAGE_LENGTH { .Clear } else { .Blocked } }
     // Nothing to see yet.
     if page.length == 0 && page.title == "" && page.address.starts_with("http") { return .Checking }
     .Clear
