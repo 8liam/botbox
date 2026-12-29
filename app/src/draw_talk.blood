@@ -226,6 +226,8 @@ fn deed_words(tool: str, running: bool) -> (str, botbox.icons.Icon) {
         "browser_navigate_back" => ("Went back", "Going back", .Globe)
         "browser_snapshot" => ("Read the page", "Reading the page", .Eye)
         "browser_find" => ("Looked for", "Looking for", .Search)
+        "browser_read_pages" => ("Read several pages", "Reading several pages", .Globe)
+        "browser_search_sites" => ("Searched sites for", "Searching sites for", .Search)
         "browser_evaluate" => ("Read from the page", "Reading from the page", .ListTree)
         "browser_click" => ("Pressed", "Pressing", .Target)
         "browser_type" | "browser_fill_form" => ("Typed", "Typing", .Keyboard)

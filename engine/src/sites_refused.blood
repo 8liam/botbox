@@ -1,0 +1,151 @@
+// What the desk remembers of sites that refused the browser, so that the next errand takes another
+// route at once. Each site is tried again after some time.
+namespace botbox
+
+/// A part of a site that did not let the browser in.
+priv struct ShutSite {
+    host: str
+    /// The first folder of the address, or empty for the front page. A shop can show its front page and
+    /// refuse its search.
+    part: str
+    /// Only a person can open it. Otherwise nobody can.
+    asks: bool
+    /// Seconds on the clock of the wall.
+    at: u64
+    times: u64
+    /// Another part of the site opened, so this one stands for itself alone.
+    alone: bool
+    /// When an agent last heard of it instead of seeing the page, or 0.
+    told: u64
+}
+
+priv const NO_PART: str = "/"
+priv const WWW: str = "www."
+priv const MAX_PART_BYTES: u64 = 60
+
+/// The site and its part, without anything that the machine could shape beyond plain letters.
+priv fn site_part(address: str) -> Option<(str, str)> {
+    let host = host_of(address)
+    if host == "" { return .None }
+    let folder = address.split("/")
+    let first = if folder.len() > 3 { folder[3].split("?")[0].split("#")[0].clone() } else { "" }
+    let bytes: [u8] = first
+    let plain = bytes.len() > 0 && bytes.len() <= MAX_PART_BYTES
+    for byte in bytes { plain = plain && (std.text.is_ascii_alnum(byte) || byte == '-' || byte == '_' || byte == '.') }
+    .Some((if host.starts_with(WWW) { host[WWW.len()..].clone() } else { host }, if plain { first } else { NO_PART.clone() }))
+}
+
+priv fn read_refusals(text: str) -> Vec<ShutSite> {
+    let all: Vec<ShutSite> = []
+    for line in text.lines() {
+        let words = line.split(" ")
+        if words.len() != 7 { continue }
+        let at: Option<u64> = try std.text.parse_u64(words[3])
+        let times: Option<u64> = try std.text.parse_u64(words[4])
+        let told: Option<u64> = try std.text.parse_u64(words[6])
+        if at is .Some(when) && times is .Some(count) && told is .Some(last) {
+            all.push(ShutSite { host: words[0].clone(), part: words[1].clone(), asks: words[2] == "check", at: when, times: count, alone: words[5] == "part", told: last })
+        }
+    }
+    all
+}
+
+priv fn refusal_lines(all: Vec<ShutSite>) -> str {
+    let text = ""
+    // The oldest stand first.
+    let from = if all.len() > MOST_REFUSED { all.len() - MOST_REFUSED } else { 0 }
+    for one in all[from..].to_vec() { text.push("${one.host} ${one.part} ${if one.asks { "check" } else { "blocked" }} ${one.at} ${one.times} ${if one.alone { "part" } else { "site" }} ${one.told}\n") }
+    text
+}
+
+priv fn rest_of(refusal: ShutSite) -> u64 {
+    let rest = FIRST_REFUSED_SEC
+    for _ in 1..refusal.times { if rest < LONGEST_REFUSED_SEC { rest *= 3 } }
+    if rest < LONGEST_REFUSED_SEC { rest } else { LONGEST_REFUSED_SEC }
+}
+
+/// The list after a page has settled. None when nothing changes.
+priv fn after_page(all: Vec<ShutSite>, address: str, standing: Standing, now: u64) -> Option<Vec<ShutSite>> {
+    let .Some((host, part)) = site_part(address) else { return .None }
+    let kept: Vec<ShutSite> = []
+    let changed = false
+    match standing {
+        .Clear => for one in all {
+            if one.host != host {
+                kept.push(one.clone())
+            } else if one.part == part {
+                changed = true
+            } else {
+                changed = changed || !one.alone
+                kept.push(ShutSite { alone: true, ..one.clone() })
+            }
+        }
+        .Check | .Blocked => {
+            let new = ShutSite { host: host.clone(), part: part.clone(), asks: standing == .Check, at: now, times: 1, alone: false, told: 0 }
+            for one in all {
+                if one.host == host && one.part == part {
+                    new.alone = one.alone
+                    // Whoever insisted goes on.
+                    new.told = one.told
+                    // Further steps on the same visit are the same refusal.
+                    new.times = if now > one.at + INSIST_SEC { one.times + 1 } else { one.times }
+                } else {
+                    if one.host == host { new.alone = new.alone || one.alone }
+                    kept.push(one.clone())
+                }
+            }
+            kept.push(new)
+            changed = true
+        }
+        _ => {}
+    }
+    if changed { .Some(kept) } else { .None }
+}
+
+priv fn hours(seconds: u64) -> str {
+    if seconds < 90 * 60 { "${(seconds + 59) / 60} minutes" } else { "${(seconds + 1800) / 3600} hours" }
+}
+
+/// What an agent hears instead of the page, and the list with that in mind. None when the page is to
+/// be opened: nothing is known, the rest is over, or the agent was told and asks again.
+priv fn before_page(all: Vec<ShutSite>, address: str, now: u64) -> Option<(str, Vec<ShutSite>)> {
+    let .Some((host, part)) = site_part(address) else { return .None }
+    let kept: Vec<ShutSite> = []
+    let said: Option<str> = .None
+    for one in all {
+        let fits = one.host == host && (one.part == part || !one.alone) && now < one.at + rest_of(one)
+        if !fits || said is .Some(_) || now < one.told + INSIST_SEC {
+            // Whoever was told of one part of a site and insists gets all of it.
+            if fits && said is .None { return .None }
+            kept.push(one.clone())
+            continue
+        }
+        let place = if one.part == NO_PART { "$host" } else { "$host/${one.part}" }
+        let what = if one.asks { "asked for a person" } else { "refused this browser" }
+        let state = if one.asks { "check" } else { "blocked" }
+        let again = if one.asks { "If none of them gives what the task needs, open the same address again: it is opened then, and browser_ask_person can ask the person." } else { "If the task is about this very site, open the same address again: it is opened then." }
+        said = .Some("The page was not opened, and the browser still shows the one before. $place $what ${hours(now - one.at)} ago, ${one.times} ${if one.times == 1 { "time" } else { "times" }} in a row.\n$STATE_WORDS $state\nTake another route now: a public interface or feed of the site, a shopping search, another shop. $again Otherwise it is tried anew in ${hours(one.at + rest_of(one) - now)}.")
+        kept.push(ShutSite { told: now, ..one.clone() })
+    }
+    if said is .Some(words) { .Some((words, kept)) } else { .None }
+}
+
+priv fn wall_seconds() -> u64 needs { std.sys.Clock } { (std.sys.Clock.wall().ns / SECOND_NS.to_i64()).to_u64() }
+
+priv fn refusals_in(folder: str) -> Vec<ShutSite> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text("$folder/$REFUSED_FILE")
+    read_refusals(text ?? "")
+}
+
+/// Keeps in mind how a page settled. Two browsers that write at once can lose one entry, which costs
+/// one more visit.
+pub fn remember_page(folder: str, address: str, standing: Standing) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if after_page(refusals_in(folder), address, standing, wall_seconds()) is .Some(all) { std.sys.Fs.write_atomic("$folder/$REFUSED_FILE", refusal_lines(all))? }
+}
+
+/// What the agent hears at once about a site that refused a while ago, or none when it is to be opened.
+pub fn known_refusal(folder: str, address: str) -> Option<str> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some((said, all)) = before_page(refusals_in(folder), address, wall_seconds()) else { return .None }
+    std.sys.Fs.write_atomic("$folder/$REFUSED_FILE", refusal_lines(all))?
+    .Some(said)
+}

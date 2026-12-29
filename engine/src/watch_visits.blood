@@ -1,0 +1,42 @@
+// What a person opened stays open: the browsers of one bot are one visitor.
+namespace botbox
+
+/// Runs in the machine before a browser starts, with its profile as the first word, while nobody else
+/// uses that profile. It takes over cookies that another profile of this bot got later. Without it, a
+/// check that a person answered would come back as soon as an errand gets another profile. Only cookies
+/// that were meant to last are taken. A browser that runs holds its file, so a copy is read.
+pub const SHARE_VISITS: str = r#"
+import glob, os, shutil, sqlite3, sys, tempfile, time
+own = sys.argv[1]
+place = own + '/Default/Cookies'
+KEY = 'host_key top_frame_site_key has_cross_site_ancestor name path source_scheme source_port'.split()
+# Chrome counts microseconds since 1601.
+now = int((time.time() + 11644473600) * 1000000)
+stamp = own + '/.visits'
+last = os.path.getmtime(stamp) if os.path.exists(stamp) else 0
+begun = time.time()
+for other in glob.glob(own.rstrip('0123456789') + '*/Default/Cookies'):
+    if other == place or os.path.getmtime(other) < last: continue
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            for end in '', '-journal':
+                if os.path.exists(other + end): shutil.copy(other + end, folder + '/Cookies' + end)
+            if not os.path.exists(place):
+                os.makedirs(own + '/Default', mode=0o700, exist_ok=True)
+                new = sqlite3.connect(folder + '/Cookies')
+                new.execute('delete from cookies where is_persistent = 0 or expires_utc <= ?', (now,))
+                new.commit()
+                new.close()
+                shutil.copy(folder + '/Cookies', place)
+                continue
+            store = sqlite3.connect(place, timeout=2)
+            store.execute('attach ? as other', (folder + '/Cookies',))
+            shape = lambda name: [row[1:3] for row in store.execute('pragma ' + name + '.table_info(cookies)')]
+            if shape('main') == shape('other'):
+                same = ' and '.join('mine.%s = new.%s' % (one, one) for one in KEY)
+                store.execute('insert or replace into main.cookies select * from other.cookies as new where is_persistent = 1 and expires_utc > ? and not exists (select 1 from main.cookies as mine where ' + same + ' and mine.last_update_utc >= new.last_update_utc)', (now,))
+                store.commit()
+            store.close()
+        except (OSError, sqlite3.Error): pass
+with open(stamp, 'w'): os.utime(stamp, (begun, begun))
+"#

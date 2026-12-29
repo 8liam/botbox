@@ -391,9 +391,9 @@ async () => {
     if (price) facts.push(clean(`The page's data for search engines: ${value.name}, ${offer.priceCurrency || ''} ${price}${offer.availability ? `, ${String(offer.availability).split('/').pop()}` : ''}`).slice(0, 300));
   };
   for (const one of [...doc.querySelectorAll('script[type="application/ld+json"]')].slice(0, 12)) try { goods(JSON.parse(one.textContent)); } catch { }
-  return { ...(PAGE)(), lines: [...facts, ...shown], marks: kept, lowest };
+  return { ...(PAGE)(), name: doc.title, lines: [...facts, ...shown], marks: kept, lowest };
   } catch (error) {
-    const page = (PAGE)();
+    const page = { ...(PAGE)(), name: doc.title };
     if (given.find) return { ...page, lines: [`(${error.message})`], marks: [] };
     return { ...page, lines: doc.body ? doc.body.innerText.split('\n').map(clean).filter(Boolean) : [], marks: [] };
   }
@@ -493,7 +493,7 @@ priv fn sheet_of(answer: std.json.Value) -> Sheet {
             if lowest.len() < LOWEST_PRICES && list.at_view(at) is .Some(one) && one.at_view(0) is .Some(cents) && one.at_view(1) is .Some(words) { lowest.push((cents.as_u64() ?? 0, one_line(words.as_str() ?? ""))) }
         }
     }
-    Sheet { address: one_line(text_at(answer, "address")), title: one_line(text_at(answer, "title")), status: number_at(answer, "status"), lines, marks, lowest }
+    Sheet { address: one_line(text_at(answer, "address")), title: one_line(text_at(answer, "name")), status: number_at(answer, "status"), lines, marks, lowest }
 }
 
 /// The number of a mark. The same thing on the same page keeps its number.

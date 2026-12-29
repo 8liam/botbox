@@ -38,6 +38,7 @@ priv const BROWSER_PROGRAM: str = """
         break
     done
     [ -n "$$BOTBOX_PROFILE" ] || exit 1
+    timeout 5 python3 -I -c ${std.os.shell_quote(SHARE_VISITS)} "$$BOTBOX_PROFILE" 9>&- || true
     exec 8< <(exec Xvnc -displayfd 1 -nolisten tcp -rfbport=-1 -rfbunixpath="$$screen" -rfbunixmode=0600 -SecurityTypes None -SendCutText=0 -AcceptCutText=0 -FrameRate=$SCREEN_RATE -geometry ${SCREEN_WIDTH}x$SCREEN_HEIGHT -depth 24 </dev/null 2>/dev/null 9>&-)
     server=$$!
     trap 'kill "$$server" 2>/dev/null' EXIT

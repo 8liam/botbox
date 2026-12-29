@@ -1,0 +1,6 @@
+app/src/groups_tests.blood lint[needless_clone] (botbox.a bot whose turn broke off is asked again by its name)
+engine/src/bot.blood lint[silent_catch] (botbox.read_places)
+engine/src/broker.blood lint[empty_catch_swallow] (botbox.answer_client)
+engine/src/codex.blood lint[silent_catch] (botbox.login_rule)
+engine/src/codex_talk.blood lint[silent_catch] (botbox.body_of)
+engine/src/program.blood lint[silent_catch] (botbox.keychain_rule)

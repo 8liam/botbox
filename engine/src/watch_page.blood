@@ -28,7 +28,10 @@ pub const WATCH_PAGE: str = """
     <button id="allow">Let exactly this through</button>
     <button id="refuse">Do not</button>
     </section>
-    <main><canvas id="screen" width="1440" height="1000" tabindex="0" aria-label="The browser's screen"></canvas></main>
+    <main>
+    <textarea id="keys" aria-label="Types into the browser on show" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+    <canvas id="screen" width="1440" height="1000" aria-label="The browser's screen"></canvas>
+    </main>
     </body>
     </html>
 
@@ -42,7 +45,7 @@ pub const WATCH_STYLE: str = """
     nav { display: flex; gap: 6px; }
     button { font: inherit; padding: 6px 14px; border-radius: 6px; border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas); background: Canvas; color: CanvasText; cursor: pointer; }
     button:hover { background: color-mix(in srgb, CanvasText 8%, Canvas); }
-    button:focus-visible, canvas:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+    button:focus-visible, #keys:focus-visible + canvas { outline: 2px solid Highlight; outline-offset: 2px; }
     button[aria-pressed="true"], #hand { background: CanvasText; color: Canvas; }
     [hidden] { display: none !important; }
     #warning { margin: 0; padding: 8px 16px; background: #ffe08a; color: #221a00; }
@@ -53,8 +56,10 @@ pub const WATCH_STYLE: str = """
     dt { font-weight: 600; overflow-wrap: anywhere; }
     dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
     button:disabled { opacity: 0.5; cursor: default; }
-    main { flex: 1; min-height: 0; padding: 12px 16px; display: grid; place-items: start center; }
-    canvas { max-width: 100%; max-height: calc(100vh - 110px); background: #888; border-radius: 4px; }
+    #keys { position: absolute; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; font-size: 16px; }
+    main { flex: 1; min-height: 0; position: relative; padding: 12px 16px; display: grid; place-items: start center; }
+    canvas { max-width: 100%; max-height: calc(100vh - 110px); background: #888; border-radius: 4px; touch-action: none; }
+    body.asked canvas { box-shadow: 0 0 0 3px Highlight; cursor: pointer; }
     body.mine canvas { box-shadow: 0 0 0 3px #d98e00; }
 
     """
@@ -65,8 +70,16 @@ pub const WATCH_SCRIPT: str = """
     const viewer = Array.from(crypto.getRandomValues(new Uint8Array(8)), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const at = (id) => document.getElementById(id);
     const canvas = at("screen");
+    const keys = at("keys");
     const paint = canvas.getContext("2d");
-    const KEYS = { Backspace: 0xff08, Tab: 0xff09, Enter: 0xff0d, Escape: 0xff1b, Delete: 0xffff, Home: 0xff50, ArrowLeft: 0xff51, ArrowUp: 0xff52, ArrowRight: 0xff53, ArrowDown: 0xff54, PageUp: 0xff55, PageDown: 0xff56, End: 0xff57, Shift: 0xffe1, Control: 0xffe3, Alt: 0xffe9 };
+    const KEYS = { Backspace: 0xff08, Tab: 0xff09, Enter: 0xff0d, Escape: 0xff1b, Delete: 0xffff, Home: 0xff50, ArrowLeft: 0xff51, ArrowUp: 0xff52, ArrowRight: 0xff53, ArrowDown: 0xff54, PageUp: 0xff55, PageDown: 0xff56, End: 0xff57, Shift: 0xffe1, Control: 0xffe3 };
+    // With the command key these go to the browser on show as Control. All others stay with this one.
+    const COMMANDS = "acxz+-=0";
+    // How far the browser on show scrolls at one turn of the wheel, and how far fingers move for one step of its zoom.
+    const NOTCH = 120, PINCH = 20;
+    const MOST_PASTED = 5000;
+    // The Mac takes no more moves than this at once, and needs a moment for them.
+    const BATCH = 200, BATCH_PAUSE = 25;
     let shown = "";
     let wanted = false;
     let mine = false;
@@ -77,6 +90,9 @@ pub const WATCH_SCRIPT: str = """
     let ready = false;
     let buttons = 0;
     let last = "0 0";
+    let asked = "";
+    let led = "";
+    let turned = { x: 0, y: 0, at: 0 };
     const held = new Map();
 
     const call = (method, path, body, signal) => fetch(path, { method, body, signal, headers: { "X-Botbox-Token": token, "X-Botbox-Viewer": viewer } });
@@ -173,14 +189,27 @@ pub const WATCH_SCRIPT: str = """
 
     async function look() {
       let windows = [];
-      try {
+      const list = async () => {
         const answer = await call("GET", "/windows");
         if (!answer.ok) throw new Error("refused");
         windows = await answer.json();
+      };
+      try {
+        await list();
+        // What is true after the control changed hands counts, and not what was true before.
+        if (wanted && windows.some((window) => window.name === shown)) {
+          const had = mine && windows.some((window) => window.name === shown && window.mine);
+          if (!mine || had) {
+            mine = wanted = await tell(mine ? "renew" : "take");
+            if (!mine) notice = "Somebody else has the control.";
+            else if (!had) await list();
+          }
+        }
       } catch {
         at("state").textContent = "botbox does not answer. Open this page again with: botbox watch";
         at("hand").hidden = at("skip").hidden = at("proposal").hidden = true;
         proposed = "";
+        ready = false;
         return;
       }
       const asking = windows.find((window) => window.asked || window.proposal);
@@ -189,11 +218,17 @@ pub const WATCH_SCRIPT: str = """
         stream = null;
         shown = "";
         wanted = mine = false;
-        if (windows.length) show((asking || windows[0]).name);
+        // One that was opened and not used yet shows an empty page.
+        if (windows.length) show((asking || windows.reduce((best, window) => window.used > best.used ? window : best)).name);
+      }
+      // The browser that asks comes forward once. After that the person chooses.
+      if (!asking) led = "";
+      else if (led !== asking.name && !mine && !wanted) {
+        led = asking.name;
+        if (shown !== led) show(led);
       }
       const now = windows.find((window) => window.name === shown);
-      if (mine && now && !now.mine) { mine = wanted = false; queue = []; held.clear(); buttons = 0; notice = "The control went back to the agent."; }
-      if (now && wanted) { mine = await tell(mine ? "renew" : "take"); if (!mine) notice = "Somebody else has the control."; wanted = mine; }
+      if (mine && now && !now.mine) { mine = wanted = false; queue = []; held.clear(); buttons = 0; notice = asked && !now.asked ? asked + " is open. The agent goes on, and you can close this page." : "The control went back to the agent."; }
       // A press during the agent's last step would hit another page than the person saw.
       ready = mine && now && now.mine && !now.busy;
       showProposal(now && now.proposal);
@@ -210,12 +245,15 @@ pub const WATCH_SCRIPT: str = """
       at("skip").hidden = !now || !now.asked;
       at("warning").hidden = !mine;
       document.body.classList.toggle("mine", mine);
-      const site = now && now.asked;
+      const site = asked = now && now.asked || "";
+      if (site || now && now.proposal) notice = "";
+      document.body.classList.toggle("asked", Boolean(site) && !mine);
+      document.title = asking ? "(!) " + (asking.asked || "The agent") + " needs you" : "$PROGRAM_NAME";
       at("state").textContent = !now ? "No browser runs."
         : mine && !ready ? "Yours in a moment: the agent ends its step."
         : mine ? (site ? site + ": answer the check. The agent goes on by itself when the page opens." : "You have the control. The agent waits.")
         : now.proposal ? "The agent waits for your answer."
-        : site ? site + " asks for a person."
+        : site ? site + " asks for a person. Click it in the picture and answer. The control is yours from the first click."
         : notice || "You are watching. The agent has the control.";
     }
 
@@ -224,6 +262,8 @@ pub const WATCH_SCRIPT: str = """
       const name = shown;
       letGo();
       await flush();
+      // The last moves are still on their way into the machine, and end with the control.
+      await new Promise((done) => setTimeout(done, 2 * BATCH_PAUSE));
       mine = wanted = ready = false;
       await tell("give", undefined, name);
     }
@@ -231,9 +271,14 @@ pub const WATCH_SCRIPT: str = """
     // One batch after the other, all to the browser they were meant for.
     function flush() {
       const name = shown;
-      sending = sending || (async () => {
+      // With nothing to send the work below would end before its name is kept, and stay "under way" for good.
+      if (!sending && queue.length) sending = (async () => {
         while (queue.length) {
-          if (await tell("hand", queue.splice(0, 200).join("\\n"), name)) continue;
+          const batch = queue.splice(0, BATCH);
+          if (await tell("hand", batch.join("\\n"), name)) {
+            if (batch.length === BATCH) await new Promise((done) => setTimeout(done, BATCH_PAUSE));
+            continue;
+          }
           // The Mac lets go of everything when the control ends, so nothing stays pressed.
           queue = [];
           held.clear();
@@ -278,44 +323,115 @@ pub const WATCH_SCRIPT: str = """
       buttons = pressed;
       move("p " + buttons + " " + place(event));
     };
-    canvas.addEventListener("pointerdown", (event) => { canvas.focus(); canvas.setPointerCapture(event.pointerId); pointer(event); });
+    // The first click on a page that waits for a person takes the control and counts there already. The
+    // agent does nothing meanwhile, so the page is still the one that the person saw.
+    async function begin(event) {
+      if (!asked || wanted || event.button) return;
+      const spot = place(event);
+      const page = asked;
+      notice = "";
+      wanted = true;
+      await look();
+      if (!ready || asked !== page) return;
+      queue.push("p 0 " + spot, "p 1 " + spot, "p 0 " + spot);
+      flush();
+    }
+    canvas.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      keys.focus({ preventScroll: true });
+      if (!mine) return begin(event);
+      canvas.setPointerCapture(event.pointerId);
+      pointer(event);
+    });
     canvas.addEventListener("pointermove", pointer);
     canvas.addEventListener("pointerup", pointer);
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     canvas.addEventListener("wheel", (event) => {
       if (!ready) return;
       event.preventDefault();
-      const wheel = event.deltaY < 0 ? 8 : 16;
-      queue.push("p " + (buttons | wheel) + " " + place(event));
-      queue.push("p " + buttons + " " + place(event));
+      const spot = place(event);
+      const scale = [1, 40, 800][event.deltaMode] * canvas.width / canvas.getBoundingClientRect().width;
+      // A pinch comes as a wheel with a Control key that nobody pressed.
+      const pinch = event.ctrlKey && !held.has("ControlLeft") && !held.has("ControlRight");
+      if (event.timeStamp - turned.at > 300 || pinch !== turned.pinch) turned = { x: 0, y: 0, pinch };
+      turned.at = event.timeStamp;
+      const step = pinch ? PINCH : NOTCH;
+      const turn = (axis, distance, back, forth) => {
+        turned[axis] += distance;
+        // The nearest whole turn, so a small move shows at once.
+        const count = Math.round(turned[axis] / step);
+        turned[axis] -= count * step;
+        const wheel = count < 0 ? back : forth;
+        for (let left = Math.min(Math.abs(count), 10); left > 0; left--) queue.push("p " + (buttons | wheel) + " " + spot, "p " + buttons + " " + spot);
+      };
+      if (pinch) queue.push("d " + KEYS.Control);
+      turn("y", pinch ? event.deltaY : event.deltaY * scale, 8, 16);
+      if (pinch) queue.push("u " + KEYS.Control);
+      else turn("x", event.deltaX * scale, 32, 64);
       flush();
     }, { passive: false });
-    canvas.addEventListener("keydown", (event) => {
-      if (!ready || event.metaKey) return;
-      const code = event.key.length === 1 ? event.key.codePointAt(0) : 0;
-      const key = KEYS[event.key] || (code && (code < 256 ? code : 0x1000000 + code));
+
+    const codeOf = (letter) => { const code = letter.codePointAt(0); return code < 256 ? code : 0x1000000 + code; };
+    // Text that came as a whole.
+    function type(text) {
+      const letters = Array.from(text);
+      if (!ready) return;
+      if (letters.length > MOST_PASTED) {
+        at("state").textContent = "That text is too long to type: at most " + MOST_PASTED + " letters at once.";
+        return;
+      }
+      for (const letter of letters) if (letter >= " ") queue.push("d " + codeOf(letter), "u " + codeOf(letter));
+      flush();
+    }
+    keys.addEventListener("keydown", (event) => {
+      // Accents and letters that take several keys arrive as text.
+      if (!ready || event.isComposing || event.key === "Dead" || event.key === "Process") return;
+      if (event.metaKey) {
+        const key = event.key.toLowerCase();
+        if (!COMMANDS.includes(key)) return;
+        event.preventDefault();
+        // The Mac does not say when a letter goes up while the command key is down.
+        queue.push("d " + KEYS.Control, "d " + codeOf(key), "u " + codeOf(key), "u " + KEYS.Control);
+        flush();
+        return;
+      }
+      const key = KEYS[event.key] || (event.key.length === 1 && codeOf(event.key));
       if (!key) return;
       event.preventDefault();
       held.set(event.code, key);
       move("d " + key);
     });
-    canvas.addEventListener("keyup", (event) => {
+    keys.addEventListener("keyup", (event) => {
       const key = held.get(event.code);
       if (!key) return;
       event.preventDefault();
       held.delete(event.code);
       move("u " + key);
     });
+    keys.addEventListener("input", (event) => {
+      if (event.isComposing) return;
+      type(keys.value);
+      keys.value = "";
+    });
+    keys.addEventListener("compositionend", () => {
+      type(keys.value);
+      keys.value = "";
+    });
+    keys.addEventListener("paste", (event) => {
+      event.preventDefault();
+      // A line break would send a form, so it becomes a space.
+      type(event.clipboardData.getData("text/plain").trimEnd().replace(/[\\r\\n\\t]+/g, " "));
+    });
     window.addEventListener("blur", () => { letGo(); flush(); });
 
     at("hand").onclick = async () => {
       notice = "";
-      if (mine) await giveBack(); else { wanted = true; canvas.focus(); }
+      if (mine) await giveBack(); else { wanted = true; keys.focus({ preventScroll: true }); }
       look();
     };
     at("fields").onscroll = offer;
     at("allow").onclick = decide("allow");
     at("refuse").onclick = decide("refuse");
     at("skip").onclick = async () => { await tell("skip"); await giveBack(); look(); };
-    (async () => { for (;;) { await look(); await new Promise((done) => setTimeout(done, 1000)); } })();
+    (async () => { for (;;) { await look(); await new Promise((done) => setTimeout(done, mine && !ready ? 200 : 1000)); } })();
     """
