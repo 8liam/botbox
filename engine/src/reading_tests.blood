@@ -92,6 +92,11 @@ test "a call goes on with paths in the place of refs and is the same otherwise" 
     assert with_paths(call, refs, ["#a > :nth-child(2)", "#b"]) == "{\"target\":\"#a > :nth-child(2)\",\"text\":\"r1\",\"fields\":[{\"target\":\"#b\",\"name\":\"r2\"},{\"target\":\"e4\"}]}"
 }
 
+test "a drag has a ref at each end" {
+    let call = std.json.Value.parse("{\"startTarget\":\"r1\",\"endTarget\":\"r2\"}") ?? std.json.Value.Null
+    assert with_paths(call, refs_in(call), ["#a", "#b"]) == "{\"startTarget\":\"#a\",\"endTarget\":\"#b\"}"
+}
+
 test "forgotten refs lead nowhere" {
     let view = new_view()
     for number in 0..MOST_MARKS + 1 { let _ = number_of(mut view, Mark { place: "https://shop.example/a", path: "#p$number", same: "A", near: "" }) }

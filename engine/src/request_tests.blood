@@ -44,13 +44,26 @@ test "the end of a head is found once it is there" {
 }
 
 test "the site gets the host that was checked and no other" {
-    let wanted = read_wanted("GET http://open.example:80/ HTTP/1.1\r\nHost: closed.example\r\nhost : closed.example\r\n\r\n", [])?
+    let wanted = read_wanted("GET http://open.example:80/ HTTP/1.1\r\nHost: closed.example\r\nhost: closed.example\r\n\r\n", [])?
     assert wanted.opening == "GET / HTTP/1.1\r\nHost: open.example\r\nConnection: close\r\n\r\n"
 }
 
 test "a line end inside a line is refused" {
     assert refused("GET http://open.example/ HTTP/1.1\r\nA: b\nHost: closed.example\r\n\r\n")
     assert refused("GET http://open.example/ HTTP/1.1\r\nA: b\rHost: closed.example\r\n\r\n")
+}
+
+test "a line that two servers could read in two ways is refused" {
+    for lines in ["host : closed.example", " folded", "\t.closed.example", "Ho\u{a0}st: closed.example", ": closed.example", "Host\u{85}: closed.example", "no colon"] { assert refused("GET http://open.example/ HTTP/1.1\r\n$lines\r\n\r\n") }
+    // Some servers take a tab for a space, and an address in the request goes before its host.
+    assert refused("GET\thttp://closed.example/\tHTTP/1.1\t http://open.example/ HTTP/1.1\r\n\r\n")
+    assert refused("GET http://open.example/\tHTTP/1.1 HTTP/1.1\r\n\r\n")
+    assert refused("G(T http://open.example/ HTTP/1.1\r\n\r\n")
+}
+
+test "a tunnel leads only to where names are checked" {
+    assert refused("CONNECT open.example:80 HTTP/1.1\r\n\r\n")
+    assert read_wanted("GET http://open.example:80/ HTTP/1.1\r\n\r\n", [])?.port == 80
 }
 
 test "a check opens one port more" {
