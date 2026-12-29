@@ -107,8 +107,11 @@ pub fn sending_question(tool: str, arguments: std.json.Value) -> Option<str> {
         "browser_press_key" => {
             let pressed = text_at(arguments, "key")
             let known: Option<str> = .None
-            for one in ENTER_KEYS { if pressed == one || pressed.ends_with("+$one") { known = .Some(ENTER_KEYS[0].clone()) } }
-            for one in SPACE_KEYS { if pressed == one || pressed.ends_with("+$one") { known = .Some(SPACE_KEYS[0].clone()) } }
+            // Every key of a combination is pressed, so its place in it says nothing.
+            for part in pressed.split("+") {
+                for one in SPACE_KEYS { if part == one { known = .Some(SPACE_KEYS[0].clone()) } }
+                for one in ENTER_KEYS { if part == one { known = .Some(ENTER_KEYS[0].clone()) } }
+            }
             let .Some(name) = known else { return .None }
             key = quote(name)
         }

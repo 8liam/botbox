@@ -34,6 +34,7 @@ programs="$PWD/$app/Contents/MacOS"
   "$blood" build botbox.main --release -o "$programs/${BINARIES[1]}" >&2
   "$blood" build botbox.claude.main --release -o "$programs/${BINARIES[2]}" >&2
 )
+bash scripts/get-bloodwright.sh "$app/Contents/Resources"
 
 # The logo in white on a dark tile, with the margin macOS icons have.
 logo=$(sed -n 's/.*\(<path.*\/>\).*/\1/p' "$LOGO")

@@ -72,6 +72,17 @@ pub const GUEST_CLAUDE_STATE: str = "/home/tester/.local/share/t3os-guest/state/
 /// Where the machine keeps the last instructions that were taken away.
 pub const GUEST_CLAUDE_ASIDE: str = "/home/tester/.local/share/t3os-guest/state/botbox-instructions-aside"
 pub const GUEST_BROWSER: str = "/usr/local/bin/botbox-browser"
+pub const GUEST_CHROME: str = "/opt/google/chrome/chrome"
+/// The word that makes the program above become Chrome. No screen has this name.
+pub const CHROME_WORD: str = "--chrome"
+/// The program that steers Chrome, by its name on the Mac. There it lies in the Resources of the app,
+/// or beside an engine that is not in an app.
+pub const DRIVER_NAME: str = "botbox-bloodwright"
+pub const GUEST_DRIVER: str = "/usr/local/bin/botbox-bloodwright"
+pub const MAX_DRIVER_BYTES: u64 = 64000000
+/// How long a site may take to send its page, and how long the rest of a page is waited for after that.
+pub const NAVIGATION_LIMIT_MS: u64 = 60000
+pub const LOAD_PATIENCE_MS: u64 = 5000
 /// Width and height of the screen that a browser has for itself, and its pictures in a second.
 pub const SCREEN_WIDTH: u64 = 1440
 pub const SCREEN_HEIGHT: u64 = 1000
