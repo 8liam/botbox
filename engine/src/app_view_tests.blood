@@ -58,6 +58,15 @@ test "the cells of an office table have their own names, and a row of a list has
     assert app_lines(files.parts, false) == ["Table Files:", "Name", "- [a50] a.csv | 4 kB"]
 }
 
+test "a name that a list says twice stands there once, and every name that is shown is taken" {
+    let view = window_of([
+        node(9, "table", "Kinds", "", "", "", ""), row_node(50, [(50, "Bar", "Bar")]), row_node(51, [(51, "Pie", "Pie")]), row_node(52, [(52, "", "a.csv"), (53, "", "4 kB")])
+        node(60, "list item", "Donut", "", "s", "", ""), node(61, "button", "Later", "", "z", "7", "")
+    ])?
+    assert app_lines(view.parts, false)[2] == "- [a51] Pie"
+    for (target, wanted) in [("Pie", "one 51"), ("[a51] Pie", "one 51"), ("a.csv | 4 kB", "one 52"), ("a.csv", "one 52"), ("Donut (chosen)", "one 60"), ("Later (off)", "one 61")] { assert aimed(aim_at(view, target, false)) == wanted }
+}
+
 test "a text of many lines keeps them" {
     let view = window_of([node(3, "text", "", "one\ntwo\n", "efl", "", "")])?
     assert app_lines(view.parts, false) == ["[a3] field (active), 2 lines:", "> one", "> two"]
