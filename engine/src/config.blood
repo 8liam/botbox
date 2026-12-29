@@ -441,10 +441,15 @@ pub const CLICKED_WORDS: str = "click action done"
 pub const CLOSE_KEY: str = "Escape"
 /// How long a page gets to open a field or a calendar, to page it, or to close it.
 pub const OPEN_LIMIT_NS: u64 = 3 * SECOND_NS
+/// How long one choice of a day may page a calendar.
+pub const DATE_LIMIT_NS: u64 = 60 * SECOND_NS
 /// How often a calendar is paged for one day at most.
 pub const MOST_DATE_PAGES: u64 = 24
 pub const MONTH_NAMES: [str; 12] = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
 pub const MONTH_DAYS: [u64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+pub const YEAR_DAYS: u64 = 365
+/// How many digits the parts of a date have in a field of the browser itself.
+pub const DATE_SHAPE: [u64; 3] = [4, 2, 2]
 pub const DAY_NAMES: [str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 /// The name of a month or a day can be cut to this many letters, and a year has no less than four digits.
 pub const LEAST_NAME_LETTERS: u64 = 3
