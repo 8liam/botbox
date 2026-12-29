@@ -1,0 +1,108 @@
+// What an agent hears about sites that Botbox keeps closed. Chrome says of them that the site is down, and an
+// agent that believes it blames the site, or the password.
+namespace botbox
+
+/// The closed sites as they are now, for the words about them.
+pub struct Shut {
+    /// The rules that are open. None when nobody looked, and then nothing is said.
+    rules: Option<Vec<str>> = .None
+    /// The bot holds something secret, so the rule for the whole web does not count.
+    sealed: bool = false
+    /// Closed hosts that were asked for a moment ago, after something secret was filled in.
+    called: Vec<str> = []
+}
+
+/// Where Chrome is when a page did not open. The name of the host stands before it, as the title of that page.
+priv const NO_PAGE: str = " <chrome-error://chromewebdata/>"
+/// What Chrome says there. None of it is true of a closed site.
+priv const NO_PAGE_WORDS: [str; 4] = ["ERR_TUNNEL_CONNECTION_FAILED", "This site can’t be reached", "might be temporarily down or it may have moved", "The connection was reset"]
+/// How the note about closed hosts begins. A text passes here twice, and says it once.
+priv const CALLED_HEAD: str = "### Closed by Botbox during the sign-in: "
+
+/// Whether a message has something in it that needs these words.
+fn Shut.has_word(shut: Shut, line: str) -> bool { !shut.called.is_empty() || shut.rules is .Some(_) && line.contains("chrome-error://") }
+
+/// How the agent asks the person for a site.
+fn site_step(host: str) -> str { "$ASK_SECRET_TOOL with what $OPEN_WHAT, the host in site, such as $host, and why" }
+
+priv fn closed_words(host: str, sealed: bool) -> str {
+    if !sealed { return "Botbox keeps $host closed: it is not on the list of sites that the person opened for this bot. The site itself has no fault. Another way, such as a search engine that is not on the list, is closed too. Go on without it, and tell the person that they can add it under Sites when they edit this bot, or write * there to open all sites." }
+    "Botbox closed $host, because this bot has a password or a code. Since then only the sites on its list are open. The site itself has no fault. Do not go to a search engine or another site for it: those are closed too. If the task needs $host, ask the person to open it: ${site_step(host)}. Else go on without it, and say that Botbox closed it."
+}
+
+/// The host in the first line of a page that did not open, such as `== 2. shop.example <chrome-error://...>`.
+priv fn host_of_no_page(line: str) -> Option<str> {
+    if !line.ends_with(NO_PAGE) { return .None }
+    let head = line[..line.len() - NO_PAGE.len()].clone()
+    // Chrome's title is the host and nothing else. What a page writes before these words is no name.
+    let words = head.split(" ")
+    if words.len() == 1 { return secret_site(head) }
+    if words.len() == 3 && words[0] == "==" && words[1].ends_with(".") { secret_site(words[2]) } else { .None }
+}
+
+/// A text of the desk with the true reason in the place of Chrome's.
+fn Shut.explain(shut: Shut, text: str) -> str {
+    let .Some(rules) = shut.rules else { return text.clone() }
+    if !text.contains(NO_PAGE) { return text.clone() }
+    let lines: Vec<str> = []
+    let found = false
+    for line in text.split("\n") {
+        if host_of_no_page(line) is .Some(host) && !is_open(rules, host) {
+            found = true
+            lines.push(line[..line.len() - NO_PAGE.len()].clone())
+            lines.push(closed_words(host, shut.sealed))
+        } else { lines.push(line.clone()) }
+    }
+    if !found { return text.clone() }
+    std.text.join(lines.filter({ line => !holds_any(line, NO_PAGE_WORDS) }), "\n")
+}
+
+/// The same, and after a sign-in the closed hosts that it called.
+fn Shut.tell(shut: Shut, text: str) -> str {
+    let said = shut.explain(text)
+    if shut.called.is_empty() || said.contains(CALLED_HEAD) { return said }
+    "$said\n$CALLED_HEAD${std.text.join(shut.called, ", ")}\nThe page asked for this and did not get it, so a sign-in can fail although the password is right. Do not say that the password is wrong, and do not ask for it again yet. Ask the person to open the host first: ${site_step(shut.called[0])}."
+}
+
+/// Whether the host only counts visitors or shows advertising. No sign-in needs one.
+fn is_tracker(host: str) -> bool { TRACKERS.any({ one => host == one || host.ends_with(".$one") }) }
+
+/// The site of the last fill, and the closed hosts that the machine asked for after it and no longer than `span`
+/// ago. Those that belong to the site stand first. None when no fill is recent.
+priv fn called_after_fill(log: str, rules: Vec<str>, span: i64, now: i64) -> Option<(str, Vec<str>)> {
+    let lines = log.split("\n")
+    let hosts: Vec<str> = []
+    for back in 0..lines.len() {
+        let words = lines[lines.len() - 1 - back].split(" ")
+        if words.len() < 3 { continue }
+        let at: Option<std.time.Timestamp> = try std.time.parse_rfc3339(words[0])
+        let .Some(time) = at else { continue }
+        if time.ns < now - SIGN_IN_SPAN_NS { return .None }
+        if words[1] == "filled" {
+            let site = words[2].split("/")[0].clone()
+            hosts.sort_by_key({ host => if family_of(host) == family_of(site) { 0u64 } else { 1 } })
+            return .Some((site, hosts[..std.num.min(hosts.len(), MOST_CALLED_HOSTS)].to_vec()))
+        }
+        if words[1] != "refused" || time.ns < now - span { continue }
+        let .Some(host) = page_host(words[2]) else { continue }
+        if !is_open(rules, host) && !is_tracker(host) && !hosts.contains(host) { hosts.push(host) }
+    }
+    .None
+}
+
+/// The host of `HOST:443,` in the log, when a page can have asked for it. Chrome and the agent programs ask for
+/// some on their own account.
+fn page_host(word: str) -> Option<str> {
+    if !"$word,".contains(":$WEB_PORT,") { return .None }
+    let .Some(host) = secret_site(word.split(":")[0]) else { return .None }
+    if is_named(host, CHROME_OWN) || is_named(host, CODEX_SITES) || is_named(host, SERVICE_SITES) { .None } else { .Some(host) }
+}
+
+/// What is closed for the bot now. The log is only read when something secret was filled in during this run.
+fn shut_now(folder: str, filled: bool) -> Shut needs { std.sys.Fs, std.sys.Clock } {
+    let rules = site_rules(folder)
+    let shut = Shut { sealed: holds_secret(folder) }
+    if filled && called_after_fill(log_tail(folder), rules, CALLED_SPAN_NS, std.sys.Clock.wall().ns) is .Some((_, hosts)) { shut.called = hosts.clone() }
+    shut.rules = .Some(rules)
+    shut
+}

@@ -120,3 +120,13 @@ test "what the person deletes is gone at once" {
         assert take_card(vault, "three") == .Declined
     }
 }
+
+test "what was given for one run leaves the list with that run" {
+    provide { std.sys.MemFs, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        write_note("/bot", SecretNote { site: "shop.example", kind: .Password, kept: true, given: 1 })?
+        write_note("/bot", SecretNote { site: "shop.example", kind: .Code, kept: false, given: 1 })?
+        close_vault("/bot")
+        assert [note.name() for note in secret_notes("/bot")?] == ["shop.example/password"]
+    }
+}

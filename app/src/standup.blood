@@ -32,7 +32,7 @@ fn App.place_of(app: App, bot: botbox.bots.Bot) -> Place {
 fn words_about(bot: botbox.bots.Bot) -> str {
     for browser in bot.now.browsers {
         if browser.step is .Some(step) { return if step.site == "" { "wants to press a button on a page without an address." } else { "wants to press a button at ${botbox.bots.plain(step.site)}." } }
-        if browser.secret is .Some(card) { return "asks for your ${asked_words(card)} for ${botbox.bots.plain(card.site)}." }
+        if browser.secret is .Some(card) { return if card.opens { "asks to open ${botbox.bots.plain(card.site)}." } else { "asks for your ${asked_words(card)} for ${botbox.bots.plain(card.site)}." } }
         if browser.asked is .Some(site) { return "needs you at ${botbox.bots.plain(site)}." }
     }
     let said = brief(botbox.bots.plain(bot.last))

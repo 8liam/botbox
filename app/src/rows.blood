@@ -43,7 +43,7 @@ fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters }
     let anew = !app.are_laid(before, wanted, layout.chat_w)
     app.rows = if anew { app.lay_again(before, wanted, layout.chat_w) } else { before }
     let heights: Vec<f32> = [CHAT_TOP]
-    for row in app.rows { heights.push(row.height) }
+    for row in app.rows { heights.push(shown_height(row, layout.chat_h)) }
     heights.push(CHAT_BOTTOM)
     let below = app.lane.total() - app.lane.offset
     app.lane.set(heights, layout.chat_h, .None)
@@ -52,8 +52,8 @@ fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters }
     if grew_up { app.lane.scroll_to(app.lane.total() - below) }
     if anew { app.look_for_words(grew_up) }
     app.mark_rows()
-    app.look_at_steps()
     app.look_at_cards()
+    app.look_at_steps()
 }
 
 priv fn App.are_laid(app: App, rows: Vec<Laid>, wanted: Vec<Row>, width: f32) -> bool {
@@ -103,7 +103,8 @@ priv fn App.look_at_steps(mut app: App) {
         let known = before.find({ one => one.step == id && one.height == height })
         let looked = if known is .Some(one) { one.clone() } else { Looked { step: id.clone(), height } }
         looked.down_to = seen_down_to(looked.down_to, app.lane.offset - top, app.lane.offset + app.lane.shown - top)
-        if looked.down_to >= height - 1.0 && looked.whole_ns is .None { looked.whole_ns = .Some(app.now_ns) }
+        let whole = looked.down_to >= height - 1.0 && app.has_read(id)
+        if !whole { looked.whole_ns = .None } else if looked.whole_ns is .None { looked.whole_ns = .Some(app.now_ns) }
         app.looked.push(looked)
     }
 }
@@ -111,6 +112,26 @@ priv fn App.look_at_steps(mut app: App) {
 /// What was seen of a step from its top on, once the part between `first` and `last` is on the screen.
 /// A part behind a gap does not count.
 fn seen_down_to(before: f32, first: f32, last: f32) -> f32 { if last > before && first <= before + 1.0 { last } else { before } }
+
+/// A card is never higher than the talk, or its buttons would lie behind the message box.
+fn shown_height(laid: Laid, room: f32) -> f32 { if laid.row is .Secret { .. } { std.num.min(laid.height, room) } else { laid.height } }
+
+/// The engine writes when a plan starts again in universal time.
+fn App.in_own_time(app: App, part: botbox.bots.Part) -> botbox.bots.Part {
+    let .Ended { why, text } = part.piece else { return part.clone() }
+    botbox.bots.Part { piece: .Ended { why: why.clone(), text: in_own_time(text, app.wall_ns, app.seen.ahead) }, ..part.clone() }
+}
+
+fn in_own_time(text: str, now: i64, ahead: i64) -> str {
+    let place: Option<u64> = try text.find(STARTS_AGAIN)
+    let .Some(at) = place else { return text.clone() }
+    let from = at + STARTS_AGAIN.len()
+    let end = from
+    for letter in text[from..].chars() { if letter >= '0' && letter <= '9' || letter == 'T' || letter == 'Z' || letter == ':' || letter == '.' || letter == '+' || letter == '-' { end += 1 } else { break } }
+    if text[from..end].ends_with(".") { end -= 1 }
+    let time: Option<std.time.Timestamp> = try std.time.parse_rfc3339(text[from..end])
+    if time is .Some(found) { "${text[..from - "at ".len()]}${botbox.bots.when_words(found.ns, now, ahead)}${text[end..]}" } else { text.clone() }
+}
 
 /// The parts are those of the talk on the screen.
 fn App.is_read(app: App) -> bool { app.seen.talk_of == app.open && app.seen.old == app.old }
@@ -120,7 +141,7 @@ priv fn App.wanted_rows(app: App) -> Vec<Row> {
     let rows: Vec<Row> = []
     let .Some(bot) = app.bot() else { return rows }
     if app.seen.from > 0 { rows.push(.Earlier) }
-    if app.is_read() { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index, again: app.words_again(index) }) } }
+    if app.is_read() { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.in_own_time(app.seen.parts[index]), index, again: app.words_again(index) }) } }
     if app.old != "" { return rows }
     for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
     for browser in bot.now.browsers {
@@ -151,6 +172,7 @@ fn deeds_key(index: u64) -> str { "$index" }
 fn deed_key(index: u64, id: str) -> str { "$index:$id" }
 
 priv fn App.unfolded_in(app: App, row: Row) -> Vec<str> {
+    if row is .Secret { bot, card, .. } { return if app.shows_others(step_key(bot, card.id)) { [OTHERS] } else { [] } }
     let .Said { part, index, .. } = row else { return [] }
     let own = deeds_key(index)
     // What is folded cannot be found.
@@ -165,9 +187,9 @@ priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32)
             (pages, height + if again != "" && !has_sign_in(part) { botbox.theme.CONTROL + SIGN_IN_ROOM } else { 0.0 })
         }
         .Earlier => (Vec.new<botbox.prose.Page>(), botbox.theme.CONTROL + PART_GAP)
-        .Unsent(text) => lay_person(text, theme, width)
+        .Unsent(text) => lay_person(text, theme, std.num.min(std.f32.floor(width * BUBBLE_SHARE), width - WAITS_ROOM))
         .Step { step, .. } => lay_step(step, theme, width)
-        .Secret { card, .. } => lay_card(card, theme, width)
+        .Secret { card, .. } => lay_card(card, theme, width, !unfolded.is_empty())
         .Doing { phase, note, .. } => {
             let page = botbox.prose.plain_page(if phase == .Failed { botbox.bots.plain(note) } else { "" }, theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
             let height = page.height
@@ -194,8 +216,8 @@ fn folded(text: str) -> Option<str> {
     .Some(if std.text.char_count(first) > FOLDED_LETTERS { "${short(first, FOLDED_LETTERS)}..." } else { first })
 }
 
-priv fn lay_person(text: str, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
-    let page = botbox.prose.typed_page(text, theme, std.f32.floor(width * BUBBLE_SHARE) - 2.0 * BUBBLE_PAD)
+priv fn lay_person(text: str, theme: botbox.theme.Theme, bubble: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
+    let page = botbox.prose.typed_page(text, theme, bubble - 2.0 * BUBBLE_PAD)
     let height = page.height + 2.0 * BUBBLE_PAD_Y + PART_GAP + 8.0
     ([page], height)
 }
@@ -207,7 +229,7 @@ priv fn lay_part(part: botbox.bots.Part, index: u64, unfolded: Vec<str>, theme: 
     match part.piece {
         .Person(text) => {
             let brief = folded(text)
-            let (pages, height) = lay_person(if unfolded.is_empty() { brief ?? text } else { text }, theme, width)
+            let (pages, height) = lay_person(if unfolded.is_empty() { brief ?? text } else { text }, theme, std.f32.floor(width * BUBBLE_SHARE))
             (pages, height + if brief is .Some(_) { DEED } else { 0.0 })
         }
         .Bot(text) => {

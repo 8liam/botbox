@@ -82,8 +82,15 @@ pub fn setting(folder: str, name: str, otherwise: str) -> str needs { std.sys.Fs
     if said == "" { otherwise.clone() } else { said }
 }
 
+/// Where the agent searches. A bot with something secret has only the sites on its list, `open`, and a search
+/// engine is no way around that. An empty list means that nothing is sealed.
+priv fn search_text(open: Vec<str>) -> str {
+    if open.is_empty() || is_open(open, SEARCH_HOST) { return "- Do not guess the address of a page. Google turns this browser away: search with\n  https://$SEARCH_HOST/search?q= and, for the prices of many shops, https://$SEARCH_HOST/shop?q=" }
+    "- You have a password or a code of the person. So Botbox keeps all sites closed but these:\n  ${std.text.join(open, ", ")}.\n  Search engines are closed too. A page that does not open for this reason has no fault. When the task\n  needs another host, ask the person to open it: $ASK_SECRET_TOOL with what $OPEN_WHAT."
+}
+
 /// What the agent is told in each run. The person's own words stand last.
-pub fn system_text(job: str, room: Room) -> str {
+pub fn system_text(job: str, room: Room, open: Vec<str>) -> str {
     """
     You are a bot that works for one person. Your computer is a sealed Linux machine with a browser, and
     all of your tools act in there. You cannot reach the person's own computer, and you hold none of
@@ -102,8 +109,7 @@ pub fn system_text(job: str, room: Room) -> str {
       use $CHAIN_TOOL with every step that you know and with about, so that one call is enough. For the
       cheapest or best of a list give more too, for lists go on on further pages.
     - $APP_TOOL is for work that needs a desktop app, such as an office.
-    - Do not guess the address of a page. Google turns this browser away: search with
-      https://www.bing.com/search?q= and, for the prices of many shops, https://www.bing.com/shop?q=
+    ${search_text(open)}
     - When an answer ends with a state of the site, do what it says. Never solve or trick a check. A shop
       that refuses still lists its prices elsewhere. Say where you saw such a price, and that the shop's
       own page did not confirm it.
@@ -436,7 +442,7 @@ priv fn kept_talk(desk: Desk, bot: Bot, work: Work) -> str needs { std.sys.Fs, s
 }
 
 /// What the agent is told before the message.
-priv fn system_of(bot: Bot, work: Work) -> str needs { std.sys.Fs } { system_text(setting(bot.folder, JOB_FILE, "Do what the person asks."), work.room) }
+priv fn system_of(bot: Bot, work: Work) -> str needs { std.sys.Fs } { system_text(setting(bot.folder, JOB_FILE, "Do what the person asks."), work.room, if holds_secret(bot.folder) { site_rules(bot.folder) } else { [] }) }
 
 /// Starts the program. Now and then macOS holds a new process for good, so a silent one is started
 /// again once.
@@ -604,6 +610,9 @@ priv fn record_end(bot: Bot, work: Work, end: Ending) needs { std.sys.Fs, std.sy
     record(folder_of(bot, work), "end", fields)?
 }
 
+/// Whether the person wrote something in it. In a group the words of other bots can come alone.
+priv fn is_from_person(work: Work) -> bool { work.routine == "" && (work.room.id == "" || work.message.lines().any({ line => line.starts_with(PERSON_LINE) })) }
+
 /// Answers the person, and between two messages the routines, one after the other.
 priv fn serve_talk(desk: Desk, codex: Codex, bot: Bot, talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>, vault: std.sync.Mutex<Vault>) needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Stdio } {
     let till = std.sync.Mutex.new(false)
@@ -613,6 +622,7 @@ priv fn serve_talk(desk: Desk, codex: Codex, bot: Bot, talk: std.sync.Mutex<Talk
             std.sys.Clock.sleep(std.time.millis(DESK_PAUSE_MS))
             continue
         }
+        if is_from_person(work) { hear_the_person(vault, std.sys.Clock.now()) }
         let answered: Result<Ending, Problem> = try do_work(desk, codex, bot, work, talk, till)
         let end = match answered {
             .Ok(known) => known.clone()

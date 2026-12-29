@@ -21,6 +21,9 @@ pub fn is_room_name(text: str) -> bool {
 /// The folder with the file of a talk and the names of its sessions.
 pub fn talk_folder_of(bot: Bot, room: str) -> str { if room == "" { bot.folder.clone() } else { "${bot.folder}/$ROOMS_FOLDER/$room" } }
 
+/// How a line of the person begins, as the engine writes it.
+priv const PERSON_LINE: str = "{\"by\":\"person\""
+
 /// What was said in the group since the bot's last turn, one object of JSON in a line. A bot cannot get
 /// out of its own line, so it cannot speak as the person. None when an entry is no such thing, or when
 /// nobody said anything.

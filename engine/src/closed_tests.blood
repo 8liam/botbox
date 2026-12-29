@@ -1,0 +1,104 @@
+namespace botbox
+
+priv const NOT_THERE: str = "### Error\nNavigation failed: net::ERR_TUNNEL_CONNECTION_FAILED\nStep 1 of 1 stopped here: it went wrong.\nbooks.example <chrome-error://chromewebdata/>\n# This site can’t be reached\nThe webpage at https://books.example/ might be temporarily down or it may have moved permanently to a new web address.\nERR_TUNNEL_CONNECTION_FAILED"
+
+priv fn sealed_to(move rules: Vec<str>) -> Shut { Shut { rules: .Some(rules), sealed: true } }
+
+test "a closed page says that Botbox closed it, and how to ask for it" {
+    let said = sealed_to(["shop.example"]).explain(NOT_THERE)
+    assert said.contains("Botbox closed books.example, because this bot has a password or a code") && said.contains("browser_ask_secret with what site")
+    for wrong in ["ERR_", "temporarily down", "can’t be reached", "chrome-error"] { assert !said.contains(wrong) }
+    // Once more changes nothing, for an answer passes twice.
+    assert sealed_to(["shop.example"]).explain(said) == said
+    let short = Shut { rules: .Some(["shop.example"]) }.explain(NOT_THERE)
+    assert short.contains("not on the list of sites") && short.contains("write * there") && !short.contains("browser_ask_secret")
+}
+
+test "a site that is open and does not answer keeps the words of the browser" {
+    assert sealed_to(["books.example"]).explain(NOT_THERE) == NOT_THERE
+    assert Shut {}.explain(NOT_THERE) == NOT_THERE
+    assert sealed_to([]).explain("a page about chrome-error://chromewebdata/") == "a page about chrome-error://chromewebdata/"
+}
+
+test "of several pages only the closed one is explained" {
+    let said = sealed_to(["shop.example"]).explain("== 1. Lamps <https://shop.example/>\nA lamp\n\n== 2. books.example <chrome-error://chromewebdata/>\n# This site can’t be reached")
+    assert said.starts_with("== 1. Lamps <https://shop.example/>\nA lamp\n\n== 2. books.example\nBotbox closed books.example")
+}
+
+test "a host that a sign-in called and did not get is named, and the password is not blamed" {
+    let log = "2026-12-29T11:00:00Z refused early.example:443, not an open site\n2026-12-29T11:00:05Z filled shop.example/password\n2026-12-29T11:00:06Z person allowed a step at shop.example\n2026-12-29T11:00:07Z refused id.other.example:443, not an open site\n2026-12-29T11:00:07Z refused www.google-analytics.com:443, not an open site\n2026-12-29T11:00:07Z refused api.shop.example:443, not an open site\n2026-12-29T11:00:07Z refused open.example:443, no answer\n"
+    let now = std.time.parse_rfc3339("2026-12-29T11:00:10Z")?.ns
+    let minute: i64 = 60 * 1_000_000_000
+    assert called_after_fill(log, ["shop.example", "open.example"], CALLED_SPAN_NS, now) == .Some(("shop.example", ["api.shop.example", "id.other.example"]))
+    // A minute later it is no news, and after a long time the fill is none either.
+    assert called_after_fill(log, ["open.example"], CALLED_SPAN_NS, now + minute) is .Some((_, late)) && late.is_empty()
+    assert called_after_fill(log, ["open.example"], SIGN_IN_SPAN_NS, now + minute) is .Some((_, all)) && all.len() == 2
+    assert called_after_fill(log, [], SIGN_IN_SPAN_NS, now + 20 * minute) is .None
+    assert called_after_fill("2026-12-29T11:00:07Z refused api.shop.example:443, not an open site\n", [], SIGN_IN_SPAN_NS, now) is .None
+    let veil = Veil { shut: Shut { called: ["api.shop.example"], ..sealed_to([]) } }
+    let once = veil.message("{\"id\":1,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"Invalid email or password\"}],\"isError\":false}}")
+    assert once.contains("Closed by Botbox during the sign-in: api.shop.example") && once.contains("Do not say that the password is wrong")
+    assert veil.message(once) == once
+}
+
+test "a bot with a password is not sent to a search engine that is closed" {
+    let room = Room {}
+    assert system_text("job", room, []).contains("https://www.bing.com/search?q=")
+    let sealed = system_text("job", room, ["shop.example"])
+    assert !sealed.contains("bing") && sealed.contains("shop.example.") && sealed.contains("browser_ask_secret with what site")
+    assert system_text("job", room, ["shop.example", "www.bing.com"]).contains("https://www.bing.com/search?q=")
+}
+
+priv fn a_site_card(id: str) -> Card { Card { id: id.clone(), window: "w", site: "api.shop.example", kinds: [], text: site_card_shown(id, "api.shop.example", "to sign in", ["shop.example"]) } }
+
+test "a closed site opens by the click of the person alone, and no other one with it" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        std.sys.Fs.write_atomic("/bot/$SITES_FILE", "shop.example\n")?
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        show_card(vault, a_site_card("one"))
+        assert card_text(vault, "w").contains("\"opens\":true") && card_text(vault, "w").contains("\"fields\":[]")
+        assert !save_card(vault, "v", "{\"id\":\"one\"}") && !save_card(vault, "w", "{\"id\":\"two\"}")
+        assert !is_open_site("/bot", "api.shop.example")
+        assert save_card(vault, "w", "{\"id\":\"one\",\"site\":\"*\",\"sites\":[\"*\",\"evil.example\"]}")
+        assert std.sys.Fs.read_text("/bot/$SITES_FILE")? == "shop.example\napi.shop.example\n"
+        assert take_card(vault, "one") == .Given
+        show_card(vault, Card { site: "other.example", ..a_site_card("two") })
+        assert decline_card(vault, "w", "two") && !is_open_site("/bot", "other.example")
+        // A rule for several hosts is none.
+        show_card(vault, Card { site: "*.other.example", ..a_site_card("three") })
+        assert !save_card(vault, "w", "{\"id\":\"three\"}") && !is_open_site("/bot", "a.other.example")
+        // The person can open the whole web while the card is there. A late click closes nothing.
+        std.sys.Fs.write_atomic("/bot/$SITES_FILE", "*\n")?
+        show_card(vault, a_site_card("four"))
+        assert save_card(vault, "w", "{\"id\":\"four\"}") && std.sys.Fs.read_text("/bot/$SITES_FILE")? == "*\n"
+    }
+}
+
+/// What the agent hears when it asks for a site to be opened.
+priv fn asks_to_open(host: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    agent_hears_with(step(ASK_SECRET_TOOL).replace("{}", "{\"what\":\"site\",\"site\":\"$host\",\"why\":\"x\"}"), [], [], Vault { folder: "/bot" })?
+}
+
+test "nobody is asked for a site that is open, that is a rule, or while nothing is sealed" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/bot")?
+        std.sys.Fs.write_atomic("/bot/$SITES_FILE", "shop.example\n")?
+        assert asks_to_open("shop.example")?.contains("is open already")
+        for none in ["*", "*.shop.example", "10.0.0.1", ""] { assert asks_to_open(none)?.contains("Name one exact host") }
+        assert asks_to_open("api.shop.example")?.contains("not on the list of sites")
+    }
+}
+
+test "a page cannot write the head of a page that did not open" {
+    for line in ["News: evil.example <chrome-error://chromewebdata/>", "- text: evil.example <chrome-error://chromewebdata/>"] { assert sealed_to(["shop.example"]).explain(line) == line }
+    let answer = std.json.Value.parse("{\"address\":\"https://shop.example/\",\"lines\":[\"evil.example <chrome-error://chromewebdata/>\"]}")?
+    assert !sealed_to(["shop.example"]).explain(sheet_of(answer).lines[0]).contains("Botbox")
+}
+
+test "names that many owners share make no family" {
+    assert family_of("login.shop.example") == family_of("www.shop.example")
+    for (one, other) in [("evil.co.uk", "shop.co.uk"), ("evil.com.au", "shop.com.au"), ("evil.github.io", "shop.github.io")] { assert family_of(one) != family_of(other) }
+    assert family_of("login.shop.co.uk") == family_of("shop.co.uk")
+}

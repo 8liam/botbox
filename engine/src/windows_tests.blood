@@ -86,3 +86,31 @@ test "only the browser of a price watch is marked as one" {
     mark_watch(windows, "hunt")
     assert [window.watch for window in all_windows(windows)] == [false, true]
 }
+
+test "a no holds until the person writes again" {
+    let asks = std.sync.Mutex.new<Vec<Ask>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move asks) }
+    assert may_ask_anew(asks, "secret a.example login", 0, MOST_ASKS, T)
+    assert !may_ask_anew(asks, "secret a.example login", 0, MOST_ASKS, T + 1)
+    assert was_asked(asks, "secret a.example login", 0) && !was_asked(asks, "secret a.example login", T + 5)
+    // The person wrote at the second time.
+    assert may_ask_anew(asks, "secret a.example login", T + 5, MOST_ASKS, T + 6)
+    assert !may_ask_anew(asks, "secret a.example login", T + 5, MOST_ASKS, T + 7)
+}
+
+test "a no to one secret counts for every ask that holds it" {
+    let asks = std.sync.Mutex.new<Vec<Ask>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move asks) }
+    assert may_ask_anew(asks, secret_ask(["a.example/password"]), 0, MOST_ASKS, T)
+    assert was_asked_for(asks, ["a.example/username", "a.example/password"], 0)
+    assert !was_asked_for(asks, ["a.example/username", "a.example/password"], T + 5) && !was_asked_for(asks, ["b.example/password"], 0)
+}
+
+test "a closed site is asked for a few times in an hour at most" {
+    let asks = std.sync.Mutex.new<Vec<Ask>>([])
+    defer { let _ = std.sync.Mutex.into_inner(move asks) }
+    for number in 0..MOST_SITE_ASKS { assert may_ask_anew(asks, "site a.example", T + number * 10, MOST_SITE_ASKS, T + number * 10 + 1) }
+    assert !may_ask_anew(asks, "site a.example", T + 1_000, MOST_SITE_ASKS, T + 1_001)
+    assert may_ask_anew(asks, "site b.example", T + 1_000, MOST_SITE_ASKS, T + 1_001)
+    assert may_ask_anew(asks, "site a.example", T + ASK_REST_NS, MOST_SITE_ASKS, T + 2 * ASK_REST_NS)
+}

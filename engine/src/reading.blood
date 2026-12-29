@@ -618,10 +618,11 @@ priv fn one_line(text: str) -> str {
 priv fn place_of(address: str) -> str { address.split("#")[0].clone() }
 
 /// Reads what the script answered.
+/// No line of a page can look like the head of one that did not open.
 priv fn sheet_of(answer: std.json.Value) -> Sheet {
     let lines: Vec<str> = []
     if answer.get_view("lines") is .Some(list) {
-        for at in 0..list.len() { if lines.len() < MOST_PAGE_LINES && list.at_view(at) is .Some(one) && one.as_str() is .Some(line) { lines.push(one_line(line)) } }
+        for at in 0..list.len() { if lines.len() < MOST_PAGE_LINES && list.at_view(at) is .Some(one) && one.as_str() is .Some(line) { lines.push(one_line(line).replace("<$OWN_PAGE", "($OWN_PAGE")) } }
     }
     let address = one_line(text_at(answer, "address"))
     let marks: Vec<Mark> = []

@@ -47,6 +47,11 @@ fn draw(app: App, mut v: ui.View<Msg>) {
             if app.group() is .Some(group) { draw_question("delete", about("Delete \"${botbox.bots.plain(group.name)}\"?", DELETE_GROUP_HELP), DELETE_GROUP, .Delete, kit, mut v) }
             else if app.bot() is .Some(bot) { draw_question("delete", about("Delete \"${bot.name}\"?", DELETE_HELP), DELETE, .Delete, kit, mut v) }
         }
+        if app.dropping is .Some(name) {
+            let (what, site) = secret_named(name)
+            let help = if app.seen.more.secrets.any({ one => one.name() != name }) { DROP_SECRET_HELP } else { DROP_LAST_HELP }
+            draw_question("drop", about("Delete the ${secret_word(what)} for ${botbox.bots.plain(site)}?", help), DROP_SECRET, .DropSecret, kit, mut v)
+        }
         if app.clearing {
             if app.group() is .Some(group) { draw_question("clear", about("Clear the chat of \"${botbox.bots.plain(group.name)}\"?", CLEAR_GROUP_HELP), CLEAR, .Clear, kit, mut v) }
             else if app.bot() is .Some(bot) { draw_question("clear", about("Clear the chat with \"${bot.name}\"?", CLEAR_HELP), CLEAR, .Clear, kit, mut v) }
@@ -131,7 +136,7 @@ priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
             if editing { v.col("sites", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
                 botbox.widgets.field_label(mut v, kit, "label", SITES_LABEL)
                 botbox.widgets.text_area(mut v, kit, "area", app.sites, SITES_HINT) { move heard => .Sites { heard } }
-                botbox.widgets.paragraph(mut v, kit, "help", if app.seen.more.secrets.is_empty() { SITES_HELP } else { SITES_HELP_SHORT }, botbox.widgets.Line { text: .Small, color: colors.dim })
+                botbox.widgets.paragraph(mut v, kit, "help", sites_help(app), botbox.widgets.Line { text: .Small, color: colors.dim })
             } }
             if editing && !app.seen.more.secrets.is_empty() { draw_secrets(app, mut v) }
             draw_model_choice(app, mut v)
@@ -142,6 +147,10 @@ priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
             }
         }
     }
+}
+
+priv fn sites_help(app: App) -> str {
+    if !app.seen.more.secrets.is_empty() { SITES_HELP_SHORT } else if app.bot() is .Some(bot) && !bot.sites.contains(botbox.bots.EVERY_SITE) { SITES_HELP_CLOSED } else { SITES_HELP }
 }
 
 /// A page that the bot looks at by itself.
