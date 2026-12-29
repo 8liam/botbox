@@ -335,7 +335,7 @@ Before a click, a drag, a key, a choice in a list or a typed text with Enter or 
 
 - a password field is filled and the step submits it, or presses any button beside it,
 - the step sends what was filled in by POST or by a script, unless every text in it is a search. Without a form, the fields right beside the button count,
-- one of the names of the button begins with a word such as pay, buy, order, delete, send, post, subscribe or sign in, in English, German, French, Spanish, Italian, Portuguese, Dutch, Japanese or Chinese. Its words, its label for screen readers, its title and the names of its pictures all count. Enter in a field counts as the button that sends the form. For a button that only says yes, the title of its dialog counts,
+- one of the names of the button begins with a word such as pay, buy, order, delete, send, post, subscribe or sign in, in English, German, French, Spanish, Italian, Portuguese, Dutch, Japanese or Chinese. Its words, its label for screen readers, its title and the names of its pictures all count. One thing does not: in a long row that is a button and only opens its details, such as a journey, a label inside that begins with "transfer" names a change of trains. Enter in a field counts as the button that sends the form. For a button that only says yes, the title of its dialog counts,
 - a list or a box to tick sends its form by itself, as far as the page shows that,
 - the browser's own dialog asks about such a thing, or whether one is sure, and the answer is yes.
 
