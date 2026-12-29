@@ -354,6 +354,8 @@ pub const LONGEST_REFUSED_SEC: u64 = 72 * 3600
 /// An agent that asks for the site again within this time after it was told gets it opened.
 pub const INSIST_SEC: u64 = 15 * 60
 pub const MOST_REFUSED: u64 = 200
+/// After refusals of so many of its parts, a site is left alone as a whole.
+pub const SHUT_PARTS: u64 = 2
 /// How often a page that is busy is looked at, when it is loaded once more, and when it is given up.
 pub const PAGE_PAUSE_NS: u64 = 2 * SECOND_NS
 pub const PAGE_RELOAD_NS: u64 = 15 * SECOND_NS

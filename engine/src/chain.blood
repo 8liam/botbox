@@ -391,7 +391,7 @@ priv fn read_further(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
             }
         }
         let found = read_ready(client, mut child, mut sitting, Wish { about: about.clone(), ..whole_page() })?
-        note_state(bot.folder, sitting.veil, found)?
+        note_state(bot.folder, sitting.veil, sitting.went, found)?
         if found.standing != .Clear {
             why = "the next page did not open"
             break
@@ -474,7 +474,7 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
         let later = read_ready(client, mut child, mut sitting, wish)?
         if later.standing != .Unread { found = later }
     }
-    note_state(bot.folder, sitting.veil, found)?
+    note_state(bot.folder, sitting.veil, sitting.went, found)?
     let sheet = sheet_of(found.answer)
     let news: Option<str> = if tale.opened || deeds.is_empty() || about != "" { .None } else { news_text(mut sitting.view, sheet) }
     keep_seen(mut sitting.view, sheet)

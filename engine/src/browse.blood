@@ -62,6 +62,11 @@ priv struct Sitting {
     /// A script of the agent ran in this browser. It can still be there when a value comes.
     scripted: bool
     apps: AppView
+    /// The address that the last step asked for, when the open page came from that.
+    went: str = ""
+    /// The ref of the last thing that was clicked or typed into. The page can have moved the keys from it
+    /// to a field that it opened, and that is where the next key belongs.
+    touched: str = ""
 }
 
 priv fn new_sitting(window: str) -> Sitting {
@@ -283,8 +288,8 @@ priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
 }
 
 /// Keeps the state of a page in mind and in the log. A page can lead to an address with something secret.
-priv fn note_state(folder: str, veil: Veil, found: Found) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    if !veil.hides(found.address) { remember_page(folder, found.address, found.standing)? }
+priv fn note_state(folder: str, veil: Veil, went: str, found: Found) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if !veil.hides(found.address) { remember_page(folder, if veil.hides(went) { "" } else { went }, found.address, found.standing)? }
     if found.standing == .Check || found.standing == .Blocked { note(folder, "page ${veil.cover(host_of(found.address))} is ${if found.standing == .Check { "a check" } else { "blocked" }}")? }
 }
 
@@ -301,7 +306,7 @@ priv fn state_note(standing: Standing) -> str {
 priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, from: u64, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let found = read_ready(client, mut child, mut sitting, whole_page())?
     if found.standing == .Unread { return UNREAD_NOTE.clone() }
-    note_state(folder, sitting.veil, found)?
+    note_state(folder, sitting.veil, sitting.went, found)?
     let sheet = sheet_of(found.answer)
     keep_seen(mut sitting.view, sheet)
     "${page_text(mut sitting.view, sheet, from)}${state_note(found.standing)}"
@@ -323,7 +328,7 @@ priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
         let later = read_ready(client, mut child, mut sitting, wish)?
         if later.standing != .Unread { found = later }
     }
-    note_state(folder, sitting.veil, found)?
+    note_state(folder, sitting.veil, sitting.went, found)?
     let sheet = sheet_of(found.answer)
     let news: Option<str> = if opens { .None } else { news_text(mut sitting.view, sheet) }
     let view = if wrong && nothing_new(sitting.view, sheet) { "" } else if news is .Some(text) { text.clone() } else { page_text(mut sitting.view, sheet, 0) }
@@ -436,7 +441,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     for at in 0..addresses.len() {
         let _ = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
         let found = read_arrival(client, mut child, mut sitting, left[at], about)?
-        note_state(folder, sitting.veil, found)?
+        note_state(folder, sitting.veil, addresses[at], found)?
         let sheet = sheet_of(found.answer)
         // A site can change its search. Then it is looked for anew the next time.
         if search != "" && (found.standing != .Clear || sheet.status >= 400 || best_lines(sheet, about, SHARED_ABOUT_ROOM) is .None) {
@@ -659,6 +664,10 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
         if hold_sending(client, mut child, mut sitting, request, question, bot, windows, asks)? is .Some(why) { return .Refused { why } }
     }
     if tool == "browser_evaluate" { sitting.scripted = true }
+    if is_named(tool, MOVING_TOOLS) {
+        sitting.went = if tool == "browser_navigate" { text_at(arguments, "url") } else { "" }
+        if tool != "browser_press_key" { sitting.touched = if tool == "browser_click" || tool == "browser_type" { text_at(arguments, "target") } else { "" } }
+    }
     say_to_child(mut child, guarded_step(tool, line, filled_hosts(vault)))?
     while !std.tasks.scope_cancelled() {
         let .Some(answer) = pass_messages(client, mut child, mut sitting, key)? else {

@@ -10,11 +10,31 @@ priv fn is_told(all: Vec<ShutSite>, address: str, now: u64) -> bool { before_pag
 test "a site that refused is not opened again for a while" {
     let all = refused_once()
     let later = BEGIN_AT + 3600
-    assert is_told(all, SHOP, later) && is_told(all, "https://shop.example/", later)
+    assert is_told(all, SHOP, later)
     assert !is_told(all, "https://other.example/", later)
     assert !is_told(all, SHOP, BEGIN_AT + FIRST_REFUSED_SEC)
-    // Another page of the same shop costs no second wait on the same visit.
-    assert is_told(all, "https://shop.example/deals", BEGIN_AT + 60)
+}
+
+test "a part that refused closes no other, and two parts or the front page close the site" {
+    let all = refused_once()
+    let later = BEGIN_AT + 60
+    assert is_told(all, SHOP, later) && !is_told(all, "https://shop.example/deals", later) && !is_told(all, "https://shop.example/", later)
+    let two = after_page(all, "https://shop.example/maps", .Check, BEGIN_AT + 30) ?? []
+    assert is_told(two, "https://shop.example/deals", later) && !is_told(two, "https://other.example/", later)
+    // The first of them is over before the second.
+    assert !is_told(two, "https://shop.example/deals", BEGIN_AT + FIRST_REFUSED_SEC + 10)
+    assert is_told(after_page([], "https://shop.example/", .Blocked, BEGIN_AT) ?? [], "https://shop.example/deals", later)
+}
+
+test "a page that wants a sign-in is no refusal" {
+    assert after_page([], SHOP, .SignIn, BEGIN_AT) is .None
+    assert after_page(refused_once(), SHOP, .SignIn, BEGIN_AT + 60) is .None
+}
+
+test "a refusal is about the address that was asked for" {
+    assert refused_address("https://shop.example/search?q=a", "https://shop.example/sorry/index") == "https://shop.example/search?q=a"
+    assert refused_address("https://shop.example/search", "https://guard.example/ask") == "https://guard.example/ask"
+    assert refused_address("", "https://shop.example/sorry") == "https://shop.example/sorry"
 }
 
 test "an agent that was told and asks again gets the page" {
