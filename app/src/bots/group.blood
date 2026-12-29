@@ -90,6 +90,13 @@ priv fn tend_group(home: Home, id: str, stands: Vec<Stand>, mut wanted: Wanted) 
 
     // The turns that run. An answer is written down before the state says that its turn is over.
     for turn in round.turns.clone() {
+        // An earlier keeper ended between the two. Another try would run for an answer that nobody gets.
+        if talk.find({ line => line.id == turn.id }) is .Some(told) {
+            round.finish(turn, if told.by == .Bot { WHY_DONE } else { told.why })
+            round.hear(talk, members)
+            save_round(folder, round)?
+            continue
+        }
         let .Some(end) = how_it_ended(home, turn, members, stands) else { continue }
         add_files(home, folder, mut talk, turn)?
         if line_of(turn, end) is .Some(line) { add_group_line(folder, mut talk, line)? }

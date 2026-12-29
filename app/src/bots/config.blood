@@ -62,8 +62,10 @@ priv const READ_FILE: str = "read.txt"
 /// its machine holds nothing of the person.
 pub const EVERY_SITE: str = "*"
 
-/// The keeper writes this one.
+/// The keeper writes these two. The second names the message that it gives to the bot now, and how long the
+/// talk was before.
 priv const NOW_FILE: str = "now.json"
+priv const HANDING_FILE: str = "handing.txt"
 
 // Messages at a set time. The window writes the first file, and the keeper when it went out last.
 priv const TIMES_FOLDER: str = "times"
@@ -176,6 +178,8 @@ priv const ZONE_FILE: str = "/etc/localtime"
 priv const MAKING_LOG: str = "log.txt"
 priv const DONE_FILE: str = "done.txt"
 priv const STARTED_FILE: str = "started"
+/// Held for as long as the copy is being made.
+priv const MAKING_LOCK: str = "lock"
 
 /// Machines that run at once, also on a Mac with much memory: each has work for the processor as well.
 pub const MOST_AWAKE: u64 = 4
