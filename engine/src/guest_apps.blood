@@ -232,7 +232,7 @@ from gi.repository import Atspi, Gio, GLib
 bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
 # A bus of its own for the trees, so that the browser never hears of it and stays as fast as it is.
 os.environ["AT_SPI_BUS_ADDRESS"] = bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None, None, 0, 5000, None).unpack()[0]
-from Xlib import X, XK, display, error, protocol
+from Xlib import X, XK, Xatom, display, error, protocol
 from Xlib.ext import xtest
 NODES, CELLS, DEPTH, LETTERS, QUIET, LONGEST, ANSWERING = 3000, 2000, 70, 60000, 0.12, 5.0, 20.0
 PATIENCE, PRESSING = (3000, 8000), (500, 500)
@@ -277,6 +277,10 @@ def ask(what, *told, other=None):
 screen = display.Display()
 screen.set_error_handler(lambda *_: None)
 root = screen.screen().root
+# Apps on Qt 5 announce themselves before the variable has led them to the bus, and then nobody hears of
+# them. The address on the screen is there in time.
+root.change_property(screen.intern_atom("AT_SPI_BUS"), Xatom.STRING, 8, os.environ["AT_SPI_BUS_ADDRESS"].encode())
+screen.sync()
 
 def property_of(window, name):
     try: found = window.get_full_property(screen.intern_atom(name), X.AnyPropertyType)
