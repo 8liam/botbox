@@ -83,7 +83,13 @@ priv const NAMED_SCRIPT: str = r#"() => {
   // Of what is offered, one that begins with the words is nearer than one that has them somewhere.
   const fits = [(name) => name === want, ...KIND === 'offer' ? [name => name.startsWith(want)] : [], name => name.length < 300 && name.includes(want)];
   const pick = list => want ? fits.map(fit => list.filter(one => names(one).some(fit))).find(some => some.length) || [] : [];
-  let found = pick(seen);
+  // What lies in a window over the page is meant before anything behind it.
+  const front = overPage(), isIn = (part, one) => { for (let at = one; at; at = at.assignedSlot || at.parentElement || at.getRootNode().host) if (at === part) return true; return false; };
+  const inside = list => list.filter(one => isIn(front, one));
+  let near = front ? pick(inside(seen)) : [];
+  // The date of a booking is mostly a button there.
+  if (front && !near.length && KIND === 'list') near = pick(inside(all(doc, kinds.any).filter(isAim)));
+  let found = near.length ? near : pick(seen);
   // A field can be clicked too, when no button has its name.
   if (!found.length && KIND === 'press') { visible = all(doc, kinds.any).filter(isAim); seen = visible.filter(one => !shutPart(one)); found = pick(seen); }
   // Many pages make their suggestions of plain boxes without a role. What lies over the page and right beside
@@ -134,6 +140,9 @@ priv fn deed_of(step: std.json.Value) -> Result<Deed, str> {
     let what = text_at(step, "do")
     let on = text_at(step, "on")
     let text = text_at(step, "text")
+    // The whole beginning of a line, such as `[r12] Search`.
+    let marked = on.trim().split("]")[0]
+    if marked.starts_with("[") && ref_number(marked[1..]) is .Some(_) { on = marked[1..].clone() }
     let own = is_tree_ref(bare_ref(on))
     if own { on = bare_ref(on) }
     let ref = own || ref_number(on) is .Some(_)
@@ -336,7 +345,10 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
     if step.tool == "browser_select_option" {
         match pick_date(client, mut child, mut sitting, key, target, day_named(texts_at(arguments, "values")[0]), mut tale, bot, windows, asks, vault)? {
             .Off => return false
-            .Done => return true
+            .Done => {
+                if tale.broken == "" { note_entry(mut sitting, texts_at(arguments, "values")[0]) }
+                return true
+            }
             .NoCalendar => {}
         }
     }
@@ -347,7 +359,12 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
                 tale.held = true
                 return true
             }
-            .Ok(aim) => if !aim.kinds.is_empty() && aim.kinds[0] != BROWSER_LIST { return choose_offered(client, mut child, mut sitting, key, target, aim.kinds[0], texts_at(arguments, "values")[0], mut tale, bot, windows, asks, vault)? }
+            .Ok(aim) => if !aim.kinds.is_empty() && aim.kinds[0] != BROWSER_LIST {
+                let choice = texts_at(arguments, "values")[0].clone()
+                let goes_on = choose_offered(client, mut child, mut sitting, key, target, aim.kinds[0], choice, mut tale, bot, windows, asks, vault)?
+                if tale.broken == "" { note_entry(mut sitting, choice) }
+                return goes_on
+            }
         }
     }
     // A link of a page that is gone still leads somewhere, and so does one that nobody can click.
@@ -382,6 +399,8 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
             tale.held = true
         }
         .Answer { message } => {
+            if step.tool == "browser_click" && !went_wrong(message) { note_click(mut sitting, target) }
+            if step.tool == "browser_select_option" && !went_wrong(message) { note_entry(mut sitting, texts_at(arguments, "values")[0]) }
             if went_wrong(message) && !step.again && clear_way(client, mut child, mut sitting, key, step, text_of(message), about, mut tale, bot, windows, asks, vault)? is .Some(goes_on) { return goes_on }
             // Covered before it is shortened, or a part of a value could be left.
             let said = sitting.veil.cover(text_of(message)).replace(DIALOG_WAY, "answered by the steps yes and no")
@@ -394,7 +413,7 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
                 tale.opened = true
             } else if other_words(said) != "" { tale.parts.push(other_words(said)) }
             if is_named(step.tool, OPENING_TOOLS) && !said.starts_with(DIALOG_WORDS) { sitting.tabs = tabs_after(said) }
-            if went_wrong(message) { tale.broken = "it went wrong" }
+            if went_wrong(message) { tale.broken = if said.contains(DISABLED_WORDS) { "it takes no click yet: the page waits for something that comes before it, such as a choice that is still open" } else { "it went wrong" } }
             // A dialog stands in front of the page, and only its answer goes on.
             if said.starts_with(DIALOG_WORDS) {
                 tale.told = true
@@ -625,6 +644,8 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
     }
     note_state(bot.folder, sitting.veil, sitting.went, found)?
     let sheet = sheet_of(found.answer)
+    let hint = learn_way(mut sitting, bot.folder, found, sheet.status, tale.opened)?
+    if hint != "" { tale.parts.push(hint) }
     let news: Option<str> = if tale.opened || deeds.is_empty() || about != "" { .None } else { news_text(mut sitting.view, sheet) }
     keep_seen(mut sitting.view, sheet)
     let further = number_at(arguments, "more")

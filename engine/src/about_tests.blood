@@ -124,3 +124,25 @@ test "who asks for the ingredients hears the boxes below that heading" {
     let (chosen, _) = best_lines(list_sheet(lines), "ingredients", 800) ?? nothing
     assert chosen.contains(2) && !chosen.contains(4)
 }
+
+test "the fields of a page are told before long prose with the same words" {
+    let lines: Vec<(str, u64)> = [("[r1] field \"Fly from\"", 0), ("[r2] field \"Fly to\"", 0)]
+    for number in 0..40 { lines.push(("Fares from one city to another are one way and subject to rule $number of the conditions of carriage", 0)) }
+    let view = new_view()
+    let said = answer_about(mut view, list_sheet(lines), "one way, from, to", ABOUT_ROOM)
+    assert said.contains("Fly from") && said.contains("Fly to")
+    assert said.len() < ABOUT_ROOM * 2
+}
+
+test "a window over the page is told first and whole" {
+    let lines: Vec<(str, u64)> = [("$FRONT_WORDS: Flight search", 0), ("[r1] field \"Fly to\"", 0), ("One way", 0), ("Guests", 0), (BEHIND_WORDS.clone(), 0)]
+    for number in 0..40 { lines.push(("Fares from one city to another are one way and subject to rule $number of the conditions of carriage", 0)) }
+    let view = new_view()
+    let said = answer_about(mut view, list_sheet(lines), "one way", ABOUT_ROOM)
+    assert said.starts_with("$FRONT_WORDS: Flight search\n")
+    assert said.contains("\nGuests\n") && said.contains(BEHIND_WORDS) && said.contains("rule 1 ")
+    // One that has nothing to do with the question takes no room.
+    lines[1] = ("[r1] We use cookies", 0)
+    lines[2] = ("Accept all", 0)
+    assert !answer_about(mut view, list_sheet(lines), "one way", ABOUT_ROOM).starts_with(FRONT_WORDS)
+}

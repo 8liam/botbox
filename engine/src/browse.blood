@@ -69,6 +69,9 @@ priv struct Sitting {
     /// to a field that it opened, and that is where the next key belongs.
     touched: str = ""
     typed: Vec<Typed> = []
+    /// What was entered since the agent opened a page, and the sites whose learned ways it heard of.
+    entries: Entries = Entries {}
+    hinted: Vec<str> = []
     /// How many tabs there were after the last step, or 0 when nobody knows.
     tabs: u64 = 0
     /// What the person opened by hand in place of the page that the browser shows.
@@ -724,6 +727,35 @@ priv fn give_keys(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     }
 }
 
+priv fn note_entry(mut sitting: Sitting, words: str) {
+    let place = sitting.view.place.clone()
+    add_entry(mut sitting.entries, place, words)
+}
+
+/// The same for what a click on this ref chose.
+priv fn note_click(mut sitting: Sitting, ref: str) {
+    let number = ref_number(ref) ?? 0
+    if number <= sitting.view.gone || number > sitting.view.gone + sitting.view.marks.len() { return }
+    let mark = sitting.view.marks[number - sitting.view.gone - 1].clone()
+    if sitting.entries.site == "" { sitting.entries.site = host_of("${mark.place}/") }
+    add_click(mut sitting.entries, mark.same)
+}
+
+/// Keeps the address that a form led to, drops one that does not open any more, and answers what the agent
+/// should hear of the ways that it learned before.
+priv fn learn_way(mut sitting: Sitting, folder: str, found: Found, status: u64, opened: bool) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if found.standing != .Clear || status >= 400 {
+        if sitting.went != "" { drop_form_way(folder, sitting.went)? }
+        return ""
+    }
+    if way_learned(sitting.entries, found.address) is .Some(way) && !sitting.veil.hides(form_line(way)) && !read_form_ways(folder).any({ one => one.address == way.address }) { keep_form_way(folder, way)? }
+    let family = family_of(host_of(found.address))
+    if !opened || sitting.hinted.contains(family) { return "" }
+    let hint = form_hint(read_form_ways(folder), found.address)
+    if hint != "" { sitting.hinted.push(family) }
+    hint
+}
+
 /// Lets the browser do one step, after all that has to come before it.
 priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, given: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Done
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
@@ -731,6 +763,7 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     let arguments = given.clone()
     // The person can have given something since the last step, also in another window.
     sitting.veil = veil_of(vault, std.sys.Clock.now())
+    if tool == FILL_SECRET_TOOL { sitting.entries.personal = true }
     if tool == FILL_SECRET_TOOL { return fill_secret(client, mut child, mut sitting, key, arguments, bot, vault)? }
     if !filled_hosts(vault).is_empty() && moves_text(tool, arguments) { return .Refused { why: NO_CLIPBOARD.clone() } }
     let line = request.encode()
@@ -776,6 +809,7 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     if is_named(tool, MOVING_TOOLS) {
         sitting.copy = .None
         sitting.went = if tool == "browser_navigate" { text_at(arguments, "url") } else { "" }
+        if tool == "browser_navigate" { sitting.entries = Entries {} }
         if tool != "browser_press_key" { sitting.touched = if tool == "browser_click" || tool == "browser_type" { text_at(arguments, "target") } else { "" } }
     }
     say_to_child(mut child, guarded_step(tool, line, filled_hosts(vault)))?
@@ -788,6 +822,7 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
         sitting.veil = veil_of(vault, std.sys.Clock.now())
         // Another page, or a key of the agent such as Enter, ends what was typed here.
         if is_named(tool, OPENING_TOOLS) || tool == "browser_press_key" && text_at(arguments, "key") != "Tab" { sitting.typed = [] }
+        if tool == "browser_type" && !went_wrong(answer) { note_entry(mut sitting, text_at(arguments, "text")) }
         if tool == "browser_type" && !went_wrong(answer) && !text_of(answer).starts_with(DIALOG_WORDS) && !flag_at(arguments, "submit") && !flag_at(arguments, "slowly") {
             let changed = let_notice(client, mut child, mut sitting, text_at(aimed, "target"), text_at(arguments, "text"))?
             if changed != "" { return own_answer(key, "${text_of(answer)}\n### The page changed what was typed\n$changed") }
@@ -860,6 +895,7 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
         sitting.touched = ""
         sitting.tabs = 0
         sitting.typed = []
+        sitting.entries = Entries {}
     }
     let done: Result<Option<str>, std.sys.IoError> = try do_step(client, mut child, mut sitting, request, tool, arguments, bot, windows, asks, vault)
     end_step(windows, sitting.window)

@@ -65,7 +65,10 @@ priv struct Calendar {
 
 priv fn month_number(year: u64, month: u64) -> u64 { year * MONTH_NAMES.len() + month - 1 }
 
-priv fn month_words(number: u64) -> str { "${MONTH_NAMES[number % MONTH_NAMES.len()]} ${number / MONTH_NAMES.len()}" }
+priv fn month_words(number: u64) -> str {
+    let name = MONTH_NAMES[number % MONTH_NAMES.len()]
+    "${std.text.ascii_upper_str(name[..1].clone())}${name[1..].clone()} ${number / MONTH_NAMES.len()}"
+}
 
 priv fn day_words(day: Day) -> str { "${day.day} ${month_words(month_number(day.year, day.month))}" }
 
@@ -188,7 +191,9 @@ priv const CALENDAR_SCRIPT: str = r#"(given) => {
   const place = one.getBoundingClientRect(), far = part => { const box = part.getBoundingClientRect(); return Math.hypot(box.x - place.x, box.y - place.y); };
   // A box made for picking a date that has this field in it and no other one.
   const isTied = root => { const both = around(one, at => at.contains(root)); return !!both && both !== doc.body && /(^|[-_\s])date|picker/i.test([both.id, both.getAttribute('class')].join(' ')) && !every(both).some(other => other !== one && canBeSeen(other) && (isTyped(other) || other.tagName === 'SELECT' && !root.contains(other))); };
-  const tieOf = (root, box) => isNamed(root) ? 3 : box ? 2 : isTied(root) ? 1 : 0;
+  // A button of a window that lies over the page, with a calendar in the same window.
+  const front = isTyped(one) ? null : overPage(), isInside = part => !!around(part, at => at === front);
+  const tieOf = (root, box) => isNamed(root) ? 3 : box ? 2 : isTied(root) || front && isInside(one) && isInside(root) ? 1 : 0;
   // A page can show several calendars: the one that the field names, then what lies over the page, then the one
   // that shares a box with the field, then the nearest.
   const order = months.map(month => { const box = boxOf(month.root); return { ...month, box, tie: tieOf(month.root, box) }; }).sort((a, b) => b.tie - a.tie || far(a.box || a.root) - far(b.box || b.root));

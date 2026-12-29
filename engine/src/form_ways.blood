@@ -1,0 +1,211 @@
+// Where filled in forms led, kept on the Mac from one errand to the next. A search for flights or rooms
+// mostly ends at an address that holds what was asked for, so the next errand can open that address with
+// other values in place of the form. Only an address is kept, and only a page of the same owner names it.
+namespace botbox
+
+priv const FORM_WAYS_FILE: str = "forms.txt"
+
+/// One form that a bot got through.
+priv struct FormWay {
+    /// The host that had the form.
+    site: str
+    /// What the bot entered there, in its own words.
+    entered: Vec<str>
+    address: str
+}
+
+/// What the bot entered since it opened a page.
+priv struct Entries {
+    /// The host of the first of them.
+    site: str = ""
+    words: Vec<str> = []
+    /// What it clicked meanwhile, for a day and a town are often chosen that way.
+    clicked: Vec<str> = []
+    /// Something of it is no part of a search: a message, a mail address, a phone number.
+    personal: bool = false
+}
+
+priv fn letters_in(text: str) -> u64 {
+    let count: u64 = 0
+    let bytes: [u8] = text
+    for byte in bytes { if !std.text.is_ascii_digit(byte) && std.text.is_ascii_alnum(byte) { count += 1 } }
+    count
+}
+
+priv fn digits_of(text: str) -> str {
+    let digits = std.bytes.Bytes.new()
+    let bytes: [u8] = text
+    for byte in bytes { if std.text.is_ascii_digit(byte) { digits.push_byte(byte) } }
+    std.text.from_utf8_lossy(digits)
+}
+
+priv fn is_personal(words: str) -> bool {
+    if day_named(words) is .Day { .. } { return false }
+    words.len() > LONGEST_ENTRY || words.contains("@") || words.contains("\n") || digits_of(words).len() >= PHONE_DIGITS
+}
+
+/// Keeps in mind what a step entered on the page at this address.
+priv fn add_entry(mut entries: Entries, address: str, words: str) {
+    let bare = words.trim().clone()
+    if bare == "" || entries.words.contains(bare) { return }
+    if entries.site == "" { entries.site = host_of("$address/") }
+    if entries.words.len() >= MOST_ENTRIES || is_personal(bare) { entries.personal = true } else { entries.words.push(bare) }
+}
+
+/// The day that is named somewhere in a text, such as `Wednesday, 10 February 2027 available`.
+priv fn day_within(text: str) -> Option<Day> {
+    let words = plain_words(text)
+    for at in 2..words.len() { if day_named("${words[at - 2]} ${words[at - 1]} ${words[at]}") is .Day { day } { return .Some(day) } }
+    .None
+}
+
+/// The code behind a name, such as MEL in `Melbourne (MEL)`, or nothing.
+priv fn code_in(text: str) -> str {
+    let parts = text.split("(")
+    if parts.len() != 2 || !parts[1].ends_with(")") { return "" }
+    let code = parts[1][..parts[1].len() - 1].clone()
+    if code.len() == CODE_LETTERS && letters_in(code) == CODE_LETTERS { code } else { "" }
+}
+
+/// Keeps in mind what a click chose. `same` is what `Mark` has: the kind of the element, its name and its words.
+priv fn add_click(mut entries: Entries, same: str) {
+    let parts = same.split(" ")
+    if parts.len() < 3 { return }
+    let words = std.text.join(parts[2..].to_vec(), " ")
+    let choice = if day_within(words) is .Some(day) { day_words(day) } else { words }
+    if choice.len() > LONGEST_ENTRY || is_personal(choice) || entries.clicked.contains(choice) { return }
+    if entries.clicked.len() >= MOST_CLICKED { entries.clicked = entries.clicked[1..].to_vec() }
+    entries.clicked.push(choice)
+}
+
+/// The pieces of an address that hold values, as a person reads them.
+priv fn pieces_of(address: str) -> Vec<str> {
+    let pieces: Vec<str> = []
+    for piece in address.replace("?", "/").replace("&", "/").replace("#", "/").replace("=", "/").replace(";", "/").split("/") {
+        let plain = ""
+        let read: Result<(), std.Malformed> = try std.url.decode_component(piece, mut plain)
+        pieces.push(if read is .Ok(_) { plain } else { piece.clone() })
+    }
+    pieces
+}
+
+/// Whether a piece of an address says what was entered. A site writes a day in its own way.
+priv fn says(piece: str, words: str) -> bool {
+    if day_named(words) is .Day { day } {
+        let digits = digits_of(piece)
+        return ["${day.year}${two_digits(day.month)}${two_digits(day.day)}", "${two_digits(day.day)}${two_digits(day.month)}${day.year}", "${two_digits(day.month)}${two_digits(day.day)}${day.year}"].any({ form => digits.contains(form) })
+    }
+    let code = code_in(words)
+    if code != "" && piece == code { return true }
+    let wanted = std.text.join(plain_words(words), " ")
+    wanted.len() >= SHORTEST_ENTRY && " ${std.text.join(plain_words(piece), " ")} ".contains(" $wanted ")
+}
+
+/// Names of values that belong to one visit or one person.
+priv const VISIT_NAMES: [str; 10] = ["token", "session", "csrf", "xsrf", "passw", "secret", "signature", "nonce", "auth", "email"]
+priv const SHORT_VISIT_NAMES: [str; 5] = ["sid", "sig", "key", "pnr", "uid"]
+
+/// Whether an address holds something that was made for one visit: a name that says so, or a long run of
+/// letters and digits that nobody would type.
+priv fn is_of_one_visit(address: str) -> bool {
+    for piece in pieces_of(address) {
+        let name = std.text.ascii_lower_str(piece)
+        if piece.contains("@") || VISIT_NAMES.any({ known => name.contains(known) }) || is_named(name, SHORT_VISIT_NAMES) { return true }
+        for run in plain_words(piece) {
+            let digits = digits_of(run).len()
+            if digits >= STAMP_DIGITS || run.len() >= OPAQUE_BYTES && digits > 0 && letters_in(run) > 0 { return true }
+        }
+    }
+    false
+}
+
+/// The address without the values that were made for this visit. The page mostly opens without them.
+priv fn without_visit(address: str) -> str {
+    let parts = address.split("&")
+    let kept: Vec<str> = []
+    for at in 1..parts.len() { if !is_of_one_visit(parts[at]) { kept.push(parts[at].clone()) } }
+    let head = parts[0].split("?")
+    // The first of them stands behind the question mark.
+    let base = std.text.join(head[..head.len() - 1].to_vec(), "?")
+    if head.len() > 1 && is_of_one_visit(head[head.len() - 1]) { return if kept.is_empty() { base } else { "$base?${std.text.join(kept, "&")}" } }
+    if kept.is_empty() { parts[0].clone() } else { "${parts[0]}&${std.text.join(kept, "&")}" }
+}
+
+/// Whether this can be the address that a form of the site led to.
+priv fn is_form_way(way: FormWay) -> bool {
+    let bytes: [u8] = way.address
+    for byte in bytes { if byte <= ' ' || byte >= 127 || byte == '"' || byte == '<' || byte == '>' || byte == '\\' || byte == '@' { return false } }
+    let host = host_of(way.address)
+    way.address.starts_with("https://") && way.address.len() <= LONGEST_WAY && way.site != "" && family_of(host) == family_of(way.site) && !way.entered.is_empty() && !is_of_one_visit(way.address)
+}
+
+/// The address without the values behind its question mark: which page of the site it is.
+priv fn page_part(address: str) -> str { address.split("#")[0].split("?")[0].clone() }
+
+/// What a page at this address teaches after these entries. None when the address does not say what was
+/// entered, for then it is no way to the same page with other values.
+priv fn way_learned(entries: Entries, address: str) -> Option<FormWay> {
+    let pieces = pieces_of(address)
+    if entries.personal || pieces.any({ piece => piece.contains("@") }) { return .None }
+    let entered = entries.words.clone()
+    let fits = entered.any({ words => pieces.any({ piece => says(piece, words) }) })
+    for choice in entries.clicked {
+        if entered.contains(choice) || !pieces.any({ piece => says(piece, choice) }) { continue }
+        // A link with the name of its page is no choice in a form.
+        fits = fits || day_within(choice) is .Some(_) || code_in(choice) != ""
+        entered.push(choice.clone())
+    }
+    if !fits { return .None }
+    let way = FormWay { site: entries.site.clone(), entered, address: without_visit(address) }
+    if is_form_way(way) { .Some(way) } else { .None }
+}
+
+priv fn form_line(way: FormWay) -> str { "{\"site\":${quote(way.site)},\"entered\":[${std.text.join([quote(one) for one in way.entered], ",")}],\"address\":${quote(way.address)}}" }
+
+priv fn form_ways_in(text: str) -> Vec<FormWay> {
+    let ways: Vec<FormWay> = []
+    for line in text.lines() {
+        let read: Option<std.json.Value> = try std.json.Value.parse(line)
+        let .Some(one) = read else { continue }
+        let way = FormWay { site: text_at(one, "site"), entered: all_words(one, "entered"), address: text_at(one, "address") }
+        if ways.len() < MOST_FORM_WAYS && is_form_way(way) { ways.push(way) }
+    }
+    ways
+}
+
+priv fn read_form_ways(folder: str) -> Vec<FormWay> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text("$folder/$FORM_WAYS_FILE")
+    form_ways_in(text ?? "")
+}
+
+priv fn write_form_ways(folder: str, ways: Vec<FormWay>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_atomic("$folder/$FORM_WAYS_FILE", "${std.text.join([form_line(way) for way in ways], "\n")}\n")?
+}
+
+/// Keeps a way in front of the others. One to the same page of the site takes the place of the older.
+priv fn keep_form_way(folder: str, way: FormWay) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ways: Vec<FormWay> = [way.clone()]
+    for one in read_form_ways(folder) { if ways.len() < MOST_FORM_WAYS && page_part(one.address) != page_part(way.address) { ways.push(one.clone()) } }
+    write_form_ways(folder, ways)?
+}
+
+/// Forgets the way to a page that did not open.
+priv fn drop_form_way(folder: str, address: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let ways = read_form_ways(folder)
+    let kept = [one.clone() for one in ways if page_part(one.address) != page_part(address)]
+    if kept.len() < ways.len() { write_form_ways(folder, kept)? }
+}
+
+/// What the bot hears when it opens a page of a site whose form it got through before, or nothing.
+priv fn form_hint(ways: Vec<FormWay>, address: str) -> str {
+    let family = family_of(host_of(address))
+    let known: Vec<str> = []
+    for way in ways {
+        if family == "" || family_of(way.site) != family || known.len() >= MOST_FORM_HINTS { continue }
+        // It is there already.
+        if page_part(way.address) == page_part(address) { return "" }
+        known.push("${std.text.join([quote(one) for one in way.entered], ", ")} led to ${way.address}")
+    }
+    if known.is_empty() { return "" }
+    "(On an earlier errand, a form of this site filled in with ${std.text.join(known, "; ")}. For the same with other values, open that address with yours in it instead of filling in the form, and check that the page shows what you asked for.)"
+}

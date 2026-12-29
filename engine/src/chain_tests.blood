@@ -256,3 +256,10 @@ test "suggestions that all fit are told by their full words" {
         }
     }
 }
+
+test "a ref with the words behind it is still that ref" {
+    let .Ok(deed) = deed_from("{\"do\":\"click\",\"on\":\"[r12] Search flights\"}")? else { fail Problem { text: "no step" } }
+    assert deed.words == "" && deed.arguments.contains("\"r12\"")
+    let .Ok(named) = deed_from("{\"do\":\"click\",\"on\":\"[Sale] Search\"}")? else { fail Problem { text: "no step" } }
+    assert named.words == "[Sale] Search"
+}

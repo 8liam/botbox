@@ -41,9 +41,9 @@ priv fn may_close(more: str) -> bool needs { std.sys.Process } fails { Problem, 
 }
 
 test "a day is known by its name or with the year first, and never guessed" {
-    for text in ["10 February 2027", "Feb 10, 2027", "Wed 10th of feb 2027", "2027-02-10", "2027/2/10"] { assert day_words(known(text)?) == "10 february 2027" }
-    assert day_words(known("13/02/2027")?) == "13 february 2027" && day_words(known("02/13/2027")?) == "13 february 2027" && day_words(known("03/03/2027")?) == "3 march 2027"
-    assert day_words(known("29 February 2028")?) == "29 february 2028"
+    for text in ["10 February 2027", "Feb 10, 2027", "Wed 10th of feb 2027", "2027-02-10", "2027/2/10"] { assert day_words(known(text)?) == "10 February 2027" }
+    assert day_words(known("13/02/2027")?) == "13 February 2027" && day_words(known("02/13/2027")?) == "13 February 2027" && day_words(known("03/03/2027")?) == "3 March 2027"
+    assert day_words(known("29 February 2028")?) == "29 February 2028"
     for text in ["02/03/2027", "30 February 2027", "2027-13-01", "29 February 2027", "0 May 2027"] { assert day_named(text) is .Unclear { .. } }
     for text in ["Thu 10 Feb 2027", "Wednesday 29 February 2028", "Sunday 2027-03-01"] { assert day_named(text) is .Unclear { .. } }
     for text in ["Tue 29 February 2028", "Monday 1 March 2027", "Sat 1 January 2000", "Fri 31 December 2027"] { assert day_named(text) is .Day { .. } }
@@ -256,7 +256,7 @@ test "a calendar that shuts the day, does not page on or asks a person ends the 
         let shut = agent_books(choosing("10 February 2027"), [(ASKS_CALENDAR, [answered([], "", ""), answered([2], "", "")])])?
         assert shut.contains("the page has shut that day") && shut.split("click ").len() == 2
         let stuck = agent_books(choosing("10 February 2027"), [(ASKS_CALENDAR, [answered([], "", ""), answered([1], "", "")])])?
-        assert stuck.contains("does not page on from january 2027 to february 2027")
+        assert stuck.contains("does not page on from January 2027 to February 2027")
         // The day itself is a button that sends the form.
         let held = agent_books(choosing("10 February 2027"), [(ASKS_CALENDAR, two_pages()), (ASKS_SENDING, [quiet_button(), quiet_button(), ordering_button()])])?
         assert held.contains("click #on;") && !held.contains("click #d10") && held.contains("was not done: Nothing was done")
@@ -320,7 +320,7 @@ test "a day that nobody can tell is refused, and a list of the browser is left a
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let own = "{\"list\":false,\"input\":\"date\",\"name\":\"Departure\",\"most\":\"2027-02-01\"}"
         let unclear = agent_books(choosing("02/03/2027"), [(ASKS_CALENDAR, [own.clone()])])?
-        assert unclear.contains("was not done: this day is not clear") && unclear.contains("2 march 2027 or 3 february 2027") && !unclear.contains("type ")
+        assert unclear.contains("was not done: this day is not clear") && unclear.contains("2 March 2027 or 3 February 2027") && !unclear.contains("type ")
         let shown = agent_books(choosing("02/03/2027"), [(ASKS_CALENDAR, [answered([], "", ""), answered([2], "#d2", "")])])?
         assert shown.contains("this day is not clear") && !shown.contains("click #d2")
         assert agent_books(choosing("10 February 2027"), [(ASKS_CALENDAR, [own.clone()])])?.contains("takes only days to 2027-02-01")
