@@ -348,7 +348,7 @@ priv fn delete_bot(home: Home, id: str) needs { std.sys.Fs, std.sys.Process, std
 priv const OF_ROUTINE: str = "routine"
 
 /// Whether a message of the person has no end after it. A bot works on one thing after the other, in the
-/// order of the lines, and a stop ends all of them.
+/// order of the lines, and a stop says how many still wait.
 fn is_unanswered(talk: str) -> bool {
     let open: u64 = 0
     for line in talk.lines() {
@@ -358,7 +358,7 @@ fn is_unanswered(talk: str) -> bool {
         match text_at(value, "kind") {
             "person" => open += 1
             // A price watch says so at its own end.
-            "end" => if text_at(value, "of") == OF_ROUTINE { } else if text_at(value, "why") == WHY_STOPPED || text_at(value, "why") == WHY_BROKEN && text_at(value, "text") == LOST_ANSWER { open = 0 } else { open -= std.num.min(open, 1) }
+            "end" => if text_at(value, "of") == OF_ROUTINE { } else if text_at(value, "why") == WHY_STOPPED { open = waiting_in(value) } else if text_at(value, "why") == WHY_BROKEN && text_at(value, "text") == LOST_ANSWER { open = 0 } else { open -= std.num.min(open, 1) }
             _ => {}
         }
     }

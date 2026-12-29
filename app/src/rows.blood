@@ -154,14 +154,10 @@ priv fn App.wanted_rows(app: App) -> Vec<Row> {
     rows
 }
 
-/// When the bot began with what it does now.
+/// Since when the person waits for what the bot does now: another message in line does not change that.
 priv fn App.since(app: App, bot: botbox.bots.Bot) -> i64 {
     if bot.now.phase is .Working && app.group_at_work(bot.id) is .None {
-        let at = app.seen.parts.len()
-        while at > 0 {
-            at -= 1
-            if app.seen.parts[at].piece is .Person { .. } | .Watch { .. } { return app.seen.parts[at].at }
-        }
+        if app.seen.parts.find({ part => !part.over && part.piece is .Person { .. } | .Watch { .. } }) is .Some(part) { return part.at }
     }
     0
 }

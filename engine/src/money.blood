@@ -102,6 +102,14 @@ priv fn spent_on(text: str, day: str) -> Option<u64> {
 
 priv fn today() -> str needs { std.sys.Clock } { std.time.format_rfc3339(std.sys.Clock.wall())[0..10].clone() }
 
+priv const DAY_NS: i64 = 86_400 * 1_000_000_000
+
+/// When the next day of the counting begins.
+pub fn next_day() -> str needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns
+    std.time.format_rfc3339(std.time.Timestamp { ns: now - now % DAY_NS + DAY_NS })
+}
+
 pub fn spent_today(folder: str) -> u64 needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     let place = "$folder/$SPENT_FILE"
     let there: Option<bool> = try std.sys.Fs.exists(place)

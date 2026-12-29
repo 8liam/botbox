@@ -334,8 +334,18 @@ priv fn take_order(id: str, order: str) -> str needs { std.sys.Fs, World } {
         }
         "stop" | "stop-own" => {
             let all = text_at(value, "do") == "stop" && room == ""
-            for job in engine.waiting { if all || job.room == room { end_job(id, job, WHY_STOPPED, "") } }
-            city.engines[at].waiting.retain({ job => !all && job.room != room })
+            let own = text_at(value, "do") == "stop-own"
+            // The oldest direct message ends, and the next one gets its answer.
+            if own {
+                let direct = engine.waiting.filter({ job => job.room == "" })
+                if !direct.is_empty() {
+                    end_job(id, direct[0], WHY_STOPPED, "", direct.len() - 1)
+                    city.engines[at].waiting.retain({ job => job.id != direct[0].id })
+                }
+            } else {
+                for job in engine.waiting { if all || job.room == room { end_job(id, job, WHY_STOPPED, "", 0) } }
+                city.engines[at].waiting.retain({ job => !all && job.room != room })
+            }
             World.keep(city)
             "stopping"
         }
@@ -343,10 +353,10 @@ priv fn take_order(id: str, order: str) -> str needs { std.sys.Fs, World } {
     }
 }
 
-priv fn end_job(id: str, job: Job, why: str, answer: str) needs { std.sys.Fs, World } {
+priv fn end_job(id: str, job: Job, why: str, answer: str, waiting: u64) needs { std.sys.Fs, World } {
     let folder = if job.room == "" { folder_of_bot(id) } else { "${folder_of_bot(id)}/$ROOMS_FOLDER/${job.room}" }
     if answer != "" { write_line("$folder/$TALK_FILE", "{\"kind\":\"bot\",\"text\":${quote(answer)}}") }
-    write_line("$folder/$TALK_FILE", "{\"kind\":\"end\",\"why\":\"$why\",\"text\":\"\",\"worth\":\"0\",\"id\":${quote(job.id)}}")
+    write_line("$folder/$TALK_FILE", "{\"kind\":\"end\",\"why\":\"$why\",\"text\":\"\",\"worth\":\"0\",\"waiting\":\"$waiting\",\"id\":${quote(job.id)}}")
     if job.room != "" { World.end_given(job.id, why, answer) }
 }
 
@@ -358,7 +368,7 @@ priv fn engines_work() needs { std.sys.Fs, std.sys.Clock, World } {
         let job = engine.waiting[0].clone()
         let others = World.city().engines
         let answer = if job.room != "" && roll(6) == 0 { PASS } else { "answer to ${job.id}${if roll(4) == 0 { " @${others[roll(others.len())].id}" } else { "" }}" }
-        end_job(engine.id, job, WHY_DONE, answer)
+        end_job(engine.id, job, WHY_DONE, answer, 0)
         let city = World.city()
         city.engines[at].waiting = engine.waiting[1..].to_vec()
         World.keep(city)

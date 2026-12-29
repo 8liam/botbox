@@ -45,7 +45,7 @@ pub struct Part {
     pub name: str = ""
     /// The price watch that its words are from, or empty.
     pub watch: str = ""
-    /// A price watch that has said all of it.
+    /// A message that has its answer, or a price watch that has said all of it.
     pub over: bool = false
 }
 
@@ -94,12 +94,27 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
             let why = text_at(value, "why")
             end_deeds(mut parts)
             let watch = watch_now(parts)
-            for one in 0..parts.len() { if parts[one].piece is .Watch { .. } { parts[one].over = true } }
+            settle(mut parts, value)
             if why != "done" { parts.push(Part { at, by, name, watch, piece: .Ended { why, text } }) }
         }
         "fresh" => if parts.len() > 0 && parts[parts.len() - 1].piece != .Fresh { parts.push(Part { at, piece: .Fresh }) }
         _ => {}
     }
+}
+
+/// Marks what is done with this end: a price watch, or the first message that waits.
+priv fn settle(mut parts: Vec<Part>, end: std.json.Value) {
+    for at in 0..parts.len() { if parts[at].piece is .Watch { .. } { parts[at].over = true } }
+    if text_at(end, "of") == OF_ROUTINE { return }
+    let open = [at for at in 0..parts.len() if parts[at].piece is .Person { .. } && !parts[at].over]
+    let done = if text_at(end, "why") == WHY_STOPPED { open.len() - std.num.min(open.len(), waiting_in(end)) } else if text_at(end, "text") == LOST_ANSWER { open.len() } else { std.num.min(open.len(), 1) }
+    for at in open[0..done] { parts[at].over = true }
+}
+
+/// How many messages still wait after a stop. An older engine drops them all and says nothing of it.
+priv fn waiting_in(end: std.json.Value) -> u64 {
+    let count: Option<u64> = try std.text.parse_u64(text_at(end, "waiting"))
+    count ?? 0
 }
 
 /// The one word that the engine asks for when nothing stands out.

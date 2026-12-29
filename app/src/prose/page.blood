@@ -347,6 +347,8 @@ priv fn Page.add_table(mut page: Page, mut pen: Pen, sides: Vec<Side>, rows: Vec
     let widths = column_widths(rows, sides.len(), pen.theme, pen.right - pen.left)
     let total: f32 = 0.0
     for width in widths { total += width }
+    // The head of a column stands over its words, also when these are read from the right.
+    let heads: Vec<Side> = [if sides[at] == .Left && is_leftward_column(rows, at, pen.theme) { Side.Right } else { sides[at] } for at in 0..sides.len()]
     for index in 0..rows.len() {
         let top = pen.y
         let pad = if index == 0 { HEAD_PAD_Y } else { CELL_PAD_Y }
@@ -358,7 +360,7 @@ priv fn Page.add_table(mut page: Page, mut pen: Pen, sides: Vec<Side>, rows: Vec
             let runs = [run_of(words, pen.theme, .Body, if index == 0 { .Semibold } else { .Regular }, pen.ink) for words in rows[index][at]]
             page.height = top + pad
             if at > 0 { page.before.push("\t") } else if index > 0 { page.before = "\n" }
-            page.write(runs, x + before, widths[at] - before - CELL_PAD_X, height, sides[at])
+            page.write(runs, x + before, widths[at] - before - CELL_PAD_X, height, if index == 0 { heads[at] } else { sides[at] })
             bottom = std.num.max(bottom, page.height + pad)
             x += widths[at]
         }
@@ -366,6 +368,11 @@ priv fn Page.add_table(mut page: Page, mut pen: Pen, sides: Vec<Side>, rows: Vec
         pen.y = bottom + botbox.theme.HAIRLINE
     }
     page.width = std.num.max(page.width, pen.left + total)
+}
+
+priv fn is_leftward_column(rows: Vec<Vec<Vec<Words>>>, column: u64, theme: botbox.theme.Theme) -> bool {
+    let cells = [[run_of(words, theme, .Body, .Regular, .Plain) for words in rows[index][column]] for index in 1..rows.len()]
+    !cells.is_empty() && cells.all({ runs => is_leftward(runs) })
 }
 
 /// As wide as the longest cell, and what is left of the room is shared in proportion. Without room for

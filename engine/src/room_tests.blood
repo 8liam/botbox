@@ -112,3 +112,23 @@ test "a line of the talk that was cut short does not swallow the next one" {
         for (at, text) in [(0u64, "one"), (2u64, "two"), (3u64, "three")] { assert text_at(std.json.Value.parse(lines[at])?, "text") == text }
     }
 }
+
+test "a stop ends the answer and leaves the message behind it" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/bot")?
+        let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "", purse: "/bot" }
+        let talk = std.sync.Mutex.new(Talk { waiting: [Work { message: "the other one" }], stop: false, busy: true })
+        defer { let _ = std.sync.Mutex.into_inner(move talk) }
+        stop_own(bot, talk)?
+        assert std.sync.Mutex.with(talk) { mut now => now.stop && now.waiting.len() == 1 } && direct_waiting(talk) == 1
+        record_end(bot, Work { message: "the first" }, ending("stopped", "", 0), direct_waiting(talk))?
+        assert std.sys.Fs.read_text("/bot/$TALK_FILE")?.contains("\"waiting\":\"1\"")
+        // While nobody has begun, a stop is for the oldest that waits.
+        std.sync.Mutex.with(talk) { mut now =>
+            now.busy = false
+            now.waiting.push(Work { message: "a third" })
+        }
+        stop_own(bot, talk)?
+        assert direct_waiting(talk) == 1 && std.sync.Mutex.with(talk) { mut now => now.waiting[0].message.clone() } == "a third"
+    }
+}

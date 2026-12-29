@@ -103,6 +103,14 @@ test "a table fills the width it has" {
     }
 }
 
+test "the head of a column stands over words that are read from the right" {
+    provide { Letters.Columns(8.0) } {
+        let page = page_of("| Word | Meaning |\n|---|---|\n| \u{5e9}\u{5dc}\u{5d5}\u{5dd} | peace |\n", dark(), 420.0)
+        let ends = [text.at.x + text.at.w for text in page.texts]
+        assert std.f32.abs(ends[0] - ends[2]) < 2.0
+    }
+}
+
 test "a table breaks no word that need not break" {
     provide { Letters.Columns(LETTER) } {
         let table = "| Country | Capital | Main airport of the country |\n|---|---|---|\n| Netherlands | Amsterdam | Amsterdam Schiphol and some more words |\n"

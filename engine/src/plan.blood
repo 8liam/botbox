@@ -50,10 +50,19 @@ pub fn kept_windows(kept: str, now: u64, most: u64) -> Option<Vec<PlanWindow>> {
     if parsed is .Some(limits) { plan_windows(limits) } else { .None }
 }
 
+/// The name of a window as a person says it. One that nobody knows here keeps its own.
+priv fn limit_words(name: str) -> str {
+    match name {
+        "five_hour" => "the limit of 5 hours"
+        "seven_day" => "the limit of the week"
+        _ => name.replace("_", " ")
+    }
+}
+
 /// The first window of which the bots have used up their part.
 pub fn full_window(windows: Vec<PlanWindow>, reserve: u64) -> Option<str> {
     let most = 100.0 - reserve.to_f64()
-    for window in windows { if window.used >= most { return .Some("${window.name} is ${window.used.round().to_i64()} percent used and starts again at ${window.resets}") } }
+    for window in windows { if window.used >= most { return .Some("${limit_words(window.name)} is ${window.used.round().to_i64()} percent used and starts again at ${window.resets}") } }
     .None
 }
 
