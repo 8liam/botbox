@@ -1,0 +1,586 @@
+// Ends the keeper between any two of its writes, and the engines and the whole Mac now and then, while a
+// person writes, stops and clears. Then nothing may be lost, doubled or stuck. Files, machines and the
+// clock are stand-ins, so the same number always gives the same life. More of them: `test src/bots -k
+// "ended at any point" --seeds 0:40`.
+namespace botbox.bots
+
+/// A message or a turn that an engine works on.
+priv struct Job {
+    id: str
+    /// Empty for the direct talk.
+    room: str
+    text: str
+}
+
+/// A stand-in for the engine of one bot. What it keeps in memory is gone when it ends.
+priv struct FakeEngine {
+    id: str
+    on: bool = false
+    /// It takes orders from then on.
+    ready_at: u64 = 0
+    waiting: Vec<Job> = []
+    known: Vec<str> = []
+}
+
+/// A bot that is being copied.
+priv struct FakeCopy {
+    place: str
+    folder: str
+    ready_at: u64
+}
+
+/// All that is not in a file.
+priv struct City {
+    dice: u64
+    /// Whether the keeper still runs, and after how many of its steps it ends. 0 for never.
+    alive: bool = true
+    steps: u64 = 0
+    /// Nothing goes wrong any more, and the person says nothing.
+    calm: bool = false
+    /// The person also presses Stop and clears talks.
+    stops: bool
+    engines: Vec<FakeEngine> = []
+    copies: Vec<FakeCopy> = []
+    /// The file that was opened last, for its lock, and the engine that was called last.
+    opened: str = ""
+    called: str = ""
+    answer: str = ""
+    messages: u64 = 0
+    made: u64 = 0
+    /// How many times a keeper ended.
+    ends: u64 = 0
+}
+
+/// What the person has sent.
+@derive(Eq, Show)
+priv struct Sent {
+    text: str
+    to: str
+    /// The person took it back, so it may be gone.
+    free: bool = false
+    /// Goes out by itself at a time.
+    timed: bool = false
+}
+
+/// What a bot was given to do in a group.
+priv struct Given {
+    id: str
+    bot: str
+    said: str
+    answer: str = ""
+    /// Empty while it goes on or when the bot was turned off.
+    why: str = ""
+}
+
+priv shareable service World {
+    fn city() -> City
+    fn keep(next: City)
+    fn add_sent(sent: Sent)
+    fn sent() -> Vec<Sent>
+    fn take_back(to: str)
+    fn add_given(given: Given)
+    fn given() -> Vec<Given>
+    fn end_given(id: str, why: str, answer: str)
+}
+
+priv fn new_city(seed: u64) -> std.sync.Shared<std.sync.Mutex<City>> { std.sync.Shared.new_mutex<City>(City { dice: seed * 7_919 + 1, stops: seed % 2 == 1 }) }
+
+priv fn no_sent() -> std.sync.Shared<std.sync.Mutex<Vec<Sent>>> { std.sync.Shared.new_mutex<Vec<Sent>>([]) }
+
+priv fn no_given() -> std.sync.Shared<std.sync.Mutex<Vec<Given>>> { std.sync.Shared.new_mutex<Vec<Given>>([]) }
+
+priv layer FakeWorld(seed: u64): World {
+    let now: std.sync.Shared<std.sync.Mutex<City>> = new_city(seed)
+    let all_sent: std.sync.Shared<std.sync.Mutex<Vec<Sent>>> = no_sent()
+    let all_given: std.sync.Shared<std.sync.Mutex<Vec<Given>>> = no_given()
+    fn city() -> City { std.sync.Shared.with_mutex<City, City>(now, |mut city: City| -> City { city.clone() }) }
+    fn keep(next: City) { std.sync.Shared.with_mutex<City, ()>(now, |mut city: City| { city = next.clone() }) }
+    fn add_sent(sent: Sent) { std.sync.Shared.with_mutex<Vec<Sent>, ()>(all_sent, |mut all: Vec<Sent>| { all.push(sent.clone()) }) }
+    fn sent() -> Vec<Sent> { std.sync.Shared.with_mutex<Vec<Sent>, Vec<Sent>>(all_sent, |mut all: Vec<Sent>| -> Vec<Sent> { all.clone() }) }
+    fn take_back(to: str) { std.sync.Shared.with_mutex<Vec<Sent>, ()>(all_sent, |mut all: Vec<Sent>| { for at in 0..all.len() { if all[at].to == to { all[at].free = true } } }) }
+    fn add_given(given: Given) { std.sync.Shared.with_mutex<Vec<Given>, ()>(all_given, |mut all: Vec<Given>| { all.push(given.clone()) }) }
+    fn given() -> Vec<Given> { std.sync.Shared.with_mutex<Vec<Given>, Vec<Given>>(all_given, |mut all: Vec<Given>| -> Vec<Given> { all.clone() }) }
+    fn end_given(id: str, why: str, answer: str) {
+        std.sync.Shared.with_mutex<Vec<Given>, ()>(all_given, |mut all: Vec<Given>| {
+            for at in 0..all.len() {
+                if all[at].id != id { continue }
+                all[at].why = why.clone()
+                all[at].answer = answer.clone()
+            }
+        })
+    }
+}
+
+/// A number below `sides`.
+priv fn roll(sides: u64) -> u64 needs { World } {
+    let city = World.city()
+    city.dice = city.dice * 48_271 % 2_147_483_647
+    World.keep(city)
+    city.dice / 7 % sides
+}
+
+priv fn write_line(path: str, line: str) needs { std.sys.Fs } {
+    let _: Option<()> = try {
+        let file = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move file)
+        std.sys.Fs.write_all(file, "$line\n")?
+    }
+}
+
+/// Counts a step of the keeper. It fails from the one on at which the keeper ends.
+priv fn step(path: str) needs { World } fails { std.sys.IoError } {
+    let city = World.city()
+    if city.alive && city.steps > 0 {
+        city.steps -= 1
+        if city.steps == 0 {
+            city.alive = false
+            city.ends += 1
+            World.keep(city)
+        } else { World.keep(city) }
+    }
+    if !city.alive { fail std.sys.io_of(std.os.EIO, path) }
+}
+
+/// The files as the keeper sees them. While it is between two writes, the person and the engines go on.
+priv layer MortalFs: std.sys.Fs needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, World } {
+    fn native_fd(_fd: std.os.Fd) -> Option<std.sys.NativeFileFd> { .None }
+    fn temp_seed(_leaf: str) -> (i32, u64) { (1, roll(1_000_000_000)) }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if how == .Read {
+            let city = World.city()
+            city.opened = path.clone()
+            World.keep(city)
+        } else { meddle(path)? }
+        std.sys.Fs.open(path, how)?
+    }
+    fn lock(_fd: std.os.Fd, _how: std.os.FlockMode) fails { std.sys.IoError } {
+        let city = World.city()
+        let is_held = city.engines.any({ one => one.on && city.opened.ends_with("/${one.id}/$ENGINE_LOCK") }) || city.copies.any({ one => city.opened.starts_with("${one.place}/") })
+        if is_held { fail std.sys.io_of(std.os.EAGAIN, city.opened) }
+    }
+    fn open_mode_os(path: std.path.OsPath, how: std.sys.OpenHow, mode: u32) -> std.os.Fd fails { std.sys.IoError } {
+        meddle(path.display_safe())?
+        std.sys.Fs.open_mode_os(path, how, mode)?
+    }
+    fn write_all(fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        let ended: Result<(), std.sys.IoError> = try step("")
+        // The end can come in the middle of a line.
+        if ended is .Err(why) {
+            if roll(2) == 0 && World.city().steps == 0 && !World.city().calm { std.sys.Fs.write_all(fd, bytes[..bytes.len() / 2])? }
+            fail why
+        }
+        std.sys.Fs.write_all(fd, bytes)?
+    }
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        meddle(from)?
+        std.sys.Fs.rename(from, to)?
+    }
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        meddle(from.display_safe())?
+        std.sys.Fs.rename_os(from, to)?
+    }
+    fn remove(path: str) fails { std.sys.IoError } {
+        meddle(path)?
+        std.sys.Fs.remove(path)?
+    }
+    fn remove_os(path: std.path.OsPath) fails { std.sys.IoError } {
+        meddle(path.display_safe())?
+        std.sys.Fs.remove_os(path)?
+    }
+    fn make_dir_all(path: str) fails { std.sys.IoError } {
+        meddle(path)?
+        std.sys.Fs.make_dir_all(path)?
+    }
+    /// The end can come when a part is gone.
+    fn remove_tree(path: str) fails { std.sys.IoError } {
+        let inside: Vec<std.sys.DirEntry> = std.sys.Fs.list(path)?
+        for entry in inside {
+            meddle(path)?
+            if entry.kind == .Dir { std.sys.Fs.remove_tree("$path/${entry.name}")? } else { std.sys.Fs.remove("$path/${entry.name}")? }
+        }
+        meddle(path)?
+        std.sys.Fs.remove_tree(path)?
+    }
+    ..
+}
+
+/// A step of the keeper, before which somebody else may do something.
+priv fn meddle(path: str) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock, World } fails { std.sys.IoError } {
+    step(path)?
+    if World.city().calm { return }
+    if roll(40) == 0 { provide { FakeUnix } { person_acts() } }
+    if roll(15) == 0 { engines_work() }
+}
+
+priv layer FakeUnix: std.sys.Unix needs { std.sys.Clock, World } {
+    fn connect(path: str) -> std.os.Fd fails { std.sys.IoError } {
+        let city = World.city()
+        let now = std.sys.Clock.now()
+        for one in city.engines {
+            if !path.ends_with("/${one.id}/$TALK_SOCKET") || !one.on || now < one.ready_at { continue }
+            city.called = one.id.clone()
+            World.keep(city)
+            return std.os.from_raw(9_001)
+        }
+        fail std.sys.io_of(std.os.ECONNREFUSED, path)
+    }
+    fn listen(path: str, _backlog: i32) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOSYS, path) }
+    fn listen_with_mode(path: str, _backlog: i32, _mode: u32) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOSYS, path) }
+    fn accept(_listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOSYS, "") }
+    fn pair() -> (std.os.Fd, std.os.Fd) fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOSYS, "") }
+    fn pair_nonblocking() -> (std.os.Fd, std.os.Fd) fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOSYS, "") }
+    fn peer(_fd: std.os.Fd) -> std.os.UnixPeer fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOSYS, "") }
+}
+
+priv layer FakeNet: std.sys.Net needs { std.sys.Net, std.sys.Fs, std.sys.Clock, World } {
+    fn listen(_addr: std.sys.SocketAddr, _options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } { std.os.from_raw(9_002) }
+    fn connect(_addr: std.sys.SocketAddr, _timeout: Option<std.os.Timespec>) -> std.os.Fd fails { std.sys.IoError } { fail std.sys.io_of(std.os.ECONNREFUSED, "") }
+    fn set_nonblocking(_fd: std.os.Fd, _on: bool) fails { std.sys.IoError } {}
+    fn send(_fd: std.os.Fd, bytes: [u8]) fails { std.sys.IoError } {
+        step("")?
+        let said = take_order(World.city().called, std.text.from_utf8_lossy(bytes))
+        let city = World.city()
+        city.answer = "$said\n"
+        World.keep(city)
+        // The order was heard, and the answer gets lost.
+        if !city.calm && roll(30) == 0 { fail std.sys.io_of(std.os.EPIPE, "") }
+    }
+    fn recv_upto(_fd: std.os.Fd, mut into: std.bytes.Bytes, _max: u64) -> u64 fails { std.sys.IoError } {
+        let city = World.city()
+        let answer = city.answer.clone()
+        city.answer = ""
+        World.keep(city)
+        into.push_str(answer)
+        answer.len()
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd) }
+    ..
+}
+
+priv layer FakeProcess: std.sys.Process needs { std.sys.Process, std.sys.Fs, std.sys.Clock, World } {
+    fn run_status(command: std.sys.Command) -> std.sys.Output fails { std.sys.IoError } {
+        if command.program == MEMORY_PROGRAM {
+            let pressure: u64 = if roll(20) == 0 && !World.city().calm { 2 } else { 1 }
+            let pages: u64 = if roll(4) == 0 { 200_000 } else { 1_000_000 }
+            return std.sys.Output { status: .Code(0), stdout: "hw.pagesize: 16384\nvm.page_free_count: $pages\nvm.page_pageable_external_count: 0\nkern.memorystatus_vm_pressure_level: $pressure\n", stderr: "" }
+        }
+        step("")?
+        let now = std.sys.Clock.now()
+        let city = World.city()
+        let words = command.args
+        if words[1] == START_SCRIPT {
+            for at in 0..city.engines.len() {
+                if !words[3].ends_with("/${city.engines[at].id}") || city.engines[at].on { continue }
+                // Now and then one does not start.
+                if !city.calm && roll(12) == 0 { break }
+                city = World.city()
+                city.engines[at] = FakeEngine { id: city.engines[at].id.clone(), on: true, ready_at: now + 2_000_000_000 }
+                World.keep(city)
+                let _: Option<()> = try {
+                    std.sys.Fs.make_dir_all("${words[3]}/${folder_of(MACHINE_PID_FILE)}")?
+                    std.sys.Fs.write_atomic("${words[3]}/$MACHINE_PID_FILE", "1")?
+                }
+            }
+        } else if words[1] == REST_SCRIPT {
+            for at in 0..city.engines.len() {
+                if !words[3].ends_with("/${city.engines[at].id}") { continue }
+                turn_off(at)
+                let _: Option<()> = try std.sys.Fs.remove("${words[3]}/$MACHINE_PID_FILE")
+            }
+        } else if words[1] == MAKE_SCRIPT {
+            let _: Option<()> = try std.sys.Fs.write_atomic("${words[7]}/$MAKING_LOCK", "")
+            city.copies.push(FakeCopy { folder: words[4].clone(), place: words[7].clone(), ready_at: now + 5_000_000_000 })
+            World.keep(city)
+        }
+        std.sys.Output { status: .Code(0), stdout: "", stderr: "" }
+    }
+    ..
+}
+
+/// What runs in it is cut short, and nobody writes that down.
+priv fn turn_off(at: u64) needs { World } {
+    let city = World.city()
+    city.engines[at] = FakeEngine { id: city.engines[at].id.clone() }
+    World.keep(city)
+}
+
+priv fn folder_of_bot(id: str) -> str { "/a/$BOTS_FOLDER/$id" }
+
+/// As the engine does it: a message by its name in memory, a turn also by the file.
+priv fn take_order(id: str, order: str) -> str needs { std.sys.Fs, World } {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(order)
+    let .Some(value) = parsed else { return "unknown" }
+    let city = World.city()
+    let found = city.engines.find_index({ one => one.id == id })
+    let .Some(at) = found else { return "" }
+    let engine = city.engines[at].clone()
+    let room = text_at(value, "room")
+    match text_at(value, "do") {
+        "state" => if engine.waiting.is_empty() { "idle" } else { "busy" }
+        "room" => if engine.waiting.is_empty() { ENGINE_IS_OLD } else if engine.waiting[0].room == "" { OWN_ROOM } else { engine.waiting[0].room.clone() }
+        "say" => {
+            let job = Job { id: text_at(value, "id"), room: room.clone(), text: text_at(value, "text") }
+            let folder = if room == "" { folder_of_bot(id) } else { "${folder_of_bot(id)}/$ROOMS_FOLDER/$room" }
+            if engine.known.contains(job.id) || room != "" && word_in("$folder/$TALK_FILE").contains("\"kind\":\"turn\",\"id\":${quote(job.id)}") { return "taken" }
+            if room == "" { write_line("$folder/$TALK_FILE", "{\"kind\":\"person\",\"text\":${quote(job.text)}}") } else {
+                let _: Option<()> = try std.sys.Fs.make_dir_all(folder)
+                write_line("$folder/$TALK_FILE", "{\"kind\":\"turn\",\"id\":${quote(job.id)}}")
+                World.add_given(Given { id: job.id.clone(), bot: id.clone(), said: order.clone() })
+            }
+            city.engines[at].known.push(job.id.clone())
+            city.engines[at].waiting.push(job)
+            World.keep(city)
+            "taken"
+        }
+        "stop" | "stop-own" => {
+            let all = text_at(value, "do") == "stop" && room == ""
+            for job in engine.waiting { if all || job.room == room { end_job(id, job, WHY_STOPPED, "") } }
+            city.engines[at].waiting.retain({ job => !all && job.room != room })
+            World.keep(city)
+            "stopping"
+        }
+        _ => "unknown"
+    }
+}
+
+priv fn end_job(id: str, job: Job, why: str, answer: str) needs { std.sys.Fs, World } {
+    let folder = if job.room == "" { folder_of_bot(id) } else { "${folder_of_bot(id)}/$ROOMS_FOLDER/${job.room}" }
+    if answer != "" { write_line("$folder/$TALK_FILE", "{\"kind\":\"bot\",\"text\":${quote(answer)}}") }
+    write_line("$folder/$TALK_FILE", "{\"kind\":\"end\",\"why\":\"$why\",\"text\":\"\",\"worth\":\"0\",\"id\":${quote(job.id)}}")
+    if job.room != "" { World.end_given(job.id, why, answer) }
+}
+
+/// Each engine may come to the end of a message, and a copy may be ready.
+priv fn engines_work() needs { std.sys.Fs, std.sys.Clock, World } {
+    for at in 0..World.city().engines.len() {
+        let engine = World.city().engines[at].clone()
+        if engine.waiting.is_empty() || roll(3) != 0 { continue }
+        let job = engine.waiting[0].clone()
+        let others = World.city().engines
+        let answer = if job.room != "" && roll(6) == 0 { PASS } else { "answer to ${job.id}${if roll(4) == 0 { " @${others[roll(others.len())].id}" } else { "" }}" }
+        end_job(engine.id, job, WHY_DONE, answer)
+        let city = World.city()
+        city.engines[at].waiting = engine.waiting[1..].to_vec()
+        World.keep(city)
+    }
+    let city = World.city()
+    let now = std.sys.Clock.now()
+    for copy in city.copies {
+        if now < copy.ready_at { continue }
+        let _: Option<()> = try {
+            std.sys.Fs.make_dir_all(copy.folder)?
+            std.sys.Fs.write_atomic("${copy.folder}/$ENGINE_LOCK", "")?
+            std.sys.Fs.write_atomic("${copy.folder}/$PLACES_FILE", "ssh 1\nwatch 2\n")?
+            std.sys.Fs.write_atomic("${copy.place}/$DONE_FILE", "0\n")?
+        }
+    }
+    city.copies.retain({ copy => now < copy.ready_at })
+    World.keep(city)
+}
+
+priv fn fake_home() -> Home { Home { folder: "/a", engine: "/engine", own: "/own" } }
+
+/// One thing that a person does in the window.
+priv fn person_acts() needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, World } {
+    let home = fake_home()
+    // Nobody does two things in the same moment.
+    std.sys.Clock.sleep(std.time.millis(2))
+    let city = World.city()
+    city.messages += 1
+    World.keep(city)
+    let bot = city.engines[roll(city.engines.len())].id.clone()
+    let to = if roll(3) > 0 { "g" } else { bot.clone() }
+    // The window does not show it any more.
+    if is_there("${home.bot(bot)}/$GONE_FILE") || to == "b3" && !is_there("${home.bot(to)}/$NAME_FILE") { return }
+    let text = "<${city.messages}>${if roll(3) == 0 { " @$bot" } else { "" }}"
+    let done: Result<(), Trouble> = match roll(if city.stops { 15 } else { 10 }) {
+        0 => {
+            if city.made == 2 { return }
+            city.made += 1
+            let id = "new${city.made}"
+            // It is a stand-in as the others, and starts when its machine is there.
+            city.engines.push(FakeEngine { id: id.clone() })
+            World.keep(city)
+            World.add_sent(Sent { text: text.clone(), to: id.clone() })
+            try obey(home, "v", .Create { id: id.clone(), name: id, job: "", look: 0, model: "m", first: text })
+        }
+        1 => {
+            if !is_there("${home.bot(bot)}/$NAME_FILE") { return }
+            try obey(home, "v", .Rest { id: bot })
+        }
+        2 => {
+            let minute = (std.sys.Clock.wall().ns / MINUTE_NS + 1).to_u64() % DAY_MINUTES
+            if !is_there("${folder_of_talk(home, to)}/$NAME_FILE") { return }
+            World.add_sent(Sent { text: text.clone(), to: to.clone(), timed: true })
+            try obey(home, "v", .Schedule { id: to, timed: Timed { text, minute, days: [true, true, true, true, true, true, true] } })
+        }
+        10 | 11 => {
+            World.take_back(to)
+            try obey(home, "v", .Stop { id: to })
+        }
+        12 => {
+            let cleared: Result<(), Trouble> = try obey(home, "v", .Clear { id: "g" })
+            if cleared.is_ok() { World.take_back("g") }
+            cleared
+        }
+        13 => {
+            if roll(4) > 0 || !is_there("${home.bot("b3")}/$NAME_FILE") { return }
+            World.take_back("b3")
+            try obey(home, "v", .Delete { id: "b3" })
+        }
+        _ => {
+            World.add_sent(Sent { text: text.clone(), to: to.clone() })
+            try obey(home, "v", .Say { id: to, text })
+        }
+    }
+    if done is .Err(wrong) && wrong.text != CLEAR_GROUP_LATER { World.add_sent(Sent { text: "FAILED ${wrong.text}", to: "" }) }
+}
+
+/// A keeper that remembers nothing, as after its start.
+priv fn new_keeper(home: Home, mut kept: Vec<Kept>, mut room: Room) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, World } {
+    let city = World.city()
+    city.alive = true
+    city.steps = if city.calm { 0 } else { roll(120) + 1 }
+    World.keep(city)
+    kept = []
+    room = Room {}
+    provide { MortalFs } { sweep(home) }
+}
+
+/// Some time in which everything can go wrong, and then time enough to get all done. What is wrong then.
+priv fn live(seed: u64, turns: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, World } {
+    let home = fake_home()
+    let kept: Vec<Kept> = []
+    let room = Room {}
+    new_keeper(home, mut kept, mut room)
+    for _ in 0..turns {
+        if roll(4) == 0 { person_acts() }
+        engines_work()
+        let city = World.city()
+        if roll(40) == 0 { turn_off(roll(city.engines.len())) }
+        if roll(60) == 0 {
+            // No power.
+            for at in 0..city.engines.len() { turn_off(at) }
+            let dark = World.city()
+            dark.copies = []
+            dark.alive = false
+            dark.ends += 1
+            World.keep(dark)
+        }
+        if !World.city().alive { new_keeper(home, mut kept, mut room) }
+        provide { MortalFs } { keep_turn(home, mut kept, mut room) }
+        if !World.city().alive { new_keeper(home, mut kept, mut room) }
+        std.sys.Clock.sleep(std.time.millis(300 + roll(3_000).to_i64()))
+    }
+    let city = World.city()
+    city.calm = true
+    World.keep(city)
+    new_keeper(home, mut kept, mut room)
+    let quiet: u64 = 0
+    for _ in 0..600 {
+        engines_work()
+        provide { MortalFs } { keep_turn(home, mut kept, mut room) }
+        std.sys.Clock.sleep(std.time.millis(5_000))
+        quiet = if stuck_in(home).is_empty() { quiet + 1 } else { 0 }
+        // The next message with a time is due within a minute.
+        if quiet > 15 { break }
+    }
+    let wrong = stuck_in(home)
+    for one in wrong_in(home) { wrong.push(one.clone()) }
+    [("seed $seed: $one") for one in wrong]
+}
+
+/// What still waits.
+priv fn stuck_in(home: Home) -> Vec<str> needs { std.sys.Fs, World } {
+    let stuck: Vec<str> = []
+    for id in names_in("/a/$MAKING_FOLDER") { stuck.push("$id is still being made: ${std.text.join(names_in("/a/$MAKING_FOLDER/$id"), " ")}") }
+    for one in World.city().engines {
+        for name in names_in("${home.bot(one.id)}/$OUTBOX") { stuck.push("${one.id} has not got $name") }
+        if !one.waiting.is_empty() { stuck.push("${one.id} is at work") }
+    }
+    for name in names_in("${home.group("g")}/$OUTBOX") { stuck.push("the group has not got $name") }
+    if is_there("${home.bot("b3")}/$GONE_FILE") { stuck.push("b3 is not deleted") }
+    if round_in(word_in("${home.group("g")}/$STATE_FILE")) is .Some(round) && !round.is_over() { stuck.push("the round goes on: ${round_text(round)}") }
+    for parent in ["/a/$BOTS_FOLDER", "/a/$GROUPS_FOLDER", "/a/$MAKING_FOLDER"] {
+        let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(parent)
+        for entry in found ?? [] { if entry.name.starts_with(TRASH_SIGN) { stuck.push("${entry.name} is still there") } }
+    }
+    stuck
+}
+
+/// All lines of a talk, also of those that were put away.
+priv fn all_lines(folder: str) -> str needs { std.sys.Fs } {
+    let text = word_in("$folder/$TALK_FILE")
+    for name in names_in("$folder/$OLD_TALKS_FOLDER") { text.push("\n${word_in("$folder/$OLD_TALKS_FOLDER/$name")}") }
+    text
+}
+
+priv fn wrong_in(home: Home) -> Vec<str> needs { std.sys.Fs, World } {
+    let wrong: Vec<str> = []
+    let of_group = group_lines_in(all_lines(home.group("g")))
+    let given = World.given()
+    let all_sent = World.sent()
+    let was_stopped = all_sent.any({ one => one.free && one.to == "g" })
+    for sent in all_sent {
+        if sent.to == "" {
+            wrong.push(sent.text.clone())
+            continue
+        }
+        let count = if sent.to == "g" { of_group.filter({ line => line.by == .Person && line.text == sent.text }).len() } else {
+            all_lines(home.bot(sent.to)).split("\"kind\":\"person\",\"text\":${quote(sent.text)}}").len() - 1
+        }
+        if count > 1 || count == 0 && !sent.free { wrong.push("${sent.text} to ${sent.to} is there $count times") }
+        if sent.to != "g" || sent.free { continue }
+        // Everybody that it is for has read it, and in one good turn only.
+        let sign = quote(sent.text)
+        let named = named_in(sent.text, [Member { id: id.clone(), name: id.clone() } for id in GROUP_OF_FAKES])
+        for bot in GROUP_OF_FAKES {
+            let turns = given.filter({ one => one.bot == bot && one.said.contains(sign) })
+            // Or the group says below it why not.
+            let at = of_group.find_index({ line => line.text == sent.text }) ?? 0
+            let is_told = of_group[at..].to_vec().any({ line => line.why == WHY_TURNS || line.why == WHY_NO_START && line.bot == bot })
+            if turns.is_empty() && !is_told && is_there(home.bot(bot)) && (named.is_empty() || named.contains(bot)) { wrong.push("$bot was never given ${sent.text}") }
+            if !was_stopped && turns.filter({ one => one.why == WHY_DONE }).len() > 1 { wrong.push("$bot has done ${sent.text} twice") }
+        }
+    }
+    for at in 0..given.len() {
+        let one = given[at]
+        if given[at + 1..].to_vec().any({ other => other.id == one.id }) { wrong.push("the turn ${one.id} ran twice") }
+        let lines = of_group.filter({ line => line.id == one.id })
+        let is_told = one.why == WHY_DONE && one.answer != PASS && !was_stopped && is_there(home.bot(one.bot))
+        if lines.len() > 1 || is_told && (lines.len() != 1 || lines[0].text != one.answer) { wrong.push("the answer of ${one.id} is there ${lines.len()} times: ${std.text.join([group_line_text(line, "") for line in lines], "")}") }
+    }
+    wrong
+}
+
+priv const GROUP_OF_FAKES: [str; 3] = ["b1", "b2", "b3"]
+
+/// Three bots, two of them asked by all, in one group, and one alone.
+priv fn found_city() needs { std.sys.Fs, std.sys.Clock, World } fails { std.sys.IoError } {
+    let home = fake_home()
+    std.sys.Clock.sleep(std.time.millis(1_798_441_200_000))
+    let city = World.city()
+    for id in ["b1", "b2", "b3", "alone"] {
+        let folder = home.bot(id)
+        std.sys.Fs.make_dir_all("$folder/$OUTBOX")?
+        for (name, text) in [(PLACES_FILE, "ssh 1\nwatch 2\n"), (NAME_FILE, "$id\n"), (ENGINE_LOCK, "")] { std.sys.Fs.write_atomic("$folder/$name", text)? }
+        city.engines.push(FakeEngine { id: id.clone() })
+    }
+    World.keep(city)
+    std.sys.Fs.make_dir_all("/a/$MAKING_FOLDER")?
+    std.sys.Fs.make_dir_all("${home.group("g")}/$OUTBOX")?
+    std.sys.Fs.write_atomic("${home.group("g")}/$MEMBERS_FILE", "${std.text.join(GROUP_OF_FAKES.to_vec(), "\n")}\n")?
+    std.sys.Fs.write_atomic("${home.group("g")}/$NAME_FILE", "All\n")?
+}
+
+test "a keeper that is ended at any point loses nothing, doubles nothing and gets on" (seed: u64) {
+    for life in seed * LIVES..(seed + 1) * LIVES {
+        provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Net.Live, std.sys.Process.Test, FakeWorld(life) } {
+            found_city()?
+            provide { FakeUnix, FakeNet, FakeProcess } { assert live(life, 60) == [] }
+        }
+    }
+}
+
+/// For each seed. The suite takes a few seeds.
+priv const LIVES: u64 = 12
