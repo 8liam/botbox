@@ -8,50 +8,56 @@ priv const LINE: f32 = 1.75
 priv const PATH_COMMANDS: u64 = 48
 /// Pixels of a mark for each point, enough for the sharpest screens.
 priv const MARK_PIXELS: u64 = 96
-/// Seconds for one turn of a spinner.
-priv const TURN_SECONDS: f32 = 1.0
+/// A spinner turns in steps, as that of macOS does. Turning without steps would draw the whole window
+/// anew with each picture of the screen.
+priv const TURN_STEPS: u64 = 12
+/// How long a spinner stands still between two steps.
+pub const SPIN_STEP_NS: u64 = 83_333_334
 
 /// An icon in a square of `size` points.
 pub fn icon<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, size: f32, color: ui.Color) {
-    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c => stroke_outline(mut c, icon, size, color, .Still) }
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c => stroke_outline(mut c, icon, size, color, 0.0) }
     v.decorative()
 }
 
-/// Like [[icon]], turning for as long as it is on the screen.
+/// Like [[icon]], and turned a step further when the window is drawn again after [[SPIN_STEP_NS]].
 pub fn spinning_icon<Msg>(mut v: ui.View<Msg>, key: str, icon: Icon, size: f32, color: ui.Color) {
-    let turn = ui.canvas.Drift.Spin { rad_per_s: 2.0 * std.f32.PI / TURN_SECONDS }
-    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c => stroke_outline(mut c, icon, size, color, turn) }
+    v.canvas(key, ui.Size { w: size, h: size }) { mut c, time =>
+        let step = time.ns / SPIN_STEP_NS % TURN_STEPS
+        stroke_outline(mut c, icon, size, color, 2.0 * std.f32.PI * step.to_f32() / TURN_STEPS.to_f32())
+    }
     v.decorative()
 }
 
-priv fn stroke_outline(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color, drift: ui.canvas.Drift) {
+priv fn stroke_outline(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Color, turn: f32) {
     let path = svg.path_buf_new(PATH_COMMANDS)
     let outline = icon.outline()
     let bytes = std.bytes.of_str(outline)
     svg.parse_path_d(bytes.view_of(), svg.Span { start: 0, end: outline.len() }, mut path)
     let scale = size / BOX
-    let style = ui.canvas.StrokeStyle { width: LINE * scale, ink, caps: ui.CAP_ROUND, drift }
-    let at = point(0.0, 0.0, scale)
+    let style = ui.canvas.StrokeStyle { width: LINE * scale, ink, caps: ui.CAP_ROUND }
+    let turned = Turned { scale, sin: std.f32.sin(turn), cos: std.f32.cos(turn) }
+    let at = turned.point(0.0, 0.0)
     let start = at
     for command in path.cmds {
         match command {
             .Move { x, y } => {
-                at = point(x, y, scale)
+                at = turned.point(x, y)
                 start = at
             }
             .Line { x, y } => {
-                let to = point(x, y, scale)
+                let to = turned.point(x, y)
                 c.line(at, dotted(at, to), style)
                 at = to
             }
             .Quad { cx, cy, x, y } => {
-                let to = point(x, y, scale)
-                c.quad_bezier(at, point(cx, cy, scale), to, style)
+                let to = turned.point(x, y)
+                c.quad_bezier(at, turned.point(cx, cy), to, style)
                 at = to
             }
             .Cubic { c1x, c1y, c2x, c2y, x, y } => {
-                let to = point(x, y, scale)
-                c.cubic_bezier(at, point(c1x, c1y, scale), point(c2x, c2y, scale), to, style)
+                let to = turned.point(x, y)
+                c.cubic_bezier(at, turned.point(c1x, c1y), turned.point(c2x, c2y), to, style)
                 at = to
             }
             .Close => {
@@ -62,8 +68,17 @@ priv fn stroke_outline(mut c: ui.canvas.Ctx, icon: Icon, size: f32, ink: ui.Colo
     }
 }
 
-priv fn point(x: f64, y: f64, scale: f32) -> ui.canvas.Pt {
-    ui.canvas.Pt { x: x.to_f32() * scale, y: y.to_f32() * scale }
+/// From the box of the outline to the square of the icon, turned around its middle.
+@derive(Copy)
+priv struct Turned {
+    scale: f32
+    sin: f32
+    cos: f32
+}
+
+priv fn Turned.point(turned: Turned, x: f64, y: f64) -> ui.canvas.Pt {
+    let (dx, dy) = (x.to_f32() - BOX / 2.0, y.to_f32() - BOX / 2.0)
+    ui.canvas.Pt { x: (dx * turned.cos - dy * turned.sin + BOX / 2.0) * turned.scale, y: (dx * turned.sin + dy * turned.cos + BOX / 2.0) * turned.scale }
 }
 
 /// Lucide writes a dot as a line of almost no length, which would not be drawn.

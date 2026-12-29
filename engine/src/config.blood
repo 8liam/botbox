@@ -41,6 +41,8 @@ pub const IDLE_LIMIT_NS: u64 = 900 * SECOND_NS
 /// The same while others wait for a worker. A page and its trackers leave some 170 connections open,
 /// and without this the next page waited until one of them ended, for half a minute and more.
 pub const CROWDED_LIMIT_NS: u64 = 5 * SECOND_NS
+/// A program that opens a tunnel greets the site at once. One that does not keeps a worker from others.
+pub const GREETING_LIMIT_NS: u64 = CROWDED_LIMIT_NS
 pub const COPY_BYTES: u64 = 65536
 /// Connections served at once. Blood runs at most 254 tasks.
 pub const WORKERS: u64 = 160
@@ -81,12 +83,15 @@ pub const DRIVER_NAME: str = "botbox-bloodwright"
 pub const GUEST_DRIVER: str = "/usr/local/bin/botbox-bloodwright"
 pub const MAX_DRIVER_BYTES: u64 = 64000000
 /// How long a site may take to send its page, and how long the rest of a page is waited for after that.
+/// Shops never finish, and the desk looks for itself when a page stands still. After each call the server
+/// rests for others that use the same Chrome, and here is nobody else.
 pub const NAVIGATION_LIMIT_MS: u64 = 60000
-pub const LOAD_PATIENCE_MS: u64 = 5000
+pub const LOAD_PATIENCE_MS: u64 = 1000
+pub const SETTLE_MS: u64 = 10
 /// Width and height of the screen that a browser has for itself, and its pictures in a second.
 pub const SCREEN_WIDTH: u64 = 1440
 pub const SCREEN_HEIGHT: u64 = 1000
-pub const SCREEN_RATE: u64 = 10
+pub const SCREEN_RATE: u64 = 30
 /// Where the sockets of these screens begin. The user of the machine has this number.
 pub const GUEST_SCREENS: str = "/run/user/1001/botbox-"
 /// The name that the agent knows its browser by.
@@ -121,6 +126,9 @@ pub const FIRST_BOOT_WAIT_SEC: u64 = 180
 /// A machine says its first word after about 4 seconds. Now and then one hangs before that, and then it
 /// never says any.
 pub const SILENCE_LIMIT_SEC: u64 = 20
+/// While it starts: how often it is asked, and how long one question may take.
+pub const BOOT_LOOK_NS: u64 = SECOND_NS / 20
+pub const ANSWER_LIMIT_NS: u64 = 3 * SECOND_NS
 /// What Lima gets on top of that for itself.
 pub const START_MARGIN_NS: u64 = 60 * SECOND_NS
 /// How long `down` waits for another botbox to end by itself.
@@ -135,12 +143,25 @@ pub const COPY_LIMIT_NS: u64 = 120 * SECOND_NS
 /// How long a machine that hangs may take to end once it was killed.
 pub const KILL_LIMIT_NS: u64 = 10 * SECOND_NS
 pub const QUICK_LIMIT_NS: u64 = 60 * SECOND_NS
-/// How long the tunnel gets to stand, and how long to wait before it is built again.
-pub const TUNNEL_LIMIT_NS: u64 = 20 * SECOND_NS
+/// How often the machine is asked whether it is there, and how many questions in a row it may miss.
+pub const PULSE_NS: u64 = 30 * SECOND_NS
+pub const MOST_MISSED: u64 = 3
+/// A machine that ended starts again this often in this time. The same holds for a part of botbox.
+pub const MOST_RETURNS: u64 = 4
+pub const RETURNS_SPAN_NS: u64 = 600 * SECOND_NS
 /// What one command in the machine may print. The rest is dropped.
 pub const MAX_OUTPUT_BYTES: u64 = 1_048_576
 /// The settings of the reviewed machine must hold these lines.
 pub const NEEDED_SETTINGS: [str; 4] = ["plain: true", "mounts: []", "  hostLoopback: false", "  forwardAgent: false"]
+/// With less room than this on its disk, the machine clears what it can get again.
+pub const LEAST_ROOM_KB: u64 = 300000
+/// The reviewed settings give the machine 6 GiB. It never gives back what it once used, so with these it
+/// grew to that size on a long day. The swap lies in the same memory, compressed.
+pub const REVIEWED_MEMORY: str = "\nmemory: 6GiB\n"
+pub const PINNED_MEMORY: str = "\nmemory: 3GiB\n"
+pub const GUEST_SWAP: str = "3G"
+/// In the machine: says which changes to its start were made.
+pub const LEAN_MARK: str = "/etc/botbox-lean"
 /// Below the checkout: the settings of the machine as they were read before its first start.
 pub const REVIEWED_SETTINGS: str = "dev/ubuntu-arm64.yaml"
 
@@ -213,6 +234,8 @@ pub const HOME_FILE: str = "home.txt"
 pub const HOME_LIMIT_SEC: u64 = 10
 /// The provider of this home can give it another address. The run looks again this often.
 pub const HOME_LOOK_NS: u64 = 300 * SECOND_NS
+/// The same while nobody knows it, because this Mac has no internet.
+pub const HOME_RETRY_NS: u64 = 3 * SECOND_NS
 /// When this much time went by between two looks at the machine, the Mac slept or its clock was put right.
 pub const CLOCK_JUMP_NS: u64 = 5 * SECOND_NS
 /// Addresses, text and the zone's own record. The last takes another way through the gateway.
@@ -286,12 +309,47 @@ pub const BROWSER_WORKERS: u64 = 4
 pub const MAX_MESSAGE_BYTES: u64 = 32_000_000
 /// A page of a guard is short. More text than this makes it a page with content.
 pub const GUARD_PAGE_LENGTH: u64 = 1500
+pub const GUARD_PAGE_LINKS: u64 = 10
+pub const GUARD_PAGE_BUTTONS: u64 = 3
+/// A page that still checks the browser after so long does not open by itself.
+pub const CHECKING_PATIENCE_SEC: u64 = 10
+/// Sites that refused. The first time a site is left alone for so long, and each further time for longer.
+pub const REFUSED_FILE: str = "refused.txt"
+pub const FIRST_REFUSED_SEC: u64 = 2 * 3600
+pub const LONGEST_REFUSED_SEC: u64 = 72 * 3600
+/// An agent that asks for the site again within this time after it was told gets it opened.
+pub const INSIST_SEC: u64 = 15 * 60
+pub const MOST_REFUSED: u64 = 200
 /// How often a page that is busy is looked at, when it is loaded once more, and when it is given up.
 pub const PAGE_PAUSE_NS: u64 = 2 * SECOND_NS
 pub const PAGE_RELOAD_NS: u64 = 15 * SECOND_NS
 pub const PAGE_LIMIT_NS: u64 = 45 * SECOND_NS
 /// How long the browser may take to answer the desk's own question.
 pub const QUESTION_LIMIT_NS: u64 = 60 * SECOND_NS
+/// A page is read once it stood still this long, and at the latest after the second time. One that still
+/// loads gets twice as long, until it is as old as the third.
+pub const PAGE_QUIET_MS: u64 = 300
+pub const PAGE_READ_MS: u64 = 6000
+pub const PAGE_OLD_MS: u64 = 3000
+/// How much of a page one answer holds, in bytes: of a page alone, and of each of several.
+pub const PAGE_ROOM: u64 = 8000
+pub const SHARED_PAGE_ROOM: u64 = 4500
+pub const MOST_PAGE_LINES: u64 = 4000
+/// How many of the lowest prices of a list are named by themselves.
+pub const LOWEST_PRICES: u64 = 3
+/// Refs that the desk remembers.
+pub const MOST_MARKS: u64 = 5000
+/// A step that seems to have done nothing gets this much more time.
+pub const STILL_PAUSE_NS: u64 = SECOND_NS
+/// Pages or sites that one step opens side by side, how long each may take to open once it is its
+/// turn, and how long the desk rests between two looks.
+pub const MOST_SIDE_PAGES: u64 = 4
+pub const SIDE_LIMIT_NS: u64 = 15 * SECOND_NS
+pub const SIDE_PAUSE_NS: u64 = SECOND_NS / 4
+/// How many dialogs in a row are dismissed for one step with the tabs.
+pub const SIDE_DIALOGS: u64 = 3
+/// How long a front page may take to show where it searches.
+pub const SEARCH_WAIT_MS: u64 = 6000
 /// How long the same site does not ask again, and how many sites may ask in that time. The machine
 /// cannot flood the person.
 pub const ASK_REST_NS: u64 = 3600 * SECOND_NS

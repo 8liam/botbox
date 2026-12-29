@@ -53,8 +53,10 @@ test "that a service does not answer shows until something else is said" {
 
 test "the word on a bot survives its file" {
     let step = Step { id: "7", site: "shop.example", to: "pay.example", act: "Buy \"now\"", fields: [("card", "none\n")], hidden: 2 }
-    let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3) }] }
+    let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3), watch: true }] }
     assert now_in(now_text(now)) == now
+    let waits = Now { phase: .Waiting, note: "No room.", since: 1_798_441_200_000_000_000, ahead: 2 }
+    assert now_in(now_text(waits)) == waits
     assert now_in("nonsense") == Now {}
 }
 
@@ -70,6 +72,55 @@ test "bots start while there is room, and then wait" {
     assert moves_for([due, due, due], 0, 2) == [.Start, .Start, .Wait]
     assert moves_for([due, due], 1, 2) == [.Start, .Wait]
     assert moves_for([Facts { held_back: true, ..due }, Facts { awake: false }], 0, 2) == [.Nothing, .Nothing]
+}
+
+test "who waits longest gets the next machine" {
+    let due = Facts { awake: false, due: true, place: 2 }
+    assert moves_for([due, Facts { place: 1, ..due }, Facts { place: 0, ..due }], 0, 2) == [.Wait, .Start, .Start]
+}
+
+test "one without work rests when more machines run than the memory is good for" {
+    let idle = Facts { awake: true, ready: true, idle_ns: IDLE_NS }
+    let busy = Facts { awake: true, ready: true, busy: true }
+    assert moves_for([busy, idle], 0, 1) == [.Nothing, .Rest] && moves_for([busy, busy], 0, 1) == [.Nothing, .Nothing] && moves_for([busy, idle], 0, 2) == [.Nothing, .Nothing]
+}
+
+test "free memory says how many machines may run" {
+    let said = "hw.pagesize: 16384\nvm.page_free_count: 100000\nvm.page_speculative_count: 10\nvm.page_pageable_external_count: 400000\nvm.page_purgeable_count: 5\nkern.memorystatus_vm_pressure_level: 1\nvm.swapusage: total = 3072.00M  used = 1577.62M  free = 1494.38M  (encrypted)\n"
+    let .Some(strain) = strain_in(said) else { fail Trouble { text: "not read" } }
+    assert strain == Strain { pressure: 1, free: 500_015 * 16_384, swapped: 1_577 * MEGABYTE }
+    assert strain_in("sysctl: unknown oid") is .None
+    let room = Room {}
+    let much = Strain { free: 60_000_000_000, ..strain }
+    room.weigh(much, 0, 0, 1)
+    assert room.most == MOST_AWAKE
+    // 8.2 GB are free: room for two, or for one more. What has just started has not taken its part yet.
+    let cases: Vec<(u64, u64, u64)> = [(0, 0, 2), (1, 0, 2), (1, 1, 2), (2, 0, 3), (2, 1, 2), (3, 0, 4)]
+    for (running, young, most) in cases {
+        room.weigh(strain, running, young, 2)
+        assert room.most == most
+    }
+    room.weigh(Strain { free: 5_000_000_000, ..strain }, 1, 1, 3)
+    assert room.most == 1
+    // One may always run.
+    room.weigh(Strain { free: 0, ..strain }, 0, 0, 4)
+    assert room.most == 1
+    // The Mac has begun to swap, so nothing more starts for a while.
+    room.weigh(Strain { swapped: much.swapped + 1, ..much }, 2, 0, 5)
+    assert room.most == 2
+    room.weigh(Strain { swapped: much.swapped + 1, ..much }, 2, 0, 5 + STRAIN_REST_NS)
+    assert room.most == MOST_AWAKE
+    // Under pressure one of those without work goes.
+    room.weigh(Strain { pressure: 2, swapped: much.swapped + 1, ..much }, 3, 0, 6 + STRAIN_REST_NS)
+    assert room.most == 2
+}
+
+test "in a group the browser of a price watch is nobody's turn" {
+    let quiet = Browser { name: "a", asked: .None, step: .None, busy: true, mine: false }
+    let bot = Bot { id: "w", name: "Wick", job: "", model: "", sites: [], unsent: [], last: "", last_at: 0, now: Now { phase: .Working, room: "g", browsers: [quiet.clone(), Browser { name: "b", watch: true, asked: .Some("shop.example"), ..quiet }] } }
+    let turn = Turn { bot: "w", name: "Wick", id: "1-w", room: "g", handed: true }
+    assert [one.name.clone() for one in bot.browsers_in(turn)] == ["a"] && bot.asks()
+    assert bot.browsers_in(Turn { room: "h", ..turn.clone() }).is_empty() && bot.browsers_in(Turn { handed: false, ..turn.clone() }).is_empty()
 }
 
 test "an idle bot makes room, and one that works or asks does not" {
@@ -232,4 +283,13 @@ test "only an app that macOS can open again is offered anew" {
     assert home.bundle() == .Some("/Applications/Botbox.app")
     home.own = "/somewhere/botbox-app"
     assert home.bundle() is .None
+}
+
+test "a message that no answer can come to any more is seen as one" {
+    let person = "{\"kind\":\"person\",\"text\":\"a \\\"kind\\\":\\\"end\\\"\"}\n"
+    let routine = "{\"kind\":\"routine\",\"name\":\"lamps\"}\n"
+    let end = "{\"kind\":\"end\",\"why\":\"done\"}\n"
+    let stop = "{\"kind\":\"end\",\"why\":\"stopped\"}\n"
+    for text in ["", end.clone(), "$person$end", "$person$person$stop", "$routine", "$person$routine$end", "$end$person$end"] { assert !is_unanswered(text) }
+    for text in [person, "$person$person$end", "$routine$person$end", "$person$end$person"] { assert is_unanswered(text) }
 }

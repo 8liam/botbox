@@ -23,18 +23,33 @@ priv fn tell_codex(mut child: std.sys.IoChild, id: u64, method: str, params: str
 /// The program can ask too, for example whether it may run a command. It never may.
 priv fn is_question(message: std.json.Value) -> bool { message.get_view("id") is .Some(_) && text_at(message, "method") != "" }
 
-/// Asks the program and waits for the answer, or says what is wrong.
-priv fn ask_codex(mut child: std.sys.IoChild, mut reader: Reader, id: u64, method: str, params: str) -> Result<std.json.Value, str> needs { std.sys.Clock } fails { std.sys.IoError } {
-    tell_codex(mut child, id, method, params)?
+/// Waits for the answers to these questions, which come in any order. Fewer when it takes too long.
+priv fn hear_codex(mut child: std.sys.IoChild, mut reader: Reader, ids: Vec<u64>) -> Vec<std.json.Value> needs { std.sys.Clock } fails { std.sys.IoError } {
+    let answers: Vec<std.json.Value> = []
     let started = std.sys.Clock.now()
-    while std.sys.Clock.now() - started < ASK_LIMIT_NS && !std.tasks.scope_cancelled() {
+    while answers.len() < ids.len() && std.sys.Clock.now() - started < ASK_LIMIT_NS && !std.tasks.scope_cancelled() {
         let .Some(message) = next_message(mut child, mut reader)? else { continue }
+        if is_question(message) { return [message] }
+        if ids.contains(number_at(message, "id")) { answers.push(message) }
+    }
+    answers
+}
+
+/// What the program answered to one of these questions, or what is wrong.
+priv fn codex_answer(answers: Vec<std.json.Value>, id: u64, method: str) -> Result<std.json.Value, str> {
+    for message in answers {
         if is_question(message) { return .Err("it asks for something before the talk began") }
         if number_at(message, "id") != id { continue }
         if message.get_view("result") is .Some(result) { return .Ok(result.to_owned()) }
         return .Err(if message.get_view("error") is .Some(error) { short_text(text_at(error, "message"), SHOWN_STEP_BYTES) } else { "no result" })
     }
     .Err("no answer to $method")
+}
+
+/// Asks the program and waits for the answer, or says what is wrong.
+priv fn ask_codex(mut child: std.sys.IoChild, mut reader: Reader, id: u64, method: str, params: str) -> Result<std.json.Value, str> needs { std.sys.Clock } fails { std.sys.IoError } {
+    tell_codex(mut child, id, method, params)?
+    codex_answer(hear_codex(mut child, mut reader, [id])?, id, method)
 }
 
 /// Starts the program. As with the other one, a silent one is started again once.
@@ -118,16 +133,21 @@ priv fn rehearse(codex: Codex, command: std.sys.Command, listener: std.os.Fd, bo
     let reader = Reader { bytes: std.bytes.Bytes.new(), seen: 0 }
     let child = start_codex(command, mut reader)?
     let looked: Result<Option<Ending>, std.sys.IoError> = try {
-        if codex.stand_in is .None && plan_forbids(mut child, mut reader, bot)? is .Some(early) { .Some(early) } else {
-            match ask_codex(mut child, mut reader, 10, "thread/start", thread_params(codex, REHEARSAL, model, system, ",\"ephemeral\":true"))? {
-                .Err(wrong) => .Some(ending("wall", "Codex was not started: $wrong.", 0))
-                .Ok(begun) => {
-                    tell_codex(mut child, 11, "turn/start", turn_params(thread_of(begun), REHEARSED_WORDS))?
-                    let wrong = if hear_rehearsal(listener)? is .Some(request) { wrong_with_rehearsal(request, system, codex.person) } else { Option.Some("it does not show what it would send") }
-                    if wrong is .Some(reason) { .Some(ending("wall", "Codex was not started: $reason.", 0)) } else { .None }
-                }
+        let begun = ask_codex(mut child, mut reader, 10, "thread/start", thread_params(codex, REHEARSAL, model, system, ",\"ephemeral\":true"))?
+        // The service takes a second or two to say how the plan stands, and the rehearsal goes on meanwhile.
+        if codex.stand_in is .None {
+            tell_codex(mut child, 2, "account/read", "{}")?
+            tell_codex(mut child, 3, "account/rateLimits/read", "null")?
+        }
+        let rehearsed: Option<Ending> = match begun {
+            .Err(wrong) => .Some(ending("wall", "Codex was not started: $wrong.", 0))
+            .Ok(thread) => {
+                tell_codex(mut child, 11, "turn/start", turn_params(thread_of(thread), REHEARSED_WORDS))?
+                let wrong = if hear_rehearsal(listener)? is .Some(request) { wrong_with_rehearsal(request, system, codex.person) } else { Option.Some("it does not show what it would send") }
+                if wrong is .Some(reason) { .Some(ending("wall", "Codex was not started: $reason.", 0)) } else { .None }
             }
         }
+        if codex.stand_in is .None && plan_forbids(hear_codex(mut child, mut reader, [2, 3])?, bot)? is .Some(early) { .Some(early) } else { rehearsed }
     }
     std.sys.IoChild.abort(move child)
     match looked {
@@ -137,13 +157,13 @@ priv fn rehearse(codex: Codex, command: std.sys.Command, listener: std.os.Fd, bo
 }
 
 /// Why no run begins on the plan now, or none.
-priv fn plan_forbids(mut child: std.sys.IoChild, mut reader: Reader, bot: Bot) -> Option<Ending> needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
-    let .Ok(who) = ask_codex(mut child, mut reader, 2, "account/read", "{}")? else { return .Some(ending("codex-signed-out", NOT_SIGNED_IN, 0)) }
+priv fn plan_forbids(answers: Vec<std.json.Value>, bot: Bot) -> Option<Ending> needs { std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+    let .Ok(who) = codex_answer(answers, 2, "account/read") else { return .Some(ending("codex-signed-out", NOT_SIGNED_IN, 0)) }
     // An API key in place of the plan would cost money.
     let is_plan = who.get_view("account") is .Some(account) && text_at(account, "type") == "chatgpt"
     if !is_plan { return .Some(ending("codex-signed-out", NOT_SIGNED_IN, 0)) }
     let unknown = ending("limit", "Codex does not say how much of the plan is left, so the bot waits.", 0)
-    let .Ok(limits) = ask_codex(mut child, mut reader, 3, "account/rateLimits/read", "null")? else { return .Some(unknown) }
+    let .Ok(limits) = codex_answer(answers, 3, "account/rateLimits/read") else { return .Some(unknown) }
     let .Some(windows) = codex_windows(limits) else { return .Some(unknown) }
     let parts = ["${window.name} ${window.used.round().to_i64()} ${window.resets}" for window in windows]
     record(bot.folder, "plan", [("windows", std.text.join(parts, "\n"))])?
@@ -269,7 +289,9 @@ priv fn follow_codex(mut child: std.sys.IoChild, mut reader: Reader, thread: str
 
 /// Does one piece of work with Codex. `left` is what it may still be worth today.
 priv fn do_codex_work(unready: Codex, bot: Bot, work: Work, model: str, price: u64, left: u64, talk: std.sync.Mutex<Talk>, till: std.sync.Mutex<bool>, mut meter: Meter) -> Ending needs { std.sys.Process, std.sys.Clock, std.sys.Fs, std.sys.Net, std.sys.Poll } fails { Problem } {
-    let codex = ready_codex(unready)?
+    let signed = std.sync.Mutex.with(talk) { mut now => now.signed.clone() }
+    let codex = ready_codex(unready, mut signed)?
+    std.sync.Mutex.with(talk) { mut now => now.signed = signed.clone() }
     let there: Option<bool> = try std.sys.Fs.exists(login_of(codex))
     if codex.stand_in is .None && there != .Some(true) { return ending("codex-signed-out", NOT_SIGNED_IN, 0) }
     let .Some(features) = features_in(codex_prints(codex, ["features", "list"])?) else { return ending("wall", "Codex was not started: it does not say which features it has.", 0) }

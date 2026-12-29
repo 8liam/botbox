@@ -24,6 +24,8 @@ pub enum Denial {
     Name
     /// Nobody opened it.
     Site
+    /// The tunnel is open, and the program greets another site in it, or none.
+    Greeting
     /// The log could not be written. What cannot be told later does not happen.
     Log
     /// No such name, or it leads to an address that is not public.
@@ -38,6 +40,7 @@ pub fn Denial.reason(denial: Denial) -> str {
         .Request(.Port { port }) => "port $port is closed"
         .Name => "not a public name"
         .Site => "not an open site"
+        .Greeting => "the tunnel was for another site"
         .Log => "the log is not writable"
         .Address => "no public address"
         .Silent => "no answer"
@@ -47,7 +50,7 @@ pub fn Denial.reason(denial: Denial) -> str {
 /// What the program in the machine hears.
 priv fn Denial.answer(denial: Denial) -> str {
     match denial {
-        .Request(_) | .Name | .Site | .Log | .Address => REFUSED_ANSWER
+        .Request(_) | .Name | .Site | .Greeting | .Log | .Address => REFUSED_ANSWER
         .Silent => SILENT_ANSWER
     }
 }
@@ -91,8 +94,19 @@ priv fn head_end(bytes: std.bytes.Bytes, seen: u64) -> Option<u64> {
     .Some(from + length)
 }
 
-/// Reads up to the end of the head into `bytes` and answers where it ends. What came after it stays.
-priv fn read_head(client: std.os.Fd, mut poller: std.sys.Poller, mut bytes: std.bytes.Bytes, limit_ns: u64) -> Option<u64>
+/// What a reader waits for: the end of a request's head, or the first words in a tunnel.
+@derive(Copy, Eq)
+priv enum Until { Head, Greeting }
+
+priv fn end_of(until: Until, bytes: std.bytes.Bytes, seen: u64) -> Option<u64> {
+    match until {
+        .Head => head_end(bytes, seen)
+        .Greeting => if greeting_in(bytes.view_of()) is .Short { .None } else { .Some(bytes.len()) }
+    }
+}
+
+/// Reads up to the end into `bytes` and answers where it is. What came after it stays.
+priv fn read_until(client: std.os.Fd, mut poller: std.sys.Poller, mut bytes: std.bytes.Bytes, limit_ns: u64, until: Until) -> Option<u64>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Poll.register_fd(mut poller, client.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
     let events: Vec<std.sys.PollEvent> = []
@@ -103,7 +117,7 @@ priv fn read_head(client: std.os.Fd, mut poller: std.sys.Poller, mut bytes: std.
         match got {
             .Ok(count) => {
                 if count == 0 { return .None }
-                let end = head_end(bytes, before)
+                let end = end_of(until, bytes, before)
                 if end is .Some(length) { return .Some(length) }
                 if bytes.len() > MAX_HEAD_BYTES { return .None }
             }
@@ -117,9 +131,11 @@ priv fn read_head(client: std.os.Fd, mut poller: std.sys.Poller, mut bytes: std.
     .None
 }
 
-priv fn head_of(client: std.os.Fd, mut bytes: std.bytes.Bytes, limit_ns: u64) -> Option<u64> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+priv fn head_of(client: std.os.Fd, mut bytes: std.bytes.Bytes, limit_ns: u64) -> Option<u64> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } { wait_until(client, mut bytes, limit_ns, .Head)? }
+
+priv fn wait_until(client: std.os.Fd, mut bytes: std.bytes.Bytes, limit_ns: u64, until: Until) -> Option<u64> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     let poller = std.sys.Poll.open()?
-    let read: Result<Option<u64>, std.sys.IoError> = try read_head(client, mut poller, mut bytes, limit_ns)
+    let read: Result<Option<u64>, std.sys.IoError> = try read_until(client, mut poller, mut bytes, limit_ns, until)
     std.sys.Poll.close(mut poller)?
     match read {
         .Ok(length) => length
@@ -167,14 +183,23 @@ priv fn connect_site(wanted: Wanted, gate: Gate) -> std.os.Fd needs { std.sys.Dn
 }
 
 /// Tells the program that its tunnel is open, or gives the site the request, and copies from there.
-priv fn join_site(client: std.os.Fd, site: std.os.Fd, wanted: Wanted, rest: [u8], waiting: std.sync.Channel<std.os.Fd>)
+/// False when the program greets another site in the tunnel. That one hears nothing.
+priv fn join_site(client: std.os.Fd, site: std.os.Fd, wanted: Wanted, rest: [u8], waiting: std.sync.Channel<std.os.Fd>) -> bool
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(site, true)?
-    if wanted.opening.is_empty() { std.sys.Net.send(client, OPEN_ANSWER)? }
     let opening = std.bytes.Bytes.new()
     opening.push_str(wanted.opening)
     opening.push_bytes(rest)
+    if wanted.opening.is_empty() {
+        std.sys.Net.send(client, OPEN_ANSWER)?
+        // The ports of a check have plain listeners behind them.
+        if wanted.port == WEB_PORT {
+            if greeting_in(opening.view_of()) is .Short && wait_until(client, mut opening, GREETING_LIMIT_NS, .Greeting)? is .None { return true }
+            if !greets(greeting_in(opening.view_of()), wanted.host) { return false }
+        }
+    }
     relay(client, site, move opening, waiting, Patience {})?
+    true
 }
 
 priv fn read_request(bytes: std.bytes.Bytes, length: u64, trial: Vec<u16>) -> Wanted fails { Denial } {
@@ -204,7 +229,7 @@ priv fn serve_client(client: std.os.Fd, gate: Gate, waiting: std.sync.Channel<st
     match move connected {
         .Ok(site) => {
             defer std.sys.Net.close_quiet(move site)
-            join_site(client, site, wanted, bytes.view_range(length, bytes.len()), waiting)?
+            if !join_site(client, site, wanted, bytes.view_range(length, bytes.len()), waiting)? { note(gate.folder, "refused ${wanted.host}:${wanted.port}, ${Denial.Greeting.reason()}")? }
         }
         .Err(denial) => {
             std.sys.Net.send(client, denial.answer())?

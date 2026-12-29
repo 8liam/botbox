@@ -9,7 +9,10 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let wide = layout.paper_w
     botbox.widgets.at(mut v, "talk-place", 0.0, TOPBAR, wide, layout.chat_h) { mut v =>
         v.stack("talk", ui.Box { w: .Fixed(wide), h: .Fixed(layout.chat_h) }) { mut v =>
-            if app.rows.is_empty() {
+            if app.rows.is_empty() && !app.is_read() {
+                // For a moment, until its files were read. Saying that it is empty would be wrong.
+                v.spacer("unread", .Fixed(wide), .Fill)
+            } else if app.rows.is_empty() {
                 v.col("empty", ui.Box { w: .Fixed(wide), h: .Fill, pad: ui.Insets { left: layout.chat_x, top: 0.0, right: layout.paper_w - layout.chat_x - layout.chat_w, bottom: 0.0 } }) { mut v =>
                     botbox.widgets.empty_state(mut v, kit, "words", .Bot, EMPTY_TITLE, if group is .Some(_) { GROUP_EMPTY_DETAIL } else { EMPTY_DETAIL }, { mut v => v.spacer("none", .Fixed(0.0), .Fixed(0.0)) })
                 }
@@ -55,7 +58,7 @@ priv fn draw_bar(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<
     let kit = app.kit
     v.row("bar", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(TOPBAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: PAPER_PAD, top: 0.0, right: PAPER_PAD / 2.0, bottom: 0.0 } }) { mut v =>
         botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), bot.now.phase.is_awake() || bot.asks(), CHARACTER)
-        let room = layout.paper_w - 1.5 * PAPER_PAD - CHARACTER - BAR_BUTTONS
+        let room = if app.finding is .Some(_) { layout.paper_w - PAPER_PAD - CHARACTER - botbox.theme.GAP_2 - botbox.widgets.find_room(layout.paper_w) } else { layout.paper_w - 1.5 * PAPER_PAD - CHARACTER - BAR_BUTTONS }
         let name = v.measure_text(bot.name, kit.theme.font(.Body, .Semibold))
         botbox.widgets.line(mut v, kit, "name", bot.name, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, JOB_MIN) })
         if room - name > JOB_MIN { botbox.widgets.line(mut v, kit, "job", bot.job.replace("\n", " "), botbox.widgets.Line { color: kit.colors().dim, max_w: room - name - botbox.theme.GAP_2 }) }
@@ -96,7 +99,8 @@ priv fn draw_box(app: App, name: str, working: bool, model: Option<str>, layout:
         v.row("under", ui.Box { h: .Fixed(BOX_BAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: BOX_PAD_X, top: 0.0, right: BOX_BAR_PAD, bottom: 0.0 } }) { mut v =>
             if model is .Some(one) {
                 let hot = app.can_choose_model() && (app.choosing || v.hover_within(v.scope_id().child("model")))
-                v.row("model", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
+                let ring = botbox.widgets.ring(mut v, v.scope_id().child("model"))
+                v.row("model", ui.Box { style: ring, w: .Hug, h: .Fill, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
                     if app.can_choose_model() { v.on_click(.Models) }
                     botbox.icons.mark(mut v, "mark", kit.marks, if is_gpt(one) { .OpenAi } else { .Claude }, botbox.theme.ICON)
                     botbox.widgets.line(mut v, kit, "name", model_name(one), botbox.widgets.Line { text: .Small, color: if hot { colors.ink } else { colors.dim } })
@@ -182,7 +186,7 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
         }
         .Unsent(_) => draw_person(laid.pages[0], if app.group() is .Some(_) { GROUP_QUEUED } else { QUEUED }, kit, mut v)
         .Step { bot, browser, step } => draw_step(app, bot, browser, step, laid, width, mut v)
-        .Doing { phase, since, name, .. } => draw_doing(app, phase, since, name, laid.pages[0], width, mut v)
+        .Doing { phase, since, ahead, name, .. } => draw_doing(app, phase, since, ahead, name, laid.pages[0], width, mut v)
         .Head { bot, name } => draw_head(app, bot, name, mut v)
         .Earlier => v.row("earlier", ui.Box { h: .Hug, justify: .Center }) { mut v =>
             botbox.widgets.button(mut v, kit, "show", botbox.widgets.Button { label: SHOW_EARLIER, kind: .Ghost }, .Earlier)
@@ -193,7 +197,7 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
 
 /// `waits` says what the message waits for, and is empty when it does not.
 priv fn draw_person(page: botbox.prose.Page, waits: str, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().bubble), pad: ui.Insets.xy(BUBBLE_PAD, BUBBLE_PAD_Y), opacity: if waits != "" { 0.6 } else { 1.0 } })
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().bubble), pad: ui.Insets.xy(BUBBLE_PAD, BUBBLE_PAD_Y), opacity: if waits != "" { WAITS_OPACITY } else { 1.0 } })
     let bubble = bubble_width(page)
     v.row("person", ui.Box { h: .Hug, justify: .End, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
         if waits != "" {
@@ -211,7 +215,8 @@ priv fn draw_person(page: botbox.prose.Page, waits: str, kit: botbox.widgets.Kit
 priv fn draw_fold(is_folded: bool, index: u64, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
     v.row("fold", ui.Box { h: .Fixed(DEED), justify: .End, align: .Center }) { mut v =>
         let ink = if v.hover_within(v.scope_id().child("all")) { kit.colors().ink } else { kit.colors().dim }
-        v.row("all", ui.Box { w: .Hug, h: .Fill, gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
+        let ring = botbox.widgets.ring(mut v, v.scope_id().child("all"))
+        v.row("all", ui.Box { style: ring, w: .Hug, h: .Fill, gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
             v.on_click(.Unfold { key: deeds_key(index) })
             botbox.widgets.line(mut v, kit, "words", if is_folded { SHOW_ALL } else { SHOW_LESS }, botbox.widgets.Line { text: .Small, color: ink })
             botbox.icons.icon(mut v, "arrow", if is_folded { .ChevronRight } else { .ChevronDown }, botbox.theme.ICON_SMALL, ink)
@@ -226,6 +231,8 @@ fn deed_words(tool: str, running: bool) -> (str, botbox.icons.Icon) {
         "browser_navigate_back" => ("Went back", "Going back", .Globe)
         "browser_snapshot" => ("Read the page", "Reading the page", .Eye)
         "browser_find" => ("Looked for", "Looking for", .Search)
+        "browser_read_pages" => ("Read several pages", "Reading several pages", .Globe)
+        "browser_search_sites" => ("Searched sites for", "Searching sites for", .Search)
         "browser_evaluate" => ("Read from the page", "Reading from the page", .ListTree)
         "browser_click" => ("Pressed", "Pressing", .Target)
         "browser_type" | "browser_fill_form" => ("Typed", "Typing", .Keyboard)
@@ -253,7 +260,8 @@ priv fn draw_deeds(app: App, deeds: Vec<botbox.bots.Deed>, index: u64, laid: Lai
     v.col("deeds", ui.Box { h: .Hug }) { mut v =>
         if deeds.len() > DEEDS_SHOWN {
             let ink = if v.hover_within(v.scope_id().child("all")) { colors.ink } else { colors.dim }
-            v.row("all", ui.Box { h: .Fixed(DEED), gap: botbox.theme.GAP_1, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+            let ring = botbox.widgets.ring(mut v, v.scope_id().child("all"))
+            v.row("all", ui.Box { style: ring, h: .Fixed(DEED), gap: botbox.theme.GAP_1, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
                 v.on_click(.Unfold { key: deeds_key(index) })
                 botbox.widgets.line(mut v, kit, "words", if first > 0 { if first == 1 { "1 more step" } else { "$first more steps" } } else { "${deeds.len()} steps" }, botbox.widgets.Line { color: ink })
                 botbox.icons.icon(mut v, "arrow", if first > 0 { .ChevronRight } else { .ChevronDown }, botbox.theme.ICON_SMALL, ink)
@@ -267,7 +275,8 @@ priv fn draw_deeds(app: App, deeds: Vec<botbox.bots.Deed>, index: u64, laid: Lai
             let (name, icon) = deed_words(deed.tool, running)
             v.col("deed-$at", ui.Box { h: .Hug }) { mut v =>
                 let hovered = v.hover_within(v.scope_id().child("line"))
-                v.row("line", ui.Box { h: .Fixed(DEED), gap: botbox.theme.GAP_2, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+                let ring = botbox.widgets.ring(mut v, v.scope_id().child("line"))
+                v.row("line", ui.Box { style: ring, h: .Fixed(DEED), gap: botbox.theme.GAP_2, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
                     v.on_click(.Unfold { key: deed_key(index, deed.id) })
                     if running { botbox.icons.spinning_icon(mut v, "icon", .Loader, botbox.theme.ICON, colors.icon) } else { botbox.icons.icon(mut v, "icon", icon, botbox.theme.ICON, colors.icon) }
                     botbox.widgets.line(mut v, kit, "name", name, botbox.widgets.Line { color: if hovered || open { colors.ink } else { colors.soft } })
@@ -320,13 +329,13 @@ priv fn draw_ended(kit: botbox.widgets.Kit, why: str, page: botbox.prose.Page, w
     }
 }
 
-priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, name: str, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
+priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, ahead: u64, name: str, page: botbox.prose.Page, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
     let group: Option<botbox.bots.Group> = if app.bot() is .Some(bot) { app.group_at_work(bot.id) } else { .None }
-    let words = if name != "" { doing_words(phase, name) } else if phase == .Working && group is .Some(one) { "At work in \"${botbox.bots.plain(one.name)}\"" } else { match phase {
+    let words = if name != "" { "${doing_words(phase, name)}${if phase == .Waiting { line_words(since, ahead, app.wall_ns) } else { "" }}" } else if phase == .Working && group is .Some(one) { "At work in \"${botbox.bots.plain(one.name)}\"" } else { match phase {
         .Making => MAKING
-        .Waiting => NO_ROOM
+        .Waiting => "$WAITING${line_words(since, ahead, app.wall_ns)}"
         .Starting => STARTING
         .Failed => "Its computer did not start. The next try comes by itself."
         _ => if since > 0 { "$WORKING for ${took(since, app.wall_ns)}" } else { WORKING }
@@ -348,10 +357,15 @@ priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, name: str, pa
     }
 }
 
+/// How long a bot has waited for its computer, and who gets one before it.
+fn line_words(since: i64, ahead: u64, now: i64) -> str {
+    "${if since > 0 { " for ${took(since, now)}" } else { "" }}, ${if ahead == 0 { "next in line" } else { "$ahead before it" }}"
+}
+
 /// The same in a group, where it needs a name.
 fn doing_words(phase: botbox.bots.Phase, name: str) -> str {
     match phase {
-        .Waiting => "$name starts as soon as another bot is done"
+        .Waiting => "$name waits for room"
         .Starting => "$name is starting its computer"
         .Ready => "$name finishes something else first"
         _ => "$name is working"

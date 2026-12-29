@@ -36,3 +36,8 @@ pub fn Theme.line_height(theme: Theme, text: Text) -> f32 {
 pub fn Theme.text(theme: Theme, text: Text, color: ui.Color, weight: Weight = .Regular) -> ui.Style {
     ui.Style { font: theme.font(text, weight), color: .Some(color) }
 }
+
+/// The style of text that wraps. Its rows are as high as those of single lines beside it.
+pub fn Theme.paragraph(theme: Theme, text: Text, color: ui.Color, weight: Weight = .Regular) -> ui.Style {
+    ui.Style { font: ui.Font { line_height: theme.line_height(text), trim_line_height: false, ..theme.font(text, weight) }, color: .Some(color) }
+}

@@ -13,7 +13,7 @@ enum Row {
     /// A step that waits for a yes or no, of which bot, and in which browser.
     Step { bot: str, browser: str, step: botbox.bots.Step }
     /// What the bot is doing now. In a group with its name.
-    Doing { phase: botbox.bots.Phase, note: str, since: i64, name: str }
+    Doing { phase: botbox.bots.Phase, note: str, since: i64, ahead: u64, name: str }
     /// In a group: who speaks from here on.
     Head { bot: str, name: str }
     /// In a group: a site asks for a person.
@@ -102,18 +102,21 @@ priv fn App.look_at_steps(mut app: App) {
 /// A part behind a gap does not count.
 fn seen_down_to(before: f32, first: f32, last: f32) -> f32 { if last > before && first <= before + 1.0 { last } else { before } }
 
+/// The parts are those of the talk on the screen.
+fn App.is_read(app: App) -> bool { app.seen.talk_of == app.open && app.seen.old == app.old }
+
 priv fn App.wanted_rows(app: App) -> Vec<Row> {
     if app.group() is .Some(group) { return app.group_rows(group) }
     let rows: Vec<Row> = []
     let .Some(bot) = app.bot() else { return rows }
     if app.seen.from > 0 { rows.push(.Earlier) }
-    if app.seen.talk_of == app.open && app.seen.old == app.old { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index, again: app.words_again(index) }) } }
+    if app.is_read() { for index in 0..app.seen.parts.len() { rows.push(.Said { part: app.seen.parts[index].clone(), index, again: app.words_again(index) }) } }
     if app.old != "" { return rows }
     for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
     for browser in bot.now.browsers { if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) } }
     // While the person is asked, the bot does nothing.
     let doing = bot.now.phase is .Making | .Starting | .Waiting | .Failed || bot.now.phase == .Working && !bot.asks()
-    if doing { rows.push(.Doing { phase: bot.now.phase, note: bot.now.note.clone(), since: app.since(bot), name: "" }) }
+    if doing { rows.push(.Doing { phase: bot.now.phase, note: bot.now.note.clone(), since: if bot.now.phase == .Waiting { bot.now.since } else { app.since(bot) }, ahead: bot.now.ahead, name: "" }) }
     rows
 }
 
@@ -255,7 +258,7 @@ priv fn lay_step(step: botbox.bots.Step, theme: botbox.theme.Theme, width: f32) 
     for (name, value) in shown_fields(step) {
         // Both in full: whoever says yes has to have seen all of it.
         pages.push(botbox.prose.plain_page(botbox.bots.plain(name), theme, .Body, FIELD_NAME - FIELD_GAP, .Dim))
-        pages.push(botbox.prose.plain_page(if value == "" { "empty" } else { botbox.bots.plain(value) }, theme, .Body, inner - FIELD_NAME - 2.0 * ANSWER_PAD, if value == "" { .Faint } else { .Strong }))
+        pages.push(botbox.prose.plain_page(if value == "" { "empty" } else { botbox.bots.plain(value) }, theme, .Body, inner - FIELD_NAME - 2.0 * ANSWER_PAD, if value == "" { .Dim } else { .Strong }))
     }
     let height = 2.0 * STEP_PAD + theme.line_height(.Body) + STEP_GAP + pages[0].height + STEP_GAP + fields_height(pages, step) + STEP_FOOTER + 2.0
     (pages, height + PART_GAP)

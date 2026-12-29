@@ -282,13 +282,13 @@ pub fn codex_worth(price: u64, before: CodexUse, now: CodexUse) -> u64 {
     fresh * CODEX_PRICES[price].input + kept * CODEX_PRICES[price].input * 5 / 4 + cached * CODEX_PRICES[price].cache_read + since(now.output, before.output) * CODEX_PRICES[price].output
 }
 
-pub fn find_codex(person: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } { find_signed(person, CODEX_PLACES.to_vec(), CODEX_SIGNATURE, "Codex as OpenAI signed it")? }
+pub fn find_codex(person: str, mut signed: Vec<str>) -> str needs { std.sys.Fs, std.sys.Process } fails { Problem } { find_signed(person, CODEX_PLACES.to_vec(), CODEX_SIGNATURE, "Codex as OpenAI signed it", mut signed)? }
 
 /// Finds the program and makes its home, with a link to the person's sign-in. botbox never reads it.
-pub fn ready_codex(codex: Codex) -> Codex needs { std.sys.Fs, std.sys.Process } fails { Problem } {
+pub fn ready_codex(codex: Codex, mut signed: Vec<str>) -> Codex needs { std.sys.Fs, std.sys.Process } fails { Problem } {
     let login = login_of(codex)
     if !is_safe_path(login) { fail Problem { text: "your home folder has a character that the sandbox cannot take" } }
-    let program = find_codex(codex.person)?
+    let program = find_codex(codex.person, mut signed)?
     try { for part in ["work", "tmp"] { std.sys.Fs.make_dir_all("${codex.home}/$part")? } } catch { error => fail problem_of("the home folder of Codex", error) }
     do_here(["/bin/chmod", "700", codex.home.clone()])?
     if codex.stand_in is .None { do_here(["/bin/ln", "-sfn", login, "${codex.home}/$CODEX_LOGIN_LINK"])? }

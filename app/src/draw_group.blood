@@ -112,7 +112,8 @@ fn draw_members(app: App, group: botbox.bots.Group, layout: Layout, mut v: ui.Vi
 
 priv fn state_in(app: App, group: botbox.bots.Group, bot: botbox.bots.Bot) -> (str, botbox.widgets.Tone) {
     if bot.asks() { return (NEEDS_INPUT, .Info) }
-    if group.turn is .Some(turn) && turn.bot == bot.id && app.is_on(turn) { return (WORKING, .Quiet) }
+    if app.turns_on(group).any({ turn => turn.bot == bot.id }) { return (WORKING, .Quiet) }
+    if group.next.contains(bot.id) { return (NEXT, .Quiet) }
     state_of(bot.now.phase)
 }
 

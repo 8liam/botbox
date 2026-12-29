@@ -34,12 +34,15 @@ pub fn find_bar<Msg>(
     v.scope(key, |move event: FindEvent| -> Msg { send(move event) }) { mut v => draw_find_bar(mut v, kit, width, field, look) }
 }
 
+/// What a [[find_bar]] takes away at the right end of a part of this width, with the gaps around it.
+pub fn find_room(width: f32) -> f32 { std.num.min(FIND_WIDTH + 2.0 * botbox.theme.GAP_3, width) }
+
 /// The text field of a [[find_bar]], for the keyboard. `bar` is the id of the bar.
 pub fn find_input(bar: ui.Id) -> ui.Id { bar.child("place").child("bar").child("field").child("input") }
 
 priv fn draw_find_bar(mut v: ui.View<FindEvent>, kit: Kit, width: f32, field: botbox.input.Field, look: FindLook) {
     let colors = kit.colors()
-    let wide = std.num.min(FIND_WIDTH, width - 2.0 * botbox.theme.GAP_3)
+    let wide = find_room(width) - 2.0 * botbox.theme.GAP_3
     at(mut v, "place", width - wide - botbox.theme.GAP_3, 0.0, wide, FIND_HEIGHT) { mut v =>
         let style = v.style(panel_style(kit, botbox.theme.RADIUS, 0.0))
         v.row("bar", ui.Box { style, w: .Fixed(wide), h: .Fixed(FIND_HEIGHT), gap: botbox.theme.GAP_1, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>

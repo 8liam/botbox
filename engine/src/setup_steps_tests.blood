@@ -37,7 +37,13 @@ test "the percent never goes back and never reaches the next step early" {
 test "a full disk is said before anything else" {
     let progress = Progress { step: .Programs }
     hear_line(mut progress, "Host storage limit. Pause work.")
-    assert broken_text(progress) == "the disk ran full"
+    assert broken_text(progress).starts_with("the disk ran full.")
+}
+
+test "every step that breaks off says what to do" {
+    for step in [SetupStep.Check, SetupStep.Code, SetupStep.Tools, SetupStep.System, SetupStep.Start, SetupStep.Programs, SetupStep.Tests, SetupStep.Browser, SetupStep.Finish] {
+        assert broken_text(Progress { step }).contains("the setup again")
+    }
 }
 
 test "only a known stage of this commit goes on" {
@@ -49,7 +55,7 @@ test "the free room is read from df" {
     assert free_in("Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk1s1   999999792 648339376 351455944    65%    /Volumes/a b\n") == .Some(359_890_886_656)
     for text in ["", "one line", "a\nb c d"] { assert free_in(text) is .None }
     assert room_problem(SETUP_BYTES, SETUP_BYTES) is .None
-    assert room_problem(SETUP_BYTES - 1, SETUP_BYTES) == .Some("the disk needs 49 GB free to begin, and it has 48 GB")
+    assert room_problem(SETUP_BYTES - 1, SETUP_BYTES) == .Some("the disk needs 49 GB free to begin, and it has 48 GB. Empty the Trash or move large files to another disk")
 }
 
 test "a version is read by its first number" {

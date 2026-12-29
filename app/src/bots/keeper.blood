@@ -21,6 +21,10 @@ priv struct Kept {
     note: str = ""
     /// The room of a group that it works in, as the engine calls it.
     room: str = ""
+    /// When its machine was started last, or 0.
+    born: u64 = 0
+    /// Since when it waits for a machine, on the clock of the wall, or 0.
+    waits_since: i64 = 0
     /// What the file says now.
     told: str = ""
 }
@@ -36,8 +40,9 @@ priv const START_SCRIPT: str = "set -m; BOTBOX_HOME=\"$1\" /usr/bin/nohup \"$0\"
 /// the log, where the engine says what went wrong.
 priv const ERASE_SCRIPT: str = "BOTBOX_HOME=\"$1\" exec \"$0\" erase </dev/null >>\"$2\" 2>&1"
 priv const REST_SCRIPT: str = "set -m; BOTBOX_HOME=\"$1\" /usr/bin/nohup \"$0\" down >/dev/null 2>&1 </dev/null &"
-/// `$1` is the prepared machine, `$2` the new folder, `$3` and `$4` its ports, `$5` where the word goes.
-priv const MAKE_SCRIPT: str = "set -m; (BOTBOX_HOME=\"$1\" /usr/bin/nohup \"$0\" new \"$2\" \"$1\" \"$3\" \"$4\" >\"$5/log.txt\" 2>&1; echo $? >\"$5/done.txt\") </dev/null >/dev/null 2>&1 &"
+/// `$1` is the prepared machine, `$2` the new folder, `$3` and `$4` its ports, `$5` where the word goes. The
+/// lock there tells a later keeper that somebody still makes it.
+priv const MAKE_SCRIPT: str = "set -m; (BOTBOX_HOME=\"$1\" /usr/bin/nohup /usr/bin/lockf -k -t 0 \"$5/lock\" \"$0\" new \"$2\" \"$1\" \"$3\" \"$4\" >\"$5/log.txt\" 2>&1; echo $? >\"$5/done.txt\") </dev/null >/dev/null 2>&1 &"
 priv const KEEPER_SCRIPT: str = "set -m; /usr/bin/nohup \"$0\" keeper >\"$1/keeper.log\" 2>&1 </dev/null &"
 
 /// `$0` is the bundle. macOS needs a moment after the end, or it believes that the app still runs.
@@ -94,8 +99,9 @@ pub fn keep(home: Home) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.P
     let build = build_of(home)
     sweep(home)
     let kept: Vec<Kept> = []
+    let room = Room {}
     while build_of(home) == build {
-        keep_turn(home, mut kept)
+        keep_turn(home, mut kept, mut room)
         std.sys.Clock.sleep(std.time.millis(KEEPER_PAUSE_MS))
     }
 }
@@ -115,10 +121,14 @@ priv fn sweep(home: Home) needs { std.sys.Fs } {
         let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(parent)
         for entry in found ?? [] { if entry.name.starts_with(TRASH_SIGN) { let _: Option<()> = try std.sys.Fs.remove_tree("$parent/${entry.name}") } }
     }
+    let places: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list("${home.folder}/$MAKING_FOLDER")
+    for entry in places ?? [] { if entry.name.starts_with(TRASH_SIGN) { empty_out(home, entry.name[TRASH_SIGN.len()..].clone()) } }
 }
 
-priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
-    let making = make_bots(home) + tend_setup(home)
+priv fn keep_turn(home: Home, mut kept: Vec<Kept>, mut room: Room) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
+    // Making a bot takes a machine too, and it waits for its place like the others.
+    let making = make_bots(home, room.looked > 0 && room.running < room.most)
+    let busy = making.machines + tend_setup(home)
     let now = std.sys.Clock.now()
     let known: Vec<Kept> = []
     for id in names_in("${home.folder}/$GROUPS_FOLDER") { if !is_there("${home.group(id)}/$GONE_FILE") { send_due(home.group(id)) } }
@@ -127,7 +137,7 @@ priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.N
         if !is_there("${home.bot(id)}/$PLACES_FILE") { continue }
         if !is_there("${home.bot(id)}/$GONE_FILE") { send_due(home.bot(id)) }
         let before = kept.find({ one => one.id == id })
-        known.push(if before is .Some(one) { one.clone() } else { Kept { id: id.clone(), quiet_since: now } })
+        known.push(if before is .Some(one) { one.clone() } else { Kept { id: id.clone(), quiet_since: now, waits_since: now_in(word_in("${home.bot(id)}/$NOW_FILE")).since } })
     }
     kept = known
     let facts: Vec<Facts> = []
@@ -138,18 +148,52 @@ priv fn keep_turn(home: Home, mut kept: Vec<Kept>) needs { std.sys.Fs, std.sys.N
         browsers.push(open)
     }
     let stands = [Stand { id: kept[at].id.clone(), facts: facts[at], note: kept[at].note.clone() } for at in 0..kept.len()]
-    let (turns, next) = tend_groups(home, stands)
+    let wanted = tend_groups(home, stands)
     for at in 0..kept.len() {
-        facts[at].soon = next.contains(kept[at].id)
-        if !turns.contains(kept[at].id) { continue }
-        facts[at].due = true
-        kept[at].quiet_since = now
+        facts[at].soon = wanted.soon.contains(kept[at].id)
+        if wanted.due.contains(kept[at].id) {
+            facts[at].due = true
+            kept[at].quiet_since = now
+        } else if wanted.done.contains(kept[at].id) {
+            // Nobody writes to it next, so it makes room at once when another one waits.
+            kept[at].quiet_since = now.saturating_sub(YIELD_AFTER_NS)
+            facts[at].idle_ns = YIELD_AFTER_NS
+        }
     }
-    let moves = moves_for(facts, making, MOST_AWAKE)
+    line_up(mut kept, mut facts, wanted.due)
+    let running = busy + facts.filter({ one => one.awake }).len()
+    let young = kept.filter({ one => one.born > 0 && now - one.born < YOUNG_NS }).len()
+    room.look(running, young, facts.any({ one => !one.awake && (one.due || one.soon) }), now)
+    room.running = running
+    // A place that something waits for is kept free.
+    let moves = moves_for(facts, busy + if making.waits { 1 } else { 0 }, room.most)
+    let why = why_no_room(running, room.most)
     for at in 0..kept.len() {
         take_move(home, mut kept[at], moves[at], now)
-        tell(home, mut kept[at], facts[at], moves[at], browsers[at])
+        tell(home, mut kept[at], facts[at], moves[at], browsers[at], why)
     }
+}
+
+/// Whoever waits longest for a machine gets the next one. Of those that began at the same time, the
+/// members of a group come in its order.
+priv fn line_up(mut kept: Vec<Kept>, mut facts: Vec<Facts>, first: Vec<str>) needs { std.sys.Clock } {
+    let now = std.sys.Clock.wall().ns
+    let line: Vec<(i64, u64, u64)> = []
+    for at in 0..kept.len() {
+        let waits = facts[at].due && !facts[at].awake && !facts[at].told_to_rest && !facts[at].held_back
+        if !waits { kept[at].waits_since = 0 } else {
+            if kept[at].waits_since == 0 { kept[at].waits_since = now }
+            line.push((kept[at].waits_since, first.find_index({ id => id == kept[at].id }) ?? first.len(), at))
+        }
+    }
+    line.sort()
+    for place in 0..line.len() { facts[line[place].2].place = place }
+}
+
+/// Why a bot waits, in words for the person.
+fn why_no_room(running: u64, most: u64) -> str {
+    if most >= MOST_AWAKE { "$MOST_AWAKE bots are at work, and more at once would be too much for this Mac." }
+    else { "This Mac has too little free memory for one more bot beside the ${if running == 1 { "one that is" } else { "$running that are" }} on." }
 }
 
 /// Finds out what holds for one bot.
@@ -159,8 +203,11 @@ priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) ne
     let state: Option<str> = if locked && one.leaving == 0 { give_order(folder, "{\"do\":\"state\"}") } else { .None }
     // The program that stops the machine takes a moment before it holds the lock.
     if !locked && now - one.leaving > LEAVE_GRACE_NS { one.leaving = 0 }
+    if !locked && one.started == 0 { one.born = 0 }
     if locked { one.tidied = false } else if !one.tidied && one.started == 0 && one.leaving == 0 {
         one.tidied = true
+        let told: Result<(), std.sys.IoError> = try tell_lost(folder)
+        if told.is_err() { one.tidied = false }
         // An engine that was killed leaves its machine running, with nobody to look after it.
         if is_there("$folder/$MACHINE_PID_FILE") && run_script(REST_SCRIPT, [home.engine.clone(), folder.clone()]) { one.leaving = now }
     }
@@ -223,6 +270,7 @@ priv fn take_move(home: Home, mut one: Kept, next: Move, now: u64) needs { std.s
         .Start => {
             one.note = ""
             one.started = now
+            one.born = now
             if !run_script(START_SCRIPT, [home.engine.clone(), folder.clone()]) { one.started = 1 }
         }
         .Rest => {
@@ -249,21 +297,78 @@ priv fn take_move(home: Home, mut one: Kept, next: Move, now: u64) needs { std.s
 /// Gives the bot its messages, the oldest first. One that it does not take stays for the next turn.
 priv fn hand_over(folder: str) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
     for name in names_in("$folder/$OUTBOX") {
-        let place = "$folder/$OUTBOX/$name"
-        let text = word_in(place)
-        // With its name, for the bot may have taken it already although the answer got lost.
-        if text != "" && give_order(folder, "{\"do\":\"say\",\"id\":${quote(name)},\"text\":${quote(text)}}") != .Some("taken") { return }
-        // The person said stop between the look and the order.
-        if !is_there(place) { let _ = give_order(folder, "{\"do\":\"stop\"}") }
-        let _: Option<()> = try std.sys.Fs.remove(place)
+        let handed: Result<bool, std.sys.IoError> = try hand_message(folder, name)
+        if handed != .Ok(true) { return }
     }
 }
 
+/// True when the bot has it. The engine knows a message by its name only until it ends, so the place in the
+/// talk is written down before: with it, a keeper that ended in the middle finds out whether the bot has it.
+priv fn hand_message(folder: str, name: str) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } fails { std.sys.IoError } {
+    let place = "$folder/$OUTBOX/$name"
+    let text = whole_text(place)?.trim().clone()
+    let talk = "$folder/$TALK_FILE"
+    if text != "" && !was_handed(folder, name, text) {
+        let size = if std.sys.Fs.exists(talk)? { std.sys.Fs.stat(talk)?.len } else { 0 }
+        if !word_in("$folder/$HANDING_FILE").starts_with("$name ") { std.sys.Fs.write_atomic("$folder/$HANDING_FILE", "$name $size\n")? }
+        if give_order(folder, "{\"do\":\"say\",\"id\":${quote(name)},\"text\":${quote(text)}}") != .Some("taken") { return false }
+    }
+    // The person said stop between the look and the order.
+    if is_there(place) { std.sys.Fs.remove(place)? } else { stop_own(folder) }
+    true
+}
+
+/// Says so in the talk when the engine ended before it answered the person. It must be off.
+priv fn tell_lost(folder: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let place = "$folder/$TALK_FILE"
+    let talk = tail_of(place, MOST_TALK_BYTES)
+    if !is_unanswered(talk) { return }
+    let file = std.sys.Fs.open(place, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    // The last line can be cut short. An empty one says nothing.
+    std.sys.Fs.write_all(file, "\n{\"at\":${quote(std.time.format_rfc3339(std.sys.Clock.wall()))},\"kind\":\"end\",\"why\":\"$WHY_BROKEN\",\"text\":${quote(LOST_ANSWER)}}\n")?
+}
+
+/// Whether a message of the person has no end after it. A bot works on one thing after the other, in the
+/// order of the lines, and a stop ends all of them.
+fn is_unanswered(talk: str) -> bool {
+    let open: Vec<bool> = []
+    for line in talk.lines() {
+        if !(line.contains("\"kind\":\"person\"") || line.contains("\"kind\":\"routine\"") || line.contains("\"kind\":\"end\"")) { continue }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+        let .Some(value) = parsed else { continue }
+        match text_at(value, "kind") {
+            "person" => open.push(true)
+            "routine" => open.push(false)
+            "end" => if text_at(value, "why") == WHY_STOPPED || text_at(value, "why") == WHY_BROKEN && text_at(value, "text") == LOST_ANSWER { open = [] } else { let _: Option<bool> = try open.remove(0) }
+            _ => {}
+        }
+    }
+    open.contains(true)
+}
+
+/// Whether the talk has this message from an earlier try.
+priv fn was_handed(folder: str, name: str, text: str) -> bool needs { std.sys.Fs } {
+    let words = word_in("$folder/$HANDING_FILE").split(" ")
+    if words.len() != 2 || words[0] != name { return false }
+    let from: Option<u64> = try std.text.parse_u64(words[1])
+    for line in lines_from("$folder/$TALK_FILE", from ?? 0).1.lines() {
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+        if parsed is .Some(value) && text_at(value, "kind") == "person" && text_at(value, "text").trim() == text { return true }
+    }
+    false
+}
+
 /// Writes the word on a bot down when it is a new one.
-priv fn tell(home: Home, mut one: Kept, facts: Facts, next: Move, browsers: Vec<Browser>) needs { std.sys.Fs } {
+priv fn tell(home: Home, mut one: Kept, facts: Facts, next: Move, browsers: Vec<Browser>, why: str) needs { std.sys.Fs } {
     let phase: Phase = if one.leaving > 0 { .Resting } else if one.started > 0 { .Starting } else if facts.ready { if facts.busy { .Working } else { .Ready } } else if facts.awake { .Starting }
         else if next == .Wait { .Waiting } else if one.note != "" && facts.due { .Failed } else { .Resting }
-    let text = now_text(Now { phase, note: if phase == .Failed { one.note.clone() } else { "" }, browsers: browsers.clone(), room: if one.room == ENGINE_IS_OLD { "" } else { one.room.clone() } })
+    let room = if one.room == ENGINE_IS_OLD { "" } else { one.room.clone() }
+    // In a group the browser of a price watch would pass for the one of the turn.
+    let shown = [browser.clone() for browser in browsers if !browser.watch || browser.asks() || room == "" || room == OWN_ROOM]
+    let note = if phase == .Failed { one.note.clone() } else if phase == .Waiting { why.clone() } else { "" }
+    let (since, ahead): (i64, u64) = if phase == .Waiting { (one.waits_since, facts.place) } else { (0, 0) }
+    let text = now_text(Now { phase, note, browsers: shown, room, since, ahead })
     if text == one.told { return }
     let kept: Option<()> = try std.sys.Fs.write_atomic("${home.bot(one.id)}/$NOW_FILE", text)
     if kept.is_some() { one.told = text }

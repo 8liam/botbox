@@ -23,7 +23,7 @@ priv fn do_here(words: Vec<str>) needs { std.sys.Process } fails { Problem } {
 /// A copy has a network card with another address, and the first start waits for a card named `eth0`.
 /// The machine only gives that name to the address it knows, and the wait lasts two minutes. So here
 /// every card of the virtual hardware gets the name. The logs of the machine's making go too.
-priv const PREPARE_SCRIPT: str = """
+priv const CLEAN_SCRIPT: str = """
     set -eu
     sudo -n sh -eu <<'BOTBOX'
     printf '[Match]\\nDriver=virtio_net\\n[Link]\\nName=eth0\\n' >/etc/systemd/network/05-botbox.link
@@ -34,6 +34,8 @@ priv const PREPARE_SCRIPT: str = """
     sync
 
     """
+
+priv fn prepare_script() -> str { "set -e\n${lean_script()}$CLEAN_SCRIPT" }
 
 /// Gives the machine names and keys of its own. The key of the prepared machine opens it no more.
 priv fn renew_script(owner_key: str) -> str {
@@ -74,7 +76,7 @@ priv fn copy_parts(from: Bot, folder: str) needs { std.sys.Fs, std.sys.Process }
 
 /// Starts a machine that is to be copied or was, sealed and without any way out, for one script.
 priv fn run_once(bot: Bot, script: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
-    start_machine(bot, .None, FIRST_BOOT_WAIT_SEC)?
+    start_machine(bot, .None, FIRST_BOOT_WAIT_SEC, .Done)?
     let ran: Result<std.sys.Output, Problem> = try run_in_guest(bot, script, QUICK_LIMIT_NS)
     stop_machine(bot)?
     match ran {
@@ -90,8 +92,8 @@ priv fn refuse_used(from: Bot) needs { std.sys.Fs, std.sys.Process } fails { Pro
     if used != .Some(false) { fail Problem { text: "the machine in ${from.folder} was used by a Bot, so a copy would carry what that one knows" } }
     let begun: Option<bool> = try std.sys.Fs.exists("${from.folder}/$STAGE_FILE")
     let ready: Option<bool> = try std.sys.Fs.exists("${from.folder}/$PLACES_FILE")
-    if begun != .Some(false) && ready != .Some(true) { fail Problem { text: "the setup of the machine in ${from.folder} did not end. Run it once more" } }
-    if machine_state(from)? != .Stopped { fail Problem { text: "the prepared machine in ${from.folder} is not stopped" } }
+    if begun != .Some(false) && ready != .Some(true) { fail Problem { text: "the setup of the machine in ${from.folder} did not end. Start it again" } }
+    if machine_state(from)? != .Stopped { fail Problem { text: "the prepared machine in ${from.folder} still runs. Stop it first: BOTBOX_HOME=${from.folder} botbox down" } }
 }
 
 /// Makes a machine ready to be copied. After this it is started no more, only its copies are.
@@ -99,13 +101,13 @@ pub fn prepare(from: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, st
     let lock = take_lock(from)?
     defer std.sys.Fs.close_quiet(move lock)
     refuse_used(from)?
-    run_once(from, PREPARE_SCRIPT)?
+    run_once(from, prepare_script())?
 }
 
 /// Lets the copy make keys of its own.
 priv fn renew(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
     let key = try { std.sys.Fs.read_text("${bot.local}/lima/_config/user.pub")? } catch { _ => fail Problem { text: "the new key cannot be read" } }
-    run_once(bot, renew_script(key.trim().clone()))?
+    run_once(bot, "${renew_script(key.trim().clone())}${lean_script()}")?
     // Lima learns the new one at the next start.
     do_here([REMOVE_PROGRAM, "-f", "${bot.machine}/ssh.known_hosts"])?
 }
@@ -115,9 +117,9 @@ priv fn renew(bot: Bot) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.
 pub fn make_bot(from: Bot, folder: str, ssh_port: u16, watch_port: u16, purse: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks, Seatbelt } fails { Problem } {
     let places = "ssh $ssh_port\nwatch $watch_port\npurse $purse\n"
     if !is_safe_path(folder) || read_places(places) is .None { fail Problem { text: "a new Bot needs a full path without odd characters, and two ports of its own" } }
-    if folder.len() > LONGEST_FOLDER { fail Problem { text: "$folder is too long a name for a Bot folder: macOS allows $LONGEST_FOLDER letters here, because sockets lie in it" } }
+    if folder.len() > LONGEST_FOLDER { fail Problem { text: "$folder is too long a name for a Bot folder: macOS allows $LONGEST_FOLDER letters here, because sockets lie in it. Name a shorter one" } }
     let there: Option<bool> = try std.sys.Fs.exists(folder)
-    if there != .Some(false) { fail Problem { text: "$folder is there already" } }
+    if there != .Some(false) { fail Problem { text: "$folder is there already. Name a folder that does not exist" } }
     let lock = take_lock(from)?
     defer std.sys.Fs.close_quiet(move lock)
     refuse_used(from)?
