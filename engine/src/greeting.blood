@@ -1,0 +1,123 @@
+// The first words of a program to a site, inside a tunnel. The name of the site stands in them in
+// clear, before anything is encrypted. A tunnel that was opened for one site must not go to another one
+// that lies on the same servers.
+namespace botbox
+
+pub enum Greeting {
+    /// Not all of it is here yet.
+    Short
+    /// The site that the program asks for.
+    To { name: str }
+    /// No greeting of a browser, or one that names no site.
+    Unknown
+}
+
+/// Numbers of the TLS standard, RFC 8446 and RFC 6066.
+priv const HANDSHAKE: u8 = 22
+priv const CLIENT_HELLO: u8 = 1
+priv const RECORD_HEAD: u64 = 5
+priv const HELLO_HEAD: u64 = 4
+priv const VERSION_AND_RANDOM: u64 = 34
+priv const SERVER_NAME: u64 = 0
+priv const HOST_NAME: u8 = 0
+
+/// Hands out numbers and parts one after the other. After a part that is not there everything is missing.
+priv struct Parts {
+    bytes: std.bytes.Bytes
+    at: u64
+    lost: bool = false
+}
+
+priv fn Parts.number(mut parts: Parts, size: u64) -> u64 {
+    if parts.lost || parts.at + size > parts.bytes.len() {
+        parts.lost = true
+        return 0
+    }
+    let number: u64 = 0
+    for at in parts.at..parts.at + size { number = number * 256 + parts.bytes.byte(at).to_u64() }
+    parts.at += size
+    number
+}
+
+priv fn Parts.part(mut parts: Parts, size: u64) -> Parts {
+    let part = std.bytes.Bytes.new()
+    if parts.lost || parts.at + size > parts.bytes.len() { parts.lost = true } else {
+        part.push_bytes(parts.bytes.view_range(parts.at, parts.at + size))
+        parts.at += size
+    }
+    Parts { bytes: part, at: 0, lost: parts.lost }
+}
+
+priv fn Parts.rest(parts: Parts) -> u64 { parts.bytes.len() - parts.at }
+
+/// The name in the greeting. Two names of a site, or two lists of them, could be read in two ways.
+priv fn name_in_hello(mut hello: Parts) -> Option<str> {
+    let _ = hello.part(VERSION_AND_RANDOM)
+    for size in [1u64, 2, 1] {
+        let length = hello.number(size)
+        let _ = hello.part(length)
+    }
+    let length = hello.number(2)
+    let extensions = hello.part(length)
+    if hello.lost || hello.rest() > 0 { return .None }
+    let found: Option<str> = .None
+    while extensions.rest() > 0 {
+        let kind = extensions.number(2)
+        let size = extensions.number(2)
+        let extension = extensions.part(size)
+        if extensions.lost { return .None }
+        if kind != SERVER_NAME { continue }
+        let whole = extension.number(2)
+        let list = extension.part(whole)
+        let sort = list.number(1)
+        let name_length = list.number(2)
+        let name = list.part(name_length)
+        if found is .Some(_) || extension.lost || list.lost || extension.rest() > 0 || list.rest() > 0 || sort != HOST_NAME.to_u64() { return .None }
+        let text: Option<str> = try std.bytes.to_str(name.bytes.view_of())
+        let .Some(host) = text else { return .None }
+        if !is_host(host) { return .None }
+        found = .Some(host)
+    }
+    found
+}
+
+/// Reads what a program said so far. One greeting can lie in several records.
+pub fn greeting_in(bytes: [u8]) -> Greeting {
+    let all = std.bytes.Bytes.new()
+    all.push_bytes(bytes)
+    let records = Parts { bytes: all, at: 0 }
+    let said = std.bytes.Bytes.new()
+    while records.rest() > 0 {
+        if records.bytes.byte(records.at) != HANDSHAKE { return .Unknown }
+        if records.rest() < RECORD_HEAD { return .Short }
+        let _ = records.number(3)
+        let length = records.number(2)
+        if length == 0 { return .Unknown }
+        let here = if records.rest() < length { records.rest() } else { length }
+        if here == 0 { return .Short }
+        said.push_bytes(records.part(here).bytes.view_of())
+        if said.byte(0) != CLIENT_HELLO { return .Unknown }
+        if said.len() >= HELLO_HEAD {
+            let hello = Parts { bytes: said.clone(), at: 1 }
+            let size = hello.number(3)
+            if size > MAX_HEAD_BYTES { return .Unknown }
+            if said.len() >= HELLO_HEAD + size {
+                let words = hello.part(size)
+                return if name_in_hello(mut words) is .Some(name) { .To { name } } else { .Unknown }
+            }
+        }
+        if here < length { return .Short }
+    }
+    .Short
+}
+
+/// Whether the greeting goes to the site that the tunnel was opened for.
+pub fn greets(greeting: Greeting, host: str) -> bool {
+    if greeting is .To { name } { std.text.ascii_lower_str(name) == bare_host(host) } else { false }
+}
+
+/// A name with or without the dot at its end is the same.
+priv fn bare_host(host: str) -> str {
+    let lower = std.text.ascii_lower_str(host)
+    if lower.ends_with(".") { lower[0..lower.len() - 1].clone() } else { lower }
+}
