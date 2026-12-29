@@ -155,6 +155,8 @@ pub const MOST_RETURNS: u64 = 4
 pub const RETURNS_SPAN_NS: u64 = 600 * SECOND_NS
 /// What one command in the machine may print. The rest is dropped.
 pub const MAX_OUTPUT_BYTES: u64 = 1_048_576
+/// How the pinned port stands in the settings.
+pub const PORT_SETTING: str = "  localPort: "
 /// The settings of the reviewed machine must hold these lines.
 pub const NEEDED_SETTINGS: [str; 4] = ["plain: true", "mounts: []", "  hostLoopback: false", "  forwardAgent: false"]
 /// With less room than this on its disk, the machine clears what it can get again.

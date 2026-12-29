@@ -67,6 +67,19 @@ priv fn used_ports(home: Home) -> Vec<u16> needs { std.sys.Fs } {
     used
 }
 
+/// Gives a bot that is off two other ports when a program on this Mac has taken one of its own. Without
+/// that it could never start again.
+priv fn move_ports(home: Home, id: str) needs { std.sys.Fs, std.sys.Net } fails { std.sys.IoError } {
+    let folder = home.bot(id)
+    // Its own machine is still on and has them.
+    if is_there("$folder/$MACHINE_PID_FILE") { return }
+    let places = whole_text("$folder/$PLACES_FILE")?
+    let (.Some(ssh), .Some(watch)) = (port_in(places, "ssh"), port_in(places, "watch")) else { return }
+    if is_free(ssh) && is_free(watch) { return }
+    let port = free_pair(used_ports(home))
+    std.sys.Fs.write_atomic("$folder/$PLACES_FILE", places.replace("ssh $ssh\n", "ssh $port\n").replace("watch $watch\n", "watch ${port + 1}\n"))?
+}
+
 /// The first of two ports that no bot has and nobody listens on.
 priv fn free_pair(used: Vec<u16>) -> u16 needs { std.sys.Net } {
     let port = FIRST_PORT

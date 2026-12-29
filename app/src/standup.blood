@@ -41,7 +41,7 @@ fn words_about(bot: botbox.bots.Bot) -> str {
         .Waiting => return if bot.now.ahead == 0 { "is next in line for a computer." } else { "waits for a computer, ${bot.now.ahead} before it." }
         .Starting => return "is starting its computer."
         .Failed => return "could not start its computer."
-        .Working => return if bot.last_by == .Bot { said } else { "is at work on \"$said\"" }
+        .Working => return if bot.last_by == .Bot { said } else if said == "" { "is at work." } else { "is at work on \"$said\"" }
         .Resting | .Ready => {}
     }
     if !bot.unsent.is_empty() { return "has your message." }

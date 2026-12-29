@@ -310,6 +310,7 @@ priv fn hunt(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<Erran
     after.read = haul.things.len()
     after.odd = odd.len()
     after.known = book.pasts.len()
+    after.currency = currency_of(haul.things)
     after.page = haul.next
     after
 }

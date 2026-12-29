@@ -654,7 +654,11 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
         app.leave_form()
         return
     }
-    let name = short(app.name.text().trim(), botbox.bots.MOST_NAME_LETTERS)
+    let name = app.name.text().trim()
+    if std.text.char_count(name) > botbox.bots.MOST_NAME_LETTERS {
+        app.say("A name has ${botbox.bots.MOST_NAME_LETTERS} letters at most.")
+        return
+    }
     if app.page == .EditGroup {
         if app.group() is .Some(group) { app.orders.push(.Gather { id: group.id.clone(), name, members: app.picked.clone() }) }
         app.leave_form()

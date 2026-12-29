@@ -46,9 +46,25 @@ pub fn machine_state(bot: Bot) -> MachineState needs { std.sys.Process } fails {
 priv fn pinned_settings(reviewed: str, port: u16, memory: str) -> Option<str> {
     let lines = reviewed.lines()
     for needed in NEEDED_SETTINGS { if !lines.contains(needed) { return .None } }
-    let pinned = reviewed.replace("\nssh:\n", "\nssh:\n  localPort: $port\n")
+    let pinned = reviewed.replace("\nssh:\n", "\nssh:\n$PORT_SETTING$port\n")
     if pinned == reviewed { return .None }
     .Some(pinned.replace(REVIEWED_MEMORY, memory))
+}
+
+/// Whether these are the reviewed settings: untouched, or pinned before. The port can be another one than
+/// now, for a Bot moves when a program on this Mac has taken its port. An earlier botbox kept the
+/// reviewed memory.
+priv fn is_reviewed(current: str, reviewed: str) -> bool {
+    if current == reviewed { return true }
+    for line in current.lines() {
+        if !line.starts_with(PORT_SETTING) { continue }
+        let number: Option<u64> = try std.text.parse_u64(line[PORT_SETTING.len()..])
+        let .Some(port) = number else { return false }
+        if port < LEAST_PORT || port > 65535 { return false }
+        for memory in [PINNED_MEMORY, REVIEWED_MEMORY] { if pinned_settings(reviewed, port.to_u16(), memory) == .Some(current.clone()) { return true } }
+        return false
+    }
+    false
 }
 
 /// Refuses a machine whose settings are not the reviewed ones.
@@ -62,8 +78,7 @@ priv fn pin_settings(bot: Bot) needs { std.sys.Fs } fails { Problem } {
     }
     let .Some(pinned) = pinned_settings(reviewed, bot.ssh_port, PINNED_MEMORY) else { fail Problem { text: "the reviewed settings lack a line that the seal needs" } }
     if current == pinned { return }
-    // An earlier botbox kept the reviewed memory.
-    if current != reviewed && Option.Some(current.clone()) != pinned_settings(reviewed, bot.ssh_port, REVIEWED_MEMORY) { fail Problem { text: "$place differs from the reviewed settings" } }
+    if !is_reviewed(current, reviewed) { fail Problem { text: "$place differs from the reviewed settings" } }
     try { std.sys.Fs.write_atomic(place, pinned)? } catch { error => fail problem_of("the machine's settings", error) }
 }
 
