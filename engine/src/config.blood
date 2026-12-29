@@ -351,12 +351,17 @@ pub const MOST_DEAF: u64 = 100
 /// Steps in one call, pages of a list that one call reads after the first, and the time for all of them.
 pub const MOST_DEEDS: u64 = 20
 pub const MOST_FURTHER: u64 = 10
+/// A list with no more pages than this is read to its end without being asked, when the question is about
+/// all of it, such as the cheapest thing.
+pub const FURTHER_UNASKED: u64 = 6
 pub const FURTHER_LIMIT_NS: u64 = 30 * SECOND_NS
 /// How much of such a list one answer holds.
 pub const FURTHER_ROOM: u64 = 3000
 pub const MOST_WAIT_SEC: u64 = 30
 /// How long the desk looks for the thing that a step names, and how much it says of each when several
 /// have that name.
+/// Words that a chain waits for. Each step has waited for the page already, so they come soon or not.
+pub const WORDS_LIMIT_NS: u64 = 4 * SECOND_NS
 pub const NAMED_LIMIT_NS: u64 = SECOND_NS
 pub const MAX_CHOICE_BYTES: u64 = 120
 pub const PAGE_OLD_MS: u64 = 3000
@@ -370,6 +375,10 @@ pub const SMALL_PAGE_BYTES: u64 = 2000
 /// With more links than this, a list has refs and no addresses.
 pub const SHOWN_PLACES: u64 = 4
 /// A line this short needs the next one to say something.
+/// A row with more links than this is one of categories or pages.
+pub const LONG_ROW: u64 = 12
+/// Of a longer paragraph only the sentences that fit the question are told.
+pub const LONG_LINE_BYTES: u64 = 400
 pub const SHORT_LINE_BYTES: u64 = 40
 /// The lowest prices of a list are named when it has this many.
 pub const LEAST_PRICED: u64 = 8
