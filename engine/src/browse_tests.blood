@@ -230,3 +230,9 @@ test "only web addresses are opened side by side" {
         assert read.contains("Arden Kettle | $$20")
     }
 }
+
+test "the first answer after a person had control says so and keeps what went wrong" {
+    let said = with_hand_note("7", answer_text("7", "The page.", true))
+    let message = std.json.Value.parse(said)?
+    assert text_of(message) == "$HAND_NOTE\nThe page." && went_wrong(message) && key_of(message) == "7"
+}

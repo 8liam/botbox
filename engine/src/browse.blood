@@ -769,6 +769,14 @@ priv fn do_step(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
     }
 }
 
+priv const HAND_NOTE: str = "The person used this browser themselves since your last step. The page can be another one than you left, and your next step can be done already."
+
+/// The answer to the first step after a person had control.
+priv fn with_hand_note(key: str, answer: str) -> str {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(answer)
+    if parsed is .Some(message) { answer_text(key, "$HAND_NOTE\n${text_of(message)}", went_wrong(message)) } else { answer.clone() }
+}
+
 /// Serves one request of the agent.
 priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
@@ -800,9 +808,12 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
     }
     // A person who has control goes first.
     if !await_turn(client, mut child, mut sitting, key, windows)? { return }
+    let held = was_held(windows, sitting.window)
+    // The keys can be anywhere now.
+    if held { sitting.touched = "" }
     let done: Result<Option<str>, std.sys.IoError> = try do_step(client, mut child, mut sitting, request, tool, arguments, bot, windows, asks, vault)
     end_step(windows, sitting.window)
-    if done? is .Some(answer) && !sitting.cancelled.contains(key) { say_to_client(client, sitting.veil, answer)? }
+    if done? is .Some(answer) && !sitting.cancelled.contains(key) { say_to_client(client, sitting.veil, if held { with_hand_note(key, answer) } else { answer })? }
 }
 
 priv fn sit(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>)

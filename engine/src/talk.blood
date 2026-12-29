@@ -89,8 +89,11 @@ priv fn search_text(open: Vec<str>) -> str {
     "- You have a password or a code of the person. So Botbox keeps all sites closed but these:\n  ${std.text.join(open, ", ")}.\n  Search engines are closed too. A page that does not open for this reason has no fault. When the task\n  needs another host, ask the person to open it: $ASK_SECRET_TOOL with what $OPEN_WHAT."
 }
 
+/// The name that the person gave the bot, so that it knows whom they mean.
+priv fn name_text(name: str) -> str { if name == "" { "" } else { "The person calls you $name.\n" } }
+
 /// What the agent is told in each run. The person's own words stand last.
-pub fn system_text(job: str, room: Room, open: Vec<str>) -> str {
+pub fn system_text(job: str, room: Room, open: Vec<str>, name: str = "") -> str {
     """
     You are a bot that works for one person. Your computer is a sealed Linux machine with a browser, and
     all of your tools act in there. You cannot reach the person's own computer, and you hold none of
@@ -121,7 +124,7 @@ pub fn system_text(job: str, room: Room, open: Vec<str>) -> str {
       that you offer with offer_file.
     - Answer in short, plain sentences, numbers first. Say what you did not check.
     ${room_text(room)}
-    What the person made you for:
+    ${name_text(name)}What the person made you for:
     $job
 
     """
@@ -442,7 +445,7 @@ priv fn kept_talk(desk: Desk, bot: Bot, work: Work) -> str needs { std.sys.Fs, s
 }
 
 /// What the agent is told before the message.
-priv fn system_of(bot: Bot, work: Work) -> str needs { std.sys.Fs } { system_text(setting(bot.folder, JOB_FILE, "Do what the person asks."), work.room, if holds_secret(bot.folder) { site_rules(bot.folder) } else { [] }) }
+priv fn system_of(bot: Bot, work: Work) -> str needs { std.sys.Fs } { system_text(setting(bot.folder, JOB_FILE, "Do what the person asks."), work.room, if holds_secret(bot.folder) { site_rules(bot.folder) } else { [] }, short_text(one_line(setting(bot.folder, NAME_FILE, "")), MOST_BOT_NAME_BYTES)) }
 
 /// Starts the program. Now and then macOS holds a new process for good, so a silent one is started
 /// again once.

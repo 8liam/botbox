@@ -43,7 +43,8 @@ test "a host that a sign-in called and did not get is named, and the password is
 
 test "a bot with a password is not sent to a search engine that is closed" {
     let room = Room {}
-    assert system_text("job", room, []).contains("https://www.bing.com/search?q=")
+    assert system_text("job", room, []).contains("https://www.bing.com/search?q=") && !system_text("job", room, []).contains("calls you")
+    assert system_text("job", room, [], "Wendy").contains("\nThe person calls you Wendy.\nWhat the person made you for:\njob\n")
     let sealed = system_text("job", room, ["shop.example"])
     assert !sealed.contains("bing") && sealed.contains("shop.example.") && sealed.contains("browser_ask_secret with what site")
     assert system_text("job", room, ["shop.example", "www.bing.com"]).contains("https://www.bing.com/search?q=")

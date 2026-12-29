@@ -34,6 +34,8 @@ pub struct Window {
     pub installs: str = ""
     /// Names the viewer that has control, or is empty.
     holder: str
+    /// The agent does not know yet that a person had control.
+    was_held: bool = false
     renewed: u64
     hands: Vec<Hand>
 }
@@ -141,6 +143,19 @@ pub fn begin_step(windows: std.sync.Mutex<Vec<Window>>, name: str, now: u64) -> 
     }
 }
 
+/// Whether a person had control since this was asked last.
+pub fn was_held(windows: std.sync.Mutex<Vec<Window>>, name: str) -> bool {
+    std.sync.Mutex.with(windows) { mut all =>
+        let held = false
+        for at in 0..all.len() {
+            if all[at].name != name { continue }
+            held = all[at].was_held
+            all[at].was_held = false
+        }
+        held
+    }
+}
+
 pub fn end_step(windows: std.sync.Mutex<Vec<Window>>, name: str) {
     std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name { all[at].busy = false } } }
 }
@@ -198,7 +213,10 @@ pub fn take_control(windows: std.sync.Mutex<Vec<Window>>, name: str, viewer: str
             if all[at].name != name { continue }
             let held = all[at].is_held(now)
             if held && all[at].holder != viewer { continue }
-            if !held { all[at].hands = [] }
+            if !held {
+                all[at].hands = []
+                all[at].was_held = true
+            }
             all[at].holder = viewer.clone()
             all[at].renewed = now
             taken = true

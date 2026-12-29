@@ -618,6 +618,9 @@ pub const NOTES_FILE: str = "notes.txt"
 pub const NOTES_IN_GUEST: str = "$DESK_FOLDER/notes.md"
 pub const MOST_NOTES_BYTES: u64 = 20_000
 /// Which talk of the agent program goes on.
+/// The name of the bot, which the app keeps there.
+pub const NAME_FILE: str = "name.txt"
+pub const MOST_BOT_NAME_BYTES: u64 = 80
 pub const TALK_NAME_FILE: str = "talk.txt"
 /// What the agent program says that this talk was worth so far, with the name of the talk. When a talk goes
 /// on, the program tells the worth of all of it and not of the new run.
