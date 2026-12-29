@@ -664,13 +664,23 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     let started = std.sys.Clock.now()
     let shown: u64 = 0
     let opened = false
-    while !opened && is_asked(windows, sitting.window) && !sitting.cancelled.contains(key_of(request)) && std.sys.Clock.now() - started < PERSON_LIMIT_NS {
+    let given = false
+    while !opened && !given && is_asked(windows, sitting.window) && !sitting.cancelled.contains(key_of(request)) && std.sys.Clock.now() - started < PERSON_LIMIT_NS {
         pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
         if (std.sys.Clock.now() - started) / PROGRESS_NS > shown {
             shown += 1
             show_progress(client, request, shown)?
         }
+        // The button can be pressed while the page still opens, so the page is looked at after it.
+        let handed = was_given(windows, sitting.window) && !is_person_there(windows, sitting.window, std.sys.Clock.now())
+        if handed { pause(client, mut child, mut sitting, STILL_PAUSE_NS)? }
         opened = look(client, mut child, mut sitting, PAGE_QUESTION)?.standing == .Clear
+        given = handed && !opened
+    }
+    if given && is_asked(windows, sitting.window) && !sitting.cancelled.contains(key_of(request)) {
+        // The site does not take the answer from a browser that a program steers. They are there now.
+        let address = hand_address([text_at(arguments, "page"), sitting.went.clone()], found.address)
+        return ask_by_hand(client, mut child, mut sitting, request, site, address, arguments, bot, vault, windows)?
     }
     let declined = !opened && !is_asked(windows, sitting.window)
     set_asked(windows, sitting.window, .None)
@@ -737,8 +747,7 @@ priv fn note_click(mut sitting: Sitting, ref: str) {
     let number = ref_number(ref) ?? 0
     if number <= sitting.view.gone || number > sitting.view.gone + sitting.view.marks.len() { return }
     let mark = sitting.view.marks[number - sitting.view.gone - 1].clone()
-    if sitting.entries.site == "" { sitting.entries.site = host_of("${mark.place}/") }
-    add_click(mut sitting.entries, mark.same)
+    add_click(mut sitting.entries, mark.place, mark.same)
 }
 
 /// Keeps the address that a form led to, drops one that does not open any more, and answers what the agent

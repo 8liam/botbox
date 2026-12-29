@@ -594,6 +594,8 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
                     // The page is no longer the one that the steps were made for.
                     tale.page = .None
                     tale.told = false
+                    // Nor is what they did there a form that the bot filled in.
+                    sitting.entries = Entries {}
                     tale.broken = PERSON_BETWEEN.clone()
                     tale.parts.push("Step ${at + 1} of ${deeds.len()} was not done: $PERSON_BETWEEN. The steps before it are done.")
                     break

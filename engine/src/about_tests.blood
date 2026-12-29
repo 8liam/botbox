@@ -144,5 +144,13 @@ test "a window over the page is told first and whole" {
     // One that has nothing to do with the question takes no room.
     lines[1] = ("[r1] We use cookies", 0)
     lines[2] = ("Accept all", 0)
-    assert !answer_about(mut view, list_sheet(lines), "one way", ABOUT_ROOM).starts_with(FRONT_WORDS)
+    lines[3] = ("We store data and show you offers. ".repeat(20), 0)
+    let short = answer_about(mut view, list_sheet(lines), "one way", ABOUT_ROOM)
+    assert short.starts_with(FRONT_WORDS)
+    let front = short.split(BEHIND_WORDS)
+    assert front.len() == 2 && front[0].len() < FRONT_LEAST_ROOM * 2 && short.contains("rule 1 ")
+    // One that wants a mail address is no form for the task either.
+    lines[1] = ("[r1] field \"Your e-mail\"", 0)
+    let mail = answer_about(mut view, list_sheet(lines), "one way", ABOUT_ROOM)
+    assert mail.split(BEHIND_WORDS)[0].len() < FRONT_LEAST_ROOM * 2
 }

@@ -442,7 +442,7 @@ async () => {
 
   const all = [];
   if (isFile) all.push(...(await fileLines()).flatMap(line => [line, BREAK])); else if (doc.body) {
-    if (over) { all.push(BREAK, `FRONT_WORDS${over.getAttribute('aria-label') || namedBy(over) ? ': ' + clean(over.getAttribute('aria-label') || namedBy(over)).slice(0, 80) : ''}`, BREAK); say(over, all, { over: true, inMain: true }); all.push(BREAK, 'BEHIND_WORDS', BREAK); }
+    if (over) { all.push(BREAK, { desk: `FRONT_WORDS${over.getAttribute('aria-label') || namedBy(over) ? ': ' + clean(over.getAttribute('aria-label') || namedBy(over)).slice(0, 80) : ''}` }, BREAK); say(over, all, { over: true, inMain: true }); all.push(BREAK, { desk: 'BEHIND_WORDS' }, BREAK); }
     say(doc.body, all, {});
   }
   // From here on it is about lines: texts between two breaks.
@@ -459,6 +459,7 @@ async () => {
   const samePage = href => href.includes('#') && href.split('#')[0] === location.href.split('#')[0];
   let inText = 0;
   for (const row of rows) {
+    if (row[0] && row[0].desk) { lines.push('\ue005' + row[0].desk); continue; }
     let text = '';
     const isList = row[0] === '- ', places = new Map(), links = row.filter(part => part.goes);
     const plain = row.filter(part => typeof part === 'string' || part.struck).map(part => part.struck || part).join('').trim();
@@ -490,7 +491,7 @@ async () => {
     if (!text || /^[#_\s]+$/.test(text)) continue;
     if (/^[$\u00a3\u20ac]$/.test(lines[lines.length - 1] || '') && /^\d/.test(text)) lines[lines.length - 1] += text;
     // The days of a month say nothing without it, and its heading can stand somewhere else.
-    else lines.push((isList ? '- ' : '') + (calendars.size === 1 ? `${[...calendars][0]}: ` : '') + text);
+    else lines.push((isList ? '- ' : '') + (calendars.size === 1 ? `${[...calendars][0]}: ` : '') + text.replaceAll('\ue005', ' '));
   }
   // Many short lines of the same kind become one: the names of a list, and boxes to tick.
   const short = line => {
@@ -513,6 +514,8 @@ async () => {
   if (leftOut.length) joinedLines.push(`(Left out: ${leftOut.slice(0, 6).join('; ')}. Only the tree shows them.)`);
   // A line has a length too.
   let shown = joinedLines.filter((line, at) => line !== joinedLines[at - 1]).flatMap(line => line.length <= 1500 ? [line] : line.match(/[^]{1,1400}(?=\s|$)|[^]{1,1400}/g).map(part => part.trim()));
+  // A heading of the page can have the words that only this reader may begin a line with.
+  shown = shown.map(line => line[0] === '\ue005' ? line.slice(1) : line.replace(/^(?:- )?(?:FRONT_WORDS|BEHIND_WORDS$)/, 'A heading of the page: $&'));
   if (given.find) {
     const words = clean(given.find.text || '').toLowerCase().split(' ').filter(Boolean), found = (given.find.regex || '').match(/^\/(.*)\/([a-z]*)$/);
     const pattern = given.find.regex ? new RegExp(found ? found[1] : given.find.regex, found ? found[2].replace(/[gy]/g, '') : 'i') : null;

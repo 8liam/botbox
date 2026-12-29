@@ -9,7 +9,7 @@ priv fn is_way(front: str, way: str) -> bool {
     let bytes: [u8] = way
     for byte in bytes { if byte <= ' ' || byte >= 127 || byte == '"' || byte == '<' || byte == '\\' { return false } }
     let host = host_of("$way/")
-    way.len() <= LONGEST_WAY && way.contains(SEARCH_SIGN) && host != "" && front_page(front) == front && family_of(host) == family_of(host_of(front))
+    way.len() <= LONGEST_WAY && way.contains(SEARCH_SIGN) && host != "" && front_page(front) == front && owner_of(host) == owner_of(host_of(front))
 }
 
 priv fn ways_in(text: str) -> Vec<(str, str)> {

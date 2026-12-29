@@ -471,6 +471,10 @@ pub const SHARED_ABOUT_ROOM: u64 = 1400
 pub const FIELDS_ROOM: u64 = 600
 /// So much of it is for a window that lies over the page, for nothing behind it can be used.
 pub const FRONT_ROOM: u64 = 1500
+/// And so much when it seems to have nothing to do with the question, such as a notice about cookies.
+pub const FRONT_LEAST_ROOM: u64 = 300
+/// So many of the words have to stand in a window before it counts as what was asked for.
+pub const FRONT_LEAST_WORDS: u64 = 2
 /// So much of a page is told when the search of its site gave nothing.
 pub const LOST_PAGE_ROOM: u64 = 700
 pub const SMALL_PAGE_BYTES: u64 = 2000
@@ -521,7 +525,7 @@ pub const PHONE_DIGITS: u64 = 8
 /// In an address, so many digits in a row are a time or a number of a visit, and a run of letters and
 /// digits this long is a mark that a site made up.
 pub const STAMP_DIGITS: u64 = 13
-pub const OPAQUE_BYTES: u64 = 12
+pub const OPAQUE_BYTES: u64 = 6
 /// How long the same site does not ask again, and how many sites may ask in that time. The machine
 /// cannot flood the person.
 pub const ASK_REST_NS: u64 = 3600 * SECOND_NS

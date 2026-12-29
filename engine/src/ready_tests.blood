@@ -13,4 +13,6 @@ test "the owner of a host is its last two names, or all of a number" {
     assert owner_of("shop.example") == "shop.example"
     assert owner_of("127.0.0.1:8101") == "127.0.0.1:8101"
     assert owner_of("localhost") == "localhost"
+    assert owner_of("www.shop.com.au:8443") == "shop.com.au"
+    assert owner_of("10.0.1.20") != owner_of("192.168.1.20")
 }
