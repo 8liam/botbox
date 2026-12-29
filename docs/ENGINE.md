@@ -37,7 +37,7 @@ It ends with 0 when everything held, with 1 when something was broken, and with 
 
 A sign-in that never enters the machine cannot be taken there. So the agent program runs on the Mac, and only its tools reach the machine.
 
-- It is the unmodified Claude Code. The signature has to be Anthropic's. It uses the sign-in that the person already has: it runs in a home folder made for the bots, where the person's settings, talks and connectors are not, and that folder names the person's login Keychain. Claude Code finds its own entry there, reads it and renews it. botbox never does.
+- It is the unmodified Claude Code. The signature has to be Anthropic's. A program that passed is read again only when its file has changed. It uses the sign-in that the person already has: it runs in a home folder made for the bots, where the person's settings, talks and connectors are not, and that folder names the person's login Keychain. Claude Code finds its own entry there, reads it and renews it. botbox never does.
 - It starts without built-in tools, connectors, settings, plug-ins, commands and memory. It gets a list of tools of ours: the browser through its desk, and a shell and files in the machine. At every start botbox reads the list of tools that the live program reports and ends it when anything differs from the expected list.
 - It stands in a macOS sandbox. It reads its own home folder, its own program and the files of macOS itself, starts nothing but the bridge and the Keychain tool, reads and writes one file of the person, the login Keychain, and connects to the bridge and to a gate that leads to two sites: the model's service and the one that renews the sign-in.
 - The bridge takes calls of the listed tools with the listed fields. Everything has a length. An answer from the machine is text for the agent and never an order to the Mac: nothing in the machine can start a run, choose a tool or name a path here.
@@ -146,12 +146,16 @@ A bot is a folder with a machine, ports, a list of sites, a browser profile and 
 
 ## The browser
 
-- The agent reads the accessibility tree and clicks what the tree names. [Bloodwright](https://github.com/Thimorrow/bloodwright) 0.1.3 steers the real Chrome, which keeps its own sandbox. The Mac brings the program along and puts it in the machine at each start, unless it is there already.
+- The agent reads the text of a page. A script in the page writes it in short lines with names, prices and addresses, and gives a ref such as `[r12]` to what can be clicked or filled in. Menus and footers are left out. Each step that opens or changes a page answers with this text once the page stands still, up to 8,000 bytes, and after a step on the same page only with what is new. The agent can read on, look for words in all of the page, or ask for the tree of all elements.
+- A ref is the way to one element of one page. Before a step the desk looks whether the same element is still there. When it is gone, nothing is done. The question to the person is about the element that the step then takes.
+- One tool searches up to four sites, each with its own search, and one reads up to four pages. They open the pages side by side and close them again. They follow addresses only and send no form. A site that hides its search has to be searched step by step.
+- The page writes its own text, so all of it is data. It cannot begin a line the way the desk does, and the desk limits its length.
+- [Bloodwright](https://github.com/Thimorrow/bloodwright) 0.1.3 steers the real Chrome, which keeps its own sandbox. The Mac brings the program along and puts it in the machine at each start, unless it is there already.
 - `engine/bloodwright/` has a change to it and the script that builds it. As released it opens local addresses only. It is young, and its mode for these tools is not documented, so the version is fixed.
 - Chrome runs with a window on a screen of its own, and its profile stays between runs. Without a window it calls itself headless, and five of six sites that were tried refused it. With one, two did.
 - A Chrome that is steered this way says so to every site that asks (`navigator.webdriver` is true), and botbox does not hide it. With a new profile Kogan, Harvey Norman, Big W and Bing Lee refused the browser or its searches in December 2026. Playwright, which steered Chrome before, was refused by the same four.
 - Up to four browsers run at once. Each takes the first free profile and keeps it, so a price watch comes back to a shop as the same visitor.
-- The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the tree.
+- The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the text.
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
 - Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.
 
@@ -162,13 +166,17 @@ The agent talks to its browser through a desk on the Mac. After each step that c
 | State | What it means | What happens |
 |---|---|---|
 | clear | an ordinary page | the agent goes on |
-| checking | the page checks the browser by itself | the desk waits for about 45 seconds, and longer when the browser itself hangs, with one reload on the way |
-| check | a person has to answer | other routes first, then the person is asked once |
+| checking | the page checks the browser by itself | the desk waits. A page that still checks after ten seconds is loaded once more, and then counts as a check or as blocked |
+| check | a person has to answer, and can: a question or a button is on the page | other routes first, then the person is asked once |
 | blocked | a flat refusal | one reload, then other routes. The person is never asked, for there is nothing to do |
 
 Other routes are a public interface or feed of the site, a shopping search, and another shop. The desk asks the person about the same site once an hour, and about ten sites an hour at most. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
 
-The states are told apart by the status, the length of the text, and the addresses and words of known guards. A guard that is not known looks like an ordinary page.
+The states are told apart by the status, the length of the text, the number of links and buttons, a box with a question that can be seen, and the addresses and words of known guards. The words are there in thirteen languages. A guard that is not known, answers with status 200 and uses none of these words looks like an ordinary page.
+
+The desk remembers which part of a site refused, in `refused.txt` in the bot's folder. The next errand hears so at once, without a visit, and takes another route. An agent that asks for the same address again within 15 minutes gets it opened, which it needs before it can ask the person. The site is tried anew after two hours, and after three times as long at each further refusal, up to three days. A page that opens is forgotten at once.
+
+Tried on 56 addresses, most of them large shops, in December 2026. 37 opened. Kmart, Harvey Norman, bol, Home Depot, adidas, El Corte Inglés and the search of Big W were blocked. Kogan, Bing Lee, Catch, Coles, Fnac, Leboncoin, Etsy, Allegro, Cdiscount, Ozon and the search of Google asked for a person. Shopee was not noticed: it shows its page first and asks a few seconds later, when the desk has looked already. Some of these had opened an hour before, so a shop can change its mind about the same browser.
 
 botbox does not disguise the browser, imitate a hand on the mouse or solve a check.
 
@@ -177,7 +185,9 @@ botbox does not disguise the browser, imitate a hand on the mouse or solve a che
 - `botbox watch` opens a page that only this Mac can reach. Its server wants the token of the run, which lies in a file that only the user can read, and its own address as the host, so another site in the person's browser gets nothing.
 - The page gets bare pixels and draws them. No picture format and no clipboard of the machine is read on the Mac.
 - Watching is the rule. Control is a lease: the page has to renew it every second, and it ends five seconds after the last renewal. While somebody holds it, the desk keeps the agent's next step waiting. A step that has begun ends first. What the person held down is let go when the lease ends.
-- When the check is answered, the page opens, the lease ends and the agent goes on by itself.
+- When a site asks for a person, its browser comes to the front, and the first click into the picture takes the control and counts there already. When the check is answered, the page opens, the lease ends and the agent goes on by itself, about two seconds later.
+- Text can be pasted, up to 5,000 letters. A line break becomes a space, because it could send a form. The command key with A, C, X, Z, plus, minus and 0 works in the browser on show, and a pinch zooms there. Its clipboard and that of the Mac stay apart.
+- An answered check stays answered for as long as the site's cookie lasts. Tried with a page of our own: it was open after a new browser, after a stop of the machine one second later, and in the other profiles, which take over each other's lasting cookies when they start. A cookie that ends with the browser is lost with it. A browser that was already running does not hear of the answer. How long real shops keep theirs was not tried.
 - The lease is kept on the Mac. It binds an agent that uses its browser tools. Root in the machine can start another browser past the desk, and the lease does not stop that one.
 
 ## The attack round

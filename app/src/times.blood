@@ -65,7 +65,8 @@ fn draw_times(app: App, width: f32, mut v: ui.View<Msg>) {
         for timed in times {
             v.row(timed.name, ui.Box { h: .Fixed(WATCH_ROW), gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
                 let room = width - TIMED_BUTTONS
-                v.col("words", ui.Box { w: .Fixed(room), h: .Hug }) { mut v =>
+                let ring = botbox.widgets.ring(mut v, v.scope_id().child("words"))
+                v.col("words", ui.Box { style: ring, w: .Fixed(room), h: .Hug }) { mut v =>
                     v.on_click(.EditTimed { name: timed.name.clone() })
                     botbox.widgets.line(mut v, kit, "text", timed.text.replace("\n", " "), botbox.widgets.Line { color: colors.ink, max_w: room })
                     botbox.widgets.line(mut v, kit, "time", timed_words(timed), botbox.widgets.Line { text: .Small, color: colors.dim, max_w: room })

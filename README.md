@@ -21,7 +21,14 @@ Everything lies in `~/.botbox-app`, which may be a link to a bigger disk. macOS 
 
 ## Build
 
-It needs macOS 15 on Apple silicon, Apple's command line tools (`xcode-select --install`), [Blood](https://github.com/anomalyco/blood) 0.0.26, and Claude Code or Codex, signed in with your own plan.
+It needs macOS 15 on Apple silicon, Apple's command line tools (`xcode-select --install`), and Claude Code or Codex, signed in with your own plan. It is written in [Blood](https://github.com/anomalyco/blood) 0.0.26:
+
+```sh
+curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.26
+export PATH="$HOME/.blood/bin:$PATH"
+```
+
+Then, in a clone of this repo:
 
 ```sh
 bash scripts/bundle-macos.sh   # makes build/Botbox.app
@@ -30,7 +37,7 @@ open build/Botbox.app
 
 The first start makes a machine that all bots are copies of. That takes about 15 minutes and 49 GB of free disk, of which about 8 GB stay in use.
 
-The engine is in `engine/`, the window in `app/`. Each is checked in its own folder with `blood check`, `blood lint` and `blood test`.
+The engine is in `engine/`, the window in `app/`. `bash scripts/check.sh` checks, lints and tests both, as GitHub does for each pull request.
 
 ## The engine alone
 
@@ -41,6 +48,7 @@ cd engine
 blood build botbox.main -o botbox --release
 blood build botbox.claude.main -o botbox-claude --release
 bash ../scripts/get-bloodwright.sh .   # the program that steers Chrome, made by a workflow of this repo
+export PATH="$PWD:$PATH"             # in each terminal that runs the commands below
 ```
 
 `botbox setup` makes a machine from nothing, and `botbox new` a bot from it. `BOTBOX_HOME` says which bot is meant, and is `~/.botbox` when it is not set.

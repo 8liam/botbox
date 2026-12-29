@@ -2,6 +2,7 @@
 # Builds release programs and puts them in build/Botbox.app. Prints the path of the bundle.
 # `BLOOD` names another compiler to build with.
 set -euo pipefail
+unset CDPATH
 
 NAME=Botbox
 IDENTIFIER=io.github.8liam.botbox-app
@@ -11,12 +12,19 @@ BINARIES=(botbox-app botbox botbox-claude)
 LOGO=app/assets/logo.svg
 OLDEST_MACOS=15.0
 
-if [ "$(uname)" != Darwin ]; then
-  echo "This needs macOS." >&2
+stop() {
+  echo "$1" >&2
   exit 1
-fi
+}
+# All that is needed, before anything is built.
+[ "$(uname)" = Darwin ] && [ "$(uname -m)" = arm64 ] || stop "This needs a Mac with Apple silicon."
+xcode-select --print-path >/dev/null 2>&1 && xcrun --find clang >/dev/null 2>&1 ||
+  stop "Apple's command line tools are missing. Run: xcode-select --install"
+blood=$(command -v "${BLOOD:-blood}") || stop "Blood is missing. README.md says how to get it."
+case $blood in /*) ;; *) blood="$PWD/$blood" ;; esac
 cd "$(dirname "$0")/.."
-blood="${BLOOD:-blood}"
+logo=$(sed -n 's/.*\(<path.*\/>\).*/\1/p' "$LOGO")
+[ -n "$logo" ] || stop "$LOGO has no path to draw."
 
 target=build
 mkdir -p "$target"
@@ -25,6 +33,8 @@ trap 'rm -rf "$work"' EXIT
 app="$work/$NAME.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 programs="$PWD/$app/Contents/MacOS"
+# First, as it is quick and fails without a network.
+bash scripts/get-bloodwright.sh "$app/Contents/Resources"
 (
   cd app
   "$blood" build botbox.main --release -o "$programs/${BINARIES[0]}" >&2
@@ -34,14 +44,8 @@ programs="$PWD/$app/Contents/MacOS"
   "$blood" build botbox.main --release -o "$programs/${BINARIES[1]}" >&2
   "$blood" build botbox.claude.main --release -o "$programs/${BINARIES[2]}" >&2
 )
-bash scripts/get-bloodwright.sh "$app/Contents/Resources"
 
 # The logo in white on a dark tile, with the margin macOS icons have.
-logo=$(sed -n 's/.*\(<path.*\/>\).*/\1/p' "$LOGO")
-if [ -z "$logo" ]; then
-  echo "$LOGO has no path to draw." >&2
-  exit 1
-fi
 cat >"$work/icon.svg" <<SVG
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
 <rect x="100" y="100" width="824" height="824" rx="185" fill="#17181c"/>

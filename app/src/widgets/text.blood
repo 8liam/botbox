@@ -25,7 +25,7 @@ pub fn line<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, text: str, look: Line)
 
 /// Text that wraps at the width of its container.
 pub fn paragraph<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, text: str, look: Line) {
-    v.text_box(key, text, .Fill, .Hug, v.style(kit.theme.text(look.text, look.color, look.weight)))
+    v.text_box(key, text, .Fill, .Hug, v.style(kit.theme.paragraph(look.text, look.color, look.weight)))
 }
 
 /// `text`, or as much of its start as fits in `width` with three dots behind it.

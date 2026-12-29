@@ -10,7 +10,9 @@ typedef struct {
     double x, y, width, height;
 } Frame;
 
-enum { TITLE_ROOM = 128 };
+enum { TITLE_ROOM = 128, IN_SIGHT = 1 << 1 };
+
+extern void botbox_wake(void *window);
 
 static id ask(id object, const char *message) {
     return ((id(*)(id, SEL))objc_msgSend)(object, sel_registerName(message));
@@ -77,3 +79,35 @@ int32_t botbox_close_hides(const uint8_t *title, size_t length) {
     method_setImplementation(closing, (IMP)hide_instead);
     return 1;
 }
+
+/* Whether some of the window can be seen. macOS says when that changes: it is hidden, in the Dock, on
+ * another desktop or behind other windows. */
+static int32_t in_sight = 1;
+
+static void see_change(id self, SEL message, id notice) {
+    (void)self, (void)message;
+    id window = ask(notice, "object");
+    unsigned long state = ((unsigned long (*)(id, SEL))objc_msgSend)(window, sel_registerName("occlusionState"));
+    int32_t now = (state & IN_SIGHT) != 0;
+    if (now == in_sight) return;
+    in_sight = now;
+    botbox_wake((void *)window);
+}
+
+/* Keeps the answer of botbox_in_sight for this window from now on, and wakes the loop when it changes.
+ * Returns 0 when there is no such window. */
+int32_t botbox_watch_sight(const uint8_t *title, size_t length) {
+    static id watcher;
+    id window = window_named(title, length);
+    if (!window || watcher) return window != NULL;
+    Class made = objc_allocateClassPair(objc_getClass("NSObject"), "BotboxSight", 0);
+    class_addMethod(made, sel_registerName("seeChange:"), (IMP)see_change, "v@:@");
+    objc_registerClassPair(made);
+    watcher = ask(ask((id)made, "alloc"), "init");
+    id name = ((id(*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), "NSWindowDidChangeOcclusionStateNotification");
+    id center = ask((id)objc_getClass("NSNotificationCenter"), "defaultCenter");
+    ((void (*)(id, SEL, id, SEL, id, id))objc_msgSend)(center, sel_registerName("addObserver:selector:name:object:"), watcher, sel_registerName("seeChange:"), name, window);
+    return 1;
+}
+
+int32_t botbox_in_sight(void) { return in_sight; }

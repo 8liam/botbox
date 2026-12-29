@@ -61,7 +61,7 @@ pub fn empty_state<Msg>(
                 botbox.icons.icon(mut v, "icon", icon, botbox.theme.ICON, colors.icon)
             }
             line(mut v, kit, "title", title, Line { text: .Title, weight: .Semibold, color: colors.ink, max_w: EMPTY_WIDTH })
-            let centered = v.style(ui.Style { text_align: .Some(.Center), ..kit.theme.text(.Body, colors.dim) })
+            let centered = v.style(ui.Style { text_align: .Some(.Center), ..kit.theme.paragraph(.Body, colors.dim) })
             v.text_box("detail", detail, .Fill, .Hug, centered)
             action(mut v)
         }
