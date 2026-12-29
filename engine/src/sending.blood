@@ -315,7 +315,9 @@ pub fn sending_of(answer: std.json.Value) -> Option<Sending> {
 priv const DIALOG_TOOL: str = "browser_handle_dialog"
 priv const DIALOG_START: str = "- [\""
 priv const DIALOG_MIDDLE: str = "\" dialog with message \""
-priv const DIALOG_END: str = "\"]: can be handled by browser_handle_dialog"
+/// Where the browser server names a tool that not every agent has.
+priv const DIALOG_WAY: str = "can be handled by browser_handle_dialog"
+priv const DIALOG_END: str = "\"]: $DIALOG_WAY"
 
 /// A question that leaves open what for. Whoever answers it has to know.
 priv const DOUBTS: str = "sure|certain|sicher|sûr|sûre|seguro|segura|sicuro|sicura|certeza|zeker"

@@ -280,7 +280,7 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
         }
         .Answer { message } => {
             // Covered before it is shortened, or a part of a value could be left.
-            let said = sitting.veil.cover(text_of(message))
+            let said = sitting.veil.cover(text_of(message)).replace(DIALOG_WAY, "answered by the steps yes and no")
             tale.told = is_named(step.tool, TELLING_TOOLS)
             if tale.told {
                 let result = other_words(said)

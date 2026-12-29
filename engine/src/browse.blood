@@ -28,7 +28,7 @@ priv const STATE_WORDS: str = "### State of the site:"
 priv const CHECK_NOTE: str = "\n$STATE_WORDS check\nThis page asks something that only a person can answer. Do not try to answer it. Take another route first: a public interface or feed of the site, a shopping search, another shop. If none gives what the task needs, call browser_ask_person once."
 /// How the browser server begins when a page asks something in a dialog.
 priv const DIALOG_WORDS: str = "### Modal state"
-priv const UNREAD_NOTE: str = "The page cannot be read. A dialog may be open: browser_handle_dialog answers it."
+priv const UNREAD_NOTE: str = "The page cannot be read. A dialog may be open: the steps yes and no of $CHAIN_TOOL answer it."
 priv const BLOCKED_NOTE: str = "\n$STATE_WORDS blocked\nThe site refused this browser, also after a reload. A person cannot change that. Take another route: a public interface or feed of the site, a shopping search, another shop."
 
 priv const SIGN_IN_NOTE: str = "\n$STATE_WORDS sign-in\nThis page wants a user name and a password in the browser's own sign-in window. Botbox cannot fill in that window yet. This is no block: other pages of the site may open. Do not ask for the password, for it could not be used, not even from a card. Take another route, or tell the person that this page needs such a sign-in."
@@ -397,7 +397,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     for address in asked { if known_refusal(folder, address)? is .Some(why) { parts.push("== $address\n$why") } else { addresses.push(address.clone()) } }
     if addresses.is_empty() { return std.text.join(parts, "\n\n") }
     let listed = if ask_browser(client, mut child, mut sitting, "browser_tabs", "{\"action\":\"list\"}")? is .Some(message) { text_of(message) } else { "" }
-    if listed.contains("handled by browser_handle_dialog") { return "Nothing was opened: the page has a dialog open. browser_handle_dialog answers it." }
+    if listed.contains("handled by browser_handle_dialog") { return "Nothing was opened: the page has a dialog open. The steps yes and no of $CHAIN_TOOL answer it." }
     let (own, first) = tabs_in(listed)
     let left: Vec<str> = []
     // All tabs are there before the first page can open one of its own between them.
@@ -451,7 +451,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
         // The cheapest thing that several shops find is mostly an accessory.
         if search == "" { for (cents, words) in sheet.lowest { prices.push((cents, "$words on page ${at + 1}")) } }
         let page = match found.standing {
-            .Clear | .Checking => if lost.contains(at) { "The search of this site was not found. Open it with browser_navigate and type into its search field." } else if about == "" { lines_text(mut sitting.view, sheet, 0, SHARED_PAGE_ROOM, "Open the page alone to read on.") } else { answer_about(mut sitting.view, sheet, about, SHARED_ABOUT_ROOM) }
+            .Clear | .Checking => if lost.contains(at) { "The search of this site was not found. Open the site and type into its search field." } else if about == "" { lines_text(mut sitting.view, sheet, 0, SHARED_PAGE_ROOM, "Open the page alone to read on.") } else { answer_about(mut sitting.view, sheet, about, SHARED_ABOUT_ROOM) }
             .Check => "This page asks something that only a person can answer. Take another route."
             .Blocked => "The site refused this browser. Take another route."
             .SignIn => "This page wants a user name and a password in the browser's own sign-in window. Botbox cannot fill in that window yet. This is no block."
@@ -464,7 +464,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     if count > first { for back in 0..count - first { let _ = turn_side_tabs(client, mut child, mut sitting, "\"close\",\"index\":${count - 1 - back}")? } }
     let (_, rest) = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":$own")?
     if !prices.is_empty() { parts.push(lowest_text(prices)) }
-    "${std.text.join(parts, "\n\n")}\n\n[${if rest == first { "These pages are closed again. Open one to use it, also by a ref." } else { "Some of these pages are still open. browser_tabs lists them." }}]"
+    "${std.text.join(parts, "\n\n")}\n\n[${if rest == first { "These pages are closed again. Open one to use it, also by a ref." } else { "Some of these pages are still open. The step tab of $CHAIN_TOOL lists them." }}]"
 }
 
 /// What the desk reads for the agent. None when the step is the browser server's own.

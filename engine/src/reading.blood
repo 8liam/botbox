@@ -423,7 +423,7 @@ async () => {
   }
   if (common.size) joinedLines.push(`(Each thing in the lists also has: ${[...common].slice(0, 6).join(', ')}.)`);
   if (inText) leftOut.unshift(`the addresses of ${inText} links in running text`);
-  if (leftOut.length) joinedLines.push(`(Left out: ${leftOut.slice(0, 6).join('; ')}. browser_find looks there too.)`);
+  if (leftOut.length) joinedLines.push(`(Left out: ${leftOut.slice(0, 6).join('; ')}. Only the tree shows them.)`);
   // A line has a length too.
   let shown = joinedLines.filter((line, at) => line !== joinedLines[at - 1]).flatMap(line => line.length <= 1500 ? [line] : line.match(/[^]{1,1400}(?=\s|$)|[^]{1,1400}/g).map(part => part.trim()));
   if (given.find) {
@@ -654,7 +654,7 @@ priv fn line_with_refs(mut view: View, sheet: Sheet, line: str) -> str {
     text
 }
 
-priv const PAGE_REST: str = "browser_snapshot with from AT goes on, and browser_find looks through the whole page."
+priv const PAGE_REST: str = "They begin at line AT. $CHAIN_TOOL with about and without steps finds lines by their words."
 
 priv fn sheet_head(sheet: Sheet) -> str {
     let title = if sheet.title == "" { "Page" } else { sheet.title.clone() }
@@ -710,7 +710,7 @@ priv fn news_text(mut view: View, sheet: Sheet) -> Option<str> {
     if news.is_empty() && stayed == view.lines.len() && !nothing_new(view, sheet) { return .None }
     if news.is_empty() { return .Some("${sheet_head(sheet)}\n(${if stayed < view.lines.len() { "Nothing new, and ${view.lines.len() - stayed} lines are gone" } else { "Nothing changed" }}.)") }
     let fresh = Sheet { address: sheet.address.clone(), title: "", status: 0, lines: news, marks: sheet.marks.clone(), lowest: [] }
-    .Some("${sheet_head(sheet)}\nNew on this page, all else is as before:\n${lines_text(mut view, fresh, 0, PAGE_ROOM, "browser_snapshot reads the whole page.")}")
+    .Some("${sheet_head(sheet)}\nNew on this page, all else is as before:\n${lines_text(mut view, fresh, 0, PAGE_ROOM, "$CHAIN_TOOL without steps reads the whole page.")}")
 }
 
 /// Whether a page has only lines that were read before.
