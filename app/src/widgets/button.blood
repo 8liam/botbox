@@ -59,7 +59,7 @@ pub fn button<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, button: Button, move
         border_w: botbox.theme.HAIRLINE
         // A half clear border over a half clear fill would stand out as a dark rim.
         border: .Some(if off && paint.border == paint.fill { ui.Color.clear() } else { paint.border })
-        opacity
+        opacity, focus_for: v.scope_id().child(key)
     })
     let box = ui.Box {
         style, w: if button.wide { .Fill } else { .Hug }, h: .Fixed(height), gap: BUTTON_GAP, align: .Center, justify: .Center
@@ -139,7 +139,7 @@ pub fn icon_button<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, button: IconBut
         bg: .Some(resting)
         hover_bg: .Some(if button.disabled { resting } else { colors.raised_hover })
         pressed_bg: .Some(if button.disabled { resting } else { colors.raised_pressed })
-        opacity: if button.disabled { DISABLED_OPACITY } else { 1.0 }
+        opacity: if button.disabled { DISABLED_OPACITY } else { 1.0 }, focus_for: id
     })
     let color = button.color ?? (if hovered || button.on { colors.ink } else { colors.icon })
     v.stack(key, ui.Box { style, w: .Fixed(button.size), h: .Fixed(button.size) }) { mut v =>

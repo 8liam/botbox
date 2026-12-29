@@ -99,7 +99,8 @@ priv fn draw_box(app: App, name: str, working: bool, model: Option<str>, layout:
         v.row("under", ui.Box { h: .Fixed(BOX_BAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: BOX_PAD_X, top: 0.0, right: BOX_BAR_PAD, bottom: 0.0 } }) { mut v =>
             if model is .Some(one) {
                 let hot = app.can_choose_model() && (app.choosing || v.hover_within(v.scope_id().child("model")))
-                v.row("model", ui.Box { w: .Hug, h: .Fill, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
+                let ring = botbox.widgets.ring(mut v, v.scope_id().child("model"))
+                v.row("model", ui.Box { style: ring, w: .Hug, h: .Fill, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
                     if app.can_choose_model() { v.on_click(.Models) }
                     botbox.icons.mark(mut v, "mark", kit.marks, if is_gpt(one) { .OpenAi } else { .Claude }, botbox.theme.ICON)
                     botbox.widgets.line(mut v, kit, "name", model_name(one), botbox.widgets.Line { text: .Small, color: if hot { colors.ink } else { colors.dim } })
@@ -214,7 +215,8 @@ priv fn draw_person(page: botbox.prose.Page, waits: str, kit: botbox.widgets.Kit
 priv fn draw_fold(is_folded: bool, index: u64, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
     v.row("fold", ui.Box { h: .Fixed(DEED), justify: .End, align: .Center }) { mut v =>
         let ink = if v.hover_within(v.scope_id().child("all")) { kit.colors().ink } else { kit.colors().dim }
-        v.row("all", ui.Box { w: .Hug, h: .Fill, gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
+        let ring = botbox.widgets.ring(mut v, v.scope_id().child("all"))
+        v.row("all", ui.Box { style: ring, w: .Hug, h: .Fill, gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
             v.on_click(.Unfold { key: deeds_key(index) })
             botbox.widgets.line(mut v, kit, "words", if is_folded { SHOW_ALL } else { SHOW_LESS }, botbox.widgets.Line { text: .Small, color: ink })
             botbox.icons.icon(mut v, "arrow", if is_folded { .ChevronRight } else { .ChevronDown }, botbox.theme.ICON_SMALL, ink)
@@ -256,7 +258,8 @@ priv fn draw_deeds(app: App, deeds: Vec<botbox.bots.Deed>, index: u64, laid: Lai
     v.col("deeds", ui.Box { h: .Hug }) { mut v =>
         if deeds.len() > DEEDS_SHOWN {
             let ink = if v.hover_within(v.scope_id().child("all")) { colors.ink } else { colors.dim }
-            v.row("all", ui.Box { h: .Fixed(DEED), gap: botbox.theme.GAP_1, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+            let ring = botbox.widgets.ring(mut v, v.scope_id().child("all"))
+            v.row("all", ui.Box { style: ring, h: .Fixed(DEED), gap: botbox.theme.GAP_1, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
                 v.on_click(.Unfold { key: deeds_key(index) })
                 botbox.widgets.line(mut v, kit, "words", if first > 0 { if first == 1 { "1 more step" } else { "$first more steps" } } else { "${deeds.len()} steps" }, botbox.widgets.Line { color: ink })
                 botbox.icons.icon(mut v, "arrow", if first > 0 { .ChevronRight } else { .ChevronDown }, botbox.theme.ICON_SMALL, ink)
@@ -270,7 +273,8 @@ priv fn draw_deeds(app: App, deeds: Vec<botbox.bots.Deed>, index: u64, laid: Lai
             let (name, icon) = deed_words(deed.tool, running)
             v.col("deed-$at", ui.Box { h: .Hug }) { mut v =>
                 let hovered = v.hover_within(v.scope_id().child("line"))
-                v.row("line", ui.Box { h: .Fixed(DEED), gap: botbox.theme.GAP_2, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
+                let ring = botbox.widgets.ring(mut v, v.scope_id().child("line"))
+                v.row("line", ui.Box { style: ring, h: .Fixed(DEED), gap: botbox.theme.GAP_2, align: .Center, pad: ui.Insets.xy(INSET, 0.0) }) { mut v =>
                     v.on_click(.Unfold { key: deed_key(index, deed.id) })
                     if running { botbox.icons.spinning_icon(mut v, "icon", .Loader, botbox.theme.ICON, colors.icon) } else { botbox.icons.icon(mut v, "icon", icon, botbox.theme.ICON, colors.icon) }
                     botbox.widgets.line(mut v, kit, "name", name, botbox.widgets.Line { color: if hovered || open { colors.ink } else { colors.soft } })

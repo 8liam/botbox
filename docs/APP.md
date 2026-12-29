@@ -291,6 +291,10 @@ on Close as it does on Quit, so the answer to macOS's question whether the windo
 page of text has a part without ink over it that says them, and the message box says its name. A message
 of the person says "You" first.
 
+**The keyboard's place**: Tab goes through everything that can be pressed, and a ring shows where it is. The ring
+comes from `focus_for` in the style of a part. A part without a look of its own gets it from `ring` in
+`app/src/widgets/surface.blood`.
+
 ## Rules for the window
 
 - What comes from a machine is text. Signs that hide or turn text are shown as their number. Links

@@ -89,6 +89,7 @@ fn draw_line(app: App, line: ListLine, mut v: ui.View<Msg>) {
     let style = v.style(ui.Style {
         radius: botbox.theme.RADIUS, border_w: botbox.theme.HAIRLINE, border: .Some(if open { colors.row_edge } else { ui.Color.clear() })
         bg: .Some(if open { colors.row_open } else { ui.Color.clear() }), hover_bg: .Some(if open { colors.row_open } else { colors.row_hover }), pressed_bg: .Some(colors.row_open)
+        focus_for: v.scope_id().child(key)
     })
     let ListLine { sign, words, .. } = line
     let corner = if sign == "" { 0.0 } else { v.measure_text(sign, kit.theme.font(.Small, .Medium)) + DOT + 2.0 * botbox.theme.GAP_1 + botbox.theme.GAP_1 }
@@ -118,7 +119,8 @@ priv fn draw_plans(app: App, mut v: ui.View<Msg>) {
     let look = botbox.widgets.Line { text: .Small, color: kit.colors().dim }
     v.col("plans", ui.Box { h: .Hug, gap: botbox.theme.GAP_1, pad: ui.Insets { left: EDGE_PAD + LINE_PAD, top: 2.0 * EDGE_PAD, right: EDGE_PAD + LINE_PAD, bottom: 2.0 * EDGE_PAD } }) { mut v =>
         if app.seen.outdated {
-            v.row("restart", ui.Box { h: .Hug }) { mut v =>
+            let ring = botbox.widgets.ring(mut v, v.scope_id().child("restart"))
+            v.row("restart", ui.Box { style: ring, h: .Hug }) { mut v =>
                 v.on_click(.Restart)
                 botbox.widgets.line(mut v, kit, "name", RESTART, botbox.widgets.Line { weight: .Medium, color: kit.colors().info, ..look })
             }
@@ -132,7 +134,8 @@ priv fn draw_plans(app: App, mut v: ui.View<Msg>) {
             }
         }
         let bright = app.page == .Settings || v.hover_within(v.scope_id().child("settings"))
-        v.row("settings", ui.Box { h: .Hug }) { mut v =>
+        let ring = botbox.widgets.ring(mut v, v.scope_id().child("settings"))
+        v.row("settings", ui.Box { style: ring, h: .Hug }) { mut v =>
             v.on_click(.Settings)
             botbox.widgets.line(mut v, kit, "name", SETTINGS, botbox.widgets.Line { color: if bright { kit.colors().ink } else { kit.colors().dim }, ..look })
         }

@@ -108,7 +108,8 @@ fn draw_finds(app: App, finds: Vec<Find>, width: f32, mut v: ui.View<Msg>) {
         let find = finds[at]
         let key = "find-$at"
         let bright = v.hover_within(v.scope_id().child(key))
-        v.row(key, ui.Box { h: .Fixed(WATCH_ROW), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+        let ring = botbox.widgets.ring(mut v, v.scope_id().child(key))
+        v.row(key, ui.Box { style: ring, h: .Fixed(WATCH_ROW), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
             v.on_click(.Tap { tap: .Link(find.address.clone()) })
             botbox.icons.icon(mut v, "icon", .Tag, botbox.theme.ICON, if bright { colors.ink } else { colors.icon })
             let room = width - botbox.theme.ICON - botbox.theme.GAP_2
