@@ -311,6 +311,7 @@ priv fn hunt(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<Erran
     after.odd = odd.len()
     after.known = book.pasts.len()
     after.currency = currency_of(haul.things)
+    after.own = own_price(haul.things)
     after.page = haul.next
     after
 }
@@ -320,6 +321,7 @@ priv fn moved(routine: Routine, next: u64, failures: u64) -> Routine {
     let other = routine.clone()
     other.next = next
     other.failures = failures
+    other.began = 0
     other
 }
 
@@ -328,7 +330,7 @@ priv fn do_errand(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<
     let failures = routine.failures + 1
     // The errand counts as failed until it is done. So a disk that takes no writing, or a crash, cannot
     // make it start again and again and spend money each time.
-    keep_routine(bot.folder, name, moved(routine, seconds_now() + rest_after(routine, failures), failures))?
+    keep_routine(bot.folder, name, Routine { began: seconds_now(), ..moved(routine, seconds_now() + rest_after(routine, failures), failures) })?
     let done: Result<Routine, Problem> = try hunt(bot, name, routine, errand)
     // Meanwhile the person may have removed it, made another one with its name, or asked for a look.
     let known: Option<Routine> = try load_routine(bot.folder, name)

@@ -24,6 +24,16 @@ test "a price watch keeps its currency when there is only one" {
     assert currency_of([pounds, Thing { currency: "EUR", ..thing("Desk", 100) }]) == ""
 }
 
+test "the page of a product has one thing without a page of its own" {
+    let own = Thing { id: "~shop~lamp", ..thing("Lamp", 31_700) }
+    let other = Thing { id: "/p/paper", ..thing("Paper", 675) }
+    assert own_price([own.clone(), other.clone()]) == 31_700
+    assert own_price([other.clone()]) == 0 && own_price([own.clone(), Thing { name: "Chair", ..own.clone() }]) == 0
+    assert own_price([own.clone(), other, Thing { id: "~~lamp", ..own }]) == 31_700
+    let looking = Routine { own: 31_700, began: 7, ..routine_with(900, 5) }
+    assert routine_in(routine_text(looking)) is .Some(read) && read.own == 31_700 && read.began == 7
+}
+
 test "missed looks become one" {
     assert !is_due(routine_with(900, 1000), 999)
     assert is_due(routine_with(900, 1000), 1000)

@@ -82,6 +82,9 @@ priv fn product_of(id: str) -> str {
     if mark is .Ok(at) { id[0..at].clone() } else { id.clone() }
 }
 
+/// Whether it has an address of its own in the shop.
+pub fn has_page(thing: Thing) -> bool { !thing.id.starts_with(NAME_MARK) }
+
 /// Whether its price is only the least of several.
 pub fn is_least(id: str) -> bool { id.ends_with(FROM_MARK) }
 

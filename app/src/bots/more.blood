@@ -17,6 +17,10 @@ pub struct Watch {
     pub lowest: u64 = 0
     /// Three letters, or nothing when the page does not say.
     pub currency: str = ""
+    /// The price of the product that the page is about, or 0 for a page with a list.
+    pub own: u64 = 0
+    /// Seconds since 1970 when the look began that still goes on, or 0.
+    pub began: i64 = 0
 }
 
 /// A limit of the person's plan, as the engine last heard of it.
@@ -126,7 +130,7 @@ pub fn watch_in(name: str, text: str) -> Option<Watch> {
             if price.as_u64() is .Some(cents) { lowest = .Some(std.num.min(lowest ?? cents, cents)) }
         }
     }
-    .Some(Watch { name: name.clone(), address: text_at(value, "address"), next: number_at(value, "next").to_i64(), failures: number_at(value, "failures"), known, lowest: lowest ?? 0, currency: text_at(value, "currency") })
+    .Some(Watch { name: name.clone(), address: text_at(value, "address"), next: number_at(value, "next").to_i64(), failures: number_at(value, "failures"), known, lowest: lowest ?? 0, currency: text_at(value, "currency"), own: number_at(value, "own"), began: number_at(value, "began").to_i64() })
 }
 
 /// The day and the amount stand in one line. Another day than today counts for nothing.

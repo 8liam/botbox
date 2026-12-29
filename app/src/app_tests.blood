@@ -116,6 +116,13 @@ test "names of price watches, money and the plan" {
     assert watch_words(watch, 0, 0) == "3 offers from 18.40, looks at 2:00"
     watch.currency = "GBP"
     assert watch_words(watch, 0, 0) == "3 offers from 18.40 GBP, looks at 2:00"
+    watch.own = 31_705
+    assert watch_words(watch, 0, 0) == "317.05 GBP, looks at 2:00"
+    // While it looks, the engine counts that as a failure in case of a crash.
+    watch.failures = 1
+    watch.began = 100
+    assert watch_words(watch, 110, 0) == "Looks now"
+    assert watch_words(watch, 100 + LONGEST_LOOK_SEC, 0) == "1 failed, looks at 2:00"
 }
 
 test "files that cannot be read are not the same as no bots" {

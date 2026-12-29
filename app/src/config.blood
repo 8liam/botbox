@@ -327,7 +327,10 @@ const WATCH_NAME_HINT: str = "Desk lamps"
 const PAGE_LABEL: str = "Page with prices"
 const PAGE_HINT: str = "https://shop.example/lamps"
 const EVERY_LABEL: str = "Looks"
-const EVERY: [(u64, str); 4] = [(60, "Every hour"), (180, "Every 3 hours"), (720, "Twice a day"), (1_440, "Once a day")]
+const EVERY: [(u64, str); 5] = [(60, "Every hour"), (180, "Every 3 hours"), (360, "Every 6 hours"), (720, "Twice a day"), (1_440, "Once a day")]
+const LOOKS_NOW: str = "Looks now"
+/// After this long a look that has no end was cut off.
+const LONGEST_LOOK_SEC: i64 = 900
 const LOOK_NOW: str = "Look now"
 const END_WATCH: str = "End this watch"
 const TIMES: str = "Scheduled messages"
