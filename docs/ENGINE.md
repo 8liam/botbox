@@ -363,6 +363,7 @@ Tried in December 2026 with made-up sites and values, on a short list of sites:
 What stays open:
 
 - Root in the machine can read what was filled in, from the memory of Chrome, and an open site gets what is sent to it. The agent has a root shell, so a page that talks it into it can have the value sent to any site on the list. Keep that list short, with no site on it where anybody can post.
+- The hiding ends with the value: when it was deleted, or was for one use and the engine started again. What a program in the machine wrote into a file before that is then plain text for the agent. In the test the shell had put a value into the notes of the bot, and after that it stood in `notes.txt` on the Mac.
 - The hiding knows the usual forms. A program can write a value in another one, and then the agent and its maker see it.
 - A short value or a common word can be guessed from where the stand-in is, and from what a page says.
 - Being signed in is worth as much as the password. The cookie of a site stays in the browser of the bot after its password was deleted.
