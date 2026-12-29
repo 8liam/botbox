@@ -1,8 +1,8 @@
 namespace botbox
 
 test "only a plain name of a known kind is offered" {
-    for name in ["prices.csv", "Mouse prices 2.CSV", "notes.md", "a.json", "b.txt"] { assert wrong_with_name(name) is .None }
-    for name in ["", "prices", "run.command", "a.csv.app", ".csv", " a.csv", "a\nb.csv", "a:b.csv", "caf\u{e9}.csv", "page.html"] { assert wrong_with_name(name) is .Some(_) }
+    for name in ["prices.csv", "Mouse prices 2.CSV", "notes.md", "a.json", "b.txt", "letter.docx", "Budget.XLSX", "a.ods", "b.pdf", "c.png", "d.jpeg"] { assert wrong_with_name(name) is .None }
+    for name in ["", "prices", "run.command", "a.csv.app", ".csv", " a.csv", "a\nb.csv", "a:b.csv", "caf\u{e9}.csv", "page.html", "a.xlsm", "a.docm", "a.svg", "a.dmg", ".pdf"] { assert wrong_with_name(name) is .Some(_) }
     assert name_in("/home/x/desk/prices.csv") == "prices.csv" && name_in("a/../b.csv") == "b.csv"
 }
 
@@ -24,6 +24,17 @@ priv fn kept(name: str, printed: str) -> str needs { std.sys.Fs, std.sys.Clock }
     }
 }
 
+test "a document is what its ending says and brings no program along" {
+    for (name, text) in [("a.pdf", "%PDF-1.7 x"), ("a.docx", "PK\u{3}\u{4}word/document.xml"), ("a.xlsx", "PK\u{3}\u{4}xl/worksheets/sheet1.xml xl/charts/chart1.xml")] {
+        let .Some(beginning) = beginning_of(name) else { assert false; return }
+        assert wrong_with_document(beginning, std.bytes.of_str(text)) is .None
+        assert wrong_with_document(beginning, std.bytes.of_str(" $text")) is .Some(_)
+        assert wrong_with_document(beginning, std.bytes.of_str("")) is .Some(_)
+    }
+    for name in PROGRAMS { assert wrong_with_document(PACKED[..], std.bytes.of_str("PK\u{3}\u{4}word/document.xml $name.bin")) is .Some(_) }
+    assert beginning_of("a.csv") is .None
+}
+
 test "an offered file lies in the folder of the bot" {
     provide { std.sys.Clock.Live, std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/bot")?
@@ -31,7 +42,8 @@ test "an offered file lies in the folder of the bot" {
         assert said.starts_with("$KEPT ") && said.contains("-a.csv 4\n")
         let place = said.split(" ")[1].clone()
         assert std.sys.Fs.read_text("/bot/$FILES_FOLDER/$place")? == "a,b\n"
-        for printed in ["", "9\na,b\n", "4\n=1+1", "9000000\n", "cat: a"] { assert !kept("a.csv", printed).starts_with(KEPT) }
+        assert kept("a.pdf", "8\n%PDF-1.7").starts_with(KEPT) && !kept("a.pdf", "8\n<html>12").starts_with(KEPT)
+        for printed in ["", "9\na,b\n", "4\n=1+1", "90000000\n", "cat: a"] { assert !kept("a.csv", printed).starts_with(KEPT) }
         for at in 0..MOST_FILES { std.sys.Fs.write_atomic("/bot/$FILES_FOLDER/$at-old.txt", "x")? }
         assert !kept("b.txt", "1\nb").starts_with(KEPT)
     }

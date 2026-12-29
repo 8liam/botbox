@@ -67,7 +67,7 @@ priv fn toolbox() -> Vec<Tool> {
         tool(WRITE_TOOL, "Writes a text file in your machine.", [needs_field("path", .Text, "In your work folder, unless it begins with /"), needs_field("text", .Text, "All of its text")])
         tool(WATCH_TOOL, "Offers the person a price watch: a page with prices is read every few hours, and you hear of new offers.", [needs_field("name", .Text, "A short name for it"), needs_field("page", .Text, "The address of the list, such as a search in a shop"), may_field("hours", .Number, "How often: 1, 3, 12 or 24")])
         tool(MESSAGE_TOOL, "Offers the person a message to you that goes out by itself at a set time.", [needs_field("text", .Text, "The message, as the person would say it"), needs_field("time", .Text, "Such as 08:30"), may_field("days", .Texts, "Such as Monday. Every day if left out")])
-        tool(FILE_TOOL, "Offers the person a text file from your machine: .csv, .txt, .md or .json.", [needs_field("path", .Text, "In your work folder, unless it begins with /")])
+        tool(FILE_TOOL, "Gives the person a file from your machine: an office document, .pdf, .png, .jpg, .csv, .txt, .md or .json.", [needs_field("path", .Text, "In your work folder, unless it begins with /")])
     ]
 }
 

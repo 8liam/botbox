@@ -12,7 +12,7 @@ test "a talk is read in pieces, and things done stand together" {
         {"at":"2026-12-28T07:00:05Z","kind":"end","why":"done","text":"","worth":"0.01"}
         """)
     assert parts.len() == 3
-    assert parts[1].piece is .Deeds(deeds) && deeds.len() == 2 && deeds[0].about == "https://shop.example/" && deeds[0].answer == .Some("a page") && deeds[1].answer is .None
+    assert parts[1].piece is .Deeds(deeds) && deeds.len() == 2 && deeds[0].about == "https://shop.example/" && deeds[0].answer == .Some("a page") && deeds[1].answer == .Some("")
     assert last_word(parts).0 == "Found one."
     assert parts[0].at == 1_798_441_200_000_000_000
 }
@@ -240,6 +240,17 @@ test "a step in an app says what was done there" {
     assert deed_tool("app_do", "{\"steps\":[]}") == "app_read"
     assert deed_tool("app_do", "{\"steps\":[{\"do\"") == "app_do"
     assert deed_tool("browser_do", opens) == "browser_do"
+}
+
+test "a step ends with its run, and not with the next message" {
+    let step = "{\"kind\":\"step\",\"id\":\"a\",\"tool\":\"shell\",\"about\":\"{}\"}\n"
+    let next = "{\"kind\":\"person\",\"text\":\"and?\"}\n"
+    let answer = "{\"kind\":\"answer\",\"id\":\"a\",\"text\":\"done\"}\n"
+    assert parts_of("$step$next")[0].piece is .Deeds(open) && open[0].answer is .None
+    assert parts_of("$step$next$answer")[0].piece is .Deeds(done) && done[0].answer == .Some("done")
+    let stopped = parts_of("$step{\"kind\":\"end\",\"why\":\"stopped\"}\n$next$step$answer")
+    assert stopped[0].piece is .Deeds(cut) && cut[0].answer == .Some("")
+    assert stopped[3].piece is .Deeds(again) && again[0].answer == .Some("done")
 }
 
 test "a price watch and what it says" {

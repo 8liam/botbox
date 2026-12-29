@@ -264,7 +264,7 @@ const SETUP_NAME: f32 = 72.0
 const SETUP_FACTS: [(str, str); 3] = [
     ("What", "A Linux computer with a browser, put together from downloads of Ubuntu, GitHub, npm and Google. Nothing else on this Mac changes.")
     ("Disk", "About 8 GB. To begin, 49 GB have to be free.")
-    ("Time", "About 15 minutes on a fast connection. With less than 10 Mbit/s it may not finish.")
+    ("Time", "About 15 minutes on a fast connection, and an hour or more on a slow one. With less than 5 Mbit/s it may not finish.")
 ]
 const SET_UP: str = "Set up"
 const SET_UP_AGAIN: str = "Try again"
@@ -327,7 +327,10 @@ const WATCH_NAME_HINT: str = "Desk lamps"
 const PAGE_LABEL: str = "Page with prices"
 const PAGE_HINT: str = "https://shop.example/lamps"
 const EVERY_LABEL: str = "Looks"
-const EVERY: [(u64, str); 4] = [(60, "Every hour"), (180, "Every 3 hours"), (720, "Twice a day"), (1_440, "Once a day")]
+const EVERY: [(u64, str); 5] = [(60, "Every hour"), (180, "Every 3 hours"), (360, "Every 6 hours"), (720, "Twice a day"), (1_440, "Once a day")]
+const LOOKS_NOW: str = "Looks now"
+/// After this long a look that has no end was cut off.
+const LONGEST_LOOK_SEC: i64 = 900
 const LOOK_NOW: str = "Look now"
 const END_WATCH: str = "End this watch"
 const TIMES: str = "Scheduled messages"

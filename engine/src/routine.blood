@@ -21,6 +21,10 @@ pub struct Routine {
     pub known: u64 = 0
     /// The money of the prices of the last look, or nothing when the page does not say or has several.
     pub currency: str = ""
+    /// The price of the product that the page is about, or 0 for a page with a list.
+    pub own: u64 = 0
+    /// When the look began that still goes on, or 0.
+    pub began: u64 = 0
     /// Where the next look goes on in a list of products that is longer than one look.
     pub page: u64 = 1
     /// After an agent that could not finish, no other one starts before this time.
@@ -38,7 +42,7 @@ pub fn is_routine_name(name: str) -> bool {
 priv fn routine_text(routine: Routine) -> str {
     let seen: Vec<str> = []
     for (name, cents) in routine.seen { seen.push("[${quote(name)},$cents]") }
-    "{\"address\":${quote(routine.address)},\"rest\":${routine.rest},\"next\":${routine.next},\"failures\":${routine.failures},\"looked\":${routine.looked},\"read\":${routine.read},\"odd\":${routine.odd},\"known\":${routine.known},\"currency\":${quote(routine.currency)},\"page\":${routine.page},\"ask_from\":${routine.ask_from},\"seen\":[${std.text.join(seen, ",")}]}"
+    "{\"address\":${quote(routine.address)},\"rest\":${routine.rest},\"next\":${routine.next},\"failures\":${routine.failures},\"looked\":${routine.looked},\"read\":${routine.read},\"odd\":${routine.odd},\"known\":${routine.known},\"currency\":${quote(routine.currency)},\"own\":${routine.own},\"began\":${routine.began},\"page\":${routine.page},\"ask_from\":${routine.ask_from},\"seen\":[${std.text.join(seen, ",")}]}"
 }
 
 priv fn routine_in(text: str) -> Option<Routine> {
@@ -51,7 +55,7 @@ priv fn routine_in(text: str) -> Option<Routine> {
         let (.Some(name), .Some(cents)) = (one.at_view(0), one.at_view(1)) else { return .None }
         seen.push(((name.as_str() ?? "").clone(), cents.as_u64() ?? 0))
     }
-    let routine = Routine { address: text_at(value, "address"), rest: number_at(value, "rest"), next: number_at(value, "next"), failures: number_at(value, "failures"), seen, looked: number_at(value, "looked"), read: number_at(value, "read"), odd: number_at(value, "odd"), known: number_at(value, "known"), currency: text_at(value, "currency"), page: std.num.max(number_at(value, "page"), 1), ask_from: number_at(value, "ask_from") }
+    let routine = Routine { address: text_at(value, "address"), rest: number_at(value, "rest"), next: number_at(value, "next"), failures: number_at(value, "failures"), seen, looked: number_at(value, "looked"), read: number_at(value, "read"), odd: number_at(value, "odd"), known: number_at(value, "known"), currency: text_at(value, "currency"), own: number_at(value, "own"), began: number_at(value, "began"), page: std.num.max(number_at(value, "page"), 1), ask_from: number_at(value, "ask_from") }
     if host_of(routine.address) == "" || routine.rest == 0 { return .None }
     .Some(routine)
 }
@@ -114,6 +118,13 @@ pub fn rest_after(routine: Routine, failures: u64) -> u64 {
 /// The one currency that all of these prices are in, or nothing.
 pub fn currency_of(things: Vec<Thing>) -> str {
     if things.is_empty() || things.any({ thing => thing.currency != things[0].currency }) { "" } else { things[0].currency.clone() }
+}
+
+/// The price of what the page is about. Everything else on it has a page of its own. Many shops say it
+/// twice, once for programs and once for people.
+pub fn own_price(things: Vec<Thing>) -> u64 {
+    let own = things.filter({ thing => !has_page(thing) })
+    if own.is_empty() || own.any({ thing => thing.name != own[0].name || thing.cents != own[0].cents }) { 0 } else { own[0].cents }
 }
 
 /// Remembers the lowest prices by name. What was there longest ago goes first when the list is full.

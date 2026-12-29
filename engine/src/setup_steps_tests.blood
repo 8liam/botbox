@@ -72,3 +72,10 @@ test "only the note of a setup makes a folder its own" {
     assert is_setup_note(stage_text(.Begun)) && is_setup_note(stage_text(.Browsed)) && is_setup_note("built ${std.text.repeat("0a", 20)}\n")
     for other in ["", "begun\n", "begun of my notes\n", "mine $PORT_COMMIT\n", "begun $PORT_COMMIT", "begun ${std.text.repeat("zz", 20)}\n"] { assert !is_setup_note(other) }
 }
+
+test "the port gets more time only when all of its limits are known" {
+    let program = std.text.join([limit.clone() for (limit, _) in PORT_LIMITS], "\n")
+    let .Some(patient) = with_time(program) else { assert false; return }
+    for (limit, longer) in PORT_LIMITS { assert patient.contains(longer) && !patient.contains(limit) }
+    assert with_time(program.replace("480", "490")) is .None
+}

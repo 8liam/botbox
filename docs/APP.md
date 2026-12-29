@@ -88,7 +88,7 @@ Without `prepared/` no bot can be made. Then a page stands in the place of the f
 - An engine that was killed leaves its programs and the new machine running, which has no seal yet. The shell that
   started it then has the engine end them with `setup-end`.
 - When nothing can be written, no word of the engine arrives. The page notices that and says so.
-- The port gives each download a time limit, so a slow connection may never finish. The page says that before.
+- The port gives each download a time limit. The engine raises the ones that it can, in the copy that it runs. Chrome keeps its four minutes, so a very slow connection may never finish. The page says that before.
 - While it runs it counts as one of the two machines.
 
 ## Chats

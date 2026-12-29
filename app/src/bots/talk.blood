@@ -84,6 +84,7 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
         "file" => if given_in(text) is .Some(file) { parts.push(Part { at, by, name, piece: .File { file } }) }
         "end" => {
             let why = text_at(value, "why")
+            end_deeds(mut parts)
             if why != "done" { parts.push(Part { at, by, name, piece: .Ended { why, text } }) }
         }
         "fresh" => if parts.len() > 0 && parts[parts.len() - 1].piece != .Fresh { parts.push(Part { at, piece: .Fresh }) }
@@ -106,7 +107,19 @@ priv fn is_no_find(parts: Vec<Part>, text: str) -> bool {
     false
 }
 
-/// An answer belongs to one of the last things done.
+/// What had no answer when its run ended gets none any more.
+priv fn end_deeds(mut parts: Vec<Part>) {
+    for at in 0..parts.len() {
+        let .Deeds(before) = parts[at].piece else { continue }
+        if !before.any({ deed => deed.answer is .None }) { continue }
+        let deeds = before.clone()
+        for index in 0..deeds.len() { if deeds[index].answer is .None { deeds[index].answer = .Some("") } }
+        parts[at].piece = .Deeds { deeds }
+    }
+}
+
+/// An answer belongs to one of the last things done. The person can have written meanwhile, and that
+/// message waits for the end of the run.
 priv fn take_answer(mut parts: Vec<Part>, id: str, text: str, wrong: bool) {
     // The engine did not take that offer, and the bot makes another one.
     if wrong { parts.retain({ part => !(part.piece is .Offers { id: own, .. } && own == id) }) }
@@ -114,11 +127,11 @@ priv fn take_answer(mut parts: Vec<Part>, id: str, text: str, wrong: bool) {
     while at > 0 {
         at -= 1
         match parts[at].piece {
-            .Person(_) | .Watch { .. } => return
+            .Watch { .. } => return
             .Deeds(before) => {
                 let deeds = before.clone()
                 for index in 0..deeds.len() {
-                    if deeds[index].id != id { continue }
+                    if deeds[index].id != id || deeds[index].answer is .Some(_) { continue }
                     deeds[index].answer = .Some(text.clone())
                     deeds[index].wrong = wrong
                     parts[at].piece = .Deeds { deeds }

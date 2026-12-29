@@ -481,7 +481,12 @@ Limits:
 
 ### Files for the person
 
-With `offer_file` a bot offers a file from its machine. This is the only way for a file from the machine to the Mac, so it is narrow. The name may hold letters, digits, spaces, `-`, `_` and dots, and has to end in `.csv`, `.txt`, `.md` or `.json`. The file has to be plain text of 2 MB at most. A `.csv` with a cell that begins like a formula is refused, because a page could have written that cell and a program for tables would run it. The engine writes what passes to `files/` in the folder of the bot and says so in its answer. Whoever shows the talk lets the person save a copy. So a file that an app made gets out as one of these, such as a table as csv. A document of an office or a picture stays in the machine. After 200 files a bot can offer no more. Nothing deletes old ones by itself.
+With `offer_file` a bot offers a file from its machine. This is the only way for a file from the machine to the Mac, so it is narrow. The name may hold letters, digits, spaces, `-`, `_` and dots, and has one of these endings: `.xlsx`, `.docx`, `.pptx`, `.ods`, `.odt`, `.odp`, `.pdf`, `.png`, `.jpg`, `.csv`, `.txt`, `.md` and `.json`. A file has 10 MB at most.
+
+- A text has to be plain text. A `.csv` with a cell that begins like a formula is refused, because a page could have written that cell and a program for tables would run it.
+- A document or a picture has to begin as its kind does. One with a macro or a link to another document is refused. The engine sees that by the names inside the file. It does not look at what the document says, at the formulas in it, or at templates that it names. The app marks the saved copy as a download, so macOS and the program that opens it are as careful as with a file from the web. A secret of the person inside a document is not noticed, for its text is packed.
+
+The engine writes what passes to `files/` in the folder of the bot and says so in its answer. Whoever shows the talk lets the person save a copy. After 200 files a bot can offer no more. Nothing deletes old ones by itself.
 
 ## What stays open
 
