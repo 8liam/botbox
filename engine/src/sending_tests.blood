@@ -127,3 +127,20 @@ test "a yes counts once, for what was shown" {
     withdraw(windows, "w")
     assert person_answer(windows, "w") is .None
 }
+
+test "a line break in what a person has to approve is a space, and any other odd sign stays" {
+    assert without_breaks("Find\n  a journey\r\n") == "Find a journey"
+    let odd = "Pay\u{202e}yaP\u{200b}\u{7}"
+    assert without_breaks(odd) == odd
+    let sending = Sending { site: "shop.example", to: "shop.example", act: "Send\nnow", names: [], fields: [("Your\nname", "a\nb")], hidden: 0, link: false, submits: true, method: "post", password: false, search: false, writes: true, about: "", mark: "1" }
+    let shown = sending_text(sending)
+    assert shown.contains("Send now") && shown.contains("Your name")
+    // What goes out is shown as it is.
+    assert shown.contains("a\\nb")
+}
+
+test "a refused step is told as the word of the person" {
+    let said = not_allowed("Find\na journey", true)
+    assert said.contains("The person was asked to allow \"Find a journey\" and said no") && said.contains("Nothing is wrong with the page")
+    assert not_allowed("", false).contains("this step and did not answer")
+}

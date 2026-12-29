@@ -1,7 +1,7 @@
 // A script of the agent in a page only reads. What it could send goes past the look at a step.
 namespace botbox
 
-priv const SCRIPT_REFUSED: str = "Nothing was sent: a script only reads here. Fill fields and click with browser_type and browser_click, one step each."
+priv const SCRIPT_REFUSED: str = "Nothing was sent: a script only reads here. Fill in and click with steps for that, one each."
 priv const SCRIPT_SHUT: str = "No script runs here: something secret was filled in on this site. Read the text of the page instead."
 
 /// Runs the agent's script. While it runs, and for a while after, whatever it calls to send is

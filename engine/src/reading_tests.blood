@@ -22,10 +22,10 @@ test "a long page is cut between two lines and says how to go on" {
     let long = sheet("https://shop.example/a", lines)
     let first = page_text(mut view, long, 0)
     assert first.len() < PAGE_ROOM + 500
-    let ended: Option<u64> = try first.find(" more lines. browser_snapshot with from ")
+    let ended: Option<u64> = try first.find(" more lines. They begin at line ")
     assert ended is .Some(_)
-    let parts = first.split("with from ")
-    let next: Option<u64> = try std.text.parse_u64(parts[1].split(" ")[0])
+    let parts = first.split("begin at line ")
+    let next: Option<u64> = try std.text.parse_u64(parts[1].split(".")[0])
     let from = next ?? 0
     assert first.contains("line ${from - 1} x")
     assert !first.contains("line $from x")

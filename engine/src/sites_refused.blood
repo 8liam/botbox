@@ -106,14 +106,35 @@ priv fn hours(seconds: u64) -> str {
     if seconds < 90 * 60 { "${(seconds + 59) / 60} minutes" } else { "${(seconds + 1800) / 3600} hours" }
 }
 
+/// Whether so much of a site refused that the rest of it is not tried either: its front page, or two of
+/// its parts. A big site has parts that know nothing of each other, such as a search and a map, so the
+/// refusal of one is no word about the others.
+priv fn is_shut(all: Vec<ShutSite>, host: str, now: u64) -> bool {
+    let parts: u64 = 0
+    for one in all {
+        if one.host != host || one.alone || now >= one.at + rest_of(one) { continue }
+        if one.part == NO_PART { return true }
+        parts += 1
+    }
+    parts >= SHUT_PARTS
+}
+
+/// The address that a refusal is about. Some sites lead the browser away to a page of their own for it,
+/// and the next errand asks for the first address again.
+priv fn refused_address(went: str, address: str) -> str {
+    let (.Some(asked), .Some(open)) = (site_part(went), site_part(address)) else { return address.clone() }
+    if asked.0 == open.0 { went.clone() } else { address.clone() }
+}
+
 /// What an agent hears instead of the page, and the list with that in mind. None when the page is to
 /// be opened: nothing is known, the rest is over, or the agent was told and asks again.
 priv fn before_page(all: Vec<ShutSite>, address: str, now: u64) -> Option<(str, Vec<ShutSite>)> {
     let .Some((host, part)) = site_part(address) else { return .None }
     let kept: Vec<ShutSite> = []
     let said: Option<str> = .None
+    let shut = is_shut(all, host, now)
     for one in all {
-        let fits = one.host == host && (one.part == part || !one.alone) && now < one.at + rest_of(one)
+        let fits = one.host == host && (one.part == part || shut && !one.alone) && now < one.at + rest_of(one)
         if !fits || said is .Some(_) || now < one.told + INSIST_SEC {
             // Whoever was told of one part of a site and insists gets all of it.
             if fits && said is .None { return .None }
@@ -137,10 +158,13 @@ priv fn refusals_in(folder: str) -> Vec<ShutSite> needs { std.sys.Fs } {
     read_refusals(text ?? "")
 }
 
-/// Keeps in mind how a page settled. Two browsers that write at once can lose one entry, which costs
+/// Keeps in mind how a page settled. `went` is the address that the step asked for, or nothing. Two browsers that write at once can lose one entry, which costs
 /// one more visit.
-pub fn remember_page(folder: str, address: str, standing: Standing) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    if after_page(refusals_in(folder), address, standing, wall_seconds()) is .Some(all) { std.sys.Fs.write_atomic("$folder/$REFUSED_FILE", refusal_lines(all))? }
+pub fn remember_page(folder: str, went: str, address: str, standing: Standing) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let about = refused_address(went, address)
+    // A page that opened under another address of the site opens both.
+    if standing == .Clear && about != address { remember_page(folder, "", address, standing)? }
+    if after_page(refusals_in(folder), about, standing, wall_seconds()) is .Some(all) { std.sys.Fs.write_atomic("$folder/$REFUSED_FILE", refusal_lines(all))? }
 }
 
 /// What the agent hears at once about a site that refused a while ago, or none when it is to be opened.

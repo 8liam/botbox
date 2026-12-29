@@ -354,6 +354,8 @@ pub const LONGEST_REFUSED_SEC: u64 = 72 * 3600
 /// An agent that asks for the site again within this time after it was told gets it opened.
 pub const INSIST_SEC: u64 = 15 * 60
 pub const MOST_REFUSED: u64 = 200
+/// After refusals of so many of its parts, a site is left alone as a whole.
+pub const SHUT_PARTS: u64 = 2
 /// How often a page that is busy is looked at, when it is loaded once more, and when it is given up.
 pub const PAGE_PAUSE_NS: u64 = 2 * SECOND_NS
 pub const PAGE_RELOAD_NS: u64 = 15 * SECOND_NS
@@ -372,6 +374,8 @@ pub const PAGE_OTHERS_MS: u64 = 800
 pub const PAGE_YOUNG_MS: u64 = 300
 /// A page that still moves this long after its document was there is read as it stands.
 pub const PAGE_ENOUGH_MS: u64 = 2000
+/// How long the viewer of the browser may take to load a PDF and tell its text.
+pub const PDF_LIMIT_MS: u64 = 15000
 /// How long the desk waits for what the page fetches from its own site, and from other ones, how often
 /// it looks, and how often a page can begin to fetch anew.
 pub const OWN_FETCH_NS: u64 = 1_500_000_000
@@ -392,10 +396,12 @@ pub const FURTHER_ROOM: u64 = 3000
 pub const MOST_WAIT_SEC: u64 = 30
 /// Words that a chain waits for. Each step has waited for the page already, so they come soon or not.
 pub const WORDS_LIMIT_NS: u64 = 4 * SECOND_NS
-/// How long the desk looks for the thing that a step names, and how much it says of each when several
+/// How long a field may take to bring its suggestions, for most ask their site for them.
+pub const OFFER_LIMIT_NS: u64 = 4 * SECOND_NS
+/// How long the desk looks for the thing that a step names or means by its ref, and how much it says of each when several
 /// have that name.
 pub const NAMED_LIMIT_NS: u64 = SECOND_NS
-pub const MAX_CHOICE_BYTES: u64 = 120
+pub const MAX_CHOICE_BYTES: u64 = 200
 pub const PAGE_OLD_MS: u64 = 3000
 /// How much of a page one answer holds, in bytes: of a page alone, and of each of several.
 pub const PAGE_ROOM: u64 = 8000

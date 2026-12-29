@@ -28,8 +28,10 @@ priv const STATE_WORDS: str = "### State of the site:"
 priv const CHECK_NOTE: str = "\n$STATE_WORDS check\nThis page asks something that only a person can answer. Do not try to answer it. Take another route first: a public interface or feed of the site, a shopping search, another shop. If none gives what the task needs, call browser_ask_person once."
 /// How the browser server begins when a page asks something in a dialog.
 priv const DIALOG_WORDS: str = "### Modal state"
-priv const UNREAD_NOTE: str = "The page cannot be read. A dialog may be open: browser_handle_dialog answers it."
+priv const UNREAD_NOTE: str = "The page cannot be read. A dialog may be open: the steps yes and no of $CHAIN_TOOL answer it."
 priv const BLOCKED_NOTE: str = "\n$STATE_WORDS blocked\nThe site refused this browser, also after a reload. A person cannot change that. Take another route: a public interface or feed of the site, a shopping search, another shop."
+
+priv const SIGN_IN_NOTE: str = "\n$STATE_WORDS sign-in\nThis page wants a user name and a password in the browser's own sign-in window. Botbox cannot fill in that window yet. This is no block: other pages of the site may open. Do not ask for the password, for it could not be used, not even from a card. Take another route, or tell the person that this page needs such a sign-in."
 
 /// One agent and its browser, without the connection and the process.
 priv struct Sitting {
@@ -60,6 +62,11 @@ priv struct Sitting {
     /// A script of the agent ran in this browser. It can still be there when a value comes.
     scripted: bool
     apps: AppView
+    /// The address that the last step asked for, when the open page came from that.
+    went: str = ""
+    /// The ref of the last thing that was clicked or typed into. The page can have moved the keys from it
+    /// to a field that it opened, and that is where the next key belongs.
+    touched: str = ""
 }
 
 priv fn new_sitting(window: str) -> Sitting {
@@ -261,7 +268,7 @@ priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
         pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
         found = look(client, mut child, mut sitting, script)?
     }
-    if found.standing == .Unread || found.standing == .Clear || found.standing == .Check { return found }
+    if found.standing == .Unread || found.standing == .Clear || found.standing == .Check || found.standing == .SignIn { return found }
     let started = std.sys.Clock.now()
     let reloaded = false
     while std.sys.Clock.now() - started < PAGE_LIMIT_NS {
@@ -273,7 +280,7 @@ priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
         pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
         found = look(client, mut child, mut sitting, script)?
         found.changed = true
-        if found.standing == .Clear || found.standing == .Check || found.standing == .Unread || found.standing == .Blocked && reloaded { return found }
+        if found.standing == .Clear || found.standing == .Check || found.standing == .SignIn || found.standing == .Unread || found.standing == .Blocked && reloaded { return found }
     }
     // A check that never ends by itself waits for a click.
     if found.standing == .Checking { found.standing = .Check }
@@ -281,8 +288,8 @@ priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
 }
 
 /// Keeps the state of a page in mind and in the log. A page can lead to an address with something secret.
-priv fn note_state(folder: str, veil: Veil, found: Found) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    if !veil.hides(found.address) { remember_page(folder, found.address, found.standing)? }
+priv fn note_state(folder: str, veil: Veil, went: str, found: Found) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    if !veil.hides(found.address) { remember_page(folder, if veil.hides(went) { "" } else { went }, found.address, found.standing)? }
     if found.standing == .Check || found.standing == .Blocked { note(folder, "page ${veil.cover(host_of(found.address))} is ${if found.standing == .Check { "a check" } else { "blocked" }}")? }
 }
 
@@ -290,6 +297,7 @@ priv fn state_note(standing: Standing) -> str {
     match standing {
         .Check => CHECK_NOTE.clone()
         .Blocked => BLOCKED_NOTE.clone()
+        .SignIn => SIGN_IN_NOTE.clone()
         .Clear | .Checking | .Unread => ""
     }
 }
@@ -298,7 +306,7 @@ priv fn state_note(standing: Standing) -> str {
 priv fn fresh_view(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, from: u64, folder: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let found = read_ready(client, mut child, mut sitting, whole_page())?
     if found.standing == .Unread { return UNREAD_NOTE.clone() }
-    note_state(folder, sitting.veil, found)?
+    note_state(folder, sitting.veil, sitting.went, found)?
     let sheet = sheet_of(found.answer)
     keep_seen(mut sitting.view, sheet)
     "${page_text(mut sitting.view, sheet, from)}${state_note(found.standing)}"
@@ -320,7 +328,7 @@ priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
         let later = read_ready(client, mut child, mut sitting, wish)?
         if later.standing != .Unread { found = later }
     }
-    note_state(folder, sitting.veil, found)?
+    note_state(folder, sitting.veil, sitting.went, found)?
     let sheet = sheet_of(found.answer)
     let news: Option<str> = if opens { .None } else { news_text(mut sitting.view, sheet) }
     let view = if wrong && nothing_new(sitting.view, sheet) { "" } else if news is .Some(text) { text.clone() } else { page_text(mut sitting.view, sheet, 0) }
@@ -328,19 +336,39 @@ priv fn settled_answer(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
     answer_text(key_of(answer), "${"${other_words(text_of(answer))}\n$view".trim()}${state_note(found.standing)}", wrong)
 }
 
-/// Finds where the things behind these refs are now. None when one of them is gone.
-priv fn find_paths(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, refs: Vec<str>) -> Option<Vec<str>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
-    let .Some(question) = aim_question(sitting.view, refs) else { return .None }
-    let .Some(message) = ask_browser(client, mut child, mut sitting, "browser_evaluate", question)? else { return .None }
-    let .Some(answer) = result_in(text_of(message)) else { return .None }
-    let .Some(list) = answer.get_view("paths") else { return .None }
-    let paths: Vec<str> = []
-    for at in 0..list.len() {
-        let path = if list.at_view(at) is .Some(one) { (one.as_str() ?? "").clone() } else { "" }
-        if path == "" { return .None }
-        paths.push(path)
+/// Where the things behind refs are now.
+priv struct Aimed {
+    paths: Vec<str>
+    /// How a choice is made in each, by the names of `AIM_SCRIPT`.
+    kinds: Vec<str>
+}
+
+/// Finds where the things behind these refs are now, or says why one of them cannot be used. A page that
+/// is still moving gets a moment.
+priv fn aim_refs(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, refs: Vec<str>) -> Result<Aimed, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let named = std.text.join(refs, ", ")
+    let gone = "$named is not on the page any more. Read the page again."
+    let .Some(question) = aim_question(sitting.view, refs) else { return .Err(gone) }
+    let started = std.sys.Clock.now()
+    loop {
+        let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", question)?
+        let found: Option<std.json.Value> = if said is .Some(message) { result_in(text_of(message)) } else { .None }
+        let answer = found ?? std.json.Value.Null
+        let paths = all_words(answer, "paths")
+        let whole = paths.len() == refs.len() && !paths.contains("")
+        let shut = text_at(answer, "shut")
+        if whole && shut == "" { return .Ok(Aimed { paths, kinds: all_words(answer, "kinds") }) }
+        if std.sys.Clock.now() - started >= NAMED_LIMIT_NS { return .Err(if whole { "$named cannot be used now: ${sitting.veil.cover(one_line(shut))}." } else { gone }) }
+        pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
     }
-    if paths.len() == refs.len() { .Some(paths) } else { .None }
+}
+
+/// The same for a step that only wants to know where.
+priv fn find_paths(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, refs: Vec<str>) -> Option<Vec<str>> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    match aim_refs(client, mut child, mut sitting, refs)? {
+        .Ok(aim) => .Some(aim.paths.clone())
+        .Err(_) => .None
+    }
 }
 
 priv fn turn_tabs(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, action: str) -> (u64, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
@@ -389,7 +417,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     for address in asked { if known_refusal(folder, address)? is .Some(why) { parts.push("== $address\n$why") } else { addresses.push(address.clone()) } }
     if addresses.is_empty() { return std.text.join(parts, "\n\n") }
     let listed = if ask_browser(client, mut child, mut sitting, "browser_tabs", "{\"action\":\"list\"}")? is .Some(message) { text_of(message) } else { "" }
-    if listed.contains("handled by browser_handle_dialog") { return "Nothing was opened: the page has a dialog open. browser_handle_dialog answers it." }
+    if listed.contains("handled by browser_handle_dialog") { return "Nothing was opened: the page has a dialog open. The steps yes and no of $CHAIN_TOOL answer it." }
     let (own, first) = tabs_in(listed)
     let left: Vec<str> = []
     // All tabs are there before the first page can open one of its own between them.
@@ -433,7 +461,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     for at in 0..addresses.len() {
         let _ = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":${first + at}")?
         let found = read_arrival(client, mut child, mut sitting, left[at], about)?
-        note_state(folder, sitting.veil, found)?
+        note_state(folder, sitting.veil, addresses[at], found)?
         let sheet = sheet_of(found.answer)
         // A site can change its search. Then it is looked for anew the next time.
         if search != "" && (found.standing != .Clear || sheet.status >= 400 || best_lines(sheet, about, SHARED_ABOUT_ROOM) is .None) {
@@ -443,9 +471,10 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
         // The cheapest thing that several shops find is mostly an accessory.
         if search == "" { for (cents, words) in sheet.lowest { prices.push((cents, "$words on page ${at + 1}")) } }
         let page = match found.standing {
-            .Clear | .Checking => if lost.contains(at) { "The search of this site was not found. Open it with browser_navigate and type into its search field." } else if about == "" { lines_text(mut sitting.view, sheet, 0, SHARED_PAGE_ROOM, "Open the page alone to read on.") } else { answer_about(mut sitting.view, sheet, about, SHARED_ABOUT_ROOM) }
+            .Clear | .Checking => if lost.contains(at) { "The search of this site was not found. Open the site and type into its search field." } else if about == "" { lines_text(mut sitting.view, sheet, 0, SHARED_PAGE_ROOM, "Open the page alone to read on.") } else { answer_about(mut sitting.view, sheet, about, SHARED_ABOUT_ROOM) }
             .Check => "This page asks something that only a person can answer. Take another route."
             .Blocked => "The site refused this browser. Take another route."
+            .SignIn => "This page wants a user name and a password in the browser's own sign-in window. Botbox cannot fill in that window yet. This is no block."
             .Unread => "The page did not open."
         }
         parts.push("== ${at + 1}. ${if found.standing == .Unread { addresses[at].clone() } else { sheet_head(sheet) }}\n$page")
@@ -455,7 +484,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
     if count > first { for back in 0..count - first { let _ = turn_side_tabs(client, mut child, mut sitting, "\"close\",\"index\":${count - 1 - back}")? } }
     let (_, rest) = turn_side_tabs(client, mut child, mut sitting, "\"select\",\"index\":$own")?
     if !prices.is_empty() { parts.push(lowest_text(prices)) }
-    "${std.text.join(parts, "\n\n")}\n\n[${if rest == first { "These pages are closed again. Open one to use it, also by a ref." } else { "Some of these pages are still open. browser_tabs lists them." }}]"
+    "${std.text.join(parts, "\n\n")}\n\n[${if rest == first { "These pages are closed again. Open one to use it, also by a ref." } else { "Some of these pages are still open. The step tab of $CHAIN_TOOL lists them." }}]"
 }
 
 /// What the desk reads for the agent. None when the step is the browser server's own.
@@ -516,6 +545,13 @@ priv fn read_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     sending_of(value)
 }
 
+/// What the agent hears when a step was not allowed. `act` is the page's word for it.
+priv fn not_allowed(act: str, answered: bool) -> str {
+    let step = if act.trim() == "" { "this step" } else { quote(short_text(one_line(without_breaks(act)), MAX_CHOICE_BYTES)) }
+    let why = if answered { "and said no" } else { "and did not answer" }
+    "The person was asked to allow $step $why, so it was not done. Nothing is wrong with the page. Do not ask again, and do not try the same in another way. Tell the person that you left out this step because they ${if answered { "said no" } else { "did not answer" }}, and what is missing without it."
+}
+
 /// Shows a step to the person and waits for the answer. Answers what the agent hears instead of the step,
 /// or none when the person said yes. The agent's step has begun before, and is still on afterwards.
 priv fn await_yes(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, sending: Sending, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
@@ -542,7 +578,7 @@ priv fn await_yes(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     let turn = await_turn(client, mut child, mut sitting, key_of(request), windows)?
     note(bot.folder, "person ${if answer == .Some(true) { "allowed" } else if answer == .Some(false) { "refused" } else { "did not answer for" }} a step at ${sitting.veil.cover(sending.site)}")?
     if !turn { return .Some("") }
-    if answer != .Some(true) { return .Some("Nothing was done: ${if answer is .Some(_) { "the person said no" } else { "nobody answered" }}. Do not ask again. Say in your answer what you wanted to send and why.") }
+    if answer != .Some(true) { return .Some(not_allowed(sitting.veil.cover(sending.act), answer is .Some(_))) }
     // The person can say yes to the same again, such as a sign-in an hour later.
     forget_ask(asks, id)
     .None
@@ -576,7 +612,8 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     let standing = found.standing
     let site = sitting.veil.cover(host_of(found.address))
     if standing == .Clear { return "The page is open. Nobody was asked.\n${fresh_view(client, mut child, mut sitting, 0, bot.folder)?}" }
-    if standing == .Unread { return "Nobody was asked, for this page cannot be read. A dialog may be open: browser_handle_dialog answers it." }
+    if standing == .Unread { return "Nobody was asked, for this page cannot be read. A dialog may be open: the steps yes and no of $CHAIN_TOOL answer it." }
+    if standing == .SignIn { return "Nobody was asked.$SIGN_IN_NOTE" }
     if standing == .Blocked || site == "" { return "Nobody was asked, for a person cannot change this.$BLOCKED_NOTE" }
     if !may_ask(asks, site, std.sys.Clock.now()) { return "The person was asked about $site already, or about many sites, and is not asked again now. Take another route, or leave this site out and say so." }
     note(bot.folder, "person asked about $site")?
@@ -621,21 +658,64 @@ priv fn starts_with_number(line: str) -> bool {
     number is .Some(_)
 }
 
+/// Gives the keys to an element, unless it or a part of it has them.
+priv const FOCUS_SCRIPT: str = r#"(one) => {
+  const holds = () => { let at = document.activeElement; while (at && at !== one && at.shadowRoot && at.shadowRoot.activeElement) at = at.shadowRoot.activeElement; return !!at && at !== document.body && one.contains(at); };
+  // An element that has the keys of its frame gets none while they are in another one.
+  const here = () => window === window.top || document.hasFocus();
+  if (holds() && here()) return { held: true };
+  const before = document.activeElement;
+  one.focus();
+  // A page can hand them on at once, to a field that it opens for that.
+  return { held: here() && (holds() || document.activeElement !== before && document.activeElement !== document.body) };
+}"#
+
+/// Makes sure that a key goes to the element with this ref. Answers why it cannot, or nothing.
+priv fn give_keys(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, ref: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    if ref == sitting.touched { return "" }
+    // The browser knows the refs of its own tree by itself.
+    let known: Result<Aimed, str> = if is_tree_ref(ref) { .Ok(Aimed { paths: [ref.clone()], kinds: [] }) } else { aim_refs(client, mut child, mut sitting, [ref.clone()])? }
+    match known {
+        .Err(why) => why.clone()
+        .Ok(aim) => {
+            let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(FOCUS_SCRIPT)},\"element\":\"the element\",\"target\":${quote(aim.paths[0])}}")?
+            let held = if said is .Some(message) && result_in(text_of(message)) is .Some(answer) { flag_at(answer, "held") } else { false }
+            if held { "" } else { "$ref takes no keys. Click it, or name the field that takes them." }
+        }
+    }
+}
+
 /// Lets the browser do one step, after all that has to come before it.
-priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Done
+priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, given: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Done
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
+    let arguments = given.clone()
     // The person can have given something since the last step, also in another window.
     sitting.veil = veil_of(vault, std.sys.Clock.now())
     if tool == FILL_SECRET_TOOL { return fill_secret(client, mut child, mut sitting, key, arguments, bot, vault)? }
     if !filled_hosts(vault).is_empty() && moves_text(tool, arguments) { return .Refused { why: NO_CLIPBOARD.clone() } }
     let line = request.encode()
+    let keyed = if tool == "browser_press_key" { text_at(arguments, "target") } else { "" }
+    if ref_number(keyed) is .Some(_) || is_tree_ref(keyed) {
+        let why = give_keys(client, mut child, mut sitting, keyed)?
+        if why != "" { return .Refused { why: "Nothing was done: $why" } }
+        let alone = "{\"key\":${quote(text_at(arguments, "key"))}}"
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(alone)
+        arguments = parsed ?? std.json.Value.Null
+        line = "{\"jsonrpc\":\"2.0\",\"id\":$key,\"method\":\"tools/call\",\"params\":${call_params(tool, alone)}}"
+    }
     let aimed = arguments.clone()
+    // What a key does in a frame can only be asked there.
+    if is_tree_ref(keyed) { aimed = given.clone() }
     let refs = refs_in(arguments)
     if !refs.is_empty() || tool == READ_TOOL {
-        let none: Vec<str> = []
-        let paths: Option<Vec<str>> = if refs.is_empty() { .Some(none) } else { find_paths(client, mut child, mut sitting, refs)? }
-        let .Some(known) = paths else { return .Refused { why: "Nothing was done: ${std.text.join(refs, ", ")} is not on the page any more. Read the page again." } }
+        let known: Vec<str> = []
+        if !refs.is_empty() {
+            match aim_refs(client, mut child, mut sitting, refs)? {
+                .Ok(aim) => known = aim.paths.clone()
+                .Err(why) => return .Refused { why: "Nothing was done: $why" }
+            }
+        }
         let told = with_paths(arguments, refs, known)
         let parsed: Option<std.json.Value> = try std.json.Value.parse(told)
         aimed = parsed ?? std.json.Value.Null
@@ -654,6 +734,10 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
         if hold_sending(client, mut child, mut sitting, request, question, bot, windows, asks)? is .Some(why) { return .Refused { why } }
     }
     if tool == "browser_evaluate" { sitting.scripted = true }
+    if is_named(tool, MOVING_TOOLS) {
+        sitting.went = if tool == "browser_navigate" { text_at(arguments, "url") } else { "" }
+        if tool != "browser_press_key" { sitting.touched = if tool == "browser_click" || tool == "browser_type" { text_at(arguments, "target") } else { "" } }
+    }
     say_to_child(mut child, guarded_step(tool, line, filled_hosts(vault)))?
     while !std.tasks.scope_cancelled() {
         let .Some(answer) = pass_messages(client, mut child, mut sitting, key)? else {
