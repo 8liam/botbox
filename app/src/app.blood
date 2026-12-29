@@ -627,7 +627,7 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
     }
     // In a group they could not be told apart.
     if app.page != .NewGroup && app.seen.bots.any({ bot => bot.name.trim().lower() == name.lower() && !(app.page == .Edit && bot.id == app.open) }) {
-        app.say("There is a bot with this name already.")
+        app.say("There is a bot with this name already. Choose another name.")
         return
     }
     let job = app.job.text().to_owned()
@@ -635,13 +635,13 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
         let sites = match botbox.bots.sites_of(app.sites.text().to_owned()) {
             .Ok(all) => all.clone()
             .Err(word) => {
-                app.say("\"$word\" is not the name of a site.")
+                app.say("\"$word\" is not the name of a site. Write it like shop.example.")
                 return
             }
         }
         let dollars: Option<u64> = try std.text.parse_u64(app.share.text().trim())
         let .Some(share) = dollars else {
-            app.say("The share of a day is a whole number of dollars.")
+            app.say("The share of a day is a whole number of dollars, such as 5.")
             return
         }
         if app.bot() is .Some(bot) { app.orders.push(.Describe { id: bot.id.clone(), name, job, look: app.look, model: MODELS[app.model].clone(), sites, share }) }

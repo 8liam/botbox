@@ -171,9 +171,9 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
 /// Pages name the links that a bot repeats, so only web addresses are opened, and only on a click.
 priv fn open_link(mut app: App, link: str) needs { ui.desktop.Host } {
     if !link.starts_with("https://") && !link.starts_with("http://") {
-        app.say("Only web addresses are opened.")
+        app.say("Only web addresses are opened. Copy this one if you need it.")
         return
     }
     let opened = try ui.desktop.open_url(link)
-    if opened is .Err(_) { app.say("The link could not be opened.") }
+    if opened is .Err(_) { app.say("The link could not be opened. Copy it into your browser.") }
 }
