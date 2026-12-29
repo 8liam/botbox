@@ -271,6 +271,7 @@ priv fn take_move(home: Home, mut one: Kept, next: Move, now: u64) needs { std.s
             one.note = ""
             one.started = now
             one.born = now
+            let _: Option<()> = try move_ports(home, one.id)
             if !run_script(START_SCRIPT, [home.engine.clone(), folder.clone()]) { one.started = 1 }
         }
         .Rest => {

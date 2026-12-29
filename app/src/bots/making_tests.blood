@@ -1,0 +1,34 @@
+namespace botbox.bots
+
+/// A Mac on which another program has two of the ports.
+priv layer TakenPorts: std.sys.Net needs { std.sys.Net } {
+    fn listen(address: std.sys.SocketAddr, _options: std.sys.ListenOptions) -> std.os.Fd fails { std.sys.IoError } {
+        for port in [60_801u16, 60_804u16] { if address == std.sys.SocketAddr.localhost(port) { fail std.sys.io_of(std.os.EADDRINUSE, "") } }
+        std.os.from_raw(9_002)
+    }
+    fn close(move fd: std.os.Fd) fails { std.sys.IoError } { let _ = std.os.into_raw(move fd) }
+    ..
+}
+
+test "a bot gets two other ports when a program has taken one of its own" {
+    provide { std.sys.MemFs, std.sys.Net.Live } {
+        provide { TakenPorts } {
+            let home = Home { folder: "/a", engine: "/engine", own: "/own" }
+            for (id, ssh) in [("one", 60_800u64), ("two", 60_802u64)] {
+                std.sys.Fs.make_dir_all(home.bot(id))?
+                std.sys.Fs.write_atomic("${home.bot(id)}/$PLACES_FILE", "ssh $ssh\nwatch ${ssh + 1}\npurse /a\n")?
+            }
+            move_ports(home, "two")?
+            assert whole_text("${home.bot("two")}/$PLACES_FILE")? == "ssh 60802\nwatch 60803\npurse /a\n"
+            // Its own machine is on and listens there.
+            let pid = "${home.bot("one")}/$MACHINE_PID_FILE"
+            std.sys.Fs.make_dir_all(folder_of(pid))?
+            std.sys.Fs.write_atomic(pid, "1")?
+            move_ports(home, "one")?
+            assert whole_text("${home.bot("one")}/$PLACES_FILE")? == "ssh 60800\nwatch 60801\npurse /a\n"
+            std.sys.Fs.remove(pid)?
+            move_ports(home, "one")?
+            assert whole_text("${home.bot("one")}/$PLACES_FILE")? == "ssh 60806\nwatch 60807\npurse /a\n"
+        }
+    }
+}
