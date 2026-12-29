@@ -300,6 +300,8 @@ pub const MAX_SEQUENCE_BYTES: u64 = 128
 pub const STAND_IN_LOOK_NS: u64 = SECOND_NS / 20
 
 pub const KEYCHAIN_PROGRAM: str = "/usr/bin/security"
+/// Its exit status when there is no such entry. A locked Keychain gives another one.
+pub const KEYCHAIN_HAS_NONE: u8 = 44
 pub const KEYCHAIN_ACCOUNT: str = "anthropic"
 pub const MIN_KEY_BYTES: u64 = 20
 pub const MAX_KEY_BYTES: u64 = 300

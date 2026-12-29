@@ -28,6 +28,16 @@ priv fn keychain_text(home: str, account: str) -> str needs { std.sys.Process } 
     if ran is .Some(output) { output.stdout.trim().clone() } else { "" }
 }
 
+/// Whether the Keychain has no such entry. When it cannot say so, the answer is no.
+priv fn is_not_in_keychain(home: str, account: str) -> bool needs { std.sys.Process } {
+    let command = std.sys.argv_command([KEYCHAIN_PROGRAM, "find-generic-password", "-s", PROGRAM_NAME, "-a", account.clone()])
+    command.stdout = .Null
+    command.stderr = .Null
+    if home != "" { command.env = .Some(["HOME=$home", "PATH=$PLAIN_PATH"]) }
+    let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
+    ran is .Some(output) && output.status == .Code(KEYCHAIN_HAS_NONE)
+}
+
 /// Gives the program of the Keychain its orders through a pipe: other programs can read the arguments
 /// of a process. With an empty `home`, it is the Keychain of the person.
 priv fn tell_keychain(home: str, orders: str) needs { std.sys.Process } fails { Problem } {

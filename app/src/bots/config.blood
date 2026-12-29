@@ -123,6 +123,9 @@ priv const MOST_MESSAGE_BYTES: u64 = 300_000
 priv const MESSAGE_TOO_LONG: str = "This message is too long for a bot. Give it as a file."
 /// The engine's word for a run that did not come to its end.
 priv const WHY_BROKEN: str = "broken"
+/// The engine's reason follows, and then what to do.
+priv const NOT_DELETED: str = "This bot was not deleted, for its passwords did not leave the Keychain of this Mac"
+priv const DELETE_AGAIN: str = "Unlock the Keychain, then delete the bot again."
 priv const LOST_ANSWER: str = "Its computer was turned off before it answered."
 priv const LOST_TURN: str = "Its computer was turned off in the middle of its turn."
 priv const NO_START: str = "Its computer did not start."

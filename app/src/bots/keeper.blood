@@ -285,8 +285,7 @@ priv fn take_move(home: Home, mut one: Kept, next: Move, now: u64) needs { std.s
             // The wish is fulfilled.
             if is_there("$folder/$REST_FILE") { let _: Option<()> = try std.sys.Fs.remove("$folder/$REST_FILE") }
             if is_there("$folder/$GONE_FILE") {
-                let _ = run_script(ERASE_SCRIPT, [home.engine.clone(), folder.clone(), "${home.folder}/$KEEPER_LOG"])
-                let _: Option<()> = try discard("${home.folder}/$BOTS_FOLDER", one.id)
+                let _: Option<()> = try delete_bot(home, one.id)
                 return
             }
             leave_rooms(home, one.id)
@@ -326,7 +325,22 @@ priv fn tell_lost(folder: str) needs { std.sys.Fs, std.sys.Clock } fails { std.s
     let file = std.sys.Fs.open(place, .Append)?
     defer std.sys.Fs.close_quiet(move file)
     // The last line can be cut short. An empty one says nothing.
-    std.sys.Fs.write_all(file, "\n{\"at\":${quote(std.time.format_rfc3339(std.sys.Clock.wall()))},\"kind\":\"end\",\"why\":\"$WHY_BROKEN\",\"text\":${quote(LOST_ANSWER)}}\n")?
+    std.sys.Fs.write_all(file, broken_line(LOST_ANSWER))?
+}
+
+/// A line of the talk with which something ends that did not go well.
+priv fn broken_line(text: str) -> str needs { std.sys.Clock } { "\n{\"at\":${quote(std.time.format_rfc3339(std.sys.Clock.wall()))},\"kind\":\"end\",\"why\":\"$WHY_BROKEN\",\"text\":${quote(text)}}\n" }
+
+/// Deletes a bot that is off. Only its folder knows the names of its passwords in the Keychain, so while
+/// one of them is still there the bot comes back and says why.
+priv fn delete_bot(home: Home, id: str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { std.sys.IoError } {
+    let folder = home.bot(id)
+    let log = "${home.folder}/$KEEPER_LOG"
+    if run_script(ERASE_SCRIPT, [home.engine.clone(), folder.clone(), log.clone()]) || may_open_all(folder) { return discard("${home.folder}/$BOTS_FOLDER", id)? }
+    let file = std.sys.Fs.open("$folder/$TALK_FILE", .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, broken_line("$NOT_DELETED: ${last_line(log)} $DELETE_AGAIN"))?
+    std.sys.Fs.remove("$folder/$GONE_FILE")?
 }
 
 /// Whether a message of the person has no end after it. A bot works on one thing after the other, in the

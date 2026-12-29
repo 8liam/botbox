@@ -89,6 +89,22 @@ test "the list of secrets is read, and closes the whole web for a bot" {
     }
 }
 
+test "a bot whose passwords stay in the Keychain is not deleted, and says so" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live } {
+        // An engine that deletes nothing.
+        let home = Home { folder: "/app", engine: "/usr/bin/false", own: "/nowhere" }
+        for id in ["one", "two"] {
+            std.sys.Fs.make_dir_all("/app/bots/$id")?
+            std.sys.Fs.write_atomic("/app/bots/$id/$GONE_FILE", "")?
+        }
+        std.sys.Fs.write_atomic("/app/bots/one/$SECRETS_FILE", "{\"site\":\"bank.example\",\"what\":\"password\",\"kept\":true,\"given\":1}\n")?
+        std.sys.Fs.write_atomic("/app/$KEEPER_LOG", "bank.example/password: the Keychain did not delete it.\n")?
+        for id in ["one", "two"] { delete_bot(home, id)? }
+        assert !is_there("/app/bots/two") && is_there("/app/bots/one/$SECRETS_FILE") && !is_there("/app/bots/one/$GONE_FILE")
+        assert word_in("/app/bots/one/$TALK_FILE").contains("the Keychain did not delete it. $DELETE_AGAIN")
+    }
+}
+
 test "text that hides something shows it" {
     assert plain("a\u{202e}b") == "a[U+202E]b"
     assert plain("two\nlines, caf\u{e9}") == "two\nlines, caf\u{e9}"
