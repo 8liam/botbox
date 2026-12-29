@@ -25,9 +25,9 @@ priv fn mac_answer(words: Vec<str>) -> Option<str> needs { std.sys.Process } {
 priv fn missing_here(folder: str, needed: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
     let missing: Vec<str> = []
     if mac_answer([SYSTEM_PROGRAM, "-n", "hw.optional.arm64", "kern.hv_support"]) != .Some("1\n1\n") {
-        missing.push("a sealed machine needs a Mac with Apple silicon")
+        missing.push("a sealed machine needs a Mac with Apple silicon, so Botbox cannot run on this one")
     }
-    if major_of(mac_answer([VERSION_PROGRAM, "-productVersion"]) ?? "") < LEAST_MACOS { missing.push("this needs macOS $LEAST_MACOS or newer") }
+    if major_of(mac_answer([VERSION_PROGRAM, "-productVersion"]) ?? "") < LEAST_MACOS { missing.push("this needs macOS $LEAST_MACOS or newer. Update it in System Settings, under General and Software Update") }
     // Without Apple's tools the other two are stand-ins that open a window, so they are asked last.
     if mac_answer([DEVELOPER_PROGRAM, "-p"]) is .None {
         missing.push("Apple's command line tools are missing. Type xcode-select --install in Terminal to get them")
@@ -39,7 +39,7 @@ priv fn missing_here(folder: str, needed: u64) -> Vec<str> needs { std.sys.Fs, s
         let pretended: Option<u64> = try std.text.parse_u64(std.sys.Env.var_non_empty(FREE_VARIABLE) ?? "")
         let believed = if pretended is .Some(less) && less < bytes { less } else { bytes }
         if room_problem(believed, needed) is .Some(text) { missing.push(text) }
-    } else { missing.push("the free room on the disk cannot be read") }
+    } else { missing.push("the free room on the disk cannot be read. Is the disk of ${folder} connected?") }
     missing
 }
 
@@ -125,7 +125,7 @@ priv fn run_logged(mut run: Run, signals: std.sys.SignalWatcher, words: Vec<str>
     std.sys.IoChild.abort(move child)
     match done {
         .Ok(.Some(exit)) => if exit != .Code(0) { fail Broke { text: broken_text(run.progress) } }
-        .Ok(.None) => fail Broke { text: "the setup was stopped", clean: false }
+        .Ok(.None) => fail Broke { text: "the setup was stopped. Start it again, and it goes on from what is there", clean: false }
         .Err(error) => fail Broke { text: problem_of("a program of the setup", error).text, clean: false }
     }
 }
@@ -139,10 +139,10 @@ priv fn run_port(mut run: Run, signals: std.sys.SignalWatcher, action: str) need
 priv fn end_strays(checkout: str) needs { std.sys.Process, std.sys.Clock } fails { Problem } {
     let started = std.sys.Clock.now()
     loop {
-        let .Some(answer) = mac_answer([PROCESS_PROGRAM, "-axww", "-o", "pid=,command="]) else { fail Problem { text: "the running programs cannot be listed" } }
+        let .Some(answer) = mac_answer([PROCESS_PROGRAM, "-axww", "-o", "pid=,command="]) else { fail Problem { text: "the running programs cannot be listed. Restart this Mac, then start the setup again" } }
         let strays = strays_in(answer, checkout)
         if strays.is_empty() { return }
-        if std.sys.Clock.now() - started > KILL_LIMIT_NS { fail Problem { text: "a program of an earlier try does not end: process ${strays[0]}" } }
+        if std.sys.Clock.now() - started > KILL_LIMIT_NS { fail Problem { text: "a program of an earlier try does not end: process ${strays[0]}. Restart this Mac, then start the setup again" } }
         for pid in strays { let _: Result<(), std.os.Errno> = try std.sys.Process.kill(pid, SIGNAL_KILL) }
         std.sys.Clock.sleep(std.time.millis(CONTROL_PAUSE_MS))
     }
@@ -260,12 +260,12 @@ pub fn set_up(folder: str, ssh_port: u16, watch_port: u16) -> u8
     let found: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(folder)
     let kept: Option<str> = try std.sys.Fs.read_text("$folder/$STAGE_FILE")
     let ours = is_setup_note(kept ?? "")
-    if !ours && !(found ?? []).is_empty() { fail Problem { text: "$folder is there already" } }
+    if !ours && !(found ?? []).is_empty() { fail Problem { text: "$folder is there already and is not from a setup. Name a folder that does not exist" } }
     let real = try {
         std.sys.Fs.make_dir_all(folder)?
         std.sys.Fs.resolve(folder)?
     } catch { error => fail problem_of("the new folder", error) }
-    if real.len() > LONGEST_FOLDER { fail Problem { text: "$real is too long a name for a Bot folder: macOS allows $LONGEST_FOLDER letters here, because sockets lie in it" } }
+    if real.len() > LONGEST_FOLDER { fail Problem { text: "$real is too long a name for a Bot folder: macOS allows $LONGEST_FOLDER letters here, because sockets lie in it. Name a shorter one" } }
     do_here(["/bin/chmod", "700", real.clone()])?
     let checkout = "$real/$CHECKOUT"
     let local = "$checkout/.local"
