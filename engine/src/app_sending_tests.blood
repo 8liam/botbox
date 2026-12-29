@@ -37,6 +37,10 @@ test "Enter counts as the button that it presses" {
     assert waits(window_with(field, ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "type", "Hello\n")
     assert !waits(window_with(field, ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "type", "Hello")
     assert waits(window_with(field, ",\"buttons\":[[\"Delete\",\"d\",\"\"]]")?, "key", "Return")
+    // An office has a Comment among its tools, and a program for mail its Send.
+    assert !waits(window_with(field, ",\"buttons\":[[\"Comment\",\"t\",\"\"]]")?, "key", "Ctrl+Enter")
+    assert !waits(window_with(field, ",\"buttons\":[[\"Send\",\"t\",\"\"]]")?, "key", "Enter")
+    assert waits(window_with(field, ",\"buttons\":[[\"Send\",\"t\",\"\"]]")?, "key", "Ctrl+Enter")
     assert !waits(window_with(field, ",\"buttons\":[[\"Delete\",\"\",\"\"]]")?, "key", "Enter")
     assert waits(window_with(part_on("button", "Post"), "")?, "key", "Space")
 }

@@ -7,9 +7,9 @@ namespace botbox
 /// interface for people who cannot see a screen). It takes one line of JSON at a time over a socket. All
 /// that it says is the machine's word: the desk on the Mac makes the lines and chooses the parts.
 priv const APPS_PROGRAM: str = r#"
-import fcntl, glob, gzip, json, os, re, shlex, shutil, signal, socket, subprocess, sys, time, urllib.request
+import fcntl, glob, gzip, json, os, re, shlex, shutil, signal, socket, subprocess, sys, threading, time, urllib.request
 WORK, RUN = os.path.expanduser("~/desk"), "/run/user/%d/" % os.getuid()
-LISTS, ENTRIES = "/var/lib/apt/lists/", ["/usr/share/applications", "/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications"]
+LISTS, ENTRIES = "/var/lib/apt/lists/", ["/usr/share/applications", "/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications", os.path.expanduser("~/.local/share/applications")]
 FLATHUB = "https://flathub.org/api/v2/"
 
 def ran(words): return subprocess.run(words, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
@@ -546,7 +546,7 @@ def aim(id, key):
     for line in lines:
         node = nodes.get(line["i"])
         if line["r"] in ("button", "push button", "push button menu") and line["b"] != "tools" or line["r"] in ("button", "push button") and key:
-            if is_there(node): said["buttons"].append([line["n"], states_of(node)[1], key_of(node) if key else ""])
+            if is_there(node): said["buttons"].append([line["n"], states_of(node)[1] + ("t" if line["b"] == "tools" else ""), key_of(node) if key else ""])
         elif line["r"] in WRITTEN or line["r"] == "combo box" or "e" in line["s"] and line["r"] not in ("row", "table"):
             text = str(ask(Atspi.Text.get_character_count, node, other=0)) if line["r"] == "password text" else text_of(node) or line["t"]
             if text.strip() and text != "0": said["fields"].append([line["n"], text, line["r"]])
@@ -665,7 +665,8 @@ def put_text(node, text):
     if role in ("table cell", "terminal", "document spreadsheet", "table"):
         press(node)
         pump(0.15)
-        return type_keys(text)
+        # A cell takes its text with Enter. Without it the table cannot be read.
+        return type_keys(text if role != "table cell" or text[-1:] in ("\n", "\t") else text + "\n")
     if role == "spin button" and ask(node.get_value_iface) and re.fullmatch(r"-?[\d.]+", text) and ask(Atspi.Value.set_current_value, node, float(text), other=False) and abs(ask(Atspi.Value.get_current_value, node, other=0) - float(text)) < 1e-6: return True
     if not ask(node.grab_focus, other=False) or not is_focused(node): point(node)
     pump(0.05)
@@ -799,6 +800,15 @@ def act(asked):
         said = read()
     return dict(said, ok=True)
 
+def has_browser(id):
+    # Whether an app of Flathub was built on Electron. Its files say so.
+    try: return "electron" in open(f"/var/lib/flatpak/app/{id}/current/active/metadata").read().lower()
+    except OSError: return False
+
+def last_words(child, kept):
+    # An app says a lot while it runs. Only the end is kept.
+    for part in iter(lambda: child.stderr.read1(4096), b""): kept[:] = (kept + part)[-2000:]
+
 def start(id, file):
     app = next((one for one in installed() if one["id"] == id), None)
     if not app: return dict(ok=False, why="gone")
@@ -810,10 +820,12 @@ def start(id, file):
     if file and file not in words: words.append(file)
     path = shutil.which(words[0]) or words[0]
     # An app that stands on a browser builds its tree only when it is told to.
-    if glob.glob(os.path.dirname(os.path.realpath(path)) + "/*.pak") or "electron" in " ".join(words).lower() or id in ELECTRONS: words.append("--force-renderer-accessibility")
+    if glob.glob(os.path.dirname(os.path.realpath(path)) + "/*.pak") or "electron" in " ".join(words).lower() or has_browser(id): words.append("--force-renderer-accessibility")
     if words[0].endswith("soffice") or words[0].startswith("libreoffice"): words[1:1] = ["--norestore", "--nofirststartwizard"]
     os.makedirs(WORK, exist_ok=True)
-    child = subprocess.Popen(words, cwd=WORK, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    child, kept = subprocess.Popen(words, cwd=WORK, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True), bytearray()
+    hearing = threading.Thread(target=last_words, args=(child, kept), daemon=True)
+    hearing.start()
     began = time.monotonic()
     while time.monotonic() - began < 40:
         pump(0.1)
@@ -821,16 +833,17 @@ def start(id, file):
         if fresh: break
         # One that runs already shows its window again and ends.
         if child.poll() is not None and time.monotonic() - began > 4 and windows(): break
-        if child.poll() not in (None, 0): return dict(ok=False, why="ended", said=str(child.returncode))
+        if child.poll() not in (None, 0):
+            hearing.join(1)
+            return dict(ok=False, why="ended", said=clean(" ".join(kept.decode(errors="replace").strip().splitlines()[-2:]))[-300:])
     else: return dict(ok=False, why="window")
     # The tree of a window comes a moment after its picture.
     for _ in range(40):
         settle(0.3)
         said = read()
         if said["tree"] and len(said["nodes"]) > 1 or time.monotonic() - began > 45: break
-        if fresh and time.monotonic() - began > 12: break
+        if fresh and time.monotonic() - began > 7: break
     return dict(said, ok=True)
-ELECTRONS = set()
 
 def answer(asked):
     what = asked["op"]

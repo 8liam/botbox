@@ -70,7 +70,9 @@ priv fn pressed_by(answer: std.json.Value, spot: Option<Spot>, key: str) -> Vec<
         let (.Some(called), .Some(states), .Some(binding)) = (button.at_view(0), button.at_view(1), button.at_view(2)) else { continue }
         let name = (called.as_str() ?? "").clone()
         let default = (states.as_str() ?? "").contains("d")
-        let sends = SENDERS.contains("|${letters_of(name)}|")
+        // Enter in a text mostly leaves the tools above it alone. With another key it can send a letter.
+        let in_bar = (states.as_str() ?? "").contains("t")
+        let sends = SENDERS.contains("|${letters_of(name)}|") && !(in_bar && (key == "enter" || letters_of(name) == "comment"))
         if enter && !on_button && (default || sends) && role != "table cell" || is_bound(binding.as_str() ?? "", key) { names.push(name) }
     }
     names
