@@ -136,6 +136,8 @@ struct App {
     every: u64 = 0
     /// The message at a set time in the form, empty for a new one. Its text and its time are in `job` and `name`.
     timed: str = ""
+    /// The offer of the bot that the form began with, or empty.
+    offered: str = ""
     days: Vec<bool> = []
     /// The bots with a tick in the form of a group, in this order.
     picked: Vec<str> = []

@@ -18,11 +18,11 @@ priv fn every_of(hours: u64) -> u64 {
     EVERY.len() - 1
 }
 
-/// Whether the bot does that already.
+/// Whether the bot does that already. Offers with the same words at other times are others.
 fn App.has_taken(app: App, offer: botbox.bots.Offer) -> bool {
     match offer {
         .Watch { page, .. } => app.seen.more.watches.any({ watch => watch.address == page })
-        .Message(timed) => app.seen.more.times.any({ one => one.text == timed.text })
+        .Message(timed) => app.seen.more.times.any({ one => one.offer != "" && one.offer == timed.offer || one.text == timed.text && one.minute == timed.minute && one.days == timed.days })
     }
 }
 

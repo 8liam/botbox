@@ -21,7 +21,7 @@ priv const NOON: u64 = 720
 priv fn is_offer(tool: str) -> bool { tool == WATCH_TOOL || tool == MESSAGE_TOOL }
 
 /// None when it is not whole, so that no one is asked to say yes to half of something.
-priv fn offer_in(tool: str, text: str) -> Option<Offer> {
+priv fn offer_in(tool: str, text: str, id: str) -> Option<Offer> {
     let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
     let .Some(value) = parsed else { return .None }
     if tool == WATCH_TOOL {
@@ -33,7 +33,7 @@ priv fn offer_in(tool: str, text: str) -> Option<Offer> {
     }
     let words = text_at(value, "text").trim()
     if words == "" { return .None }
-    .Some(.Message { timed: Timed { text: words.clone(), minute: clock_in(text_at(value, "time")) ?? NOON, days: days_in(value) } })
+    .Some(.Message { timed: Timed { text: words.clone(), minute: clock_in(text_at(value, "time")) ?? NOON, days: days_in(value), offer: id.clone() } })
 }
 
 /// Minutes after midnight in 08:30.
