@@ -1,0 +1,23 @@
+#!/bin/bash
+# Puts the program that steers Chrome, and its licences, in the folder that is named. It comes from a
+# release of this repo that .github/workflows/bloodwright.yml made.
+set -euo pipefail
+
+RELEASE=bloodwright-0.1.3-2
+SUM=f84d7252aae490bdf700f12ff24e12e210b81d61f1834a5897d57350333a8306
+
+folder="${1:?name a folder}"
+kept="$(cd "$(dirname "$0")/.." && pwd)/build/$RELEASE.tar.gz"
+is_right() { echo "$SUM  $1" | shasum -a 256 --check --status 2>/dev/null; }
+
+if ! is_right "$kept"; then
+  mkdir -p "$(dirname "$kept")"
+  curl --fail --silent --show-error --location --output "$kept.new" \
+    "https://github.com/8liam/botbox/releases/download/$RELEASE/bloodwright-linux-arm64.tar.gz"
+  if ! is_right "$kept.new"; then
+    echo "The checksum of $RELEASE is wrong." >&2
+    exit 1
+  fi
+  mv "$kept.new" "$kept"
+fi
+tar -xzf "$kept" -C "$folder"

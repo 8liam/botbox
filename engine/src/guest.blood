@@ -36,14 +36,17 @@ pub fn tame(text: str) -> str {
 }
 
 /// Runs a script in the machine and answers what it printed. Whatever comes back is the machine's word.
-pub fn run_in_guest(bot: Bot, script: str, limit_ns: u64) -> std.sys.Output needs { std.sys.Process } fails { Problem } {
+pub fn run_in_guest(bot: Bot, script: str, limit_ns: u64) -> std.sys.Output needs { std.sys.Process } fails { Problem } { tell_guest(bot, "exec bash -s", script, limit_ns)? }
+
+/// Runs one line in the machine that reads these bytes.
+priv fn tell_guest(bot: Bot, line: str, bytes: [u8], limit_ns: u64) -> std.sys.Output needs { std.sys.Process } fails { Problem } {
     let words = ssh_words(bot, false)
-    for word in ["-T", "lima-$MACHINE", "exec bash -s"] { words.push(word.clone()) }
+    for word in ["-T", "lima-$MACHINE", line.clone()] { words.push(word.clone()) }
     let command = ssh_command(bot, words)
     std.sys.timeout(mut command, limit_ns)
     try {
         let shell = std.sys.spawn_stdin(command)?
-        let written: Result<(), std.sys.IoError> = try std.sys.PipeChild.write_all(mut shell, script)
+        let written: Result<(), std.sys.IoError> = try std.sys.PipeChild.write_all(mut shell, bytes)
         let output = std.sys.PipeChild.close(move shell)?
         if written is .Err(error) && output.status == .Code(0) { fail error }
         output
@@ -88,8 +91,29 @@ priv fn proxy_script() -> str {
     """
 }
 
+/// Where the program that steers Chrome lies on this Mac.
+priv fn driver_place() -> str needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let own = try { std.sys.Fs.resolve(std.sys.Process.self_path()?)? } catch { error => fail problem_of("the place of this program", error) }
+    let folder = own[0..own.rfind("/") ?? 0].clone()
+    for place in ["$folder/../Resources/$DRIVER_NAME", "$folder/$DRIVER_NAME"] { if std.sys.Fs.exists(place) ?? false { return place.clone() } }
+    fail Problem { text: "$DRIVER_NAME is missing. Get it with: scripts/get-bloodwright.sh $folder" }
+}
+
+/// Puts the program that steers Chrome in the machine, unless exactly this one is there.
+priv fn give_driver(bot: Bot) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    let place = driver_place()?
+    let bytes = try { std.sys.Fs.read_regular_bounded(place, MAX_DRIVER_BYTES)? } catch { error => fail problem_of(place, error) }
+    let sum = hex(std.crypto.sha256(bytes).to_vec())
+    let there = run_in_guest(bot, "echo '$sum  $GUEST_DRIVER' | sha256sum --check --status\n", QUICK_LIMIT_NS)?
+    if there.status == .Code(0) { return }
+    let script = "set -eu; new=$$(sudo -n mktemp $GUEST_DRIVER.XXXXXX); sudo -n tee $$new >/dev/null; echo \"$sum  $$new\" | sudo -n sha256sum --check --status; sudo -n chmod 755 $$new; sudo -n mv -T $$new $GUEST_DRIVER"
+    let output = tell_guest(bot, script, bytes, QUICK_LIMIT_NS)?
+    if output.status != .Code(0) { fail Problem { text: "the machine did not take $DRIVER_NAME: ${tame(output.stderr)}" } }
+}
+
 /// Gives every Claude Code in the machine the browser that reads trees.
-pub fn give_browser(bot: Bot) needs { std.sys.Process } fails { Problem } {
+pub fn give_browser(bot: Bot) needs { std.sys.Process, std.sys.Fs } fails { Problem } {
+    give_driver(bot)?
     let output = run_in_guest(bot, browser_script(), QUICK_LIMIT_NS)?
     if output.status != .Code(0) { fail Problem { text: "the machine did not take its browser settings: ${tame(output.stderr)}" } }
 }

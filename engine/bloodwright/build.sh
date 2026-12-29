@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the program that steers Chrome in the machine: Bloodwright at one commit, with the change
-# beside this file. It needs ARM64 Linux with clang, lld, git and curl. The same clang gives the same
-# bytes. Prints the path of the archive.
+# beside this file. It needs ARM64 Linux with clang, lld, git and curl. Prints the
+# path of the archive.
 set -euo pipefail
 
 SOURCE=https://github.com/Thimorrow/bloodwright.git
@@ -26,13 +26,13 @@ git fetch --quiet --depth 1 "$SOURCE" "$COMMIT"
 git checkout --quiet FETCH_HEAD
 git apply "$here/botbox.patch"
 export BLOOD_HOME="$work/blood" BLOOD_TOOLCHAIN=local BLOOD_CACHE_DIR="$work/cache"
-"$work/blood/blood" build --release -o "$work/pack/bloodwright" >&2
+"$work/blood/blood" build --release -o "$work/pack/botbox-bloodwright" >&2
 
 # Whoever passes the program on passes these on too.
 notices="$work/pack/bloodwright-notices"
 mkdir "$notices"
 cp LICENSE NOTICE THIRD_PARTY.md tools/PLAYWRIGHT-NOTICE "$here/botbox.patch" "$notices"
 for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do cp "$work/blood/$file" "$notices/BLOOD-$file"; done
-tar -C "$work/pack" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX -cf - bloodwright bloodwright-notices | gzip -n9 >"$out"
-sha256sum "$work/pack/bloodwright" "$out" >&2
+tar -C "$work/pack" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX -cf - botbox-bloodwright bloodwright-notices | gzip -n9 >"$out"
+sha256sum "$work/pack/botbox-bloodwright" "$out" >&2
 echo "$out"

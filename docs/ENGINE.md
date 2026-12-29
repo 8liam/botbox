@@ -146,9 +146,11 @@ A bot is a folder with a machine, ports, a list of sites, a browser profile and 
 
 ## The browser
 
-- The agent reads the accessibility tree and clicks what the tree names. That is the MCP server of the Playwright that the machine has already, with the real Chrome in its own sandbox.
+- The agent reads the accessibility tree and clicks what the tree names. [Bloodwright](https://github.com/Thimorrow/bloodwright) 0.1.3 steers the real Chrome, which keeps its own sandbox. The Mac brings the program along and puts it in the machine at each start, unless it is there already.
+- `engine/bloodwright/` has a change to it and the script that builds it. As released it opens local addresses only. It is young, and its mode for these tools is not documented, so the version is fixed.
 - Chrome runs with a window on a screen of its own, and its profile stays between runs. Without a window it calls itself headless, and five of six sites that were tried refused it. With one, two did.
-- Playwright tells Chrome to hide from sites that a program steers it (`navigator.webdriver` is false). botbox turns that off, so a site that asks gets the truth. In a new profile this cost one shop of three that were compared. With the lasting profile, that shop opened.
+- A Chrome that is steered this way says so to every site that asks (`navigator.webdriver` is true), and botbox does not hide it. With a new profile Kogan, Harvey Norman, Big W and Bing Lee refused the browser or its searches in December 2026. Playwright, which steered Chrome before, was refused by the same four.
+- Up to four browsers run at once. Each takes the first free profile and keeps it, so a price watch comes back to a shop as the same visitor.
 - The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the tree.
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
 - Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.

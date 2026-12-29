@@ -1,15 +1,29 @@
+diff --git a/injected.blood b/injected.blood
+index a69c120..a4476cf 100644
+--- a/injected.blood
++++ b/injected.blood
+@@ -469,7 +469,7 @@ function toSnakeCase(name){
+ return name.replace(/([a-z0-9])([A-Z])/g,"$1_$2").replace(/([A-Z])([A-Z][a-z])/g,"$1_$2").toLowerCase();
+ }
+ function quoteCSSAttributeValue(text){
+-return`"${text.replace(/["\\]/g,(char)=>"\\"+ char)}"`;
++return`"${text.replace(/["\\]/g,(char)=>"\\"+ char).replace(/[\n\r\f]/g,(char)=>"\\"+ char.charCodeAt(0).toString(16)+" ")}"`;
+ }
+ var normalizedWhitespaceCache;
+ function cacheNormalizedWhitespaces(){
 diff --git a/mcp_reference.blood b/mcp_reference.blood
-index 8165589..da18c5f 100644
+index 8165589..c49577e 100644
 --- a/mcp_reference.blood
 +++ b/mcp_reference.blood
-@@ -1,3 +1,6 @@
+@@ -1,3 +1,7 @@
 +// Changed for Botbox: with `anySite` this mode opens every http and https address, waits
 +// `loadPatience` milliseconds for pages that never finish, and sees the tabs that a page or a
-+// person opens. Its downloads then come to the caller too.
++// person opens. Its downloads then come to the caller too. In injected.blood, a frame whose name
++// has a line break in it no longer stops the snapshot.
  namespace playwright
  
  // The public loopback mode returns page text and URLs inline. The conformance
-@@ -173,6 +176,7 @@ priv fn Page.reference_sync(mut p: Page, mut state: AgentState, allow_empty: boo
+@@ -173,6 +177,7 @@ priv fn Page.reference_sync(mut p: Page, mut state: AgentState, allow_empty: boo
          }
      }
      state.reference_tabs = remaining
@@ -17,7 +31,7 @@ index 8165589..da18c5f 100644
      if p.tabs.contains(p.session) { return "" }
      p.mcp_chooser = ""
      p.mcp_modal_kind = ""
-@@ -269,6 +273,9 @@ priv fn Page.reference_start(mut p: Page, mut state: AgentState) needs { std.sys
+@@ -269,6 +274,9 @@ priv fn Page.reference_start(mut p: Page, mut state: AgentState) needs { std.sys
          // A connected browser keeps its own downloads, viewport and navigator.
          if !p.attachment.connected && p.downloads.dirs.get_view(state.context).is_none() {
              p.setup_downloads(state.context, std.json.Cursor.new("{}"))?
@@ -27,7 +41,7 @@ index 8165589..da18c5f 100644
          }
          p.reference_intercept_files()?
          if !p.attachment.connected && config.opt_field("context")?.is_none() {
-@@ -699,7 +706,85 @@ priv fn Page.reference_pdf(mut p: Page, args: std.json.Cursor) -> str
+@@ -699,7 +707,85 @@ priv fn Page.reference_pdf(mut p: Page, args: std.json.Cursor) -> str
      reference_code("[Page as pdf]($name)", "await page.pdf({ path: ${reference_quote(name)} });")
  }
  
@@ -114,7 +128,7 @@ index 8165589..da18c5f 100644
      needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
      if p.engine != "chromium" { fail BrowserError { message: "Custom navigation deadlines require Chromium" } }
      let deadline = std.sys.Clock.now() + timeout * 1000000
-@@ -715,8 +800,10 @@ priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64)
+@@ -715,8 +801,10 @@ priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64)
          response = p.poll_task(page, id, false)?
      }
      let loader = response["navigation:".len()..response.len()].clone()
@@ -125,7 +139,7 @@ index 8165589..da18c5f 100644
          if std.sys.Clock.now() >= deadline {
              let _ = p.call("Page.stopLoading", "{}")?
              fail BrowserError { message: "Timeout ${timeout}ms exceeded." }
-@@ -829,10 +916,10 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
+@@ -829,10 +917,10 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
              fail BrowserError { message: "Invalid isolated context name" }
          }
          let url = args.str_or("url", "about:blank")?
@@ -139,7 +153,7 @@ index 8165589..da18c5f 100644
          }
          let context = ""
          for tab in state.reference_tabs {
-@@ -848,9 +935,11 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
+@@ -848,9 +936,11 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
          let created = ""
          try {
              created = p.new_page(context, p.attachment.extension && args.bool_or("background", false)?)?
@@ -152,7 +166,7 @@ index 8165589..da18c5f 100644
          } catch {
              e => {
                  if fresh { p.close_context(context)? }
-@@ -935,6 +1024,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -935,6 +1025,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
      let fence = "js"
      let http_status = ""
      let inline = name == "browser_snapshot"
@@ -160,7 +174,7 @@ index 8165589..da18c5f 100644
      let local = config.bool_or("inlineOnly", false)?
      if local && args.opt_field("filename")?.is_some() {
          fail BrowserError { message: "File output is disabled. Read the inline result instead." }
-@@ -1023,7 +1113,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1023,7 +1114,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
              fail BrowserError { message: "Invalid arguments for tool \"$name\": Invalid input: expected string, received $kind at url" }
          }
          let url = args.field("url")?.as_str()?
@@ -169,7 +183,7 @@ index 8165589..da18c5f 100644
          if url.starts_with("localhost:") || url.starts_with("127.0.0.1:") { url = "http://$url" }
          // The public mode stays on its one origin.
          let version_page = !local && url == "chrome://version"
-@@ -1032,16 +1122,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1032,16 +1123,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
              fail BrowserError { message: "Error: Access to \"file:\" protocol is blocked. Attempted URL: \"$url\"" }
          }
          let proxy_fixture = !local && config.opt_field("context")? is .Some(settings) && settings.opt_field("proxy")?.is_some() && reference_proxy_url(url)
@@ -189,7 +203,7 @@ index 8165589..da18c5f 100644
          } catch {
              BrowserError { message } => {
                  if message.contains("Download is starting") {
-@@ -1098,7 +1188,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1098,7 +1189,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
          let message = ""
          if name == "browser_route" {
              if args.opt_str("upstream")? is .Some(url) && !reference_local_url(url) {
@@ -198,7 +212,7 @@ index 8165589..da18c5f 100644
              }
              let body = ""
              if args.opt_str("bodyFile")? is .Some(path) {
-@@ -1208,6 +1298,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+@@ -1208,6 +1299,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
      } else if !inline {
          fail BrowserError { message: "Tool \"$name\" not found" }
      }

@@ -2,34 +2,46 @@
 // the tree names. No pictures.
 namespace botbox
 
-/// The server is part of the Playwright that the machine has already. Chrome runs with a window on a
+/// The server is Bloodwright, which the Mac brings along. Chrome runs with a window on a
 /// screen of its own, because many shops refuse one without. A person can look at that screen, and
 /// use it, through a socket. No clipboard goes either way. Chrome keeps its sandbox, and its profile
-/// stays, as at a person's desk. Two runs cannot share a profile, so the second gets an empty one. Whoever
+/// stays, as at a person's desk. Two runs cannot share a profile, so each takes the first that is free. Whoever
 /// has the lock is alone, so a lock of Chrome that still lies there is left from a machine that lost its
 /// power. It names a process, and when that number is in use again no page opens. A page cannot hand tools of its own to
 /// the agent. The first word names the socket.
 ///
-/// Playwright tells Chrome to hide from sites that a program steers it, unless the settings have an
-/// argument of the same kind. The empty one below keeps Chrome honest, and costs a few shops. Chrome
-/// would warn of it in a bar over each page, which the policy turns off. The machine is often turned off
+/// Bloodwright starts this program again with `$CHROME_WORD` to get its Chrome, and talks to it through
+/// input and output, which Chrome wants at 3 and 4. When Chrome ends, Bloodwright ends too, and the desk
+/// opens a new browser. A Chrome that is steered this way says so to every
+/// site that asks. It stays honest, and that costs a few shops. The machine is often turned off
 /// with Chrome open, so nobody is asked whether to open the pages of before again.
 priv const BROWSER_PROGRAM: str = """
     #!/bin/bash
+    if [ "$$1" = $CHROME_WORD ]; then
+        printf '{"method":"Transport.opened","params":{"reason":""}}\\0'
+        $GUEST_CHROME --remote-debugging-pipe --user-data-dir="$$BOTBOX_PROFILE" --window-position=0,0 --window-size=$SCREEN_WIDTH,$SCREEN_HEIGHT --hide-crash-restore-bubble --no-first-run --no-default-browser-check --password-store=basic --disable-dev-shm-usage --disable-background-networking --disable-component-update --disable-sync --disable-search-engine-choice-screen about:blank 3<&0 4>&1 </dev/null >/dev/null 2>&1 9>&-
+        kill $$PPID
+        exit
+    fi
     screen="$GUEST_SCREENS$$1.sock"
-    profile="$$HOME/.local/share/t3os-guest/state/$PROGRAM_NAME-browser"
-    mkdir -p "$$profile"
-    exec 9>"$$profile.lock"
-    if flock -n 9; then
+    for slot in "" {2..$BROWSER_WORKERS}; do
+        profile="$$HOME/.local/share/t3os-guest/state/$PROGRAM_NAME-browser$$slot"
+        mkdir -p "$$profile"
+        exec 9>"$$profile.lock"
+        flock -n 9 || continue
         rm -f "$$profile"/Singleton{Lock,Cookie,Socket}
-        set -- "--user-data-dir=$$profile"
-    else set -- --isolated; fi
-    printf '{"browser":{"launchOptions":{"args":["--disable-blink-features=","--hide-crash-restore-bubble","--window-position=0,0","--window-size=$SCREEN_WIDTH,$SCREEN_HEIGHT"]}}}' >"$$profile.json"
+        export BOTBOX_PROFILE="$$profile"
+        break
+    done
+    [ -n "$$BOTBOX_PROFILE" ] || exit 1
     exec 8< <(exec Xvnc -displayfd 1 -nolisten tcp -rfbport=-1 -rfbunixpath="$$screen" -rfbunixmode=0600 -SecurityTypes None -SendCutText=0 -AcceptCutText=0 -FrameRate=$SCREEN_RATE -geometry ${SCREEN_WIDTH}x$SCREEN_HEIGHT -depth 24 </dev/null 2>/dev/null 9>&-)
     server=$$!
     trap 'kill "$$server" 2>/dev/null' EXIT
     read -r -t 10 -u 8 number || exit 1
-    DISPLAY=":$$number" playwright mcp --config="$$profile.json" --browser=chrome --sandbox --image-responses=omit --codegen=none --no-webmcp "$$@"
+    export DISPLAY=":$$number" CHROMIUM=$GUEST_CHROME BLOOD_AGENT=mcp BLOOD_DRIVER_MODE=1
+    export BLOOD_BROWSER_SETUP='{"node":"$GUEST_BROWSER","transport":"$CHROME_WORD"}'
+    export BLOOD_MCP_REFERENCE='{"anySite":true,"navigationTimeout":$NAVIGATION_LIMIT_MS,"loadPatience":$LOAD_PATIENCE_MS,"imageResponses":"omit","codegen":"none","webmcp":false}'
+    $GUEST_DRIVER
 
     """
 

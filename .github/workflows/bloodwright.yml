@@ -16,7 +16,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-24.04-arm
-    # Its clang is the one of the machine, so a build there gives the same bytes.
+    # The system that runs in the bots' machines.
     container: ubuntu:26.04
     timeout-minutes: 15
     steps:

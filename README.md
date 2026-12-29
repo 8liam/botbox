@@ -40,6 +40,7 @@ The app does all of this for you. Without the app, `engine/` builds two programs
 cd engine
 blood build botbox.main -o botbox --release
 blood build botbox.claude.main -o botbox-claude --release
+bash ../scripts/get-bloodwright.sh .   # the program that steers Chrome, made by a workflow of this repo
 ```
 
 `botbox setup` makes a machine from nothing, and `botbox new` a bot from it. `BOTBOX_HOME` says which bot is meant, and is `~/.botbox` when it is not set.
@@ -66,4 +67,4 @@ botbox down           # stop everything
 
 `botbox help` lists all commands. [docs/ENGINE.md](docs/ENGINE.md) says how the machine is sealed and what was tested, [docs/APP.md](docs/APP.md) how the app works.
 
-The machine runs [T3 OS](https://github.com/pingdotgg/t3os), through its [ARM64 port](https://github.com/KeystoneScience/t3os-mac). The icons are from [Lucide](https://lucide.dev), and `app/src/icons/LICENSE.md` has their licences.
+The machine runs [T3 OS](https://github.com/pingdotgg/t3os), through its [ARM64 port](https://github.com/KeystoneScience/t3os-mac). [Bloodwright](https://github.com/Thimorrow/bloodwright) steers Chrome there, with [a change](engine/bloodwright/botbox.patch) for the bots. The icons are from [Lucide](https://lucide.dev), and `app/src/icons/LICENSE.md` has their licences.
