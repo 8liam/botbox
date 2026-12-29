@@ -9,6 +9,7 @@ the [engine](ENGINE.md).
 |---|---|---|
 | Engine, `botbox up` | one bot: its machine, seal, proxy, agent program, conversation, approvals | while the machine is on |
 | Keeper, `botbox-app keeper` | starts and rests the machines, makes new bots, hands messages over | without the window |
+| Link, `botbox-app link` | lets the person's other Macs reach the bots of this one | without the window, started by the keeper |
 | Window, `botbox-app` | shows what the files say, writes down what the person wants | while it is open |
 
 The window and the keeper only share files, and a lock lets one keeper run. A bot goes on when the
@@ -40,6 +41,12 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/rooms/GROUP/talk.jsonl` | engine | the bot's side of a group: its turns, and what it did in them |
 | `bots/ID/routines/` | engine | the price watches, what they know and what they found |
 | `bots/ID/plan/` | engine | the bot's share of the plan for a day, and how much of it is used |
+| `devices/ID.key`, `.pass`, `.ask` | window and link | the keys between this Mac and another one |
+| `devices/ID.json` | window | what the other Mac showed last, so its bots are in the list before it answers |
+| `devices/done.json` | link | the last order that was carried out for each window of another Mac |
+| `devices/unsent.json`, `fetched-N` | window | messages that did not go out before the window closed, and a file on its way here |
+| `alone` | window | the person does not want the link |
+| `link.txt` | link | why other Macs cannot reach this one, or nothing |
 | `window.json` | window | texts that were typed and not sent, and which bot or group was open |
 | `groups/ID/name.txt`, `members.txt` | window | what the group is called, and the IDs of its bots in the order in which they answer |
 | `groups/ID/outbox/`, `read.txt`, `times/`, `gone` | window | as for a bot |
@@ -210,6 +217,51 @@ Two risks come with groups, and nothing stops them yet:
 - A bot that may open only a few sites can tell something to one that has the rule `*`, and that one can
   send it anywhere. So a group is as open as its most open bot. A bot that holds something worth taking
   does not belong in a group with such a one.
+
+## Other Macs
+
+Macs that are signed in to Tailscale with the same account and run Botbox find each other. The window shows the bots
+and groups of all of them in one list, and everything works from everywhere: chats, the live browser and taking it
+over, passwords, watches, files, new bots. A bot stays on the Mac where it was made. SSH is not used, and there is
+nothing to pair. The settings have a switch, which is on from the start.
+
+**Finding.** The window reads `tailscale status` every ten seconds. Only Macs of the same account count, no phones or
+servers, and none that belong to a tag or were shared by somebody else. `app/src/bots/tailnet.blood` has the rules.
+
+**The way in.** The link listens on 127.0.0.1 only. `tailscale serve` brings the connections of the tailnet at port
+26826 to it, and says in front of each from which address it comes. It runs in the foreground, so the mapping goes when the
+link ends, also when it was killed, and no other mapping is touched. If Tailscale wants the person to allow this once, the
+settings show the page for it.
+
+**Who is there.** Tailscale encrypts the line and knows the device at each address. Another program on this Mac could
+still claim any address on the last step. So a Mac that calls has to say a key, and that key is only ever handed out by
+calling the device back at its own address (`app/src/bots/keys.blood`). Orders from another Mac cannot
+name a file outside of the bots, set up a Mac, sign in, or change the settings.
+
+**Nothing lost, nothing twice.** Each order has a number. The link writes down when it begins one and when it is done with
+it, and after a break the window sends only what is missing (`note_begun` and `note_done` in `link.blood`, `Slot.begin` in
+`fleet.blood`). One that was cut short is not tried again: the window says that it is not known whether it was done.
+A break under 6 seconds is not shown. A message that cannot go out for 20 seconds goes back into its box. If the
+other Mac had it after all, the window says so. Messages on their way are also kept in `unsent.json`, for a window that
+is ended before they went out. A file goes on from where it broke off.
+
+**Speed.** Of a chat only the new parts are sent. A picture is sent as the difference to the one before, packed with zstd, and
+the next one only after the last is on the screen. A page of 1280 by 800 went from 4.1 MB to 0.15 MB that way.
+
+**Versions.** `WIRE_VERSION` in `app/src/bots/wire.blood` has to be the same on both. If not, the settings say that both
+need an update.
+
+Things to know:
+
+- The other Mac has to be awake, and its keeper has to run. After a restart that needs "Go on after a restart", or Botbox opened once.
+- With access rules of your own, the tailnet has to allow port 26826 between your Macs in both directions.
+- Whoever can use your account on one Mac can use the bots of all of them. On a Mac of yours where the link does not run,
+  any program could take port 26826 and pose as Botbox there. Turn the switch off if you share a Mac that is on your tailnet.
+- A group has bots of one Mac. The first setup and signing in to Claude Code or Codex happen on the Mac itself.
+- At most eight other Macs are looked at.
+
+To try it on one Mac, start two copies with a `BOTBOX_APP_HOME` each and `BOTBOX_LINK="26831 26832"` for one and
+`"26832 26831"` for the other: the own port first, then those of the others.
 
 ## A window like others on the Mac
 

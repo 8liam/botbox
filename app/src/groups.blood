@@ -38,6 +38,7 @@ priv fn asking(bot: botbox.bots.Bot, turn: botbox.bots.Turn) -> Vec<botbox.bots.
 /// What the list says about a bot. Its last message has nothing to do with its work for a group.
 fn App.words_about_bot(app: App, bot: botbox.bots.Bot) -> str {
     if bot.now.phase == .Working && !bot.asks() && app.group_at_work(bot.id) is .Some(group) { return "is at work in \"${botbox.bots.plain(group.name)}\"." }
+    if !app.can_reach(bot.id) { return CUT_OFF }
     words_about(bot)
 }
 
@@ -61,6 +62,7 @@ fn App.bots_of(app: App, group: botbox.bots.Group) -> Vec<botbox.bots.Bot> {
 
 /// The words after the name of a group.
 fn App.words_about_group(app: App, group: botbox.bots.Group) -> str {
+    if !app.can_reach(group.id) { return CUT_OFF }
     if app.asking_in(group) is .Some(bot) { return "${botbox.bots.plain(bot.name)} ${words_about(bot)}" }
     let said = brief(botbox.bots.plain(group.last))
     match group.last_by {
@@ -81,16 +83,19 @@ priv fn who_are(names: Vec<str>) -> str {
 
 fn App.has_news(app: App, group: botbox.bots.Group) -> bool { group.last_by == .Bot && group.last_at > app.seen_until(group.id, group.read_at) }
 
+/// A group stays on its Mac.
+priv fn App.can_join(app: App, id: str) -> bool { app.can_reach(id) && (app.page != .EditGroup || botbox.bots.device_of(id) == botbox.bots.device_of(app.open)) }
+
 /// The bots that can be in a group, in an order that stays: the oldest first.
 fn App.candidates(app: App) -> Vec<botbox.bots.Bot> {
-    let bots = [bot.clone() for bot in app.seen.bots if app.picked.contains(bot.id) || !(bot.now.phase is .Making | .Failed)]
+    let bots = [bot.clone() for bot in app.seen.bots if app.picked.contains(bot.id) || app.can_join(bot.id) && !(bot.now.phase is .Making | .Failed)]
     bots.sort_by_key({ bot => bot.id.clone() })
     bots
 }
 
 /// A bot joins the group behind the others, or leaves it.
 fn App.pick(mut app: App, id: str) {
-    if app.picked.contains(id) { app.picked.retain({ one => one != id }) } else if app.picked.len() < botbox.bots.MOST_MEMBERS { app.picked.push(id.clone()) } else { app.say(GROUP_FULL) }
+    if app.picked.contains(id) { app.picked.retain({ one => one != id }) } else if !app.picked.is_empty() && botbox.bots.device_of(app.picked[0]) != botbox.bots.device_of(id) { app.say(ONE_MAC) } else if app.picked.len() < botbox.bots.MOST_MEMBERS { app.picked.push(id.clone()) } else { app.say(GROUP_FULL) }
 }
 
 /// What the person writes behind an `@`.

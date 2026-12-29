@@ -3,7 +3,7 @@
 namespace botbox.bots
 
 /// A page with prices that the bot looks at from time to time.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Watch {
     pub name: str
     pub address: str
@@ -36,7 +36,7 @@ pub struct Watch {
 }
 
 /// What the person wants of a price watch.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct WatchWish {
     pub name: str
     pub address: str
@@ -54,7 +54,7 @@ fn WatchWish.order(wish: WatchWish, was: str) -> Vec<str> {
 }
 
 /// A limit of the person's plan, as the engine last heard of it.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct PlanUse {
     pub name: str
     pub percent: u64
@@ -63,14 +63,14 @@ pub struct PlanUse {
 }
 
 /// How full the plan of one service is.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct PlanLevel {
     pub service: Service
     pub percent: u64
 }
 
 /// Whose plan a model works on.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Service { Claude, ChatGpt }
 
 /// The name of its program, and the word for it in an order to the engine.
@@ -130,7 +130,7 @@ pub fn level_of(plan: Vec<PlanUse>, now: i64) -> Option<u64> {
     most
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct More {
     pub watches: Vec<Watch> = []
     /// What the bot wrote down for itself. Text of the machine, never an instruction.

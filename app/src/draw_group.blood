@@ -4,7 +4,7 @@ namespace botbox
 /// In the list: the name in the colour of all words, because it belongs to no single bot.
 fn draw_group_line(app: App, group: botbox.bots.Group, mut v: ui.View<Msg>) {
     let sign = if app.asking_in(group) is .Some(_) { NEEDS_INPUT } else { "" }
-    let line = ListLine { id: group.id.clone(), name: botbox.bots.plain(group.name), hue: app.kit.colors().ink, words: app.words_about_group(group), bright: sign != "" || app.has_news(group), sign }
+    let line = ListLine { id: group.id.clone(), name: botbox.bots.plain(group.name), hue: app.kit.colors().ink, mac: app.mac_of(group.id), words: app.words_about_group(group), bright: sign != "" || app.has_news(group), sign }
     draw_line(app, line, mut v)
 }
 
@@ -175,6 +175,7 @@ priv fn draw_candidates(app: App, mut v: ui.View<Msg>) {
                     botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), true, CHARACTER)
                     botbox.widgets.line(mut v, kit, "name", botbox.bots.plain(bot.name), botbox.widgets.Line { weight: .Semibold, color: app.hue_of(bot.id), max_w: FORM * MEMBER_NAME_SHARE })
                     v.spacer("space", .Fill, .Fixed(0.0))
+                    if app.mac_of(bot.id) != "" { botbox.widgets.line(mut v, kit, "mac", app.mac_of(bot.id), botbox.widgets.Line { text: .Small, color: kit.colors().dim, max_w: FORM * (1.0 - MEMBER_NAME_SHARE) / 2.0 }) }
                     if place is .Some(at) { botbox.widgets.line(mut v, kit, "place", "${at + 1}", botbox.widgets.Line { text: .Small, color: kit.colors().dim }) }
                 }
                 v.describe(if place is .Some(_) { ui.CHECKED } else { 0 }, bot.name)

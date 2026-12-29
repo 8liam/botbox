@@ -1,0 +1,281 @@
+// What two Macs say to each other, and how it lies in the stream: four bytes with the length, one with
+// the kind, and then words as JSON, a picture, or a piece of a file. Tailscale has encrypted the stream
+// and knows who is at the other end.
+namespace botbox.bots
+
+/// Two Macs only talk when this is the same on both. It goes up with every change that the other side
+/// would not understand. `the words of the link stay as they are` in the tests notices one.
+pub const WIRE_VERSION: u64 = 1
+/// The first bytes of every connection. A web page can make a browser connect, but not say this.
+priv const GREETING: str = "BOTBOX LINK\n"
+
+@derive(Eq, std.Json)
+enum Word {
+    // Of the Mac that calls.
+    Hello { version: u64, session: str, key: str = "", ask: str = "", port: u16 = LINK_PORT }
+    /// Brings the key that this Mac wants to hear from the other one. `ask` is the word that it sent.
+    Key { key: str, ask: str, port: u16 = LINK_PORT }
+    Wish { wish: Wish }
+    /// Orders have numbers that go up. One without a number is not repeated when the connection breaks.
+    Order { number: u64, order: Order }
+    /// The last picture is on the screen, so the next one can come.
+    Shown
+    /// Wants a file of a bot, from this place on.
+    Fetch { bot: str, place: str, from: u64 }
+
+    // Of the Mac with the bots.
+    /// `done` is the last order of this window that was carried out, whenever that was. `failed` are those
+    /// up to there that went wrong: the window may not have heard of them.
+    Welcome { done: u64, failed: Vec<Failure> = [] }
+    /// The key was not the right one. The right one is with the link of the other Mac now.
+    KeyCame
+    KeyKept
+    Refuse { why: Refused }
+    /// `done` is the last order that was carried out. The first `keep` parts of the talk are as before.
+    Look { done: u64, keep: u64, seen: Seen }
+
+    /// An order went wrong. Comes before the look that counts it as done.
+    Failed { failure: Failure }
+
+    /// Of both, so that silence means that the other side is gone.
+    Beat
+}
+
+/// Why the order with this number was not carried out. 0 for one without a number.
+@derive(Eq, Show, std.Json)
+struct Failure {
+    number: u64
+    why: str
+}
+
+@derive(Copy, Eq, Show, std.Json)
+enum Refused {
+    Version
+    /// The link of the Mac that calls does not answer, so it cannot get its key.
+    NoWayBack
+    /// An earlier connection of the same window is not over yet.
+    Busy
+}
+
+/// What lies in the stream.
+priv enum Frame {
+    Words(Word)
+    Picture(Vec<u8>)
+    /// The end of the file, or of what can be read of it, comes with `last`.
+    Piece { bytes: Vec<u8>, last: bool, good: bool }
+}
+
+priv const HEAD_BYTES: u64 = 5
+priv const WORDS_KIND: u8 = 1
+/// Words that were pressed together.
+priv const PACKED_KIND: u8 = 2
+priv const PICTURE_KIND: u8 = 3
+priv const PIECE_KIND: u8 = 4
+priv const LAST_PIECE_KIND: u8 = 5
+priv const BAD_PIECE_KIND: u8 = 6
+/// Shorter words go as they are.
+priv const PACK_FROM: u64 = 1_024
+/// What a stranger may send before it is known who it is.
+priv const MOST_HELLO_BYTES: u64 = 4_096
+/// A message of the most bytes with six for each sign, and the rest of an order.
+priv const MOST_ORDER_BYTES: u64 = 4_194_304
+/// A long talk, or a picture of the greatest size.
+priv const MOST_FRAME_BYTES: u64 = 100_000_000
+priv const PIECE_BYTES: u64 = 262_144
+
+/// The other side is gone after this long without a word.
+priv const SILENCE_NS: u64 = 8_000_000_000
+priv const BEAT_NS: u64 = 2_000_000_000
+priv const WIRE_LOOK_NS: u64 = 500_000_000
+/// For the first words.
+priv const HELLO_LIMIT_NS: u64 = 5_000_000_000
+
+priv fn frame_of(kind: u8, body: [u8]) -> std.bytes.Bytes {
+    let all = std.bytes.Bytes.new()
+    all.reserve(HEAD_BYTES + body.len)
+    all.push_u32_be(body.len.to_u32())
+    all.push_byte(kind)
+    all.push_bytes(body)
+    all
+}
+
+fn frame_of_word(word: Word) -> std.bytes.Bytes {
+    let text = std.json.encode(word)
+    if text.len() < PACK_FROM { frame_of(WORDS_KIND, text) } else { frame_of(PACKED_KIND, std.compress.zstd.compress(text)) }
+}
+
+/// How long an order is before it is pressed together. The number adds a little.
+fn frame_length(order: Order) -> u64 { std.json.encode(Word.Order { number: 0, order: order.there() }).len() + LONGEST_NUMBER }
+
+priv const LONGEST_NUMBER: u64 = 20
+
+/// The word in a frame, of at most this many bytes. None when it is none that this version knows.
+priv fn word_of(kind: u8, body: [u8], most: u64) -> Option<Word> {
+    if kind == WORDS_KIND { return try std.json.decode_bytes<Word>(body) }
+    let whole: Option<Vec<u8>> = try std.compress.zstd.decompress(body, most)
+    if whole is .Some(text) { try std.json.decode_bytes<Word>(text) } else { .None }
+}
+
+/// What came in and was not taken yet.
+priv struct Incoming {
+    held: std.bytes.Bytes
+    heard: u64
+    /// Until it is known who calls, all of it has to be here by then. 0 without such a limit.
+    until: u64 = 0
+}
+
+priv fn new_incoming() -> Incoming needs { std.sys.Clock } { Incoming { held: std.bytes.Bytes.new(), heard: std.sys.Clock.now() } }
+
+/// Waits until this many bytes are there. False when the other side is gone or silent, or `over` says stop.
+priv fn await_bytes(line: std.os.Fd, mut incoming: Incoming, count: u64, silence_ns: u64, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    while incoming.held.len() < count {
+        if incoming.until > 0 && std.sys.Clock.now() > incoming.until { return false }
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(line, mut incoming.held, CHUNK_BYTES)
+        match got {
+            .Ok(read) => {
+                if read == 0 { return false }
+                incoming.heard = std.sys.Clock.now()
+            }
+            .Err(error) => {
+                if error.kind != .WouldBlock || std.tasks.scope_cancelled() || is_over(over) || std.sys.Clock.now() - incoming.heard > silence_ns { return false }
+                wait_for_line(line, .Readable)
+            }
+        }
+    }
+    true
+}
+
+priv fn is_over(over: std.sync.Mutex<bool>) -> bool { std.sync.Mutex.with(over) { mut now => now } }
+
+priv fn end_it(over: std.sync.Mutex<bool>) { std.sync.Mutex.with(over) { mut now => now = true } }
+
+/// Until something can be read or written, or for a moment.
+priv fn wait_for_line(line: std.os.Fd, what: std.sys.InterestFlag) needs { std.sys.Poll, std.sys.Clock } {
+    let opened: Result<std.sys.Poller, std.sys.IoError> = try std.sys.Poll.open()
+    let poller = match move opened { .Ok(one) => one, .Err(_) => return std.sys.Clock.sleep(std.time.millis(10)) }
+    let events: Vec<std.sys.PollEvent> = []
+    let _: Option<()> = try {
+        std.sys.Poll.register_fd(mut poller, line.borrow(), std.sys.Token { raw: 0 }, std.sys.Interest.of(what))?
+        let _ = std.sys.Poll.wait(mut poller, mut events, .Some(WIRE_LOOK_NS))?
+    }
+    let _: Option<()> = try std.sys.Poll.close(mut poller)
+}
+
+/// The next frame. None when there is none any more, or when it makes no sense.
+priv fn read_frame(line: std.os.Fd, mut incoming: Incoming, most: u64, silence_ns: u64, over: std.sync.Mutex<bool>) -> Option<Frame> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if !await_bytes(line, mut incoming, HEAD_BYTES, silence_ns, over) { return .None }
+    let length: u64 = 0
+    for at in 0..HEAD_BYTES - 1 { length = length * 256 + incoming.held.byte(at).to_u64() }
+    let kind = incoming.held.byte(HEAD_BYTES - 1)
+    if length > most || !await_bytes(line, mut incoming, HEAD_BYTES + length, silence_ns, over) { return .None }
+    let frame: Option<Frame> = {
+        let body = incoming.held.view_range(HEAD_BYTES, HEAD_BYTES + length)
+        match kind {
+            WORDS_KIND | PACKED_KIND => if word_of(kind, body, most) is .Some(word) { .Some(.Words(word.clone())) } else { .None }
+            PICTURE_KIND => .Some(.Picture(body.to_vec()))
+            PIECE_KIND | LAST_PIECE_KIND | BAD_PIECE_KIND => .Some(.Piece { bytes: body.to_vec(), last: kind != PIECE_KIND, good: kind != BAD_PIECE_KIND })
+            _ => .None
+        }
+    }
+    incoming.held.consume(HEAD_BYTES + length)
+    frame
+}
+
+/// Sends all of it, or fails when the other side takes nothing for too long.
+priv fn send_all(line: std.os.Fd, all: std.bytes.Bytes, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let gone: u64 = 0
+    let moved = std.sys.Clock.now()
+    while gone < all.len() {
+        let sent: Result<u64, std.sys.IoError> = try std.sys.Net.send_from(line, all, gone)
+        match sent {
+            .Ok(count) => {
+                gone += count
+                moved = std.sys.Clock.now()
+            }
+            .Err(error) => {
+                if error.kind != .WouldBlock || std.tasks.scope_cancelled() || is_over(over) || std.sys.Clock.now() - moved > SILENCE_NS { return false }
+                wait_for_line(line, .Writable)
+            }
+        }
+    }
+    true
+}
+
+priv fn send_word(line: std.os.Fd, word: Word, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } { send_all(line, frame_of_word(word), over) }
+
+/// Calls another Mac and says the greeting. None when nothing answers there.
+priv fn call_device(peer: Peer) -> Option<std.os.Fd> needs { std.sys.Net } {
+    let ip: Option<std.sys.Ipv4Addr> = try std.sys.Ipv4Addr.parse(peer.address)
+    let .Some(address) = ip else { return .None }
+    let limit = std.os.Timespec { sec: CALL_LIMIT_SEC, nsec: 0 }
+    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: address, port: peer.port }, .Some(limit))
+    let line = match move connected { .Ok(open) => open, .Err(_) => return .None }
+    let ready: Option<()> = try {
+        std.sys.Net.send(line, GREETING)?
+        std.sys.Net.set_nonblocking(line, true)?
+    }
+    if ready is .None {
+        std.sys.Net.close_quiet(move line)
+        return .None
+    }
+    .Some(move line)
+}
+
+priv const CALL_LIMIT_SEC: i64 = 5
+
+// Pictures: the size, whether it is only the difference to the one before, the browser and its bot, and
+// then the pixels. A page mostly stands still, so the difference is mostly zeros and gets very small.
+
+priv const WHOLE_PICTURE: u8 = 0
+priv const CHANGES_ONLY: u8 = 1
+
+priv fn is_next_of(picture: Picture, before: Picture) -> bool {
+    picture.bot == before.bot && picture.browser == before.browser && picture.width == before.width && picture.height == before.height
+}
+
+fn pack_picture(picture: Picture, before: Option<Picture>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for number in [picture.width, picture.height] {
+        out.push((number / 256).to_u8())
+        out.push((number % 256).to_u8())
+    }
+    let changes = before is .Some(last) && is_next_of(picture, last)
+    out.push(if changes { CHANGES_ONLY } else { WHOLE_PICTURE })
+    for name in [picture.bot.clone(), picture.browser.clone()] {
+        out.push(name.len().to_u8())
+        out.append_copy(std.bytes.of_str(name))
+    }
+    let packer = std.compress.zstd.Encoder.new()
+    if changes && before is .Some(last) { packer.push(differ(picture.pixels, last.pixels), mut out) } else { packer.push(picture.pixels, mut out) }
+    let _: Option<()> = try std.compress.zstd.Encoder.finish(move packer, mut out)
+    out
+}
+
+/// What is alike becomes zero. Doing it again brings the first one back.
+priv fn differ(one: Vec<u8>, other: Vec<u8>) -> Vec<u8> { [one[at] ^ other[at] for at in 0..one.len()] }
+
+/// None when it is none, or when it only makes sense after another one.
+fn unpack_picture(body: Vec<u8>, before: Option<Picture>) -> Option<Picture> {
+    if body.len() < 7 { return .None }
+    let (width, height) = (body[0].to_u64() * 256 + body[1].to_u64(), body[2].to_u64() * 256 + body[3].to_u64())
+    if width == 0 || height == 0 || width > MOST_SCREEN_SIDE || height > MOST_SCREEN_SIDE { return .None }
+    let at: u64 = 5
+    let names: Vec<str> = []
+    for _ in 0..2u64 {
+        if at >= body.len() || at + 1 + body[at].to_u64() > body.len() { return .None }
+        let end = at + 1 + body[at].to_u64()
+        names.push(std.text.from_utf8_lossy(body.view_of()[at + 1..end]))
+        at = end
+    }
+    let size = width * height * 4
+    let read: Option<Vec<u8>> = try std.compress.zstd.decompress(body.view_of()[at..], size)
+    let .Some(pixels) = read else { return .None }
+    if pixels.len() != size { return .None }
+    let picture = Picture { bot: names[0].clone(), browser: names[1].clone(), width, height, pixels: [] }
+    if body[4] == WHOLE_PICTURE { picture.pixels = pixels } else {
+        let .Some(last) = before else { return .None }
+        if !is_next_of(picture, last) { return .None }
+        picture.pixels = differ(pixels, last.pixels)
+    }
+    .Some(picture)
+}

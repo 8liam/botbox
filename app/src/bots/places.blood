@@ -15,6 +15,8 @@ pub struct Home {
     pub login: str = ""
     /// The home folder of the person. Empty when it is not known.
     pub person: str = ""
+    /// How the person's other Macs reach this one. None for a folder that is only for tests.
+    pub link: Option<LinkPlace> = .None
 }
 
 priv fn trouble_of(what: str, error: std.sys.IoError) -> Trouble { Trouble { text: "$what: ${error.kind.message()} (${error.path})" } }
@@ -33,9 +35,13 @@ pub fn find_home() -> Home needs { std.sys.Env, std.sys.Fs, std.sys.Process } fa
         let own = std.sys.Fs.resolve(std.sys.Process.self_path()?)?
         let beside = "${folder_of(own)}/$ENGINE_NAME"
         // The sandbox compares real paths, so a link in the folder's name would be in its way.
-        Home { folder: std.sys.Fs.resolve(folder)?, engine: std.sys.Env.var_non_empty(ENGINE_VARIABLE) ?? beside, own, login, person }
+        let link: Option<LinkPlace> = if std.sys.Env.var_non_empty(LINK_VARIABLE) is .Some(words) { trial_of(words) } else if login == "" { .None } else { .Some(LinkPlace {}) }
+        Home { link, folder: std.sys.Fs.resolve(folder)?, engine: std.sys.Env.var_non_empty(ENGINE_VARIABLE) ?? beside, own, login, person }
     } catch { error => fail trouble_of("the folder of the app", error) }
 }
+
+/// For a program that only looks beside a window that may be open.
+pub fn Home.leave_others(mut home: Home) { if home.link is .Some(link) && link.trial.is_empty() { home.link = .None } }
 
 /// The app as macOS knows it, when this program is in one.
 fn Home.bundle(home: Home) -> Option<str> {

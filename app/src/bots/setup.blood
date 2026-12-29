@@ -3,7 +3,7 @@
 namespace botbox.bots
 
 /// How far the prepared machine is.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub enum Setup {
     Ready
     /// There is none, and the person has not asked for it yet.

@@ -2,7 +2,7 @@
 // saves it, or does not.
 namespace botbox.bots
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub enum Offer {
     /// A price watch. `under` is its limit in hundredths, or 0.
     Watch { name: str, page: str, hours: u64, under: u64, words: str }

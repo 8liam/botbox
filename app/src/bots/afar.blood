@@ -1,0 +1,128 @@
+// The names of bots and groups that are on another Mac. In the window and its files such a name begins
+// with the one of the Mac, and on the way there it loses that again.
+namespace botbox.bots
+
+/// Between the ID of a Mac and the one of a bot. No ID has it.
+priv const DEVICE_SIGN: str = ":"
+
+/// The Mac that a bot or a group is on. Empty for this one.
+pub fn device_of(id: str) -> str {
+    let parts = id.split(DEVICE_SIGN)
+    if parts.len() == 2 { parts[0].clone() } else { "" }
+}
+
+/// Its name on its own Mac.
+pub fn name_there(id: str) -> str {
+    let parts = id.split(DEVICE_SIGN)
+    parts[parts.len() - 1].clone()
+}
+
+pub fn name_here(device: str, id: str) -> str { if device == "" || id == "" { id.clone() } else { "$device$DEVICE_SIGN$id" } }
+
+/// The names of folders of bots and groups.
+fn is_bot_id(id: str) -> bool {
+    for letter in id.chars() { if !(letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9') { return false } }
+    id != "" && id.len() <= LONGEST_ID
+}
+
+/// It names a file in a folder and leads nowhere else.
+fn is_file_name(name: str) -> bool { name != "" && !name.starts_with(".") && !name.contains("/") && !name.contains("\0") }
+
+/// The engine's name of a browser. It goes into the address of a page.
+priv fn is_browser(name: str) -> bool {
+    for letter in std.text.ascii_lower_str(name).chars() { if !(letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9' || letter == '-' || letter == '_' || letter == '.') { return false } }
+    true
+}
+
+/// Whether a wish from another Mac can be looked after.
+fn Wish.is_fit(wish: Wish) -> bool { (wish.bot == "" || is_bot_id(wish.bot)) && (wish.viewed == "" || is_bot_id(wish.viewed)) && is_browser(wish.browser) && (wish.old == "" || is_old_name(wish.old)) }
+
+/// What the window wishes of this one Mac.
+fn Wish.at(wish: Wish, device: str) -> Wish {
+    let (open, viewed) = (device_of(wish.bot) == device, device_of(wish.viewed) == device && wish.viewed != "")
+    Wish {
+        bot: if open { name_there(wish.bot) } else { "" }, old: if open { wish.old.clone() } else { "" }, earlier: if open { wish.earlier } else { 0 }
+        viewed: if viewed { name_there(wish.viewed) } else { "" }, browser: if viewed { wish.browser.clone() } else { "" }, control: viewed && wish.control
+        plans: wish.plans && wish.plans_on == device, away: wish.away
+    }
+}
+
+/// The bot or the group that an order is about. Empty when it is about none, and so about this Mac.
+fn Order.whose(order: Order) -> str {
+    match order {
+        .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) => ""
+        .Create { id, .. } | .Say { id, .. } | .Stop(id) | .Clear(id) | .DropTalk { id, .. } | .Read { id, .. } | .Delete(id) | .Gather { id, .. } | .Rest(id) | .Describe { id, .. } | .UseModel { id, .. }
+            | .Schedule { id, .. } | .Unschedule { id, .. } | .Watch { id, .. } | .LookNow { id, .. } | .Unwatch { id, .. } | .ForgetNotes(id) | .Answer { id, .. } | .Skip { id, .. } | .Hands { id, .. }
+            | .Give { id, .. } | .SaveSecret { id, .. } | .NoSecret { id, .. } | .DropSecret { id, .. } | .Fetch { id, .. } => id.clone()
+    }
+}
+
+/// The same order with other names for the bots and groups in it.
+priv fn Order.named(order: Order, name: |str| -> str) -> Order {
+    match order {
+        .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) => order.clone()
+        .Create { id, name: called, job, look, model, first } => .Create { id: name(id), name: called.clone(), job: job.clone(), look, model: model.clone(), first: first.clone() }
+        .Say { id, text } => .Say { id: name(id), text: text.clone() }
+        .Stop(id) => .Stop { id: name(id) }
+        .Clear(id) => .Clear { id: name(id) }
+        .DropTalk { id, name: talk } => .DropTalk { id: name(id), name: talk.clone() }
+        .Read { id, at } => .Read { id: name(id), at }
+        .Delete(id) => .Delete { id: name(id) }
+        .Gather { id, name: called, members } => .Gather { id: name(id), name: called.clone(), members: [name(member) for member in members] }
+        .Rest(id) => .Rest { id: name(id) }
+        .Describe { id, name: called, job, look, model, sites, share } => .Describe { id: name(id), name: called.clone(), job: job.clone(), look, model: model.clone(), sites: sites.clone(), share }
+        .UseModel { id, model } => .UseModel { id: name(id), model: model.clone() }
+        .Schedule { id, timed } => .Schedule { id: name(id), timed: timed.clone() }
+        .Unschedule { id, name: timed } => .Unschedule { id: name(id), name: timed.clone() }
+        .Watch { id, was, wish } => .Watch { id: name(id), was: was.clone(), wish: wish.clone() }
+        .LookNow { id, name: watch } => .LookNow { id: name(id), name: watch.clone() }
+        .Unwatch { id, name: watch } => .Unwatch { id: name(id), name: watch.clone() }
+        .ForgetNotes(id) => .ForgetNotes { id: name(id) }
+        .Answer { id, browser, step, yes } => .Answer { id: name(id), browser: browser.clone(), step: step.clone(), yes }
+        .Skip { id, browser } => .Skip { id: name(id), browser: browser.clone() }
+        .Hands { id, browser, moves } => .Hands { id: name(id), browser: browser.clone(), moves: moves.clone() }
+        .Give { id, browser } => .Give { id: name(id), browser: browser.clone() }
+        .SaveSecret { id, browser, card, values, keep, sites } => .SaveSecret { id: name(id), browser: browser.clone(), card: card.clone(), values: values.clone(), keep, sites: sites.clone() }
+        .NoSecret { id, browser, card } => .NoSecret { id: name(id), browser: browser.clone(), card: card.clone() }
+        .DropSecret { id, name: secret } => .DropSecret { id: name(id), name: secret.clone() }
+        .Fetch { id, file } => .Fetch { id: name(id), file: file.clone() }
+    }
+}
+
+/// As its own Mac takes it.
+fn Order.there(order: Order) -> Order { order.named({ id => name_there(id) }) }
+
+/// As the window knows it.
+fn Order.here(order: Order, device: str) -> Order { order.named({ id => name_here(device, id) }) }
+
+/// Whether an order from another Mac may be carried out: the names in it become paths, and what is only
+/// for the person at this Mac is not taken from anywhere else.
+fn Order.is_fit(order: Order) -> bool {
+    match order {
+        .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) | .Fetch { .. } => return false
+        // Only wakes the one who looks.
+        .DropTalk { id: "", name: "" } => return true
+        .Gather { members, .. } => for member in members { if !is_bot_id(member) { return false } }
+        .Schedule { timed, .. } => if timed.name != "" && !is_file_name(timed.name) { return false }
+        .Unschedule { name, .. } => if !is_file_name(name) { return false }
+        .Answer { browser, .. } | .Skip { browser, .. } | .Hands { browser, .. } | .Give { browser, .. } | .SaveSecret { browser, .. } | .NoSecret { browser, .. } => if browser == "" || !is_browser(browser) { return false }
+        _ => {}
+    }
+    is_bot_id(order.whose())
+}
+
+/// All that a look says, with the names that the window has for the bots of this Mac.
+fn Seen.here(move seen: Seen, device: str) -> Seen {
+    for at in 0..seen.bots.len() { seen.bots[at].id = name_here(device, seen.bots[at].id) }
+    for at in 0..seen.groups.len() {
+        seen.groups[at].id = name_here(device, seen.groups[at].id)
+        seen.groups[at].members = [name_here(device, id) for id in seen.groups[at].members]
+        seen.groups[at].next = [name_here(device, id) for id in seen.groups[at].next]
+        for turn in 0..seen.groups[at].turns.len() { seen.groups[at].turns[turn].bot = name_here(device, seen.groups[at].turns[turn].bot) }
+    }
+    seen.talk_of = name_here(device, seen.talk_of)
+    for at in 0..seen.parts.len() { seen.parts[at].by = name_here(device, seen.parts[at].by) }
+    for at in 0..seen.unsaid.len() { seen.unsaid[at].id = name_here(device, seen.unsaid[at].id) }
+    if seen.unmade is .Some(order) { seen.unmade = .Some(order.here(device)) }
+    seen
+}

@@ -2,7 +2,7 @@
 // bot. The window saves a copy where the person wants it.
 namespace botbox.bots
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct GivenFile {
     /// What the bot called it.
     pub name: str

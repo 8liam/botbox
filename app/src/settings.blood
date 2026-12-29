@@ -17,6 +17,7 @@ fn draw_settings(app: App, layout: Layout, mut v: ui.View<Msg>) {
                 }
             }
         }
+        draw_other_macs(app, mut v)
         v.col("keys", ui.Box { h: .Hug, gap: botbox.theme.GAP_2 }) { mut v =>
             botbox.widgets.field_label(mut v, kit, "label", KEYS)
             botbox.widgets.group(mut v, kit, "all") { mut v =>

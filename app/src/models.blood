@@ -70,14 +70,17 @@ fn first_model(services: Vec<botbox.bots.Service>) -> u64 {
 fn draw_model_choice(app: App, mut v: ui.View<Msg>) {
     let kit = app.kit
     let service = botbox.bots.service_of(MODELS[app.model])
-    let is_out = app.seen.services.contains(service) && app.seen.signed_out.contains(service)
+    let is_here = app.services_there().contains(service)
+    let is_out = is_here && app.signed_out_there().contains(service)
+    // Empty for this one.
+    let mac = if app.device(app.form_host()) is .Some(device) { device.name.clone() } else { "" }
     v.col("model", ui.Box { h: .Hug, gap: 6.0 }) { mut v =>
         botbox.widgets.field_label(mut v, kit, "label", MODEL_LABEL)
         // One that is not in a row marks nothing there.
         botbox.widgets.segments(mut v, kit, "claude", [model_name(model) for model in MODELS[..MODELS_IN_ROW]], app.model) { at => .Model { at } }
         botbox.widgets.segments(mut v, kit, "gpt", [model_name(model) for model in MODELS[MODELS_IN_ROW..]], if app.model < MODELS_IN_ROW { MODELS.len() } else { app.model - MODELS_IN_ROW }) { at => .Model { at: at + MODELS_IN_ROW } }
-        botbox.widgets.paragraph(mut v, kit, "help", model_help(service, app.seen.services.contains(service), is_out, app.page == .Edit), botbox.widgets.Line { text: .Small, color: if is_out { kit.colors().warning } else { kit.colors().dim } })
-        if is_out { v.row("sign-in", ui.Box { h: .Hug }) { mut v => draw_sign_in(kit, service, mut v) } }
+        botbox.widgets.paragraph(mut v, kit, "help", if is_out && mac != "" { sign_in_words(service, mac) } else { on_mac(model_help(service, is_here, is_out, app.page == .Edit), mac) }, botbox.widgets.Line { text: .Small, color: if is_out { kit.colors().warning } else { kit.colors().dim } })
+        if is_out && mac == "" { v.row("sign-in", ui.Box { h: .Hug }) { mut v => draw_sign_in(kit, service, mut v) } }
     }
 }
 

@@ -5,6 +5,8 @@ namespace botbox.bots
 priv const APP_FOLDER: str = ".botbox-app"
 /// Another folder in its place, for tests.
 priv const HOME_VARIABLE: str = "BOTBOX_APP_HOME"
+/// For tests on one Mac: the port of this folder on the tailnet, and those of the others.
+priv const LINK_VARIABLE: str = "BOTBOX_LINK"
 /// The engine, when it is not beside this program.
 priv const ENGINE_VARIABLE: str = "BOTBOX_ENGINE"
 priv const ENGINE_NAME: str = "botbox"
@@ -122,7 +124,7 @@ priv const LEFT_GROUP: str = "Is not in this group any more."
 priv const MOST_MESSAGE_BYTES: u64 = 300_000
 priv const MESSAGE_TOO_LONG: str = "This message is too long for a bot. Give it as a file."
 /// The engine's word for a run that did not come to its end.
-priv const WHY_BROKEN: str = "broken"
+pub const WHY_BROKEN: str = "broken"
 /// The engine's reason follows, and then what to do.
 priv const NOT_DELETED: str = "This bot was not deleted, for its passwords did not leave the Keychain of this Mac"
 priv const DELETE_AGAIN: str = "Unlock the Keychain, then delete the bot again."
@@ -250,3 +252,15 @@ priv const KEEPER_VIEWER: str = "0000000000000000"
 /// Frames of a screen a second, at most.
 priv const FRAME_NS: u64 = 66_000_000
 priv const MOST_SCREEN_SIDE: u64 = 4_096
+
+// The link to the person's other Macs.
+/// The same on every Mac. On a telephone it says BOTBO.
+pub const LINK_PORT: u16 = 26_826
+priv const LINK_LOCK: str = "link.lock"
+priv const LINK_LOG: str = "link.log"
+/// How the link stands, in words for the person. Empty while all is well.
+priv const LINK_STATE: str = "link.txt"
+/// The person does not want this Mac to be linked.
+priv const ALONE_FILE: str = "alone"
+/// What this Mac knows of the others, and the keys. Only this user can look into it.
+priv const DEVICES_FOLDER: str = "devices"

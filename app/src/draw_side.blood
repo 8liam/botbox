@@ -74,13 +74,13 @@ priv fn draw_nap(app: App, bot: botbox.bots.Bot, width: f32, mut v: ui.View<Msg>
     let colors = kit.colors()
     let awake = bot.now.phase.is_awake()
     let back = back_words(bot.next, app.wall_ns / SECOND_NS.to_i64(), app.seen.ahead)
-    let words = match bot.now.phase {
+    let words = if !app.can_reach(bot.id) { out_of_reach(app.mac_of(bot.id)) } else { match bot.now.phase {
         .Making | .Starting => "Its computer is starting"
         .Ready | .Working => "No page is open"
         .Waiting => if bot.now.ahead == 0 { "Next in line for a computer" } else { "${bot.now.ahead} before it in line" }
         .Failed => "Its computer did not start"
         .Resting => if back == "" { "Its computer is off" } else { "Back $back" }
-    }
+    } }
     let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(colors.nap), border_w: botbox.theme.HAIRLINE, border: .Some(colors.edge) })
     v.col("nap", ui.Box { style, w: .Fixed(width), h: .Fixed(std.f32.round(width * NAP_SHARE)), gap: botbox.theme.GAP_3, align: .Center, justify: .Center }) { mut v =>
         botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), awake, NAP)

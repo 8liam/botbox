@@ -77,7 +77,7 @@ test "a message that could not be sent is in the box again" {
     provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
         let app = test_app()
         let seen = bot_that_asks("a lamp")
-        seen.unsaid = [("one", "Find a boat"), ("two", "And a train")]
+        seen.unsaid = [botbox.bots.Draft { id: "one", text: "Find a boat" }, botbox.bots.Draft { id: "two", text: "And a train" }]
         app.see(bot_that_asks("a lamp"))
         app.show("one")
         app.text.set_text("Hello")

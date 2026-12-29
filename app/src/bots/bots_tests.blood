@@ -52,7 +52,7 @@ test "that a service does not answer shows until something else is said" {
 }
 
 test "the word on a bot survives its file" {
-    let step = Step { id: "7", site: "shop.example", to: "pay.example", act: "Buy \"now\"", fields: [("card", "none\n")], hidden: 2 }
+    let step = Step { id: "7", site: "shop.example", to: "pay.example", act: "Buy \"now\"", fields: [PageField { name: "card", value: "none\n" }], hidden: 2 }
     let now = Now { phase: .Working, note: "", browsers: [Browser { name: "b1", asked: .Some("shop.example"), step: .Some(step), busy: true, mine: false, used: .Some(3), watch: true, shows: "LibreOffice Calc", installs: "GIMP" }] }
     assert now_in(now_text(now)) == now
     let asks = Now { phase: .Working, browsers: [Browser { step: .None, asked: .None, secret: .Some(a_card()), ..now.browsers[0].clone() }] }
@@ -70,7 +70,7 @@ test "the word on a bot survives its file" {
 priv fn a_card() -> SecretCard { SecretCard { id: "b1-2", site: "bank.example", page: "", fields: ["username", "password"], why: "to \"sign in\"", every: true, open: ["*.bank.example"], hosts: ["login.example"], others: ["cdn.example"] } }
 
 test "what the person typed goes to the engine and is printed nowhere" {
-    let values: Vec<(str, Typed)> = [("password", Typed.new("a \"b\" \\é"))]
+    let values: Vec<Filled> = [Filled { field: "password", value: Typed.new("a \"b\" \\é") }]
     let order: Order = .SaveSecret { id: "one", browser: "b1", card: "b1-2", values: values.clone(), keep: true, sites: ["login.example"] }
     assert "$order".contains("<hidden>") && !"$order".contains("a \\\"b") && !"$order".contains("é")
     let sent = std.json.Value.parse(answer_text("b1-2", values, true, ["login.example"]))?

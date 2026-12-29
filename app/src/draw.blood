@@ -23,7 +23,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
                 // What scrolls here ends at the edge of the paper.
                 else { botbox.widgets.at(mut v, "sheet", 0.0, PAPER_GAP, layout.paper_w, app.sheet_height()) { mut v => match app.page {
                     .Talk => {}
-                    .New if app.seen.setup != .Ready => draw_setup(app, layout, mut v)
+                    .New if app.setup_there() != .Ready => draw_setup(app, layout, mut v)
                     .New | .Edit => draw_form(app, layout, mut v)
                     .NewGroup | .EditGroup => draw_group_form(app, layout, mut v)
                     .Watch => draw_watch_form(app, layout, mut v)
@@ -140,6 +140,7 @@ priv fn draw_form(app: App, layout: Layout, mut v: ui.View<Msg>) {
                 botbox.widgets.paragraph(mut v, kit, "help", sites_help(app), botbox.widgets.Line { text: .Small, color: colors.dim })
             } }
             if editing && !app.seen.more.secrets.is_empty() { draw_secrets(app, mut v) }
+            if !editing { draw_host_choice(app, mut v) }
             draw_model_choice(app, mut v)
             if editing { botbox.widgets.labelled_field(mut v, kit, "share", botbox.widgets.FieldWords { label: SHARE_LABEL, placeholder: "5", help: SHARE_HELP }, app.share) { move heard => .Share { heard } } }
             v.row("buttons", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, justify: .End }) { mut v =>

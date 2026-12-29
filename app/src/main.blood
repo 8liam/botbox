@@ -11,6 +11,7 @@ pub fn main() -> u8 {
             .Window => try run_window()
             .Picture(request) => try save_picture(request)
             .Keeper => try look_after()
+            .Link => try link_up()
         }
         match ended { .Ok(_) => 0, .Err(failed) => refuse(failed.reason) }
     }
@@ -20,6 +21,14 @@ priv fn look_after() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix,
     try {
         let home = botbox.bots.find_home()?
         botbox.bots.keep(home)?
+    } catch { trouble => fail WindowFailed { reason: trouble.text.clone() } }
+}
+
+/// Lets the person's other Macs reach the bots of this one.
+priv fn link_up() needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Random, std.tasks.Tasks } fails { WindowFailed } {
+    try {
+        let home = botbox.bots.find_home()?
+        botbox.bots.link_up(home)?
     } catch { trouble => fail WindowFailed { reason: trouble.text.clone() } }
 }
 

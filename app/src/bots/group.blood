@@ -3,7 +3,7 @@
 namespace botbox.bots
 
 /// What the window knows about a group.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Group {
     pub id: str
     pub name: str

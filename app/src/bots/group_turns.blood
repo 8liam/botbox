@@ -23,7 +23,7 @@ pub struct GroupLine {
 }
 
 /// The turn of one bot.
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Turn {
     pub bot: str
     pub name: str

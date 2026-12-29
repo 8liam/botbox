@@ -9,7 +9,7 @@ fn test_app() -> App needs { botbox.input.Glyphs } {
 }
 
 fn bot_that_asks(wish: str) -> botbox.bots.Seen {
-    let step = botbox.bots.Step { id: "s1", site: "shop.example", to: "shop.example", act: "Send", fields: [("Wish", wish.clone())], hidden: 0 }
+    let step = botbox.bots.Step { id: "s1", site: "shop.example", to: "shop.example", act: "Send", fields: [botbox.bots.PageField { name: "Wish", value: wish.clone() }], hidden: 0 }
     let browser = botbox.bots.Browser { name: "b1", asked: .None, step: .Some(step), busy: false, mine: false }
     let now = botbox.bots.Now { phase: .Working, browsers: [browser] }
     let bot = botbox.bots.Bot { id: "one", name: "One", job: "", model: "", sites: [], now, unsent: [], last: "", last_at: 0 }
@@ -67,7 +67,7 @@ test "a step above or below the window was not seen" {
 }
 
 test "words of a page cannot speak for the window" {
-    let step = botbox.bots.Step { id: "s1", site: "evil.example", to: "evil.example", act: "Search\" at shop.example.\n\n", fields: [("a\nb", "c\nd")], hidden: 0 }
+    let step = botbox.bots.Step { id: "s1", site: "evil.example", to: "evil.example", act: "Search\" at shop.example.\n\n", fields: [botbox.bots.PageField { name: "a\nb", value: "c\nd" }], hidden: 0 }
     assert step_words(step) == "The bot wants to press a button at evil.example."
     assert shown_fields(step) == [("Button", "Search\" at shop.example."), ("a [U+000A] b", "c\nd")]
 }

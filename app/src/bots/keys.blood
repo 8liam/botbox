@@ -1,0 +1,78 @@
+// The keys between the person's Macs. Tailscale says from which device a connection comes, but on the
+// last step inside a Mac any of its programs could claim the same. So each Mac hands every other one a
+// key, and brings it to the address that Tailscale knows for that device: only the real one gets it.
+namespace botbox.bots
+
+priv const KEY_BYTES: u64 = 32
+priv const SESSION_BYTES: u64 = 16
+/// Only for this user.
+priv const OWN_FOLDER_MODE: u32 = 0o700
+/// The key that this Mac says to that device.
+priv const KEY_END: str = ".key"
+/// The key that this Mac wants to hear from that device.
+priv const PASS_END: str = ".pass"
+/// The word that this Mac sent when it asked for a key. Only a key that comes with it is taken.
+priv const ASK_END: str = ".ask"
+/// What the window last saw of that device.
+priv const LOOK_END: str = ".json"
+
+/// Digits and letters that nobody can guess.
+pub fn random_word(bytes: u64) -> Option<str> needs { std.sys.Random } {
+    let drawn: Option<Vec<u8>> = try std.sys.Random.bytes(bytes)
+    if drawn is .Some(all) { .Some(std.enc.hex_str(all)) } else { .None }
+}
+
+fn Home.device_file(home: Home, id: str, end: str) -> str { "${home.folder}/$DEVICES_FOLDER/$id$end" }
+
+/// Makes the folder for the keys.
+priv fn make_devices(home: Home) -> bool needs { std.sys.Fs } {
+    let folder = "${home.folder}/$DEVICES_FOLDER"
+    if is_there(folder) { return true }
+    let made: Option<()> = try std.sys.Fs.create_dir_mode(folder, OWN_FOLDER_MODE)
+    // The window and the link can do it at the same time.
+    made is .Some(_) || is_there(folder)
+}
+
+priv fn keep_word(home: Home, id: str, end: str, word: str) -> bool needs { std.sys.Fs } {
+    if !make_devices(home) { return false }
+    let kept: Option<()> = try std.sys.Fs.write_atomic(home.device_file(id, end), "$word\n")
+    kept is .Some(_)
+}
+
+/// The key that this device has to say. It stays the same, so a key that got lost on its way comes again.
+priv fn pass_for(home: Home, id: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
+    let known = word_in(home.device_file(id, PASS_END))
+    if known != "" { return .Some(known) }
+    let .Some(new) = random_word(KEY_BYTES) else { return .None }
+    if keep_word(home, id, PASS_END, new) { .Some(new) } else { .None }
+}
+
+priv fn has_pass(home: Home, id: str, key: str) -> bool needs { std.sys.Fs } {
+    let known = word_in(home.device_file(id, PASS_END))
+    known != "" && is_same_word(known, key)
+}
+
+/// Takes as long for a wrong word as for the right one.
+priv fn is_same_word(one: str, other: str) -> bool {
+    if one.len() != other.len() { return false }
+    let differs: u8 = 0
+    for at in 0..one.len() { differs = differs | (one.byte(at) ^ other.byte(at)) }
+    differs == 0
+}
+
+/// The window asks a device for a key. Its answer comes to the link of this Mac.
+priv fn new_ask(home: Home, id: str) -> Option<str> needs { std.sys.Fs, std.sys.Random } {
+    let known = word_in(home.device_file(id, ASK_END))
+    if known != "" { return .Some(known) }
+    let .Some(ask) = random_word(SESSION_BYTES) else { return .None }
+    if keep_word(home, id, ASK_END, ask) { .Some(ask) } else { .None }
+}
+
+/// Keeps a key that a device has brought. False when nobody here has asked for it.
+priv fn take_key(home: Home, id: str, key: str, ask: str) -> bool needs { std.sys.Fs } {
+    let asked = word_in(home.device_file(id, ASK_END))
+    if asked == "" || !is_same_word(asked, ask) || key.len() != KEY_BYTES * 2 || !is_device_id(key) { return false }
+    if !keep_word(home, id, KEY_END, key) { return false }
+    let _: Option<()> = try std.sys.Fs.remove(home.device_file(id, ASK_END))
+    true
+}

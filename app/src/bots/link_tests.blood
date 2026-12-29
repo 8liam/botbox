@@ -1,0 +1,333 @@
+// Tests of the link between the person's Macs.
+namespace botbox.bots
+
+priv const NET: str = """
+    {"BackendState":"Running","Self":{"ID":"nMe1","HostName":"Studio","DNSName":"studio.tail1.ts.net.","OS":"macOS","UserID":7,"TailscaleIPs":["100.64.0.1","fd7a::1"],"Online":true},
+     "Peer":{
+      "a":{"ID":"nBook2","HostName":"Someone's Mac","DNSName":"book.tail1.ts.net.","OS":"macOS","UserID":7,"TailscaleIPs":["100.64.0.2"],"Online":true},
+      "b":{"ID":"nPhone3","HostName":"phone","DNSName":"phone.tail1.ts.net.","OS":"iOS","UserID":7,"TailscaleIPs":["100.64.0.3"],"Online":true},
+      "c":{"ID":"nFriend4","HostName":"friend","DNSName":"friend.tail1.ts.net.","OS":"macOS","UserID":8,"TailscaleIPs":["100.64.0.4"],"Online":true},
+      "d":{"ID":"nServer5","HostName":"server","DNSName":"server.tail1.ts.net.","OS":"macOS","UserID":7,"Tags":["tag:ci"],"TailscaleIPs":["100.64.0.5"],"Online":true},
+      "e":{"ID":"nShared6","HostName":"shared","DNSName":"shared.tail1.ts.net.","OS":"macOS","UserID":7,"ShareeNode":true,"TailscaleIPs":["100.64.0.6"],"Online":true},
+      "g":{"ID":"nLinux8","HostName":"box","DNSName":"box.tail1.ts.net.","OS":"linux","UserID":7,"TailscaleIPs":["100.64.0.8"],"Online":true},
+      "f":{"ID":"../evil","HostName":"evil","DNSName":"evil.tail1.ts.net.","OS":"macOS","UserID":7,"TailscaleIPs":["100.64.0.7"],"Online":true}}}
+    """
+
+test "only Macs of the same account count, and the person's name for them" {
+    let .Ok(net) = tailnet_in(NET) else { fail Trouble { text: "no tailnet" } }
+    assert [mac.name.clone() for mac in net.macs()] == ["book"]
+    assert net.macs()[0].address == "100.64.0.2" && net.macs()[0].online && net.macs()[0].port == LINK_PORT
+    assert net.device_at("100.64.0.2") is .Some(_)
+    // A phone or a server of the person has no bots, and more programs run there that could ask.
+    for stranger in ["100.64.0.3", "100.64.0.8", "100.64.0.4", "100.64.0.5", "100.64.0.6", "100.64.0.7", "100.64.0.9", ""] { assert net.device_at(stranger) is .None }
+    // A Mac that belongs to a tag has no person.
+    let .Ok(tagged) = tailnet_in(NET.replace("\"UserID\":7,\"TailscaleIPs\":[\"100.64.0.1\"", "\"UserID\":7,\"Tags\":[\"tag:x\"],\"TailscaleIPs\":[\"100.64.0.1\"")) else { fail Trouble { text: "no tailnet" } }
+    assert tagged.macs().is_empty() && tagged.device_at("100.64.0.2") is .None
+}
+
+test "without a tailnet there is a reason" {
+    for text in ["", "nonsense", "{}", NET.replace("Running", "Stopped"), NET.replace("Running", "NeedsLogin")] { assert tailnet_in(text) is .Err(why) && why == TAILSCALE_OFF }
+}
+
+test "the ports of a trial" {
+    assert trial_of("26831 26832 26833") is .Some(link) && link.port == 26_831 && link.trial == [26_832, 26_833]
+    for words in ["", "26831", "x 1", "1 0", "1 70000"] { assert trial_of(words) is .None }
+}
+
+test "names of bots on other Macs" {
+    let here = name_here("nBook2", "abc")
+    assert device_of(here) == "nBook2" && name_there(here) == "abc" && name_here("", "abc") == "abc" && name_here("nBook2", "") == ""
+    assert device_of("abc") == "" && name_there("abc") == "abc"
+    let order: Order = .Gather { id: here.clone(), name: "Trip", members: [here.clone(), name_here("nBook2", "b")] }
+    assert order.there() == .Gather { id: "abc", name: "Trip", members: ["abc", "b"] } && order.there().here("nBook2") == order
+    let wish = Wish { bot: here.clone(), old: "1", viewed: here.clone(), browser: "b1", control: true, plans: true, plans_on: "nBook2" }
+    let there = wish.at("nBook2")
+    assert there.bot == "abc" && there.old == "1" && there.viewed == "abc" && there.browser == "b1" && there.control && there.plans && there.is_fit()
+    // Another Mac hears nothing of it, and this one neither.
+    for other in ["", "nOther"] {
+        let none = wish.at(other)
+        assert none.bot == "" && none.viewed == "" && none.browser == "" && !none.control && !none.plans
+    }
+}
+
+test "another Mac cannot name files outside of the bots, or do what only the person here may" {
+    let good: Vec<Order> = [.Say { id: "abc", text: "../x" }, .Stop { id: "abc" }, look_at_once(), .Skip { id: "abc", browser: "b1" }]
+    for order in good { assert order.is_fit() }
+    let bad: Vec<Order> = [
+        .SetUp, .AtLogin { on: true }, .SignIn { service: .Claude }, .Linked { on: false }, .Say { id: "../abc", text: "" }, .Say { id: "", text: "" }, .Delete { id: "a/b" }, .Stop { id: "nMac:abc" }
+        .Gather { id: "g", name: "", members: ["a", "../b"] }, .Unschedule { id: "a", name: "../../x" }, .Unschedule { id: "a", name: "" }, .Skip { id: "a", browser: "../b" }, .Skip { id: "a", browser: "" }
+    ]
+    for order in bad { assert !order.is_fit() }
+    for wish in [Wish { bot: "../a" }, Wish { viewed: "a/b" }, Wish { bot: "a", old: "../1" }, Wish { browser: "b/1" }] { assert !wish.is_fit() }
+    for name in ["", ".", "..", "../a", "a/b", ".hidden"] { assert !is_file_name(name) }
+    assert is_file_name("Offer 3.pdf")
+}
+
+// The stream.
+
+priv fn a_look() -> Seen {
+    let bot = Bot { id: "one", name: "One", job: "", model: "", sites: ["*"], now: Now { phase: .Ready }, unsent: ["hello"], last: "x", last_at: 5 }
+    Seen { bots: [bot], groups: [Group { id: "g", name: "Trip", members: ["one"], unsent: [], last_at: 1 }], talk_of: "one", parts: [a_part("a"), a_part("b")] }
+}
+
+priv fn a_part(text: str) -> Part { Part { at: 1, by: "", name: "", piece: .Person { text: text.clone() } } }
+
+priv fn body_of(frame: std.bytes.Bytes) -> Vec<u8> { frame.view_range(HEAD_BYTES, frame.len()).to_vec() }
+
+test "words come out as they went in, short and long" {
+    let words: Vec<Word> = [
+        .Hello { version: 1, session: "ab", key: "k", ask: "", port: 5 }, .Wish { wish: Wish { bot: "one" } }, .Order { number: 3, order: .Say { id: "one", text: "\"é\"\n" } }, .Beat
+        .Look { done: 2, keep: 1, seen: a_look() }, .Order { number: 4, order: .Say { id: "one", text: "long ".repeat(9_000) } }
+    ]
+    for word in words {
+        let frame = frame_of_word(word)
+        assert word_of(frame.byte(HEAD_BYTES - 1), body_of(frame).view_of(), MOST_FRAME_BYTES) == .Some(word.clone())
+    }
+    // Pressed together it is small, and what comes out of it is limited too.
+    let long = frame_of_word(words[5])
+    assert long.len() < 2_000 && word_of(PACKED_KIND, body_of(long).view_of(), MOST_HELLO_BYTES) is .None
+    assert word_of(WORDS_KIND, "{\"Unknown\":{}}", MOST_FRAME_BYTES) is .None && word_of(PACKED_KIND, "junk", MOST_FRAME_BYTES) is .None
+}
+
+/// One of each thing that a look can have in it.
+priv fn a_full_look() -> Seen {
+    let look = a_look()
+    let step = Step { id: "7", site: "a.example", to: "b.example", act: "Buy", fields: [PageField { name: "n", value: "v" }], hidden: 1 }
+    look.bots[0].now.browsers = [Browser { name: "b1", asked: .Some("a.example"), step: .Some(step), busy: true, mine: false, secret: .Some(a_card()) }]
+    look.groups[0].turns = [Turn { bot: "one", name: "One", id: "1", room: "g", upto: 1, handed: true }]
+    let timed = Timed { text: "t", minute: 1, days: [true] }
+    let file = GivenFile { name: "a.txt", place: "1-a.txt", bytes: 2 }
+    let deed = Deed { id: "a", tool: "shell", about: "ls", answer: .None, wrong: false }
+    let pieces: Vec<Piece> = [.Bot { text: "b" }, .Deeds { deeds: [deed] }, .Offers { id: "o", offer: .Message { timed: timed.clone() } }, .File { file }, .Waits { text: "w" }, .Ended { why: "done", text: "" }, .Watch { name: "w", count: "1", why: "" }, .Fresh]
+    for piece in pieces { look.parts.push(Part { at: 1, by: "", name: "", piece: piece.clone() }) }
+    look.more.watches = [Watch { name: "w", address: "https://a.example/", next: 1, failures: 0 }]
+    look.more.times = [timed]
+    look.more.old = [OldTalk { name: "1", at: 1, title: "t" }]
+    look.more.secrets = [Secret { site: "a.example", what: "password", kept: true, used: 1 }]
+    look.more.plan = [PlanUse { name: "five_hour", percent: 1 }]
+    look.plans = [PlanLevel { service: .Claude, percent: 1 }]
+    look.setup = .Working { step: "s", percent: 1 }
+    look
+}
+
+test "the words of the link stay as they are" {
+    // When this fails, Macs with the version before cannot read the words any more. Then WIRE_VERSION has
+    // to go up together with this sum.
+    let words: Vec<Word> = [
+        .Hello { version: WIRE_VERSION, session: "s", key: "k", ask: "a" }, .Wish { wish: Wish {} }, .Order { number: 1, order: .Say { id: "one", text: "t" } }, .Fetch { bot: "one", place: "p", from: 1 }
+        .Welcome { done: 1, failed: [Failure { number: 1, why: "w" }] }, .Failed { failure: Failure { number: 0, why: "w" } }, .Refuse { why: .Busy }, .Look { done: 1, keep: 0, seen: a_full_look() }
+    ]
+    let all = std.text.join([std.json.encode(word) for word in words], "\n")
+    assert WIRE_VERSION == 1 && std.enc.hex_str(std.crypto.sha256(all)) == "103484efd2cf7bcfab9fd037bb3d1f9a893c6d86ab3dac6778aed7fd361a9d4a"
+}
+
+priv fn a_picture(shade: u8) -> Picture { Picture { bot: "one", browser: "b1", width: 4, height: 2, pixels: [if at == 5 { shade } else { 9 } for at in 0..32u64] } }
+
+test "a picture survives, whole or as what has changed" {
+    let (first, second) = (a_picture(1), a_picture(2))
+    let whole = pack_picture(first, .None)
+    assert unpack_picture(whole, .None) is .Some(one) && one.pixels == first.pixels && one.bot == "one" && one.browser == "b1" && one.width == 4 && one.height == 2
+    let changes = pack_picture(second, .Some(first.clone()))
+    assert unpack_picture(changes, .Some(first.clone())) is .Some(other) && other.pixels == second.pixels
+    // Without the one before it, or after one of another browser, it makes no sense.
+    assert unpack_picture(changes, .None) is .None && unpack_picture(changes, .Some(Picture { browser: "b2", ..first.clone() })) is .None
+    for cut in 0..whole.len() { assert unpack_picture(whole[..cut].to_vec(), .None) is .None }
+    // A size that its pixels do not have.
+    let wide = whole.clone()
+    wide[1] = 5
+    assert unpack_picture(wide, .None) is .None
+}
+
+test "only what is new of a talk is sent" {
+    let before = a_look()
+    let now = Seen { parts: [a_part("a"), a_part("c"), a_part("d")], ..before.clone() }
+    assert kept_parts(before, now) == 1 && kept_parts(before, before) == 2
+    assert kept_parts(before, Seen { talk_of: "two", ..before.clone() }) == 0 && kept_parts(before, Seen { from: 9, ..before.clone() }) == 0
+}
+
+test "the line of Tailscale names the caller" {
+    assert caller_in("PROXY TCP4 100.64.0.2 100.64.0.1 5 26826\r\n") == .Some("100.64.0.2")
+    for line in ["", "PROXY UNKNOWN\r\n", "PROXY TCP6 fd7a::2 fd7a::1 5 6\r\n", "GET / HTTP/1.1\r\n"] { assert caller_in(line) is .None }
+}
+
+// Keys.
+
+test "a key is only taken by the one who asked, and only the right one opens" {
+    provide { std.sys.MemFs, std.sys.Random.Live } {
+        let (one, two) = (Home { folder: "/one", engine: "", own: "" }, Home { folder: "/two", engine: "", own: "" })
+        for home in [one.folder.clone(), two.folder.clone()] { std.sys.Fs.make_dir_all(home)? }
+        assert !has_pass(two, "nOne", "")
+        let .Some(ask) = new_ask(one, "nTwo") else { fail Trouble { text: "no word" } }
+        assert new_ask(one, "nTwo") == .Some(ask.clone())
+        let .Some(key) = pass_for(two, "nOne") else { fail Trouble { text: "no key" } }
+        assert pass_for(two, "nOne") == .Some(key.clone())
+        // Nobody can hand this Mac a key that it has not asked for.
+        assert !take_key(one, "nTwo", key, "wrong") && !take_key(one, "nThree", key, ask) && !take_key(one, "nTwo", "short", ask)
+        assert take_key(one, "nTwo", key, ask) && !take_key(one, "nTwo", key, ask)
+        assert has_pass(two, "nOne", word_in(one.device_file("nTwo", KEY_END)))
+        assert !has_pass(two, "nThree", key) && !has_pass(two, "nOne", "") && !has_pass(two, "nOne", "$key ")
+    }
+}
+
+// Orders that must not be lost or done twice.
+
+/// Carries out nothing, but keeps the books as if.
+priv fn carry(home: Home, outbox: std.sync.Mutex<Outbox>, desk: std.sync.Mutex<Desk>, why: str = "") needs { std.sys.Fs } {
+    note_begun(home, "s", outbox, desk)
+    note_done(home, why, "s", outbox, desk)
+}
+
+test "what was carried out is written down once and in order" {
+    provide { std.sys.MemFs } {
+        let home = Home { folder: "/app", engine: "", own: "" }
+        std.sys.Fs.make_dir_all("/app/$DEVICES_FOLDER")?
+        let desk = std.sync.Mutex.new(Desk {})
+        let outbox = std.sync.Mutex.new(Outbox { numbers: [1, 0, 2] })
+        assert done_of(ledgers_in(home), "s") == 0
+        carry(home, outbox, desk)
+        assert done_of(ledgers_in(home), "s") == 1
+        // The second one has no number.
+        carry(home, outbox, desk)
+        assert done_of(ledgers_in(home), "s") == 1
+        carry(home, outbox, desk)
+        assert done_of(ledgers_in(home), "s") == 2 && done_of(ledgers_in(home), "other") == 0
+        // The window only counts what it has seen the end of.
+        std.sync.Mutex.with(outbox) { mut mine => assert mine.reached(1) == 1 && mine.reached(1) == 0 && mine.reached(2) == 0 && mine.reached(3) == 2 }
+        let _ = std.sync.Mutex.into_inner(move outbox)
+        let _ = std.sync.Mutex.into_inner(move desk)
+    }
+}
+
+test "an order that was cut short is not done again, and the window hears of it" {
+    provide { std.sys.MemFs } {
+        let home = Home { folder: "/app", engine: "", own: "" }
+        std.sys.Fs.make_dir_all("/app/$DEVICES_FOLDER")?
+        let desk = std.sync.Mutex.new(Desk {})
+        let outbox = std.sync.Mutex.new(Outbox { numbers: [1, 2] })
+        carry(home, outbox, desk, "The disk is full.")
+        note_begun(home, "s", outbox, desk)
+        let _ = std.sync.Mutex.into_inner(move outbox)
+        let _ = std.sync.Mutex.into_inner(move desk)
+        // The link was killed here. The next one only has the file.
+        let after = std.sync.Mutex.new(Desk { ledgers: ledgers_in(home) })
+        let ledger = open_ledger(home, "s", after)
+        assert ledger.done == 2 && ledger.failed == [Failure { number: 1, why: "The disk is full." }, Failure { number: 2, why: CUT_SHORT }]
+        assert open_ledger(home, "s", after) == ledger && done_of(ledgers_in(home), "s") == 2
+        let _ = std.sync.Mutex.into_inner(move after)
+    }
+}
+
+priv fn a_mac() -> Peer { Peer { id: "nBook2", name: "book", address: "100.64.0.2", user: "7", system: MAC_SYSTEM, online: true } }
+
+priv fn a_say(number: u64) -> Due { Due { number, order: .Say { id: "nBook2:one", text: "text $number" }, since: 0 } }
+
+test "after a break only what was not done is sent again" {
+    let slot = Slot { peer: .Some(a_mac()), due: [a_say(1), a_say(2), a_say(3)] }
+    assert slot.next_words().len() == 3 && slot.next_words().is_empty()
+    assert slot.begin(2, []) == (false, [])
+    assert slot.next_words() == [Word.Order { number: 3, order: .Say { id: "one", text: "text 3" } }]
+}
+
+test "a message that waited too long goes back, and the person hears when it was sent after all" {
+    let slot = Slot { peer: .Some(a_mac()), due: [a_say(1), Due { number: 2, order: .Stop { id: "nBook2:one" }, since: 0 }] }
+    let _ = slot.next_words()
+    slot.met = 5 * GIVE_UP_NS
+    // Counted from when the connection broke, not from when the person sent it.
+    assert slot.give_up(5 * GIVE_UP_NS + 1).is_empty() && slot.due.len() == 2
+    let news = slot.give_up(6 * GIVE_UP_NS)
+    assert slot.due.is_empty() && news.len() == 2
+    assert news[0].unsaid == .Some(Draft { id: "nBook2:one", text: "text 1" }) && news[1].trouble.contains("not known")
+    let (late, more) = slot.begin(1, [])
+    assert late && more.is_empty() && slot.begin(1, []) == (false, [])
+}
+
+test "what went wrong over there is said once, also when the connection broke before" {
+    let slot = Slot { peer: .Some(a_mac()), due: [a_say(1), a_say(2), a_say(3)] }
+    assert slot.fail(Failure { number: 1, why: "full" }) is .Some(news) && news.trouble == "full" && news.unsaid is .Some(draft) && draft.text == "text 1"
+    let (late, news) = slot.begin(2, [Failure { number: 1, why: "full" }, Failure { number: 2, why: "full" }])
+    assert !late && news.len() == 1 && news[0].unsaid is .Some(draft) && draft.text == "text 2"
+    assert [due.number for due in slot.due] == [3]
+    // A message that is back in its box and went wrong there has not arrived.
+    slot.doubtful = [3]
+    let (told, _) = slot.begin(3, [Failure { number: 3, why: "full" }])
+    assert !told
+}
+
+test "nobody hears that nothing was done when that is not known" {
+    let slot = Slot { peer: .Some(a_mac()), due: [Due { sent: true, ..a_say(1) }, a_say(2)] }
+    let news: Vec<News> = []
+    let visit = slot.visit
+    slot.leave(mut news)
+    assert news[0].trouble.contains("not known") && !news[1].trouble.contains("not known") && slot.visit == visit + 1
+}
+
+test "a window that ends in any way leaves its messages for the next one" {
+    provide { std.sys.MemFs } {
+        let home = Home { folder: "/app", engine: "", own: "" }
+        std.sys.Fs.make_dir_all("/app")?
+        let whole = a_fleet(.Silent)
+        whole.slots[0].due = [a_say(1), Due { number: 2, order: .SaveSecret { id: "nBook2:one", browser: "b", card: "c", values: [], keep: false, sites: [] }, since: 0, sent: true }]
+        let fleet = std.sync.Mutex.new(whole)
+        keep_left(home, fleet)
+        let place = "/app/$DEVICES_FOLDER/$UNSENT_FILE"
+        let left: Option<Vec<News>> = try std.json.decode<Vec<News>>(word_in(place))
+        assert left is .Some(news) && news.len() == 2 && news[0].unsaid is .Some(draft) && draft.text == "text 1" && news[1].trouble.contains("not known")
+        // No password is written down.
+        assert !word_in(place).contains("card")
+        std.sync.Mutex.with(fleet) { mut all => all.slots[0].due = [] }
+        keep_left(home, fleet)
+        assert !is_there(place)
+        let _ = std.sync.Mutex.into_inner(move fleet)
+    }
+}
+
+test "what the other side would not take is not sent" {
+    assert why_too_long(.Say { id: "nBook2:one", text: "x".repeat(MOST_MESSAGE_BYTES) }) is .None
+    assert why_too_long(.Say { id: "nBook2:one", text: "x".repeat(MOST_MESSAGE_BYTES + 1) }) is .Some(_)
+    assert why_too_long(.Describe { id: "nBook2:one", name: "", job: "x".repeat(MOST_ORDER_BYTES), look: 0, model: "", sites: [], share: 1 }) is .Some(_)
+}
+
+priv fn a_fleet(contact: Contact) -> Fleet { Fleet { own: .Some(Seen { bots: [Bot { id: "own", last_at: 3, ..a_look().bots[0].clone() }] }), slots: [Slot { peer: .Some(a_mac()), contact, look: .Some(a_look().here("nBook2")) }, Slot {}] } }
+
+test "one look has the bots of all Macs, and the talk of the one that is open" {
+    let fleet = a_fleet(.Here)
+    let .Some(look) = fleet.whole(Wish { bot: "nBook2:one" }) else { fail Trouble { text: "no look" } }
+    assert [bot.id.clone() for bot in look.bots] == ["nBook2:one", "own"] && look.groups[0].members == ["nBook2:one"]
+    assert look.talk_of == "nBook2:one" && look.parts.len() == 2 && look.devices.len() == 1 && look.devices[0].contact == .Here && look.linked == .Some(true)
+    assert fleet.whole(Wish { bot: "own" }) is .Some(own) && own.talk_of == "" && own.parts.is_empty()
+}
+
+test "nobody claims to know what a bot does on a Mac that is away" {
+    let fleet = a_fleet(.Silent)
+    fleet.slots[0].due = [a_say(1)]
+    let .Some(look) = fleet.whole(Wish {}) else { fail Trouble { text: "no look" } }
+    assert look.bots[0].now == Now {} && look.bots[0].unsent == ["hello", "text 1"]
+}
+
+test "a new bot stands in the list before its Mac has made it" {
+    let fleet = a_fleet(.Here)
+    fleet.slots[0].due = [Due { number: 1, order: .Create { id: "nBook2:new", name: "New", job: "", look: 2, model: "", first: "" }, since: 0 }]
+    assert fleet.whole(Wish {}) is .Some(look) && look.bots.find({ bot => bot.id == "nBook2:new" }) is .Some(bot) && bot.now.phase == .Making
+}
+
+test "news of several Macs come one after the other and none is lost" {
+    let fleet = a_fleet(.Here)
+    fleet.news = [News { trouble: "a", unsaid: .Some(Draft { id: "x", text: "1" }) }, News { trouble: "b", unsaid: .Some(Draft { id: "x", text: "2" }) }]
+    assert fleet.whole(Wish {}) is .Some(first) && first.trouble == "a" && first.unsaid.len() == 1
+    assert fleet.whole(Wish {}) is .Some(second) && second.trouble == "b" && second.unsaid[0].text == "2"
+    assert fleet.whole(Wish {}) is .Some(third) && third.trouble == "" && third.unsaid.is_empty()
+}
+
+test "Macs come, go to sleep, and leave" {
+    let .Ok(net) = tailnet_in(NET) else { fail Trouble { text: "no tailnet" } }
+    let fleet = Fleet { slots: [Slot {}, Slot {}] }
+    assert fleet.take_in(.Ok(net.clone()), false).is_empty() && fleet.slots[0].peer is .Some(peer) && peer.name == "book" && fleet.slots[1].peer is .None
+    // Tailscale is off for a moment: the bots stay in the list.
+    assert fleet.take_in(.Err(TAILSCALE_OFF.clone()), false).is_empty() && fleet.trouble == TAILSCALE_OFF && fleet.slots[0].peer is .Some(asleep) && !asleep.online
+    fleet.slots[0].due = [a_say(1)]
+    assert fleet.take_in(.Ok(Tailnet { others: [], ..net.clone() }), false) == ["nBook2"]
+    assert fleet.slots[0].peer is .None && fleet.news.len() == 1 && fleet.news[0].unsaid is .Some(_)
+    // Turned off in the settings.
+    let _ = fleet.take_in(.Ok(net.clone()), false)
+    assert fleet.take_in(.Err(""), true).is_empty() && !fleet.linked && fleet.slots[0].peer is .None
+}

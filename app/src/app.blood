@@ -29,6 +29,10 @@ enum Msg {
     /// Makes the machine that new bots are copies of.
     SetUp
     AtLogin { on: bool }
+    /// Whether this Mac and the person's others reach each other.
+    Linked { on: bool }
+    /// The Mac that a new bot will be on.
+    Host { id: str }
     Name { heard: botbox.input.Heard }
     Job { heard: botbox.input.Heard }
     Sites { heard: botbox.input.Heard }
@@ -142,6 +146,9 @@ struct App {
     /// The place in the lists of `config.blood`.
     model: u64 = 0
     look: u64 = 0
+    /// The Mac that a new bot will be on, empty for this one, and whether the person chose it.
+    on: str = ""
+    has_chosen_host: bool = false
     watch_name: botbox.input.Field
     watch_page: botbox.input.Field
     watch_limit: botbox.input.Field
@@ -212,6 +219,8 @@ struct App {
     choices: Vec<Choice> = []
     /// A file that the person wants to save, and the bot that it comes from.
     saves: Option<(str, botbox.bots.GivenFile)> = .None
+    /// Files of bots on other Macs that have come and are to be saved.
+    fetched: Vec<botbox.bots.Fetched> = []
     wants_file: bool = false
     wants_restart: bool = false
     /// The page of the system settings with the permissions for drives is wanted.
@@ -307,7 +316,7 @@ priv fn shown_of(browsers: Vec<botbox.bots.Browser>) -> Option<botbox.bots.Brows
 /// What the tasks beside the window have to look after.
 fn App.wish(app: App) -> botbox.bots.Wish {
     let (viewed, browser) = if app.in_sight && app.live() is .Some((bot, found)) { (bot.id.clone(), found.name.clone()) } else { ("", "") }
-    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front || app.is_left_alone() }
+    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, plans_on: app.form_host(), away: !app.in_front || app.is_left_alone() }
 }
 
 /// Two bots can have steps with the same name.
@@ -324,7 +333,7 @@ fn App.is_left_alone(app: App) -> bool { app.now_ns >= app.touched_ns + LEFT_ALO
 
 /// Something turns on the screen.
 priv fn App.is_spinning(app: App) -> bool {
-    if app.page == .New { return app.seen.setup is .Working { .. } }
+    if app.page == .New { return app.setup_there() is .Working { .. } }
     if app.page != .Talk || app.old != "" { return false }
     let opens = app.live() is .Some((_, browser)) && !(app.screen is .Some(shown) && shown.browser == browser.name)
     opens || app.is_working() || app.is_counting()
@@ -351,7 +360,7 @@ priv fn App.waits(app: App, id: str) -> bool { app.bot_named(id) is .Some(bot) &
 fn App.is_counting(app: App) -> bool { app.bot() is .Some(bot) && bot.now.phase is .Working | .Starting | .Making }
 
 /// What gets the keyboard next. A new bot is not in the list at once, and its box is only drawn then.
-fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .New && app.seen.setup != .Ready || app.page == .Talk && app.bot() is .None && app.group() is .None { .None } else { app.focus.take() } }
+fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .New && app.setup_there() != .Ready || app.page == .Talk && app.bot() is .None && app.group() is .None { .None } else { app.focus.take() } }
 
 fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
     let (now, front) = (app.now_ns, app.in_front && app.in_sight)
@@ -410,6 +419,9 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         app.dropping = .None
         app.ending = ""
     }
+    if app.seen.fetched is .Some(file) { app.fetched.push(file.clone()) }
+    app.seen.fetched = .None
+    app.settle_host()
     app.give_back()
     app.give_form_back()
     app.open_first()
@@ -424,7 +436,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
 
 /// The files of a new bot or group are there a moment after its button was pressed.
 priv fn App.was_just_made(app: App) -> bool {
-    app.wall_ns - botbox.bots.time_of(app.open) < MAKING_GRACE_NS
+    app.wall_ns - botbox.bots.time_of(botbox.bots.name_there(app.open)) < MAKING_GRACE_NS
 }
 
 /// A question lies over the window and comes first.
@@ -495,7 +507,9 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.page = .New
             app.name.set_text("")
             app.job.set_text("")
-            app.model = first_model(app.seen.services)
+            app.on = app.usual_host()
+            app.has_chosen_host = false
+            app.model = first_model(app.services_there())
             app.look = free_look(app.looks, app.looks.len())
             app.focus = .Some(name_id())
         }
@@ -535,6 +549,11 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         }
         .SetUp => app.orders.push(.SetUp)
         .AtLogin(on) => app.orders.push(.AtLogin { on })
+        .Linked(on) => app.orders.push(.Linked { on })
+        .Host(id) => {
+            app.choose_host(id)
+            app.has_chosen_host = true
+        }
         .Name(heard) => if app.name.receive(heard) == .Submitted { app.save_form() }
         .Job(heard) => if app.job.receive(heard) == .Submitted { app.save_form() }
         .Sites(heard) => if app.sites.receive(heard) == .Submitted { app.save_form() }
@@ -545,7 +564,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .TakeOffer(offer) => app.take_offer(offer)
         .Restart => app.wants_restart = true
         .AskFile => app.wants_file = true
-        .SaveFile { bot, file } => app.saves = .Some((bot.clone(), file.clone()))
+        .SaveFile { bot, file } => app.save_file(bot, file)
         .WatchName(heard) => if app.watch_name.receive(heard) == .Submitted { app.save_form() }
         .WatchPage(heard) => if app.watch_page.receive(heard) == .Submitted { app.save_form() }
         .WatchLimit(heard) => if app.watch_limit.receive(heard) == .Submitted { app.save_form() }
@@ -658,6 +677,10 @@ fn App.send(mut app: App) needs { botbox.input.Glyphs } {
         app.say("Nobody in this group is called $name.")
         return
     }
+    if !app.can_reach(app.open) {
+        app.say("${out_of_reach(app.mac_of(app.open))} Your message stays in its box.")
+        return
+    }
     app.orders.push(.Say { id: app.open.clone(), text })
     app.text.set_text("")
     app.lane.follows = true
@@ -678,7 +701,7 @@ priv fn App.leave_form(mut app: App) {
 }
 
 priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
-    if !app.can_save() || app.page == .New && app.seen.setup != .Ready { return }
+    if !app.can_save() || app.page == .New && app.setup_there() != .Ready { return }
     if app.page == .Watch {
         let .Some(wish) = app.watch_in_form() else { return }
         if wish.name != app.watched && app.seen.more.watches.any({ watch => watch.name == wish.name }) {
@@ -705,7 +728,8 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
         return
     }
     // In a group they could not be told apart.
-    if app.page != .NewGroup && app.seen.bots.any({ bot => bot.name.trim().lower() == name.lower() && !(app.page == .Edit && bot.id == app.open) }) {
+    let host = app.form_host()
+    if app.page != .NewGroup && app.seen.bots.any({ bot => botbox.bots.device_of(bot.id) == host && bot.name.trim().lower() == name.lower() && !(app.page == .Edit && bot.id == app.open) }) {
         app.say("There is a bot with this name already. Choose another name.")
         return
     }
@@ -731,7 +755,8 @@ priv fn App.save_form(mut app: App) needs { botbox.input.Glyphs } {
         app.leave_form()
         return
     }
-    let id = botbox.bots.id_for(app.wall_ns)
+    // A group is where its bots are.
+    let id = botbox.bots.name_here(if app.page == .NewGroup { botbox.bots.device_of(app.picked[0]) } else { app.on.clone() }, botbox.bots.id_for(app.wall_ns))
     // Two of them cannot have the same second.
     if app.seen.bots.any({ bot => bot.id == id }) || app.seen.groups.any({ group => group.id == id }) { return }
     app.orders.push(if app.page == .NewGroup { .Gather { id: id.clone(), name, members: app.picked.clone() } } else { .Create { id: id.clone(), name, job, look: app.look, model: MODELS[app.model].clone(), first: "" } })

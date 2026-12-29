@@ -1,0 +1,139 @@
+// Tests of the person's other Macs in the window.
+namespace botbox
+
+/// A bot of now, so that nothing counts as just made.
+priv const LATER: i64 = 1_798_441_200_000_000_000
+
+priv fn afar(contact: botbox.bots.Contact, setup: botbox.bots.Setup) -> botbox.bots.Seen {
+    let seen = bot_that_asks("a lamp")
+    let one = botbox.bots.Bot { now: botbox.bots.Now {}, last: "Done.", last_by: .Bot, last_at: 1, read_at: 1, ..seen.bots[0].clone() }
+    seen.bots = [one.clone(), botbox.bots.Bot { id: "nBook2:two", name: "Two", ..one.clone() }, botbox.bots.Bot { id: "nBook2:three", ..one.clone() }]
+    seen.devices = [botbox.bots.Device { id: "nBook2", name: "book", contact, setup: setup.clone(), services: [.ChatGpt], signed_out: [.ChatGpt] }]
+    seen.linked = .Some(true)
+    seen
+}
+
+priv fn open_afar(contact: botbox.bots.Contact, setup: botbox.bots.Setup) -> App needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+    let app = test_app()
+    app.see(afar(contact, setup))
+    app.inbox.push(.Open { id: "nBook2:two" })
+    app.turn(TICK, LATER)
+    app.orders = []
+    app
+}
+
+priv fn words_of(parts: Vec<Phrase>) -> str { std.text.join([match part { .Words(text) => text.clone(), .Name { name, .. } => name.clone() } for part in parts], "") }
+
+test "a bot on a Mac that is off is away, and the message for it stays in the box" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_afar(.Off, .Ready)
+        let two = app.seen.bots[1].clone()
+        assert app.place_of(two) == .Away && app.words_about_bot(two) == CUT_OFF && app.mac_of(two.id) == "book" && app.mac_of("one") == ""
+        assert words_of(app.lost_words(app.seen.bots)) == "Two and One are on book, which cannot be reached now."
+        app.text.set_text("hello")
+        app.inbox.push(.Send)
+        app.turn(2 * TICK, LATER)
+        assert app.orders.is_empty() && app.text.text() == "hello" && app.toast is .Some((why, _)) && why.contains("book cannot be reached")
+        app.see(afar(.Here, .Ready))
+        app.inbox.push(.Send)
+        app.turn(3 * TICK, LATER)
+        assert app.orders == [botbox.bots.Order.Say { id: "nBook2:two", text: "hello" }] && app.text.text() == ""
+    }
+}
+
+test "two bots with one name are told apart" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_afar(.Here, .Ready)
+        assert [app.called(bot) for bot in app.seen.bots] == ["One", "Two", "One on book"]
+    }
+}
+
+test "a new bot is made where the person wants it" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_afar(.Here, .Ready)
+        app.inbox.push(.New)
+        app.turn(2 * TICK, LATER)
+        assert app.on == "" && [host.1.clone() for host in app.hosts()] == [THIS_MAC, "book"]
+        app.inbox.push(.Host { id: "nBook2" })
+        app.turn(3 * TICK, LATER)
+        // The model is one that this Mac can use.
+        assert is_gpt(MODELS[app.model]) && app.signed_out_there() == [botbox.bots.Service.ChatGpt] && app.wish().plans_on == "nBook2"
+        // Here there is a bot called One, and over there too.
+        app.name.set_text("Three")
+        app.inbox.push(.SaveForm)
+        app.turn(4 * TICK, LATER)
+        assert app.orders.len() == 1 && app.orders[0] is .Create { id, .. } && botbox.bots.device_of(id) == "nBook2" && app.open == id
+    }
+}
+
+test "without a prepared machine here the form begins with the Mac that has one, and keeps what was chosen" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_afar(.Calling, .Needed)
+        let bare = botbox.bots.Seen { setup: .Needed, ..afar(.Calling, .Needed) }
+        app.see(bare.clone())
+        app.inbox.push(.New)
+        app.turn(2 * TICK, LATER)
+        assert app.on == "" && app.setup_there() == .Needed
+        let found = botbox.bots.Seen { setup: .Needed, ..afar(.Here, .Ready) }
+        app.see(found.clone())
+        assert app.on == "nBook2" && app.setup_there() == .Ready
+        app.inbox.push(.Host { id: "" })
+        app.turn(3 * TICK, LATER)
+        app.see(found.clone())
+        assert app.on == ""
+        // The chosen one goes off.
+        app.inbox.push(.Host { id: "nBook2" })
+        app.turn(4 * TICK, LATER)
+        app.see(bare)
+        assert app.on == ""
+    }
+}
+
+test "a group has bots of one Mac and is made there" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_afar(.Here, .Ready)
+        app.inbox.push(.NewGroup)
+        for id in ["nBook2:two", "one", "nBook2:three"] { app.inbox.push(.Pick { id: id.clone() }) }
+        app.turn(2 * TICK, LATER)
+        assert app.picked == ["nBook2:two", "nBook2:three"] && app.toast is .Some((why, _)) && why == ONE_MAC
+        app.name.set_text("Trip")
+        app.inbox.push(.SaveForm)
+        app.turn(3 * TICK, LATER)
+        assert app.orders.len() == 1 && app.orders[0] is .Gather { id, .. } && botbox.bots.device_of(id) == "nBook2"
+    }
+}
+
+test "a file from another Mac is brought here first" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_afar(.Here, .Ready)
+        let file = botbox.bots.GivenFile { place: "1.pdf", name: "Offer.pdf", bytes: 5 }
+        app.inbox.push(.SaveFile { bot: "nBook2:two", file: file.clone() })
+        app.turn(2 * TICK, LATER)
+        assert app.saves is .None && app.orders == [botbox.bots.Order.Fetch { id: "nBook2:two", file: file.clone() }]
+        app.see(botbox.bots.Seen { fetched: .Some(botbox.bots.Fetched { path: "/tmp/x", name: "Offer.pdf" }), ..afar(.Here, .Ready) })
+        assert app.fetched.len() == 1 && app.seen.fetched is .None
+        app.inbox.push(.SaveFile { bot: "one", file })
+        app.turn(3 * TICK, LATER)
+        assert app.saves is .Some(_)
+    }
+}
+
+test "a draft for a bot on a Mac that is off is kept" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_afar(.Off, .Ready)
+        app.drafts = [("nBook2:gone", "a"), ("nOther3:x", "b"), ("deleted", "c")]
+        assert [draft.id.clone() for draft in app.kept().drafts] == ["nBook2:gone", "nOther3:x"]
+        app.see(afar(.Here, .Ready))
+        assert [draft.id.clone() for draft in app.kept().drafts] == ["nOther3:x"]
+    }
+}
+
+test "signing in is only offered on the Mac where the bot is" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_afar(.Here, .Ready)
+        let part = botbox.bots.Part { at: 1, by: "", name: "", piece: .Ended { why: "signed-out", text: "" } }
+        assert app.in_own_time(part).piece is .Ended { why, text } && signed_out(why) is .None && text.contains("on book")
+        app.open = "one"
+        assert app.in_own_time(part).piece is .Ended { why, .. } && signed_out(why) == .Some(.Claude)
+    }
+}

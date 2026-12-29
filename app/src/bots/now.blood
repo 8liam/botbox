@@ -21,11 +21,11 @@ pub fn browsers_in(list: std.json.Value) -> Option<Vec<Browser>> {
 priv fn step_in(proposal: std.json.Value) -> Option<Step> {
     let .Some(shown) = proposal.get_view("shown") else { return .None }
     let .Some(list) = shown.get_view("fields") else { return .None }
-    let fields: Vec<(str, str)> = []
+    let fields: Vec<PageField> = []
     for at in 0..list.len() {
         let .Some(field) = list.at_view(at) else { continue }
         let (.Some(name), .Some(value)) = (field.at_view(0), field.at_view(1)) else { continue }
-        fields.push(((name.as_str() ?? "").clone(), (value.as_str() ?? "").clone()))
+        fields.push(PageField { name: (name.as_str() ?? "").clone(), value: (value.as_str() ?? "").clone() })
     }
     .Some(Step { id: text_at(proposal, "id"), site: text_at(shown, "site"), to: text_at(shown, "to"), act: text_at(shown, "act"), fields, hidden: number_at(shown, "hidden") })
 }
@@ -34,7 +34,7 @@ priv fn browsers_text(browsers: Vec<Browser>) -> str {
     let list: Vec<str> = []
     for browser in browsers {
         let step = if browser.step is .Some(step) {
-            let fields = [("[${quote(name)},${quote(value)}]") for (name, value) in step.fields]
+            let fields = [("[${quote(field.name)},${quote(field.value)}]") for field in step.fields]
             "{\"id\":${quote(step.id)},\"shown\":{\"site\":${quote(step.site)},\"to\":${quote(step.to)},\"act\":${quote(step.act)},\"fields\":[${std.text.join(fields, ",")}],\"hidden\":${step.hidden}}}"
         } else { "null" }
         let asked = if browser.asked is .Some(site) { quote(site) } else { "null" }
