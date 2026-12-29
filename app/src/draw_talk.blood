@@ -58,7 +58,7 @@ priv fn draw_bar(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<
     let kit = app.kit
     v.row("bar", ui.Box { w: .Fixed(layout.paper_w), h: .Fixed(TOPBAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: PAPER_PAD, top: 0.0, right: PAPER_PAD / 2.0, bottom: 0.0 } }) { mut v =>
         botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), bot.now.phase.is_awake() || bot.asks(), CHARACTER)
-        let room = layout.paper_w - 1.5 * PAPER_PAD - CHARACTER - BAR_BUTTONS
+        let room = if app.finding is .Some(_) { layout.paper_w - PAPER_PAD - CHARACTER - botbox.theme.GAP_2 - botbox.widgets.find_room(layout.paper_w) } else { layout.paper_w - 1.5 * PAPER_PAD - CHARACTER - BAR_BUTTONS }
         let name = v.measure_text(bot.name, kit.theme.font(.Body, .Semibold))
         botbox.widgets.line(mut v, kit, "name", bot.name, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, JOB_MIN) })
         if room - name > JOB_MIN { botbox.widgets.line(mut v, kit, "job", bot.job.replace("\n", " "), botbox.widgets.Line { color: kit.colors().dim, max_w: room - name - botbox.theme.GAP_2 }) }
