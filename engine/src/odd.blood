@@ -157,7 +157,7 @@ priv fn alike(shelf: Shelf, things: Vec<Thing>, at: u64, mut met: Vec<bool>) -> 
     let product = product_of(things[at].id)
     for other in touched {
         met[other] = false
-        if other == at || shelf.sizes[at] != shelf.sizes[other] || things[at].currency != things[other].currency { continue }
+        if other == at || is_least(things[other].id) || shelf.sizes[at] != shelf.sizes[other] || things[at].currency != things[other].currency { continue }
         // A case does not say what the thing in it costs.
         if shelf.of[other].any({ word => is_among(shelf.words[word], LESSER) && !shelf.of[at].contains(word) }) { continue }
         if is_alike(shelf, shelf.of[at], shelf.of[other]) && product_of(things[other].id) != product { found.push(other) }
@@ -205,7 +205,7 @@ priv fn part_of(shelf: Shelf, things: Vec<Thing>, at: u64) -> Option<u64> {
         if shelf.holders[word].len() > MOST_HOLDERS || shelf.holders[word].len() < 2 { continue }
         for other in shelf.holders[word] {
             let part = shelf.of[other]
-            if other == at || part.len() < LEAST_PART_WORDS || part.len() >= shelf.of[at].len() || things[other].currency != things[at].currency { continue }
+            if other == at || is_least(things[other].id) || part.len() < LEAST_PART_WORDS || part.len() >= shelf.of[at].len() || things[other].currency != things[at].currency { continue }
             if best is .Some(known) && things[known].cents >= things[other].cents { continue }
             // A name of plain words, such as "red wine", is a kind of thing. One with a number is a thing.
             if !part.any({ word => has_digit(shelf.words[word]) }) || !part.all({ word => inside.contains(shelf.words[word]) }) { continue }
@@ -253,7 +253,7 @@ pub fn odd_things(things: Vec<Thing>, book: Book, now: u64) -> Vec<Odd> {
             worth = std.num.max(worth, thing.was)
         }
         let kin = alike(shelf, things, at, mut met)
-        if kin.len() >= LEAST_ALIKE && !is_lesser(shelf, at, kin) {
+        if kin.len() >= LEAST_ALIKE && !is_least(thing.id) && !is_lesser(shelf, at, kin) {
             let prices = [things[other].cents for other in kin]
             let (low, middle, high) = (middle_of(prices, 1), middle_of(prices, 2), middle_of(prices, 3))
             let below = under(thing.cents, middle)

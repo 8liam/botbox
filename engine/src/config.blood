@@ -392,6 +392,10 @@ pub const MOST_SEEN: u64 = 2000
 pub const MOST_POINTS: u64 = 12
 /// A price that has stood for this long is the usual one, also when it was far higher before.
 pub const SETTLED_SEC: u64 = 14 * 86_400
+/// A thing was away when it was not there for this long and in this many looks. A long list takes a few
+/// looks until its things are read again.
+pub const AWAY_SEC: u64 = 2 * 86_400
+pub const AWAY_LOOKS: u64 = 8
 /// How odd a price has to be, of 100, before anybody looks closer, and before the person hears of it
 /// also when no agent had the time to compare it.
 pub const ODD_SCORE: u64 = 50

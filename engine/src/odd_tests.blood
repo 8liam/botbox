@@ -102,6 +102,9 @@ test "a first look finds what is far under things like it, and leaves an accesso
     let odd = odd_after([], things)
     assert odd.len() == 1 && odd[0].thing.name == "Sony WH-1000XM6 wireless headphones pink"
     assert odd[0].reasons[0].contains("under 5 things like it")
+    // The least of several prices is not the price of this one.
+    things[things.len() - 2].id = "/products/pink$FROM_MARK"
+    assert odd_after([], things).is_empty()
     // One maker sells dear things and cheap ones in a line with the same name.
     let line: Vec<Thing> = []
     for (kind, cents) in [("oven", 240_000u64), ("dishwasher", 190_000), ("cooktop", 210_000), ("rangehood", 180_000), ("toaster", 9_900)] { line.push(thing("Smeg Classic $kind", cents)) }

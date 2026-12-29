@@ -30,12 +30,17 @@ pub struct Past {
     pub waits: bool
     /// Since when it had which price, the oldest first.
     pub points: Vec<(u64, u64)>
+    /// The money of these prices, or nothing when no page has said it.
+    pub currency: str = ""
+    /// Its name, by which it is found again when the shop changes its address.
+    pub name: str = ""
 }
 
 /// The history of a routine.
 pub struct Book {
     pub pasts: Vec<Past>
     places: std.Map<str, u64>
+    names: std.Map<str, u64>
 }
 
 priv const HISTORY_END: str = ".prices"
@@ -43,6 +48,10 @@ priv const HISTORY_END: str = ".prices"
 priv const SOLD_OUT: u64 = 2
 /// Stands between a product and one of its kinds.
 priv const KIND_MARK: str = "#"
+/// Stands behind a thing of which the page only says the least of several prices.
+pub const FROM_MARK: str = "#from"
+/// Stands before a thing that has no address of its own in the shop.
+priv const NAME_MARK: str = "~"
 
 priv fn words_at(list: std.json.Value, at: u64) -> str { if list.at_view(at) is .Some(one) { (one.as_str() ?? "").clone() } else { "" } }
 
@@ -66,23 +75,28 @@ pub fn price_text(cents: u64) -> str { "${cents / 100}.${cents % 100 / 10}${cent
 
 pub fn price_in(cents: u64, currency: str) -> str { if currency == "" { price_text(cents) } else { "${price_text(cents)} $currency" } }
 
-pub fn new_book() -> Book { Book { pasts: [], places: std.Map.new() } }
+pub fn new_book() -> Book { Book { pasts: [], places: std.Map.new(), names: std.Map.new() } }
 
 priv fn product_of(id: str) -> str {
     let mark = try id.find(KIND_MARK)
     if mark is .Ok(at) { id[0..at].clone() } else { id.clone() }
 }
 
-/// What is known of a thing. A kind of a product that was never read by itself has the past of the product.
+/// Whether its price is only the least of several.
+pub fn is_least(id: str) -> bool { id.ends_with(FROM_MARK) }
+
+/// What is known of a thing. A kind of a product that was never read by itself has the past of the
+/// product. The least of several prices has not, for the product had one price.
 pub fn past_of(book: Book, id: str) -> Option<Past> {
     if book.places.lookup_str(id) is .Some(at) { return .Some(book.pasts[at].clone()) }
+    if is_least(id) { return .None }
     if book.places.lookup_str(product_of(id)) is .Some(at) { .Some(book.pasts[at].clone()) } else { .None }
 }
 
 priv fn past_line(past: Past) -> str {
     let points: Vec<str> = []
     for (since, cents) in past.points { points.push("[$since,$cents]") }
-    "[${quote(past.id)},${past.last},${past.judged},[${std.text.join(points, ",")}],${if past.waits { "1" } else { "0" }}]"
+    "[${quote(past.id)},${past.last},${past.judged},[${std.text.join(points, ",")}],${if past.waits { "1" } else { "0" }},${quote(past.currency)},${quote(past.name)}]"
 }
 
 priv fn past_in(line: str) -> Option<Past> {
@@ -95,7 +109,7 @@ priv fn past_in(line: str) -> Option<Past> {
         if count_at(point, 1) > 0 { points.push((count_at(point, 0), count_at(point, 1))) }
     }
     if words_at(value, 0) == "" || points.is_empty() { return .None }
-    .Some(Past { id: words_at(value, 0), last: count_at(value, 1), judged: count_at(value, 2), waits: count_at(value, 4) == 1, points })
+    .Some(Past { id: words_at(value, 0), last: count_at(value, 1), judged: count_at(value, 2), waits: count_at(value, 4) == 1, points, currency: words_at(value, 5), name: words_at(value, 6) })
 }
 
 priv fn put_past(mut book: Book, past: Past) {
@@ -103,6 +117,24 @@ priv fn put_past(mut book: Book, past: Past) {
         book.places.insert(past.id.clone(), book.pasts.len())
         book.pasts.push(past.clone())
     }
+    if past.name != "" { book.names.insert(past.name.clone(), book.places.lookup_str(past.id) ?? 0) }
+}
+
+/// The past of a thing whose address is new, from the thing of this name that is gone. Not in a search
+/// over many shops, where the same name is the offer of another shop.
+priv fn past_by_name(book: Book, thing: Thing, there: std.Set<str>) -> Option<Past> {
+    if thing.id.starts_with(NAME_MARK) || is_least(thing.id) { return .None }
+    let .Some(at) = book.names.lookup_str(thing.name) else { return .None }
+    let past = book.pasts[at]
+    if past.id.starts_with(NAME_MARK) || is_least(past.id) || there.contains(past.id) { .None } else { .Some(past.clone()) }
+}
+
+/// Takes the time out of a past in which the thing was away. Nobody saw a price then, so none of them
+/// held for that long.
+priv fn without_absence(mut past: Past, now: u64, rest: u64) {
+    let gap = now - std.num.min(now, past.last)
+    if gap <= std.num.max(AWAY_SEC, rest * AWAY_LOOKS) { return }
+    for at in 0..past.points.len() { past.points[at].0 += gap }
 }
 
 /// A broken line costs the past of one thing and no more.
@@ -143,9 +175,16 @@ pub fn drop_book(folder: str, name: str) needs { std.sys.Fs } {
 pub fn note_prices(mut book: Book, things: Vec<Thing>, now: u64, seen: Vec<(str, u64)>, before: u64) {
     let lowest: std.Map<str, u64> = std.Map.new()
     for (name, cents) in seen { lowest.insert(name.clone(), cents) }
+    let there: std.Set<str> = std.Set.new()
+    for thing in things { there.insert(thing.id.clone()) }
     for thing in things {
-        let past = past_of(book, thing.id) ?? Past { id: thing.id.clone(), last: now, judged: 0, waits: false, points: if lowest.lookup_str(thing.name) is .Some(cents) { [(before, cents)] } else { [] } }
+        let past = past_of(book, thing.id) ?? past_by_name(book, thing, there) ?? Past { id: thing.id.clone(), last: now, judged: 0, waits: false, points: if lowest.lookup_str(thing.name) is .Some(cents) { [(before, cents)] } else { [] } }
         past.id = thing.id.clone()
+        past.name = thing.name.clone()
+        // Prices in other money are no past of this one.
+        if past.currency != "" && thing.currency != "" && past.currency != thing.currency { past = Past { id: thing.id.clone(), last: now, judged: 0, waits: false, points: [], name: thing.name.clone() } }
+        if thing.currency != "" { past.currency = thing.currency.clone() }
+        without_absence(mut past, now, now - std.num.min(now, before))
         past.last = now
         if past.points.is_empty() || past.points[past.points.len() - 1].1 != thing.cents { past.points.push((now, thing.cents)) }
         if past.points.len() > MOST_POINTS { past.points = past.points[past.points.len() - MOST_POINTS..].to_vec() }
