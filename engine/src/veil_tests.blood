@@ -125,3 +125,18 @@ test "the way to an element stays as it is" {
     assert shown.contains("\"title\":\"[hidden shop.example/username]\"") && shown.contains("Hello [hidden") && shown.contains("[100,\"[hidden")
     assert shown.contains("\"address\":\"https://shop.example/clara\"") && shown.contains("[[\"#clara\",\"A clara\"]]")
 }
+
+test "a password with an everyday word in it leaves that word and the names of secrets readable" {
+    let veil = veil_over("SuperSecretPassword!")
+    let told = "Fill shop.example/password into the field \"Password\". The user name and a password, please."
+    assert veil.cover(told) == told
+    assert !veil.hides(told)
+    for part in ["SuperSecretPassword!", "supersecretpassword", "SecretPassword", "Password!", "perSecre", "SuperSec"] {
+        assert veil.cover("<$part>") == "<[hidden shop.example/password]>"
+    }
+    for part in ["Password2024", "password2024", "assword2", " Password2"] { assert veil_over("My Password2024!").hides("<$part>") }
+    // What was hidden once stays as it is, for a text can pass here twice.
+    let once = veil.cover("a SuperSecretPassword! b shop.example/password")
+    assert once == "a [hidden shop.example/password] b shop.example/password" && veil.cover(once) == once
+    assert veil_over("password").cover("the password of shop.example/password") == "the [hidden shop.example/password] of shop.example/password"
+}

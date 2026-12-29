@@ -5,6 +5,10 @@ namespace botbox
 /// a part that lacks two letters, and of a long value any that has the second number.
 priv const LEAST_CUT_LETTERS: u64 = 8
 priv const PIECE_LETTERS: u64 = 8
+/// Words that fields, pages and the desk itself use. When a part of a value is no more than one of these,
+/// it stays: an agent has to read `Password` beside a field and the name of a secret. The whole value is
+/// hidden also when it is such a word.
+priv const ORDINARY_WORDS: str = "|password|passwords|passwort|passcode|passwörter|kennwort|contraseña|username|user name|benutzer|benutzername|secret|account|security|sign in|welcome|"
 /// Parts of a message that say how to read it. A program would not understand it without them. What a
 /// page or a program says never stands in one of these, or in the name of a part.
 priv const FRAME_KEYS: [str; 7] = ["jsonrpc", "id", "type", "method", "progressToken", "requestId", "mimeType"]
@@ -37,6 +41,10 @@ priv fn core_of(value: str, before: u64) -> str {
     let whole = std.enc.base64_str(bytes.view_of(), .Standard)
     whole[(before * 8 + 5) / 6..end].clone()
 }
+
+/// Whether the bytes between are only a word that stands everywhere. A number or another sign beside it
+/// belongs to the value.
+priv fn is_ordinary(text: [u8], from: u64, to: u64) -> bool { ORDINARY_WORDS.contains("|${std.text.lower(std.text.from_utf8_lossy(text[from..to]).trim())}|") }
 
 /// `whole` is for a value such as a name, of which a part can be an ordinary word.
 pub fn cover_of(name: str, value: str, whole: bool) -> Cover {
@@ -224,11 +232,11 @@ priv fn is_base64(text: [u8], at: u64) -> bool { at < text.len() && (std.text.is
 priv fn Cover.reach(cover: Cover, text: [u8], at: u64) -> (u64, bool) {
     if !cover.begins[text[at].to_u64()] { return (at, false) }
     let (count, reached) = run_of(text, at, cover.letters, 0)
-    let end = if count == cover.letters.len() || cover.piece > 0 && count >= cover.piece { reached } else { at }
+    let end = if count == cover.letters.len() || cover.piece > 0 && count >= cover.piece && !is_ordinary(text, at, reached) { reached } else { at }
     if cover.piece > 0 && end == at {
         for from in 1..cover.letters.len() - cover.piece + 1 {
             let (some, there) = run_of(text, at, cover.letters, from)
-            if some >= cover.piece && there > end { end = there }
+            if some >= cover.piece && there > end && !is_ordinary(text, at, there) { end = there }
         }
     }
     if hex_end(text, at, std.bytes.of_str(cover.hex)) is .Some(there) && there > end { end = there }
@@ -246,6 +254,13 @@ priv fn Cover.reach(cover: Cover, text: [u8], at: u64) -> (u64, bool) {
 /// What stands in the place of a value.
 priv fn stand_in_for(name: str) -> str { "[hidden $name]" }
 
+/// How long the name of a value is that stands at `at`, or 0. The agent needs the name to have the value
+/// filled in, and it says nothing about the value.
+priv fn Veil.name_at(veil: Veil, text: [u8], at: u64) -> u64 {
+    for one in veil.covers { if has_at(text, at, std.bytes.of_str(one.name)) { return one.name.len() } }
+    0
+}
+
 /// The text without any of the values, in the forms that programs and pages write them in.
 pub fn Veil.cover(veil: Veil, text: str) -> str {
     if veil.covers.is_empty() { return text.clone() }
@@ -253,6 +268,12 @@ pub fn Veil.cover(veil: Veil, text: str) -> str {
     let out = std.bytes.Bytes.new()
     let at: u64 = 0
     while at < bytes.len() {
+        let named = veil.name_at(bytes, at)
+        if named > 0 {
+            out.push_bytes(bytes[at..at + named])
+            at += named
+            continue
+        }
         let end = at
         let name = ""
         let from = at
