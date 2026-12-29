@@ -298,6 +298,8 @@ priv fn choose_offered(client: std.os.Fd, mut child: std.sys.IoChild, mut sittin
     if !do_deed(client, mut child, mut sitting, key, opens, "", mut tale, bot, windows, asks, vault)? { return false }
     if tale.broken != "" { return true }
     let done = do_deed(client, mut child, mut sitting, key, offer, "", mut tale, bot, windows, asks, vault)?
+    // The field says now what the page calls the choice.
+    if tale.broken == "" { sitting.typed.retain({ one => one.text != choice }) }
     done
 }
 
@@ -599,6 +601,10 @@ priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sit
         }
         let later = read_ready(client, mut child, mut sitting, wish)?
         if later.standing != .Unread { found = later }
+    }
+    if !sitting.typed.is_empty() && found.standing == .Clear {
+        let changed = find_changes(client, mut child, mut sitting, "")?
+        if changed != "" { tale.parts.push("(The page changed what was typed: $changed.)") }
     }
     note_state(bot.folder, sitting.veil, sitting.went, found)?
     let sheet = sheet_of(found.answer)

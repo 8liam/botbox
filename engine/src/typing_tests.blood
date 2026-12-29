@@ -1,0 +1,56 @@
+namespace botbox
+
+priv fn typed_field(name: str, now: str, secret: bool) -> std.json.Value { std.json.Value.parse("[${quote(name)},${quote(now)},$secret]") ?? std.json.Value.Null }
+
+test "a text that the page only writes in another way was kept" {
+    for (typed, now) in [("0412345678", "0412 345 678"), ("1200", "$$1,200"), ("Canberra", "Canberra, ACT"), ("a@b.example", "A@B.example"), ("", ""), ("!", "!"), ("Zoë", "ZOË")] { assert was_kept(typed, now) }
+    for (typed, now) in [("03/14/2027", ""), ("123456", "1234"), ("Sydney", "Melbourne"), ("!", "")] { assert !was_kept(typed, now) }
+}
+
+test "the agent hears what the page made of its words, and no password" {
+    assert change_told("03/14/2027", typed_field("Date", "", false)) == "\"Date\" is empty now and lost \"03/14/2027\""
+    assert change_told("123456", typed_field("Code", "1234", false)) == "\"Code\" says \"1234\" now and not \"123456\""
+    let secret = change_told("open-sesame", typed_field("Password", "open", true))
+    assert secret != "" && !secret.contains("open")
+    assert change_told("a", std.json.Value.Null) == ""
+    // The same change is told once, whether it was typed by the agent or seen when the field was left.
+    let answer = std.json.Value.parse("{\"typed\":[[\"Date\",\"\",false],null],\"changed\":[[[\"Date\",\"03/14/2027\",false],[\"Date\",\"\",false]],[[\"Town\",\"\",false],[\"Town\",\"Perth\",false]]]}") ?? std.json.Value.Null
+    let typed: Vec<Typed> = [Typed { path: "#d", same: "INPUT d", text: "03/14/2027" }, Typed { path: "#gone", same: "INPUT g", text: "x" }]
+    assert changes_told(answer, typed) == "\"Date\" is empty now and lost \"03/14/2027\""
+}
+
+test "a field is left only for a button that is pressed" {
+    let typed: Vec<Typed> = [Typed { path: "#d", same: "INPUT d Date", text: "secret words" }]
+    let pressed = leave_question("#send", typed)
+    assert pressed.contains("if (true && given") && pressed.contains("\"target\":\"#send\"") && !pressed.contains("secret words")
+    assert leave_question("", typed).contains("if (false && given")
+}
+
+/// What the page says about a field that was just typed into.
+priv fn noticed(now: str) -> str { "{\"path\":\"#b0\",\"same\":\"INPUT b0\",\"field\":[\"Date\",\"$now\",false]}" }
+
+test "a page that drops a typed text is told at once" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let steps = "{\"do\":\"type\",\"on\":\"Send\",\"text\":\"03/14/2027\"}"
+        let aim = "{\"paths\":[\"#b0\"]}"
+        let page = page_words(200, 9000, "[]")
+        let open = "{\"do\":\"open\",\"on\":\"shop.example\"},$steps"
+        let lost = agent_hears(chain(open, ""), [page.clone(), named(1), aim.clone(), noticed(""), page.clone()], [])?
+        assert lost.contains("changed what was typed") && lost.contains("is empty now")
+        let kept = agent_hears(chain(open, ""), [page.clone(), named(1), aim, noticed("03/14/2027"), page], [])?
+        assert !kept.contains("changed what was typed")
+    }
+}
+
+test "nothing is sent and nobody is asked when the page drops a text as its field is left" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let page = page_words(200, 9000, "[]")
+        let aim = "{\"paths\":[\"#b0\"]}"
+        let words = button_words("Send", "[[\"Date\",\"03/14/2027\"]]")
+        let left = "{\"typed\":[[\"Date\",\"\",false]],\"changed\":[]}"
+        let steps = "{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"type\",\"on\":\"Send\",\"text\":\"03/14/2027\"},{\"do\":\"click\",\"on\":\"Send\"}"
+        let said = agent_hears(chain(steps, ""), [page.clone(), named(1), aim.clone(), noticed("03/14/2027"), named(1), aim, words, left, page], [])?
+        assert said.contains("Step 3 of 3 was not done: Nothing was sent: the page changed what was typed")
+        assert !said.contains("clicked") && !said.contains("person was asked")
+    }
+}

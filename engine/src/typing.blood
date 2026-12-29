@@ -1,0 +1,115 @@
+// What becomes of a typed text. A page can change it or drop it when the field is left, so the desk leaves
+// a field before a person is asked, and tells the agent what the page did to its words.
+namespace botbox
+
+/// A text that the agent typed and has not sent yet.
+priv struct Typed {
+    path: str
+    same: str
+    text: str
+}
+
+/// Runs with the field right after a text was put into it. The browser puts it there in one piece, and only
+/// `input` tells the page. A widget that listens to keys would not notice it, so it gets the key that a
+/// phone's keyboard sends, which stands for no letter.
+priv const NOTICED_SCRIPT: str = r#"(given) => {
+  WAYS
+  const one = given && !isTyped(given) && given.control || given;
+  if (!one || !one.matches) return null;
+  for (const type of ['keydown', 'keyup']) one.dispatchEvent(new KeyboardEvent(type, { key: 'Unidentified', keyCode: 229, which: 229, bubbles: true, cancelable: true, composed: true }));
+  return isTyped(one) ? { path: pathOf(one), same: sameOf(one), field: fieldNow(one) } : null;
+}"#
+
+/// Runs with the button that is about to be pressed. The field that has the keys is left as by a person: the
+/// mouse goes down, and the button gets the keys. The mouse goes down beside the button, for some buttons
+/// act on that alone. `TYPED` has the path and the likeness of each field that the agent typed into. The
+/// answer says how these are now, and what changed in any field.
+priv const LEAVE_SCRIPT: str = r#"async (given) => {
+  WAYS
+  const up = one => one.assignedSlot || one.parentElement || one.getRootNode().host || null;
+  const find = (root, found = []) => { for (const one of root.querySelectorAll('*')) { if (isTyped(one) || one.tagName === 'SELECT') found.push(one); if (one.shadowRoot) find(one.shadowRoot, found); } return found; };
+  const before = find(doc).map(one => [one, fieldNow(one)]);
+  let held = doc.activeElement;
+  while (held && held.shadowRoot && held.shadowRoot.activeElement) held = held.shadowRoot.activeElement;
+  if (LEAVES && given && held && held !== given && (isTyped(held) || held.tagName === 'SELECT')) {
+    let beside = given;
+    for (let one = given; one; one = up(one)) if (one.matches(USED)) beside = up(one);
+    beside = beside || doc.body;
+    const box = given.getBoundingClientRect(), place = { bubbles: true, cancelable: true, composed: true, view: window, clientX: box.x, clientY: box.y };
+    const press = (kind, type, buttons) => beside.dispatchEvent(new kind(type, { ...place, buttons }));
+    press(PointerEvent, 'pointerdown', 1);
+    press(MouseEvent, 'mousedown', 1);
+    given.focus({ preventScroll: true });
+    held.blur();
+    press(PointerEvent, 'pointerup', 0);
+    press(MouseEvent, 'mouseup', 0);
+    await new Promise(done => setTimeout(done, WAIT));
+  }
+  const changed = before.filter(([one, was]) => one.isConnected && fieldNow(one)[1] !== was[1]).map(([one, was]) => [was, fieldNow(one)]);
+  const typed = TYPED.map(([path, same]) => { const one = end(path); return one && sameOf(one) === same ? fieldNow(one) : null; });
+  return { changed, typed };
+}"#
+
+/// The question what the page made of the typed texts. `button` is the one that is about to be pressed, or nothing.
+priv fn leave_question(button: str, typed: Vec<Typed>) -> str {
+    let known = std.text.join(["[${quote(one.path)},${quote(one.same)}]" for one in typed], ",")
+    let script = quote(LEAVE_SCRIPT.replace("WAYS", WAYS).replace("TYPED", "[$known]").replace("LEAVES", if button == "" { "false" } else { "true" }).replace("WAIT", "$LEAVE_MS"))
+    if button == "" { "{\"function\":$script}" } else { "{\"function\":$script,\"element\":\"the element\",\"target\":${quote(button)}}" }
+}
+
+/// Whether the field still says what was typed. A page may put signs and spaces between, or complete it.
+priv fn was_kept(typed: str, now: str) -> bool {
+    let wanted = std.text.join(plain_words(typed), "")
+    if wanted == "" { typed.trim() == "" || now.trim() != "" } else { std.text.join(plain_words(now), "").contains(wanted) }
+}
+
+/// What the page did to a text, for the agent, or nothing. `field` is the name of the field, what it says
+/// now and whether that is a password, as `fieldNow` of `WAYS` tells it.
+priv fn change_told(typed: str, field: std.json.Value) -> str {
+    let (name, now) = (words_at(field, 0), words_at(field, 1))
+    if field.at_view(1) is .None || was_kept(typed, now) { return "" }
+    let secret = if field.at_view(2) is .Some(flag) { flag.as_bool() ?? true } else { true }
+    let called = quote(one_line(short_text(name, MAX_CHOICE_BYTES)))
+    if secret { return "$called does not hold what was typed" }
+    let shown = quote(one_line(short_text(typed, MAX_CHOICE_BYTES)))
+    if now.trim() == "" { "$called is empty now and lost $shown" } else { "$called says ${quote(one_line(short_text(now, MAX_CHOICE_BYTES)))} now and not $shown" }
+}
+
+/// All that the page changed, by the answer to `leave_question`, or nothing.
+priv fn changes_told(answer: std.json.Value, typed: Vec<Typed>) -> str {
+    let told: Vec<str> = []
+    if answer.get_view("typed") is .Some(list) {
+        for at in 0..std.num.min(list.len(), typed.len()) { if list.at_view(at) is .Some(field) { told.push(change_told(typed[at].text, field.to_owned())) } }
+    }
+    if answer.get_view("changed") is .Some(list) {
+        for at in 0..list.len() { if list.at_view(at) is .Some(pair) && pair.at_view(0) is .Some(was) && pair.at_view(1) is .Some(now) { told.push(change_told(words_at(was.to_owned(), 1), now.to_owned())) } }
+    }
+    let once: Vec<str> = []
+    for one in told { if one != "" && !once.contains(one) { once.push(one.clone()) } }
+    std.text.join(once, "; ")
+}
+
+/// Lets the page notice a text that was just typed, and keeps the text in mind. Answers what the page made
+/// of it when that is something else, or nothing.
+priv fn let_notice(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, target: str, text: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(NOTICED_SCRIPT.replace("WAYS", WAYS))},\"element\":\"the element\",\"target\":${quote(target)}}")?
+    let answer = if said is .Some(message) { result_in(text_of(message)) ?? std.json.Value.Null } else { std.json.Value.Null }
+    let .Some(field) = answer.get_view("field") else { return "" }
+    let typed = Typed { path: text_at(answer, "path"), same: text_at(answer, "same"), text: text.clone() }
+    sitting.typed.retain({ one => one.path != typed.path })
+    let changed = change_told(text, field.to_owned())
+    // What was told once is not told again.
+    if changed == "" && !is_tree_ref(target) && sitting.typed.len() < MOST_TYPED { sitting.typed.push(typed) }
+    changed
+}
+
+/// Asks what the page made of the typed texts, and first leaves the field when a button is given. What the
+/// page changed is told once.
+priv fn find_changes(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, button: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let typed = sitting.typed.clone()
+    let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", leave_question(button, typed))?
+    let answer = if said is .Some(message) { result_in(text_of(message)) ?? std.json.Value.Null } else { std.json.Value.Null }
+    let told = changes_told(answer, typed)
+    if told != "" { sitting.typed = [] }
+    told
+}

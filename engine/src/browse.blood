@@ -67,6 +67,7 @@ priv struct Sitting {
     /// The ref of the last thing that was clicked or typed into. The page can have moved the keys from it
     /// to a field that it opened, and that is where the next key belongs.
     touched: str = ""
+    typed: Vec<Typed> = []
     /// How many tabs there were after the last step, or 0 when nobody knows.
     tabs: u64 = 0
 }
@@ -589,10 +590,18 @@ priv fn await_yes(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
 
 /// Stops a step that pays, deletes, signs in or sends, until a person has seen what goes out and said
 /// yes. Answers what the agent hears instead, or none when the step may go on. The agent's step has
-/// begun before, and is still on afterwards.
-priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, question: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
+/// begun before, and is still on afterwards. `button` is what a click presses: the field before it is left
+/// first, for the page can still change it then, and the person has to see what goes out.
+priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, question: str, button: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
-    let .Some(sending) = read_sending(client, mut child, mut sitting, request, question)? else { return .Some("Nothing was done: the desk could not read what this step sends, or it is too long to show to a person. Take a new snapshot, and click the button itself instead of pressing a key.") }
+    let unread = "Nothing was done: the desk could not read what this step sends, or it is too long to show to a person. Take a new snapshot, and click the button itself instead of pressing a key."
+    let .Some(sending) = read_sending(client, mut child, mut sitting, request, question)? else { return .Some(unread) }
+    if button != "" && (needs_person(sending) || sending.submits && !sitting.typed.is_empty()) {
+        let changed = find_changes(client, mut child, mut sitting, button)?
+        if changed != "" { return .Some("Nothing was sent: the page changed what was typed: $changed. Fill it in another way, such as by a click in its calendar or list. If it is right as it is now, do this step again.") }
+        let .Some(left) = read_sending(client, mut child, mut sitting, request, question)? else { return .Some(unread) }
+        sending = left
+    }
     let whole = if request.get_view("params") is .Some(params) { !is_named(text_at(params, "name"), MIXED_TOOLS) } else { true }
     if !whole && (sending.goes_out() || needs_person(sending)) { return .Some("Nothing was done: a part of this step sends something, and that goes by itself. Do the rest first, then this one with browser_click or browser_select_option.") }
     if !needs_person(sending) { return .None }
@@ -734,7 +743,7 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     }
     // Each question is about the very element that the step takes.
     for question in sending_questions(tool, aimed) {
-        if hold_sending(client, mut child, mut sitting, request, question, bot, windows, asks)? is .Some(why) { return .Refused { why } }
+        if hold_sending(client, mut child, mut sitting, request, question, if tool == "browser_click" { text_at(aimed, "target") } else { "" }, bot, windows, asks)? is .Some(why) { return .Refused { why } }
     }
     if tool == "browser_evaluate" { sitting.scripted = true }
     if is_named(tool, MOVING_TOOLS) {
@@ -749,6 +758,12 @@ priv fn carry_out(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
             continue
         }
         sitting.veil = veil_of(vault, std.sys.Clock.now())
+        // Another page, or a key of the agent such as Enter, ends what was typed here.
+        if is_named(tool, OPENING_TOOLS) || tool == "browser_press_key" && text_at(arguments, "key") != "Tab" { sitting.typed = [] }
+        if tool == "browser_type" && !went_wrong(answer) && !text_of(answer).starts_with(DIALOG_WORDS) && !flag_at(arguments, "submit") && !flag_at(arguments, "slowly") {
+            let changed = let_notice(client, mut child, mut sitting, text_at(aimed, "target"), text_at(arguments, "text"))?
+            if changed != "" { return own_answer(key, "${text_of(answer)}\n### The page changed what was typed\n$changed") }
+        }
         return if filter == "" { .Answer { message: answer } } else { own_answer(key, requests_with(sitting.veil, text_of(answer), filter)) }
     }
     fail std.sys.io(.Denied, "the desk")
@@ -816,6 +831,7 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
     if held {
         sitting.touched = ""
         sitting.tabs = 0
+        sitting.typed = []
     }
     let done: Result<Option<str>, std.sys.IoError> = try do_step(client, mut child, mut sitting, request, tool, arguments, bot, windows, asks, vault)
     end_step(windows, sitting.window)

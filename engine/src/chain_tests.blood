@@ -149,7 +149,7 @@ test "a choice in a field with suggestions types it and clicks what is offered" 
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let aim = "{\"paths\":[\"#b0\"],\"kinds\":[\"field\"]}"
         let offer = named(1).replace("#b0", "#o0").replace("BUTTON b0", "LI o0")
-        let pages = [named(1), aim.clone(), aim.clone(), offer, "{\"paths\":[\"#o0\"]}", button_words("Sydney", "[]").replace("\"submits\":true", "\"submits\":false"), page_words(200, 9000, "[]")]
+        let pages = [named(1), aim.clone(), aim.clone(), noticed("Send"), offer, "{\"paths\":[\"#o0\"]}", button_words("Sydney", "[]").replace("\"submits\":true", "\"submits\":false"), page_words(200, 9000, "[]")]
         let said = agent_hears(chain("{\"do\":\"choose\",\"on\":\"Send\",\"text\":\"Send\"}", ""), pages.to_vec(), [])?
         assert said.contains("clicked #o0")
     }
