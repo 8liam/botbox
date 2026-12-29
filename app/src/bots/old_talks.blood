@@ -59,9 +59,23 @@ pub fn day_words(at: i64, now: i64, ahead: i64) -> str {
     let days = std.i64.div_floor(now + shift, DAY_NS) - day
     if days <= 0 { return "Today" }
     if days == 1 { return "Yesterday" }
-    let date = std.time.format_rfc3339(std.time.Timestamp { ns: at + shift })
+    date_words(at + shift)
+}
+
+/// As in 29 December.
+priv fn date_words(at: i64) -> str {
+    let date = std.time.format_rfc3339(std.time.Timestamp { ns: at })
     // As in 2026-12-29.
     let month: Option<u64> = try std.text.parse_u64(date[5..7])
     let number: Option<u64> = try std.text.parse_u64(date[8..DAY_LETTERS])
     "${number ?? 0} ${MONTHS[(month ?? 1) - 1]}"
+}
+
+/// A time on the clock of the wall, with its day when that is another one than today.
+pub fn when_words(at: i64, now: i64, ahead: i64) -> str {
+    let shift = ahead * 1_000_000_000
+    let day = std.i64.div_floor(at + shift, DAY_NS)
+    let minutes = (at + shift - day * DAY_NS) / 60_000_000_000
+    let clock = "at ${minutes / 60}:${minutes % 60 / 10}${minutes % 10}"
+    if day == std.i64.div_floor(now + shift, DAY_NS) { clock } else { "on ${date_words(at + shift)} $clock" }
 }

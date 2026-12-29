@@ -87,8 +87,9 @@ enum Msg {
     Skip { bot: str, browser: str }
     /// On the card of this bot with this ID.
     OnCard { bot: str, card: str, does: OnCard }
-    /// Deletes a password of the open bot, by its name.
-    DropSecret { name: str }
+    /// Asks whether to delete a password of the open bot, by its name.
+    AskDropSecret { name: str }
+    DropSecret
     TakeOver
     GiveBack
     Hand { moves: Vec<str> }
@@ -172,6 +173,8 @@ struct App {
     unfolded: Vec<str> = []
     deleting: bool = false
     clearing: bool = false
+    /// The name of the password that the person is asked about before it is deleted.
+    dropping: Option<str> = .None
     /// The person wants the mouse of the browser on the screen.
     control: bool = false
     /// The name of the browser that was on the screen when the person took its mouse. It stays that one.
@@ -393,6 +396,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
         // A question was about the one that is gone.
         app.deleting = false
         app.clearing = false
+        app.dropping = .None
     }
     app.give_back()
     app.open_first()
@@ -573,7 +577,8 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.orders.push(.Answer { id: bot.clone(), browser: browser.clone(), step: step.clone(), yes })
         }
         .OnCard { bot, card, does } => app.hear_card(bot, card, does)
-        .DropSecret(name) => app.orders.push(.DropSecret { id: app.open.clone(), name: name.clone() })
+        .AskDropSecret(name) => app.dropping = .Some(name.clone())
+        .DropSecret => if app.dropping.take() is .Some(name) { app.orders.push(.DropSecret { id: app.open.clone(), name }) }
         .Skip { bot, browser } => app.orders.push(.Skip { id: bot.clone(), browser: browser.clone() })
         .TakeOver => {
             app.driven = if app.browser() is .Some(browser) { browser.name.clone() } else { "" }
@@ -609,7 +614,8 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .CloseDialog => {
             app.deleting = false
             app.clearing = false
-            if app.old == "" { app.focus = .Some(box_id()) }
+            app.dropping = .None
+            if app.old == "" && app.page == .Talk { app.focus = .Some(box_id()) }
         }
         .CloseToast => app.toast = .None
         .OpenSettings => app.wants_settings = true

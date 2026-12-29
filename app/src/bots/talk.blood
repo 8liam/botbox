@@ -168,6 +168,7 @@ priv fn about_deed(tool: str, about: str) -> str {
     // The text of a file is long, and its name says more.
     if tool.ends_with("_file") { return first_line(text_at(value, "path")) }
     if text_at(value, "regex") != "" { return words_of_pattern(text_at(value, "regex")) }
+    if tool == "browser_ask_secret" { return asked_for(text_at(value, "what"), first_line(text_at(value, "site"))) }
     if value.get_view("urls") is .Some(urls) && urls.at_view(0) is .Some(first) {
         let address = first_line(first.as_str() ?? "")
         return if urls.len() > 1 { "$address and ${urls.len() - 1} more" } else { address }
@@ -175,6 +176,17 @@ priv fn about_deed(tool: str, about: str) -> str {
     if value.get_view("steps") is .Some(steps) { return about_steps(steps, text_at(value, "about")) }
     for key in TELLING { if text_at(value, key) != "" { return first_line(text_at(value, key)) } }
     ""
+}
+
+/// What a card asks for, in words that follow "Asked you for".
+fn asked_for(what: str, site: str) -> str {
+    match what {
+        "login" => "a user name and a password"
+        "username" => "a user name"
+        "site" => "access to $site"
+        "password" | "code" | "token" => "a $what"
+        _ => "a password or a code"
+    }
 }
 
 /// What several steps are about: the first address or words in them. A ref says nothing to a person.

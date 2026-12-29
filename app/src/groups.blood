@@ -185,7 +185,7 @@ fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
             let part = app.seen.parts[index]
             if part.by != "" && part.by != speaker { rows.push(.Head { bot: part.by.clone(), name: part.name.clone() }) }
             speaker = part.by.clone()
-            rows.push(.Said { part: part.clone(), index, again: app.words_again(index) })
+            rows.push(.Said { part: app.in_own_time(part), index, again: app.words_again(index) })
         }
     }
     if app.old != "" { return rows }

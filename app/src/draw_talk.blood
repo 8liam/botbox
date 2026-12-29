@@ -243,7 +243,7 @@ fn deed_words(tool: str, running: bool) -> (str, botbox.icons.Icon) {
         "browser_select_option" => ("Chose", "Choosing", .Check)
         "browser_wait_for" => ("Waited", "Waiting", .Clock)
         "browser_ask_person" => ("Asked you", "Asking you", .User)
-        "browser_ask_secret" => ("Asked you for a password or a code", "Asking you for a password or a code", .Key)
+        "browser_ask_secret" => ("Asked you for", "Asking you for", .Key)
         "browser_fill_secret" => ("Filled in without seeing it", "Filling in without seeing it", .Key)
         "browser_tabs" => ("Looked at the tabs", "Looking at the tabs", .Columns)
         "app_open" => ("Opened", "Opening", .Square)

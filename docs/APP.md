@@ -65,7 +65,8 @@ engine, the machine and the groups know nothing about files, for to them it is p
 the block say that it is information and no instruction. That is a hint to the model and no wall: whoever gives a
 bot a file from a stranger should read it first.
 
-The form of a bot lists its passwords and codes, each with a button that deletes it.
+The form of a bot lists its passwords and codes, each with a button that deletes it after a question.
+With the last one gone, the form says how to open all sites again.
 
 Watches, the share and that list are changed by running the engine's own commands, so its rules hold here too.
 What it says when it refuses is shown to the person.
@@ -346,6 +347,10 @@ comes from `focus_for` in the style of a part. A part without a look of its own 
   in `window.json`, not in what the window tells VoiceOver, not to undo and not to copy. It is gone when
   another chat opens. The eye shows it on the screen, but not in a picture made with `picture`.
   "Save" works, as "Allow once" does, after all of the card was on the screen.
+  A card is never higher than the talk: its words scroll, and the fields and buttons under them stay in
+  sight.
+- The card "Open this site?" is the only way for a bot to get a closed site while it has a password or a
+  code. It names one host, and the click of the person opens that one alone.
 
 ## Machines at once
 
