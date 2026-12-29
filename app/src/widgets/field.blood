@@ -37,6 +37,18 @@ priv fn field_frame<Msg>(
     }
 }
 
+/// A field for something secret, with an eye behind it that shows the letters. `name` is for VoiceOver.
+@inline
+pub fn hidden_field<Msg>(mut v: ui.View<Msg>, kit: Kit, key: str, field: botbox.input.Field, name: str, eye: str, move look: Msg, send: |move botbox.input.Heard| -> Msg) {
+    v.row(key, ui.Box { h: .Fixed(FIELD_HEIGHT), gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
+        v.col("part", ui.Box { w: .Fill }) { mut v => text_field(mut v, kit, "field", field, name, .None, |move heard| send(move heard)) }
+        icon_button(mut v, kit, "eye", IconButton { icon: .Eye, on: !field.is_dotted() }, eye, move look)
+    }
+}
+
+/// An empty field for [[hidden_field]].
+pub fn hidden_line() -> botbox.input.Field needs { botbox.input.Glyphs } { botbox.input.Field.hidden(ONE_LINE) }
+
 /// A field for [[text_field]] and [[labelled_field]] that holds `text`.
 pub fn one_line(text: str) -> botbox.input.Field needs { botbox.input.Glyphs } { botbox.input.Field.new(text, ONE_LINE) }
 

@@ -138,7 +138,7 @@ fn model_name(model: str) -> str {
     "Claude $family ${std.text.join(words[2..].to_vec(), ".")}"
 }
 
-priv fn capital(word: str) -> str {
+fn capital(word: str) -> str {
     if word == "" { return "" }
     let name = std.text.ascii_upper_str(word[..1].clone())
     name.push(word[1..])
@@ -186,6 +186,7 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
         }
         .Unsent(_) => draw_person(laid.pages[0], if app.group() is .Some(_) { GROUP_QUEUED } else { QUEUED }, kit, mut v)
         .Step { bot, browser, step } => draw_step(app, bot, browser, step, laid, width, mut v)
+        .Secret { bot, card, .. } => draw_card(app, bot, card, laid, width, mut v)
         .Doing { phase, since, ahead, name, .. } => draw_doing(app, phase, since, ahead, name, laid.pages[0], width, mut v)
         .Head { bot, name } => draw_head(app, bot, name, mut v)
         .Earlier => v.row("earlier", ui.Box { h: .Hug, justify: .Center }) { mut v =>
@@ -240,6 +241,8 @@ fn deed_words(tool: str, running: bool) -> (str, botbox.icons.Icon) {
         "browser_select_option" => ("Chose", "Choosing", .Check)
         "browser_wait_for" => ("Waited", "Waiting", .Clock)
         "browser_ask_person" => ("Asked you", "Asking you", .User)
+        "browser_ask_secret" => ("Asked you for a password or a code", "Asking you for a password or a code", .Key)
+        "browser_fill_secret" => ("Filled in without seeing it", "Filling in without seeing it", .Key)
         "browser_tabs" => ("Looked at the tabs", "Looking at the tabs", .Columns)
         "shell" => ("Ran", "Running", .Terminal)
         "read_file" => ("Read", "Reading", .FileText)
@@ -372,6 +375,21 @@ fn doing_words(phase: botbox.bots.Phase, name: str) -> str {
     }
 }
 
+/// The box with the name and the content of each field, from the pages of `pages_with`.
+fn draw_fields(kit: botbox.widgets.Kit, pages: Vec<botbox.prose.Page>, count: u64, inner: f32, mut v: ui.View<Msg>) {
+    let ground = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(kit.colors().code), pad: ui.Insets.all(ANSWER_PAD) })
+    v.col("fields", ui.Box { style: ground, h: .Hug }) { mut v =>
+        for at in 0..count {
+            v.row_ix(at, ui.Box { h: .Fixed(field_height(pages, at)) }) { mut v =>
+                v.col("name", ui.Box { w: .Fixed(FIELD_NAME), h: .Hug }) { mut v =>
+                    botbox.prose.draw(mut v, kit, "text", pages[2 * at + 1], FIELD_NAME - FIELD_GAP, botbox.prose.Seen {}) { move tap => .Tap { tap } }
+                }
+                botbox.prose.draw(mut v, kit, "value", pages[2 * at + 2], inner - FIELD_NAME - 2.0 * ANSWER_PAD, botbox.prose.Seen {}) { move tap => .Tap { tap } }
+            }
+        }
+    }
+}
+
 /// The exact content of a step, and the two answers under all of it.
 priv fn draw_step(app: App, bot: str, browser: str, step: botbox.bots.Step, laid: Laid, width: f32, mut v: ui.View<Msg>) {
     let kit = app.kit
@@ -385,17 +403,7 @@ priv fn draw_step(app: App, bot: str, browser: str, step: botbox.bots.Step, laid
             botbox.widgets.line(mut v, kit, "title", "Allow this step?", botbox.widgets.Line { weight: .Semibold, color: colors.ink })
         }
         botbox.prose.draw(mut v, kit, "what", laid.pages[0], inner, botbox.prose.Seen {}) { move tap => .Tap { tap } }
-        let ground = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(colors.code), pad: ui.Insets.all(ANSWER_PAD) })
-        v.col("fields", ui.Box { style: ground, h: .Hug }) { mut v =>
-            for at in 0..shown_fields(step).len() {
-                v.row_ix(at, ui.Box { h: .Fixed(field_height(laid.pages, at)) }) { mut v =>
-                    v.col("name", ui.Box { w: .Fixed(FIELD_NAME), h: .Hug }) { mut v =>
-                        botbox.prose.draw(mut v, kit, "text", laid.pages[2 * at + 1], FIELD_NAME - FIELD_GAP, botbox.prose.Seen {}) { move tap => .Tap { tap } }
-                    }
-                    botbox.prose.draw(mut v, kit, "value", laid.pages[2 * at + 2], inner - FIELD_NAME - 2.0 * ANSWER_PAD, botbox.prose.Seen {}) { move tap => .Tap { tap } }
-                }
-            }
-        }
+        draw_fields(kit, laid.pages, shown_fields(step).len(), inner, mut v)
         if step.hidden > 0 {
             v.row("hidden", ui.Box { h: .Fixed(NOTE_ROW), align: .Center }) { mut v =>
                 botbox.widgets.line(mut v, kit, "words", "Fields that the page sends and does not show: ${step.hidden}", botbox.widgets.Line { text: .Small, color: colors.warning, max_w: inner })

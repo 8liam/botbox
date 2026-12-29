@@ -41,6 +41,10 @@ pub struct Field {
     priv blink: ui.FieldBlink = ui.FieldBlink {}
     /// Where the input is in its window.
     priv origin: ui.Rect = ui.Rect.zero()
+    /// For a password: its text is not copied, not kept for undo and not told to a screen reader.
+    priv secret: bool = false
+    /// The letters of a secret show as dots now.
+    priv dotted: bool = false
 }
 
 /// An input that holds `text`, with the caret behind it.
@@ -54,6 +58,23 @@ pub fn Field.new(text: str, shape: Shape) -> Field needs { Glyphs } {
     reveal(mut field)
     settle(mut field)
     field
+}
+
+/// An empty input for a password or a code. Its letters show as dots until `show_letters`.
+pub fn Field.hidden(shape: Shape) -> Field needs { Glyphs } { Field { secret: true, dotted: true, ..Field.new("", shape) } }
+
+/// Shows the letters of a hidden input, or dots again.
+pub fn Field.show_letters(mut field: Field, shown: bool) needs { Glyphs } {
+    if !field.secret { return }
+    field.dotted = !shown
+    if field.dotted { provide { Glyphs.Dots } { measure_again(mut field) } } else { measure_again(mut field) }
+}
+
+pub fn Field.is_dotted(field: Field) -> bool { field.dotted }
+
+priv fn measure_again(mut field: Field) needs { Glyphs } {
+    field.rows = Rows.new(field.content.text, field.shape.width, field.shape.zoom)
+    after_caret(mut field)
 }
 
 pub fn Field.text(field: Field) -> view str { field.content.text }
@@ -146,6 +167,7 @@ priv fn act(mut field: Field, action: Action) -> Outcome needs { Glyphs, Clipboa
         .Move { motion, extend } => move_caret(mut field, motion, extend)
         .Delete { motion } => delete(mut field, motion)
         .BreakLine => {
+            if field.secret { return .Nothing }
             let change = insert_text(mut field.content, NEWLINE)
             edited(mut field, change)
         }
@@ -166,7 +188,9 @@ priv fn act(mut field: Field, action: Action) -> Outcome needs { Glyphs, Clipboa
             edited(mut field, change)
         }
         .Paste => {
-            let .Some(text) = Clipboard.read() else { return .NoText }
+            let .Some(found) = Clipboard.read() else { return .NoText }
+            // What is copied from elsewhere often ends in a line break, and no password does.
+            let text = if field.secret { without_end(plain_breaks(found)) } else { found }
             let change = insert_text(mut field.content, text)
             edited(mut field, change)
         }
@@ -181,9 +205,15 @@ priv fn act(mut field: Field, action: Action) -> Outcome needs { Glyphs, Clipboa
     }
 }
 
+priv fn without_end(text: str) -> str {
+    let end = text.len()
+    while end > 0 && text[..end].ends_with(NEWLINE) { end -= 1 }
+    text[..end].clone()
+}
+
 priv fn copy_selection(field: Field) -> bool needs { Clipboard } {
     let selection = field.content.selection
-    if selection.is_empty() { return false }
+    if selection.is_empty() || field.secret { return false }
     Clipboard.write(field.content.text[selection.start()..selection.end()].clone())
     true
 }

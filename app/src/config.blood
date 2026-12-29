@@ -103,6 +103,12 @@ const FORGOT_ROW: f32 = 20.0
 const STEP_PAD: f32 = 16.0
 const STEP_GAP: f32 = 12.0
 const STEP_FOOTER: f32 = 32.0
+/// A field of the card for a password, the row with the choice under it, and one with a host.
+const SECRET_ROW: f32 = 32.0
+const KEEP_ROW: f32 = 28.0
+const HOST_ROW: f32 = 24.0
+/// Beside the words of a secret in the list: its sign and the button.
+const SECRET_BUTTON: f32 = 80.0
 const FIELD_NAME: f32 = 150.0
 const FIELD_GAP: f32 = 12.0
 const FIELD_ROOM: f32 = 4.0
@@ -283,6 +289,10 @@ const JOB_HELP: str = "Its standing instructions. Only you can change them."
 const SITES_LABEL: str = "Sites"
 const SITES_HINT: str = "shop.example *.shop.example"
 const SITES_HELP: str = "What its browser may open. A * is every public site. Closing a site works at once."
+const SITES_HELP_SHORT: str = "What its browser may open. Not * while the bot has a password or a code. Closing a site works at once."
+const SECRETS: str = "Passwords and codes"
+const SECRETS_HELP: str = "The bot can put each into a page of its site and never sees it. What is kept lies in the Keychain of this Mac."
+const DROP_SECRET: str = "Delete this one"
 const ALL_SITES: str = "Every public site"
 const NO_SITES: str = "None"
 const MODEL_LABEL: str = "Model"
@@ -377,6 +387,14 @@ const SKIP: str = "Go on without me"
 const ASKS_HERE: str = "This site wants a person. Take over, answer it, then hand back."
 const DENY: str = "Deny"
 const ALLOW: str = "Allow once"
+/// The engine's word for a code that is good for one use.
+const CODE: str = "code"
+const HOSTS_WORDS: str = "Its browser asked for these a moment ago. Tick what the sign-in needs."
+const KEEP_CHOICES: [str; 2] = ["Use once", "Keep for this bot and this site"]
+const CODE_HELP: str = "A code is used once and never kept."
+const SHOW_LETTERS: str = "Show or hide the letters"
+const GIVE: str = "Save"
+const NO_SECRET: str = "Not now"
 const BUTTON_WORDS: str = "Button"
 /// Stands for a line break in words that belong on one line.
 const LINE_BREAK_SIGN: str = " [U+000A] "

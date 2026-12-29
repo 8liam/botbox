@@ -91,7 +91,7 @@ priv fn browsers_of(folder: str, viewer: str) -> Option<Vec<Browser>> needs { st
     browsers_in(list)
 }
 
-/// `act` is one of take, renew, give, skip, allow, refuse and hand.
+/// `act` is one of take, renew, give, skip, allow, refuse, hand, save_secret and no_secret.
 priv fn act_on(folder: str, viewer: str, act: str, browser: str, body: str) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Clock } {
     let .Some(page) = page_of(folder) else { return false }
     ask_page(page, viewer, "POST", "/$act/$browser", body).is_some()

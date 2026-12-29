@@ -62,6 +62,7 @@ priv fn heard_in(msg: Msg) -> Option<botbox.input.Heard> {
     match msg {
         .Text(heard) | .Name(heard) | .Job(heard) | .Sites(heard) | .Share(heard) | .WatchName(heard) | .WatchPage(heard) => .Some(heard.clone())
         .Find(event) => if event is .Typed(heard) { .Some(heard.clone()) } else { .None }
+        .OnCard { does, .. } => if does is .Typed { heard, .. } { .Some(heard.clone()) } else { .None }
         _ => .None
     }
 }
@@ -79,6 +80,7 @@ priv fn with_event(msg: Msg, event: botbox.input.Event) -> Msg {
         .WatchName(_) => .WatchName { heard }
         .WatchPage(_) => .WatchPage { heard }
         .Find(_) => .Find { event: .Typed(heard) }
+        .OnCard { bot, card, does } => if does is .Typed { at, .. } { .OnCard { bot: bot.clone(), card: card.clone(), does: .Typed { at, heard } } } else { msg.clone() }
         _ => msg.clone()
     }
 }
@@ -94,6 +96,8 @@ priv fn App.marked_in(app: App, msg: Msg) -> (bool, bool) {
         .WatchName(_) => marks_in(app.watch_name)
         .WatchPage(_) => marks_in(app.watch_page)
         .Find(_) => if app.finding is .Some(finding) { marks_in(finding.field) } else { (false, false) }
+        // Nothing is copied out of a password.
+        .OnCard { bot, card, does } => if does is .Typed { at, .. } && app.filling(step_key(bot, card)) is .Some(place) { (false, marks_in(app.fillings[place].fields[at]).1) } else { (false, false) }
         _ => (false, false)
     }
 }

@@ -136,6 +136,8 @@ priv const LOOK_FILE: str = "look.txt"
 /// In the folder of a bot, while its machine runs. Lima writes it.
 priv const MACHINE_PID_FILE: str = "t3os/.local/lima/t3os/ha.pid"
 priv const SITES_FILE: str = "sites.txt"
+/// Of the engine: the names of the passwords and codes that the bot can use, never a value.
+priv const SECRETS_FILE: str = "secrets.jsonl"
 priv const PLACES_FILE: str = "bot.txt"
 priv const TALK_FILE: str = "talk.jsonl"
 /// The bot's side of each group that it is in.

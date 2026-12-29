@@ -234,7 +234,7 @@ priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) ne
     let gone = is_there("$folder/$GONE_FILE")
     let open = if state is .Some(_) { browsers_of(folder, KEEPER_VIEWER) ?? [] } else { [] }
     let asks = false
-    for browser in open { asks = asks || browser.asked is .Some(_) || browser.step is .Some(_) || browser.busy }
+    for browser in open { asks = asks || browser.asks() || browser.busy }
     let due = !gone && (!names_in("$folder/$OUTBOX").is_empty() || has_due_routine(folder))
     let busy = state == .Some("busy")
     if busy || asks || due { one.quiet_since = now }

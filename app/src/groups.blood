@@ -33,7 +33,7 @@ fn App.is_on(app: App, turn: botbox.bots.Turn) -> bool {
 fn App.turns_on(app: App, group: botbox.bots.Group) -> Vec<botbox.bots.Turn> { [turn.clone() for turn in group.turns if app.is_on(turn)] }
 
 /// What the bot asks the person for in this turn.
-priv fn asking(bot: botbox.bots.Bot, turn: botbox.bots.Turn) -> Vec<botbox.bots.Browser> { [browser.clone() for browser in bot.browsers_in(turn) if browser.step is .Some(_) || browser.asked is .Some(_)] }
+priv fn asking(bot: botbox.bots.Bot, turn: botbox.bots.Turn) -> Vec<botbox.bots.Browser> { [browser.clone() for browser in bot.browsers_in(turn) if browser.asks()] }
 
 /// What the list says about a bot. Its last message has nothing to do with its work for a group.
 fn App.words_about_bot(app: App, bot: botbox.bots.Bot) -> str {
@@ -199,6 +199,7 @@ fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
         speaker = bot.id.clone()
         for browser in browsers {
             if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) }
+            if browser.secret is .Some(card) { rows.push(.Secret { bot: bot.id.clone(), browser: browser.name.clone(), card: card.clone() }) }
             if browser.asked is .Some(site) { rows.push(.Check { bot: bot.id.clone(), browser: browser.name.clone(), site: site.clone() }) }
         }
     }

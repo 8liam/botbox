@@ -54,6 +54,18 @@ test "a value for one time is used up and stays hidden" {
     }
 }
 
+test "a folder that was copied by hand has the names and no value" {
+    provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
+        std.sys.Fs.make_dir_all("/copy")?
+        write_note("/copy", SecretNote { site: "shop.example", kind: .Password, kept: true, given: 1 })?
+        let now = std.sys.Clock.now()
+        let vault = std.sync.Mutex.new(open_vault("/copy", "/nowhere", now)?)
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        assert value_of(vault, "shop.example/password", now) is .None
+        assert holds_secret("/copy")
+    }
+}
+
 test "a code is never kept, and ends" {
     provide { std.sys.MemFs, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.SystemStdio } {
         std.sys.Fs.make_dir_all("/bot")?
