@@ -206,7 +206,7 @@ fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
         let .Some(bot) = app.bot_named(turn.bot) else { continue }
         if app.is_on(turn) && !asking(bot, turn).is_empty() { continue }
         // Still at something else: its own talk, or another group.
-        let phase: botbox.bots.Phase = if turn.handed && !app.is_on(turn) { .Ready } else if turn.handed || bot.now.phase is .Ready | .Working { .Working } else if bot.now.phase == .Waiting { .Waiting } else { .Starting }
+        let phase: botbox.bots.Phase = if turn.handed && !app.is_on(turn) || !turn.handed && bot.now.phase == .Working { .Ready } else if turn.handed || bot.now.phase == .Ready { .Working } else if bot.now.phase == .Waiting { .Waiting } else { .Starting }
         rows.push(.Doing { phase, note: "", since: if phase == .Waiting { bot.now.since } else { 0 }, ahead: bot.now.ahead, name: botbox.bots.plain(bot.name) })
     }
     rows

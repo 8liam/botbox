@@ -497,6 +497,7 @@ priv fn stuck_in(home: Home) -> Vec<str> needs { std.sys.Fs, World } {
     for one in World.city().engines {
         for name in names_in("${home.bot(one.id)}/$OUTBOX") { stuck.push("${one.id} has not got $name") }
         if !one.waiting.is_empty() { stuck.push("${one.id} is at work") }
+        if is_unanswered(word_in("${home.bot(one.id)}/$TALK_FILE")) { stuck.push("${one.id} did not answer and nobody says so") }
     }
     for name in names_in("${home.group("g")}/$OUTBOX") { stuck.push("the group has not got $name") }
     if is_there("${home.bot("b3")}/$GONE_FILE") { stuck.push("b3 is not deleted") }

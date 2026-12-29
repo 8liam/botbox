@@ -156,10 +156,11 @@ A group is a talk of the person with 2 to 16 bots. The keeper runs it, so it goe
   person's list, or a part of the alphabet when there is no list. The others end their message with the name
   of the last one, and that one puts the answers together. When it began so late that all others were done,
   it does both in one turn. The notes for this are in `note_for` in `app/src/bots/group_turns.blood`. They are
-  a request to a model, and it can happen that two look at the same shop.
+  a request to a model, and it can happen that two look at the same shop, or that no joint answer comes. A
+  word to one bot in the middle leaves the shares of the others as they are.
 - A bot that another bot names comes in line, and starts when nobody is at work any more. After a message of
-  the person there are at most 8 turns, or one for each bot when there are more, then a line says so and the
-  group waits. A new message starts the count again.
+  the person there are at most 8 turns, or one for each bot and one for the joint answer when that is more,
+  then a line says so and the group waits. A new message starts the count again.
 - The answer `PASS` means that a bot has nothing to add. It is not shown and nobody gets it.
 - A turn that is lost with a restart, or whose machine does not start, leaves a line, and the next bot
   goes on. The bot gets the same lines again in its next turn.
@@ -173,6 +174,9 @@ A group is a talk of the person with 2 to 16 bots. The keeper runs it, so it goe
 - Two bots cannot get the same name. A deleted bot is in no group any more, and what it
   said stays. When a group is deleted or its chat cleared, each bot deletes its side of the old talk in
   `rooms/` as soon as its machine is off. What the agent programs keep of it goes when the bot is deleted.
+
+When the computer of a bot goes off before it answered a message of its own talk, the keeper writes a line
+there that says so, and the person can send the message again.
 
 The keeper writes the state down before it hands a turn over, and each turn and each message has a name
 that gets into the talk only once. So nothing is said twice when the keeper ends in between. A folder that
@@ -341,7 +345,7 @@ a second while a bot waits, else every 15 seconds:
 - When the Mac has begun to swap, no other machine starts for a minute.
 - When macOS does not say how much is free, the limit is 2.
 
-The others wait in line. Who waits longest comes first, and in a group the order of its bots counts. An idle
+A bot that is being made needs a place too, and the next free one is kept for it. The others wait in line. Who waits longest comes first, and in a group the order of its bots counts. An idle
 machine rests after 20 minutes, or after 5 seconds when another bot waits. One whose turn in a group is over
 does not wait these 5 seconds. The machine of a bot that is next in a group starts while the others still answer, if
 there is room.

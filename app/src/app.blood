@@ -308,13 +308,21 @@ priv fn App.is_spinning(app: App) -> bool {
 
 /// How long nothing changes by itself.
 fn App.quiet_ns(app: App) -> u64 {
-    let due = app.now_ns + if !app.in_sight { 60 * TICK_NS } else if app.is_spinning() { botbox.icons.SPIN_STEP_NS } else if app.is_counting() { TICK_NS } else { 60 * TICK_NS }
+    let due = app.now_ns + if !app.in_sight { 60 * TICK_NS } else if app.is_spinning() { botbox.icons.SPIN_STEP_NS } else if app.is_counting() || app.shows_wait() { TICK_NS } else { 60 * TICK_NS }
     // Then the helpers can look less often.
     if app.in_front && app.touched_ns + LEFT_ALONE_NS > app.now_ns { due = std.num.min(due, app.touched_ns + LEFT_ALONE_NS) }
     for one in app.looked { if one.whole_ns is .Some(since) && since + SETTLE_NS > app.now_ns { due = std.num.min(due, since + SETTLE_NS) } }
     if app.toast is .Some((_, since)) { due = std.num.min(due, since + TOAST_NS) }
     std.num.max(due, app.now_ns) - app.now_ns
 }
+
+/// Whether the open talk says how long a bot has waited for its machine.
+priv fn App.shows_wait(app: App) -> bool {
+    if app.page != .Talk || app.old != "" { return false }
+    if app.group() is .Some(group) { group.turns.any({ turn => app.waits(turn.bot) }) } else { app.waits(app.open) }
+}
+
+priv fn App.waits(app: App, id: str) -> bool { app.bot_named(id) is .Some(bot) && bot.now.phase == .Waiting }
 
 fn App.is_counting(app: App) -> bool { app.bot() is .Some(bot) && bot.now.phase is .Working | .Starting | .Making }
 

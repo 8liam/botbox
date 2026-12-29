@@ -126,7 +126,9 @@ priv fn sweep(home: Home) needs { std.sys.Fs } {
 }
 
 priv fn keep_turn(home: Home, mut kept: Vec<Kept>, mut room: Room) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
-    let making = make_bots(home) + tend_setup(home)
+    // Making a bot takes a machine too, and it waits for its place like the others.
+    let making = make_bots(home, room.looked > 0 && room.running < room.most)
+    let busy = making.machines + tend_setup(home)
     let now = std.sys.Clock.now()
     let known: Vec<Kept> = []
     for id in names_in("${home.folder}/$GROUPS_FOLDER") { if !is_there("${home.group(id)}/$GONE_FILE") { send_due(home.group(id)) } }
@@ -159,10 +161,12 @@ priv fn keep_turn(home: Home, mut kept: Vec<Kept>, mut room: Room) needs { std.s
         }
     }
     line_up(mut kept, mut facts, wanted.due)
-    let running = making + facts.filter({ one => one.awake }).len()
+    let running = busy + facts.filter({ one => one.awake }).len()
     let young = kept.filter({ one => one.born > 0 && now - one.born < YOUNG_NS }).len()
     room.look(running, young, facts.any({ one => !one.awake && (one.due || one.soon) }), now)
-    let moves = moves_for(facts, making, room.most)
+    room.running = running
+    // A place that something waits for is kept free.
+    let moves = moves_for(facts, busy + if making.waits { 1 } else { 0 }, room.most)
     let why = why_no_room(running, room.most)
     for at in 0..kept.len() {
         take_move(home, mut kept[at], moves[at], now)
@@ -202,6 +206,8 @@ priv fn look_at(home: Home, mut one: Kept, now: u64) -> (Facts, Vec<Browser>) ne
     if !locked && one.started == 0 { one.born = 0 }
     if locked { one.tidied = false } else if !one.tidied && one.started == 0 && one.leaving == 0 {
         one.tidied = true
+        let told: Result<(), std.sys.IoError> = try tell_lost(folder)
+        if told.is_err() { one.tidied = false }
         // An engine that was killed leaves its machine running, with nobody to look after it.
         if is_there("$folder/$MACHINE_PID_FILE") && run_script(REST_SCRIPT, [home.engine.clone(), folder.clone()]) { one.leaving = now }
     }
@@ -310,6 +316,35 @@ priv fn hand_message(folder: str, name: str) -> bool needs { std.sys.Fs, std.sys
     // The person said stop between the look and the order.
     if is_there(place) { std.sys.Fs.remove(place)? } else { stop_own(folder) }
     true
+}
+
+/// Says so in the talk when the engine ended before it answered the person. It must be off.
+priv fn tell_lost(folder: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let place = "$folder/$TALK_FILE"
+    let talk = tail_of(place, MOST_TALK_BYTES)
+    if !is_unanswered(talk) { return }
+    let file = std.sys.Fs.open(place, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    // The last line can be cut short. An empty one says nothing.
+    std.sys.Fs.write_all(file, "\n{\"at\":${quote(std.time.format_rfc3339(std.sys.Clock.wall()))},\"kind\":\"end\",\"why\":\"$WHY_BROKEN\",\"text\":${quote(LOST_ANSWER)}}\n")?
+}
+
+/// Whether a message of the person has no end after it. A bot works on one thing after the other, in the
+/// order of the lines, and a stop ends all of them.
+fn is_unanswered(talk: str) -> bool {
+    let open: Vec<bool> = []
+    for line in talk.lines() {
+        if !(line.contains("\"kind\":\"person\"") || line.contains("\"kind\":\"routine\"") || line.contains("\"kind\":\"end\"")) { continue }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+        let .Some(value) = parsed else { continue }
+        match text_at(value, "kind") {
+            "person" => open.push(true)
+            "routine" => open.push(false)
+            "end" => if text_at(value, "why") == WHY_STOPPED || text_at(value, "why") == WHY_BROKEN && text_at(value, "text") == LOST_ANSWER { open = [] } else { let _: Option<bool> = try open.remove(0) }
+            _ => {}
+        }
+    }
+    open.contains(true)
 }
 
 /// Whether the talk has this message from an earlier try.

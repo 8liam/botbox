@@ -19,6 +19,8 @@ struct Room {
     /// Machines that may run.
     most: u64 = 1
     swapped: u64 = 0
+    /// Machines that ran at the last look.
+    running: u64 = 0
     /// Until then no further machine starts, because the Mac has begun to swap.
     strained_until: u64 = 0
 }

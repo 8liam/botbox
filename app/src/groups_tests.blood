@@ -218,7 +218,7 @@ test "a bot whose turn broke off is asked again by its name" {
         let app = open_group()
         let lost = botbox.bots.Part { at: 2, by: "two", name: "Two Lee", piece: .Ended { why: "lost", text: "Gone." } }
         let person = botbox.bots.Part { at: 3, piece: .Person { text: "@One hello" } }
-        app.seen.parts = [said(""), lost.clone(), said("one"), person.clone()]
+        app.seen.parts = [said(""), lost.clone(), said("one"), person]
         assert app.words_again(1) == "@Two Lee Try again."
         for text in ["@Two Lee Try again.", "Hello all"] {
             app.seen.parts[3].piece = .Person { text: text.clone() }

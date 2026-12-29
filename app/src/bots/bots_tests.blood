@@ -284,3 +284,12 @@ test "only an app that macOS can open again is offered anew" {
     home.own = "/somewhere/botbox-app"
     assert home.bundle() is .None
 }
+
+test "a message that no answer can come to any more is seen as one" {
+    let person = "{\"kind\":\"person\",\"text\":\"a \\\"kind\\\":\\\"end\\\"\"}\n"
+    let routine = "{\"kind\":\"routine\",\"name\":\"lamps\"}\n"
+    let end = "{\"kind\":\"end\",\"why\":\"done\"}\n"
+    let stop = "{\"kind\":\"end\",\"why\":\"stopped\"}\n"
+    for text in ["", end.clone(), "$person$end", "$person$person$stop", "$routine", "$person$routine$end", "$end$person$end"] { assert !is_unanswered(text) }
+    for text in [person, "$person$person$end", "$routine$person$end", "$person$end$person"] { assert is_unanswered(text) }
+}

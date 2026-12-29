@@ -1,8 +1,15 @@
 // Makes new bots: a copy of the prepared machine, with a name and a job.
 namespace botbox.bots
 
-/// Goes on with the bots in the making, one at a time. Returns how many machines that takes now.
-priv fn make_bots(home: Home) -> u64 needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } {
+/// What the making of bots needs now.
+struct Making {
+    machines: u64 = 0
+    /// One begins as soon as a machine more may run.
+    waits: bool = false
+}
+
+/// Goes on with the bots in the making, one at a time. `fits` says whether one more machine may run.
+priv fn make_bots(home: Home, fits: bool) -> Making needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } {
     for id in names_in("${home.folder}/$MAKING_FOLDER") {
         let place = home.making(id)
         // The window writes the name last. When the bot has it already, only messages can be left here.
@@ -11,20 +18,21 @@ priv fn make_bots(home: Home) -> u64 needs { std.sys.Fs, std.sys.Net, std.sys.Pr
             continue
         }
         if !is_there("$place/$STARTED_FILE") {
+            if !fits { return Making { waits: true } }
             begin_making(home, id)
-            return 1
+            return Making { machines: 1 }
         }
         match word_in("$place/$DONE_FILE") {
             "" => {
                 if !is_locked("$place/$MAKING_LOCK") && !is_young("$place/$STARTED_FILE") { make_again(home, id) }
-                return 1
+                return Making { machines: 1 }
             }
             "0" => end_making(home, id)
             // The window shows why, and the person decides.
             _ => {}
         }
     }
-    0
+    Making {}
 }
 
 /// Nobody makes this one any more: this Mac was off in between, or the keeper ended before it began. What

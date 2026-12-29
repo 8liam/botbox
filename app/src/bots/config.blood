@@ -118,6 +118,12 @@ priv const TURNS_USED: str = "The bots have used up their turns. Write again and
 /// What a bot reads below the lines that the person has stopped before it was done with them.
 priv const STOPPED_NOTE: str = "[The person pressed Stop here. Nothing above is to be done any more, unless the person asks for it again.]"
 priv const LEFT_GROUP: str = "Is not in this group any more."
+/// The engine takes 2 MB with everything around the words, and a sign can take six bytes there.
+priv const MOST_MESSAGE_BYTES: u64 = 300_000
+priv const MESSAGE_TOO_LONG: str = "This message is too long for a bot. Give it as a file."
+/// The engine's word for a run that did not come to its end.
+priv const WHY_BROKEN: str = "broken"
+priv const LOST_ANSWER: str = "Its computer was turned off before it answered."
 priv const LOST_TURN: str = "Its computer was turned off in the middle of its turn."
 priv const NO_START: str = "Its computer did not start."
 priv const REFUSED_TURN: str = "Its engine did not take the turn. It may be too old for groups."

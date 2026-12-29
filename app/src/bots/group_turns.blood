@@ -37,6 +37,8 @@ pub struct Turn {
     pub handed: bool = false
     /// It puts together what the others found.
     pub joins: bool = false
+    /// Who got the same message, in the order of the group. A later message does not change it.
+    pub asked: Vec<str> = []
     /// What the bot is told about those who work beside it. Settled together with the lines.
     pub note: str = ""
 }
@@ -56,6 +58,8 @@ pub struct Round {
     pub named: Vec<str> = []
     /// Whom the last message of the person is for, in the order of the group.
     pub asked: Vec<str> = []
+    /// Who puts the answers together when the last message with a share for several is done.
+    pub joiner: str = ""
     /// The turns that go on now, each of another bot.
     pub turns: Vec<Turn> = []
     /// How many lines each bot has been given.
@@ -123,8 +127,11 @@ fn Round.hear(mut round: Round, talk: Vec<GroupLine>, members: Vec<Member>) {
         if line.by == .Nobody { continue }
         let wanted = named_in(line.text, members)
         if line.by == .Person {
-            round.left = std.num.max(MOST_TURNS, members.len())
+            // One more than the bots, for the joint answer.
+            round.left = std.num.max(MOST_TURNS, members.len() + 1)
             if wanted.is_empty() { wanted = [member.id.clone() for member in members] }
+            // A word to one bot in the middle leaves the work of the others as it is.
+            if wanted.len() > 1 { round.joiner = wanted[wanted.len() - 1].clone() } else if round.is_over() { round.joiner = "" }
             round.asked = wanted.clone()
             // Whoever the person asks does not have to wait for the others.
             round.named.retain({ bot => !wanted.contains(bot) })
@@ -199,8 +206,8 @@ priv fn Round.begin_those(mut round: Round, bots: Vec<str>, after_others: bool, 
             continue
         }
         round.left -= 1
-        let joins = after_others && round.asked.len() > 1 && round.asked[round.asked.len() - 1] == bot
-        round.turns.push(Turn { bot: bot.clone(), name: member.name.clone(), id: "$stamp-$bot", room: round.room.clone(), joins })
+        let joins = after_others && round.joiner == bot
+        round.turns.push(Turn { bot: bot.clone(), name: member.name.clone(), id: "$stamp-$bot", room: round.room.clone(), joins, asked: if after_others { [] } else { round.asked.clone() } })
     }
     later
 }
@@ -211,7 +218,7 @@ priv fn Round.begin_those(mut round: Round, bots: Vec<str>, after_others: bool, 
 fn Round.note_for(round: Round, turn: Turn, members: Vec<Member>) -> str {
     if turn.joins { return JOIN_NOTE }
     let asked: Vec<Member> = []
-    for bot in round.asked { for member in members { if member.id == bot { asked.push(member.clone()) } } }
+    for bot in turn.asked { for member in members { if member.id == bot { asked.push(member.clone()) } } }
     let found = asked.find_index({ member => member.id == turn.bot })
     let .Some(at) = found else { return "" }
     if asked.len() < 2 { return "" }
@@ -315,15 +322,16 @@ fn round_text(round: Round) -> str {
     let named = std.text.join([quote(bot) for bot in round.named], ",")
     let asked = std.text.join([quote(bot) for bot in round.asked], ",")
     let turns = std.text.join([turn_text(turn) for turn in round.turns], ",")
-    "{\"room\":${quote(round.room)},\"seen\":${round.seen},\"left\":${round.left},\"queue\":[$queue],\"named\":[$named],\"asked\":[$asked],\"turns\":[$turns],\"read\":[$read]}\n"
+    "{\"room\":${quote(round.room)},\"seen\":${round.seen},\"left\":${round.left},\"queue\":[$queue],\"named\":[$named],\"asked\":[$asked],\"joiner\":${quote(round.joiner)},\"turns\":[$turns],\"read\":[$read]}\n"
 }
 
 priv fn turn_text(turn: Turn) -> str {
-    "{\"bot\":${quote(turn.bot)},\"name\":${quote(turn.name)},\"id\":${quote(turn.id)},\"room\":${quote(turn.room)},\"upto\":${turn.upto},\"handed\":${turn.handed},\"joins\":${turn.joins},\"note\":${quote(turn.note)}}"
+    let asked = std.text.join([quote(bot) for bot in turn.asked], ",")
+    "{\"bot\":${quote(turn.bot)},\"name\":${quote(turn.name)},\"id\":${quote(turn.id)},\"room\":${quote(turn.room)},\"upto\":${turn.upto},\"handed\":${turn.handed},\"joins\":${turn.joins},\"asked\":[$asked],\"note\":${quote(turn.note)}}"
 }
 
 priv fn turn_in(value: std.json.Value) -> Turn {
-    Turn { bot: text_at(value, "bot"), name: text_at(value, "name"), id: text_at(value, "id"), room: text_at(value, "room"), upto: number_at(value, "upto"), handed: flag_at(value, "handed"), joins: flag_at(value, "joins"), note: text_at(value, "note") }
+    Turn { bot: text_at(value, "bot"), name: text_at(value, "name"), id: text_at(value, "id"), room: text_at(value, "room"), upto: number_at(value, "upto"), handed: flag_at(value, "handed"), joins: flag_at(value, "joins"), asked: words_at(value, "asked"), note: text_at(value, "note") }
 }
 
 priv fn words_at(value: std.json.Value, key: str) -> Vec<str> {
@@ -337,7 +345,7 @@ fn round_in(text: str) -> Option<Round> {
     let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
     let .Some(value) = parsed else { return .None }
     let (.Some(_), .Some(read)) = (value.get_view("queue"), value.get_view("read")) else { return .None }
-    let round = Round { room: text_at(value, "room"), seen: number_at(value, "seen"), left: number_at(value, "left"), queue: words_at(value, "queue"), named: words_at(value, "named"), asked: words_at(value, "asked") }
+    let round = Round { room: text_at(value, "room"), seen: number_at(value, "seen"), left: number_at(value, "left"), queue: words_at(value, "queue"), named: words_at(value, "named"), asked: words_at(value, "asked"), joiner: text_at(value, "joiner") }
     for at in 0..read.len() {
         let .Some(one) = read.at_view(at) else { continue }
         let (.Some(bot), .Some(count)) = (one.at_view(0), one.at_view(1)) else { continue }

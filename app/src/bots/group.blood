@@ -79,7 +79,8 @@ priv fn tend_group(home: Home, id: str, stands: Vec<Stand>, mut wanted: Wanted) 
         return
     }
     let messages = names_in("$folder/$OUTBOX")
-    let clears = is_there("$folder/$CLEAR_FILE")
+    // A planned message can come between the click and this look. It gets its answer first.
+    let clears = is_there("$folder/$CLEAR_FILE") && round.is_over()
     let stops = clears || is_there("$folder/$STOP_FILE")
     if round.is_over() && messages.is_empty() && !stops { return }
     let members = members_of(home, folder, stands)
@@ -137,7 +138,7 @@ priv fn tend_group(home: Home, id: str, stands: Vec<Stand>, mut wanted: Wanted) 
         if is_there("$folder/$OUTBOX/$name") { std.sys.Fs.remove("$folder/$OUTBOX/$name")? }
     }
     let before = round.clone()
-    if round.begin(talk, members, "${std.sys.Clock.wall().ns / 1_000_000}") {
+    if round.begin(talk, members, "${std.sys.Clock.wall().ns / 1_000_000}-$id") {
         add_group_line(folder, mut talk, GroupLine { id: "$WHY_TURNS-${round.seen}", why: WHY_TURNS, text: TURNS_USED })?
     }
     if round != before { save_round(folder, round)? }
@@ -159,11 +160,12 @@ priv fn members_of(home: Home, folder: str, stands: Vec<Stand>) -> Vec<Member> n
 
 /// None while the turn goes on.
 priv fn how_it_ended(home: Home, turn: Turn, members: Vec<Member>, stands: Vec<Stand>) -> Option<TurnEnd> needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+    // First, so that the answer of a bot that was deleted just now is not lost.
+    if turn.upto > 0 && end_of_turn(tail_of(room_file(home, turn), MOST_TALK_BYTES), turn.id) is .Some(end) { return .Some(end.clone()) }
     if !members.any({ member => member.id == turn.bot }) {
         stop_turn(home, turn)
         return .Some(TurnEnd { why: WHY_LEFT, text: LEFT_GROUP })
     }
-    if turn.upto > 0 && end_of_turn(tail_of(room_file(home, turn), MOST_TALK_BYTES), turn.id) is .Some(end) { return .Some(end.clone()) }
     let known = stands.find({ one => one.id == turn.bot })
     if known is .Some(stand) { broken_off(turn, stand.facts, stand.note) } else { .None }
 }

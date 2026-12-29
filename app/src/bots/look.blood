@@ -459,6 +459,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .AtLogin(on) => start_at_login(home, on)?
             .Forget(id) => std.sys.Fs.remove_tree(home.making(id))?
             .Say { id, text } => {
+                if text.len() > MOST_MESSAGE_BYTES { fail Trouble { text: MESSAGE_TOO_LONG } }
                 let place = if is_there(home.making(id)) { home.making(id) } else { folder_of_talk(home, id) }
                 std.sys.Fs.make_dir_all("$place/$OUTBOX")?
                 std.sys.Fs.write_atomic("$place/$OUTBOX/${new_message_name()}", text)?
