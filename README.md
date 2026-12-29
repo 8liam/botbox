@@ -9,7 +9,8 @@ A bot runs on your own Claude or ChatGPT plan. Its browser, shell and files are 
 ## The app
 
 - A bot has a name, a character, a job, a model and a list of sites. Write to it as in any chat. Its browser is on the right, and you can take the mouse over at any time.
-- A step in the browser that sends, buys, deletes or signs in waits until you have seen its exact content and allowed it. A bot with a shell can go around this, so it is a brake and no wall.
+- A bot can install apps from Ubuntu and Flathub in its machine and use them, such as LibreOffice. They show in the same place at the right, and you take over in the same way.
+- A step in the browser or in an app that sends, buys, deletes or signs in waits until you have seen its exact content and allowed it. A bot with a shell can go around this, so it is a brake and no wall.
 - When a page wants a sign-in, the bot asks for your password on a card. Its model does not get it, and the bot can then open only a short list of sites.
 - A group is a chat with several bots, on Claude and GPT mixed as you like. They answer one after the other and read each other. `@Name` asks only one.
 - Chats stay until you clear them. An old chat can still be read and deleted at the right.

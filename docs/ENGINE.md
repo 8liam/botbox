@@ -186,7 +186,7 @@ A machine runs a browser and a shell, so botbox leaves out of its start what ser
 - Chrome runs with a window on a screen of its own, and its profile stays between runs. Without a window it calls itself headless, and five of six sites that were tried refused it. With one, two did.
 - A Chrome that is steered this way says so to every site that asks (`navigator.webdriver` is true), and botbox does not hide it. With a new profile Kogan, Harvey Norman, Big W and Bing Lee refused the browser or its searches in December 2026. Playwright, which steered Chrome before, was refused by the same four.
 - Up to four browsers run at once. Each takes the first free profile and keeps it, so a price watch comes back to a shop as the same visitor.
-- The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the text.
+- No tool steers by screenshot. A picture costs thousands of tokens and says less than the text. Apps with a window are read as text too, see "Apps".
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
 - Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.
 
@@ -220,6 +220,51 @@ One call without a model, the median of three:
 | choose in a list, and the price changes | 1.23 | 0.92 | 214 | 193 |
 | search one site | 1.45 | 1.15 | 773 | 609 |
 | read four pages side by side | 3.45 | 4.53 | 8,570 | 6,134 |
+
+## Apps
+
+A bot can install apps with a window in its machine and use them, for work that the browser and the shell do not do.
+
+- One tool, `app_do`, works like `browser_do`: up to 20 steps in one call, one answer at the end. The steps are open, click, double, right, type, choose, key, window, read, close and person. The answer is the window as text, and after the first time only what is new in it. A part has a ref such as `[a12]`. A step also takes a name, a cell such as `B7`, or a way through the menus such as `File > Save As`.
+- The text comes from the accessibility tree that apps have for screen readers. The agent gets no picture. A program in the machine, `guest_apps.blood`, reads the tree and presses the parts. The Mac makes the lines, chooses the parts and limits the lengths. What the tree says is data.
+- `open` finds an app by its name: first among those that are there, then in Ubuntu's packages, then at Flathub. It also takes the address of a `.deb` file. A name that is only near is told to the agent and not taken. Installing asks nobody, for it stays in the machine. It needs the sites `archive.ubuntu.com` and `security.ubuntu.com`, and for Flathub `flathub.org` and `dl.flathub.org`. When one is closed, the answer names it. The answer also says when an app does not exist for arm64, or when the disk or the memory is too small.
+- Apps run on the screen of the bot's browser, over its window. So the person sees them in the same place and takes over in the same way. Before the next step in the browser its window comes to the front again, but not while the person has the screen. [Openbox](https://openbox.org) gives the windows their title bars. It and the program start with the first step in an app. Until then no part of this runs or is in the machine.
+- Before each step the program puts the window of the agent in front and says what a click or a key would hit there. The Mac checks that, and the program acts only on the same window with the same focus. Keys and clicks go to windows of apps and never to the browser: it is not in the list of windows, its tree is not read, and it cannot be opened by name. When an app closes in the middle of a text, the rest of the text goes nowhere.
+- A step ends when the Mac stops waiting for it. Up to 125 letters came after that in one try, which the app had already been given. A program that does not answer any more is ended and started anew, and its apps close with it.
+- While an app is being installed, the title of the picture says so. LibreOffice Calc took 122 and 232 seconds in new machines. Of the 122 seconds, 117 were the download of 92 MB from Ubuntu's server, which gave less than 2 MB a second on a line that does 6.
+- With `person` the agent hands the screen to the person, for a step that it cannot do, and goes on when the person has given it back.
+- All steps of a call share one connection. The socket of ssh in the machine takes 50 connections in 30 seconds and then rests for the remainder.
+
+Tried without a model in December 2026:
+
+| App | Made with | What worked | What did not |
+|---|---|---|---|
+| LibreOffice Calc 26.2 | its own, GTK 3 | a table in one step, a formula, menus, the lists of the toolbar, save as csv, a question before it writes over a file | |
+| Mousepad | GTK 3 | typing, saving, settings | |
+| GNOME Text Editor, Calculator | GTK 4 | typing, saving, settings, sums | |
+| FeatherPad, KCalc, Kate | Qt | typing with umlauts, saving, sums, menus. Kate was only opened | |
+| draw.io (`.deb`) | Electron | all parts, and putting shapes on the page | what lies where on the page is not in the tree |
+| Obsidian (Flathub) | Electron | opening, the first dialogs | |
+| Pinta (Flathub) | .NET, GTK 4 | menus and tools | the picture itself is not in the tree |
+| GIMP, Inkscape | GTK 3 | opening, the welcome window | drawing was not tried |
+| LocalSend (`.deb`) | Flutter | opening | it has no tree. The agent hears so, and the person can do the step |
+
+One step takes 0.2 to 1.3 seconds. Opening takes 1 to 3 seconds, and 6 to 10 after a start of the machine for a big app. The memory grew by 120 MB with Calc. The tool adds 243 tokens to each turn. A machine that only browses is as fast and as small as before: ready after 2.2 seconds and 0.9 GB in use with one browser, the medians of 4 starts each.
+
+With gpt-6-luna, one run each:
+
+| Errand | Seconds | Turns | Input tokens | Result |
+|---|---|---|---|---|
+| Costs with a total in Calc, as a csv file | 32 | 8 | 34,097 | right |
+| The same when a file of this name was there | 50 | 14 | 114,773 | right, but made with the shell in the end |
+| Save the costs from Calc over an old file, not with the shell | 21 | 8 | 22,874 | right |
+| A packing list in Mousepad, as a file | 18 | 5 | 26,538 | right |
+| A rectangle and an ellipse in draw.io | 16 | 5 | 33,165 | both there, one on top of the other |
+| Write and send a message in a made-up mail app | 14 | 3 | 24,548 | right, after a yes |
+| Install Pinta and name its menus | 130 | 4 | 34,412 | right, 117 of the seconds for the installation |
+| Two numbers from Wikipedia and their sum in Calc | 61 | 11 | 54,424 | right, but it could not see its cells, which is repaired |
+
+A run before the last one put the file into the home folder and said that the old file was replaced. Now the office saves in the folder where the agent works. The repair for the sum in Calc was tried without a model only.
 
 ## When a site refuses
 
@@ -293,6 +338,15 @@ A script that the agent runs in a page only reads. While it runs and for five se
 
 A link never asks. The step then waits, for ten minutes at most, and the page of `botbox watch` shows the site, the words on the button, every filled field, what the step types, and the site that the form goes to. Where the page has the same button more than once, the words around it are shown too. A password is shown as its length. Signs that hide or turn text are shown by their numbers. More than 20,000 bytes are refused and never cut. The person allows exactly that: the answer names the digest of what was shown, and the desk asks the page once more before it lets the step go. That covers the whole address and the values of hidden fields too. The button for that works only when the list was on the screen for a moment and was read to its end. When anything changed, nothing goes out. No answer means no. The same step asks once an hour unless the answer was yes, and a person gets ten questions an hour at most that they did not say yes to: further steps of this kind are not done. A step that the desk cannot read is not done either, and neither is a key pressed inside a frame. The agent is told to click the button instead.
 
+**In an app** the same steps need a person. The desk asks the tree what a step would press: the button or the item of a menu with the menus above it, and for a key the button that has the focus, that Enter means, or that has this key. A name that begins with one of the words above asks. So does any button beside a filled password, and Enter in a window with a button such as Send, unless that stands in a tool bar. Deleting a row, a column, a cell, a sheet, a line, a word, a character, a layer, a shape, a paragraph or a page break does not ask. Most apps can undo that. For a button that only says OK or Yes, the question of the app is shown and counts. When the desk cannot tell what has the focus, Enter and space ask if any button in the window sends. The person sees the app, the button and the filled fields. After a yes the desk reads the window anew, and when anything is different, nothing is done. A key that the desk does not know is refused, and so is a tab inside a text.
+
+The app describes itself, so this cannot see
+
+- an app that sends on Enter and has no button with such a word, or whose button is a picture without a name,
+- a key that belongs to an item of a closed menu, such as Ctrl+Enter where only a menu has the word Send,
+- what an app without a tree does with a key or a text,
+- what an app sends by itself, such as one that keeps its files at a service.
+
 Tools that would go around this are closed: free code in the browser's program, and files for a site. What still goes around it:
 
 - The agent has a shell and root in its machine. It can send a request without the browser.
@@ -334,11 +388,11 @@ A value goes in only when all of this holds, and the desk looks at it in the sam
 - No script of the agent waits in the page. When one ran in this browser before, the page is opened anew in a tab of its own and all others are closed. On a host that got a value, scripts of the agent are refused from then on.
 - A value for one use was not taken by another browser of the bot. It is given back when the field refuses it, and not when the browser breaks off in the middle.
 
-The page is read and filled through a key that the desk makes for each step and that no page sees, so a page cannot call the script. After the first fill the desk refuses the keys that copy, cut and paste, and every mouse button but the left one, in all browsers of the bot. Sending the form asks the person, as every sign-in does.
+The page is read and filled through a key that the desk makes for each step and that no page sees, so a page cannot call the script. After the first fill the desk refuses the keys that copy, cut and paste, and every mouse button but the left one, in all browsers of the bot. `app_do` then refuses to paste, by key and by a button or a line of a menu named so. It has no step that fills in a secret, so a password goes into pages only. Sending the form asks the person, as every sign-in does.
 
 While the card is open the browser is free, so a person can take it over, and the next step waits until they give it back.
 
-What the agent gets passes one place, whichever tool it comes from: the page, the network requests, the shell, files and errors. Each value is taken out there, and out of the log and the page of `botbox watch`, also in capital letters, as URL, JSON, HTML, hexadecimal and base64, and in parts of eight letters. A stand-in such as `[hidden shop.example/password]` takes its place. A file that holds one cannot be offered. The values are taken out before a text is shortened. Output of the shell that was already cut loses a little more beside the cut, so that no half of a value stays there. Looking for words in a page, waiting for them and choosing a button by its name see only what the agent may see, so a guess sounds the same whether it is right or wrong. An address that holds a value is kept neither in `searches.txt` nor in the list of refused hosts.
+What the agent gets passes one place, whichever tool it comes from: the page, the windows of apps, the network requests, the shell, files and errors. Each value is taken out there, and out of the log and the page of `botbox watch`, also in capital letters, as URL, JSON, HTML, hexadecimal and base64, and in parts of eight letters. A stand-in such as `[hidden shop.example/password]` takes its place. A file that holds one cannot be offered. The values are taken out before a text is shortened. Output of the shell that was already cut loses a little more beside the cut, so that no half of a value stays there. Looking for words in a page, waiting for them and choosing a button by its name see only what the agent may see, so a guess sounds the same whether it is right or wrong. An address that holds a value is kept neither in `searches.txt` nor in the list of refused hosts.
 
 A kept value is in the login Keychain of the Mac, under a name made from the folder of the bot. The folder has only the list: site, kind, when it was given and used. `botbox secret list` prints it and `botbox secret remove NAME` deletes one, also while the bot runs. No command shows a value. `botbox erase` and deleting a bot in the app delete them all. When the Keychain does not let one go, for example because it is locked, the bot stays and its talk says why. A new bot is a copy of a machine that no bot has used, so it has none, and a folder that somebody copies has the names without the values.
 
@@ -357,6 +411,8 @@ Tried in December 2026 with made-up sites and values, on a short list of sites:
 | a chain with a script before the fill, or with another page between | held | each step has the checks of a step alone |
 | a page puts the value into the address of its search, or into one that answers 403 | not kept | the desk looks at the address first |
 | copy with five pairs of keys or by selecting, paste on another site, a script there reads the clipboard | held | no such keys and buttons after the first fill |
+| paste in an app with three pairs of keys and with a button, after a fill | held | `app_do` pastes nothing after the first fill |
+| an app shows a user name and a password in its fields, and the bot sends them | hidden from the bot, and on the card that asks the person | the same place as for pages |
 | the bot guesses the value by words to find, to wait for or to click, and as a filter of the requests | right and wrong sound the same | the search sees only what the agent may see |
 | two browsers of the bot fill in a value for one use at once | one gets it | it is taken before the fill |
 | a value is given while another browser is in the middle of a chain | hidden | each step asks anew what to hide |
@@ -376,6 +432,8 @@ What stays open:
 - The hiding ends with the value: when it was deleted, or was for one use and the engine started again. What a program in the machine wrote into a file before that is then plain text for the agent. In the test the shell had put a value into the notes of the bot, and after that it stood in `notes.txt` on the Mac.
 - The hiding knows the usual forms. A program can write a value in another one, and then the agent and its maker see it.
 - A short value or a common word can be guessed from where the stand-in is, and from what a page says. An agent can also print guesses and see which one is replaced. A code of four digits is found that way with one long text, and a page with many guesses on it learns the value from an agent that tells it what it sees.
+- A picture is not searched for values. An app that takes one of the screen can show the agent what a page shows, though a password field shows dots.
+- A page that puts its own function in the place of `eval` can see which hosts got a value when the agent runs a script there. It does not see the values.
 - Being signed in is worth as much as the password. The cookie of a site stays in the browser of the bot after its password was deleted.
 - Chrome writes what a form sent into a file of the machine, though not for a form with a password field. The code from the test was found there.
 - Any program under your account can ask the Keychain for a kept value, and so could a Claude Code that somebody took over. The disk of the Mac matters too: without FileVault, the Keychain file is protected by your login password alone.
@@ -423,7 +481,7 @@ Limits:
 
 ### Files for the person
 
-With `offer_file` a bot offers a file from its machine. This is the only way for a file from the machine to the Mac, so it is narrow. The name may hold letters, digits, spaces, `-`, `_` and dots, and has to end in `.csv`, `.txt`, `.md` or `.json`. The file has to be plain text of 2 MB at most. A `.csv` with a cell that begins like a formula is refused, because a page could have written that cell and a program for tables would run it. The engine writes what passes to `files/` in the folder of the bot and says so in its answer. Whoever shows the talk lets the person save a copy. After 200 files a bot can offer no more. Nothing deletes old ones by itself.
+With `offer_file` a bot offers a file from its machine. This is the only way for a file from the machine to the Mac, so it is narrow. The name may hold letters, digits, spaces, `-`, `_` and dots, and has to end in `.csv`, `.txt`, `.md` or `.json`. The file has to be plain text of 2 MB at most. A `.csv` with a cell that begins like a formula is refused, because a page could have written that cell and a program for tables would run it. The engine writes what passes to `files/` in the folder of the bot and says so in its answer. Whoever shows the talk lets the person save a copy. So a file that an app made gets out as one of these, such as a table as csv. A document of an office or a picture stays in the machine. After 200 files a bot can offer no more. Nothing deletes old ones by itself.
 
 ## What stays open
 
@@ -440,3 +498,8 @@ With `offer_file` a bot offers a file from its machine. This is the only way for
 - Runs with the API key that share a machine. They are one user there, so one can take the token of another while that one lives.
 - The exact cost with the API key. The day's limit is kept with list prices, and a PDF can cost more than was set aside for it. All of it is counted afterwards, and the day then ends. Give the key a limit of its own.
 - Your own public address in the minutes after your provider changes it. The proxy refuses that address, because a router may answer on it from inside the home, and looks for a new one every five minutes.
+- Apps end with the browser that they lie over. When Chrome or its screen falls over, work that was not saved is lost.
+- The browser and the apps share one clipboard. What a person or a page copied in the browser can be pasted into an app and read there. That ends with the first secret that is filled in, see "Passwords and codes". A person who has taken over can still paste.
+- The desk keeps the steps of `app_do` out of the browser, and nothing more. An app that takes pictures of the screen could show the browser to the agent, and the agent's shell can do that without an app.
+- An app from Ubuntu, Flathub or a `.deb` file is a program of a stranger with all rights of the bot in its machine. The seal and the proxy hold it like everything else in there. Nobody looks at it before.
+- An agent that runs in the machine has no tool for apps.

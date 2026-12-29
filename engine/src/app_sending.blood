@@ -1,0 +1,194 @@
+// What a step in an app would send, pay or delete for good, by the names that the app gives to its
+// buttons and menus. The person sees such a step first, as with a step on a page.
+namespace botbox
+
+/// One step in an app.
+priv struct AppDeed {
+    /// One of `APP_DEEDS`.
+    action: str
+    on: str = ""
+    text: str = ""
+}
+
+/// The part that a step is about, or the one that has the keys.
+priv struct Spot {
+    role: str
+    states: str
+    /// All names that the app has for it.
+    names: Vec<str>
+}
+
+/// In a window with such a button, Enter mostly sends. English, German, French, Spanish, Italian,
+/// Portuguese and Dutch.
+priv const SENDERS: str = "|send|post|publish|submit|reply|comment|send message|send now|senden|absenden|nachricht senden|antworten|envoyer|publier|répondre|enviar|publicar|responder|invia|pubblica|rispondi|versturen|verzenden|"
+/// Parts of an open file. Undo brings them back.
+priv const UNDOABLE: str = "|row|rows|column|columns|cell|cells|sheet|line|lines|word|character|layer|shape|paragraph|page break|"
+/// Keys that press what has the focus, or send.
+priv const PRESSING_KEYS: [str; 2] = [ENTER_NAME, SPACE_NAME]
+/// Fields with one line. A new line in the middle of a text leaves them.
+priv const LINE_ROLES: [str; 6] = ["text", "entry", "spin button", "editbar", "combo box", "date editor"]
+
+priv fn spot_in(answer: std.json.Value) -> Option<Spot> {
+    let .Some(on) = answer.get_view("on") else { return .None }
+    if on.get_view("r") is .None { return .None }
+    .Some(Spot { role: text_at(on, "r"), states: text_at(on, "s"), names: texts_at(on, "names") })
+}
+
+/// Whether the words name an act that a person has to see. What only changes an open file is none.
+priv fn is_app_act(name: str) -> bool {
+    if !begins_with_act(name) { return false }
+    let words = letters_of(name).split(" ")
+    !(words.len() > 1 && (words[0] == "delete" || words[0] == "erase") && UNDOABLE.contains("|${words[1]}|"))
+}
+
+/// Whether a key binding of a button, such as `s;;<Alt>s`, is this key, such as `alt+s`.
+priv fn is_bound(binding: str, key: str) -> bool {
+    for one in binding.split(";") { if one != "" && app_key(one.replace("<", "").replace(">", "+")) == .Some(key.clone()) { return true } }
+    false
+}
+
+/// The key that a step presses, or nothing. A text with a new line presses Enter, and one with a space
+/// can press a button.
+priv fn key_of_deed(deed: AppDeed) -> str {
+    if deed.action == "key" { return deed.text.clone() }
+    if deed.action != "type" { return "" }
+    if deed.text.contains("\n") { ENTER_NAME.clone() } else if deed.text.contains(" ") { SPACE_NAME.clone() } else { "" }
+}
+
+/// What takes a press and no text.
+priv fn Spot.is_pressed(spot: Spot) -> bool { spot.role.contains("button") && spot.role != "spin button" || spot.role.contains("menu") || spot.role == "link" || spot.role == "page tab" || is_named(spot.role, SWITCH_ROLES) }
+
+/// Why the keys of a step would go to another part than the one that the desk has looked at, or nothing.
+priv fn misplaced(answer: std.json.Value, deed: AppDeed) -> str {
+    let spot = spot_in(answer)
+    let letters = deed.action == "type" || deed.action == "key" && is_one_sign(deed.text)
+    if !letters { return "" }
+    if spot is .Some(on) && on.is_pressed() && (deed.action == "type" || on.role.contains("menu")) { return "the keys are at \"${app_words(if on.names.is_empty() { on.role.clone() } else { on.names[0].clone() }, MOST_APP_NAME)}\", which takes no text. Name the field in on, or click the item" }
+    if deed.action != "type" { return "" }
+    // In the table of an office Tab and Enter go to other cells only.
+    let stays = if spot is .Some(on) { on.role == "terminal" || on.role == "document spreadsheet" || on.role == "table" && on.states.contains("e") || on.role == "table cell" && on.names.any({ name => is_place(name) }) } else { false }
+    if deed.text.contains("\t") && !stays { return "a tab can lead to another part of the window. Use spaces, or type into each part in a step of its own" }
+    let one_line = if spot is .Some(on) { is_named(on.role, LINE_ROLES) && !on.states.contains("l") || on.role == "table cell" } else { false }
+    // Only Enter at the very end is safe: a space behind it can press what comes next.
+    let body = if deed.text.ends_with("\n") { deed.text[0..deed.text.len() - 1] } else { deed.text }
+    if one_line && !stays && body.contains("\n") { return "this field has one line. Type into each part in a step of its own" }
+    ""
+}
+
+/// The buttons that a key presses in this window: by its focus, by the button that Enter means, by the
+/// key of a button, and by a button that sends.
+priv fn pressed_by(answer: std.json.Value, spot: Option<Spot>, key: str) -> Vec<str> {
+    let names: Vec<str> = []
+    if key == "" { return names }
+    let enter = bare_key(key) == ENTER_NAME
+    let presses = is_named(bare_key(key), PRESSING_KEYS)
+    let role = if spot is .Some(on) { on.role.clone() } else { "" }
+    let on_button = if spot is .Some(on) { on.is_pressed() } else { false }
+    if presses && on_button && spot is .Some(on) { for name in on.names { names.push(name.clone()) } }
+    let .Some(buttons) = answer.get_view("buttons") else { return names }
+    for at in 0..buttons.len() {
+        let .Some(button) = buttons.at_view(at) else { continue }
+        let (.Some(called), .Some(states), .Some(binding)) = (button.at_view(0), button.at_view(1), button.at_view(2)) else { continue }
+        let name = (called.as_str() ?? "").clone()
+        let default = (states.as_str() ?? "").contains("d")
+        // Enter in a text mostly leaves the tools above it alone. With another key it can send a letter.
+        let in_bar = (states.as_str() ?? "").contains("t")
+        let sends = SENDERS.contains("|${letters_of(name)}|") && !(in_bar && (key == "enter" || letters_of(name) == "comment"))
+        // When the app does not say what has the keys, it can be any button.
+        let any = presses && spot is .None && is_app_act(name)
+        if enter && !on_button && (default || sends) && role != "table cell" || any || is_bound(binding.as_str() ?? "", key) { names.push(name) }
+    }
+    names
+}
+
+/// The start of a long text, and how much is left out of it.
+priv fn shown_field(text: str) -> str {
+    if text.len() <= MOST_APP_FIELD { return text.clone() }
+    let start = ""
+    for letter in text.chars() {
+        if start.len() >= MOST_APP_FIELD { break }
+        std.text.push_char(mut start, letter)
+    }
+    "$start ... (${text.len() - start.len()} more letters)"
+}
+
+/// What this step would send, from what the machine says about the window. None when it cannot be read,
+/// or is too long for a person.
+priv fn app_sending(answer: std.json.Value, deed: AppDeed, path: Vec<str>) -> Option<Sending> {
+    if answer.get_view("front") is .None { return .None }
+    let spot = spot_in(answer)
+    let key = key_of_deed(deed)
+    let names: Vec<str> = []
+    let presses = deed.action == "click" || deed.action == "double" || deed.action == "choose"
+    if presses && spot is .Some(on) {
+        for name in on.names { names.push(name.clone()) }
+        // Such as Send > Now.
+        if !path.is_empty() && !on.names.is_empty() { names.push("${path[path.len() - 1]} ${on.names[0]}") }
+    }
+    if deed.action == "choose" { names.push(deed.text.clone()) }
+    for name in pressed_by(answer, spot, key) { names.push(name.clone()) }
+    // In a list this deletes without the bin.
+    let in_text = if spot is .Some(on) { is_named(on.role, FIELD_ROLES) || on.role == "table cell" || on.states.contains("e") } else { false }
+    if key == "shift+delete" && !in_text { names.push("Delete for good") }
+    let act = if names.is_empty() { if key == "" { deed.action.clone() } else { key.clone() } } else { names[0].clone() }
+    if !path.is_empty() { act = "${std.text.join(path, " > ")} > $act" }
+    let fields: Vec<(str, str)> = []
+    let size = act.len()
+    let password = false
+    let whole = ""
+    if answer.get_view("fields") is .Some(list) {
+        for at in 0..list.len() {
+            let .Some(field) = list.at_view(at) else { continue }
+            let (.Some(name), .Some(text), .Some(role)) = (field.at_view(0), field.at_view(1), field.at_view(2)) else { continue }
+            let secret = (role.as_str() ?? "") == "password text"
+            let value = (text.as_str() ?? "").clone()
+            password = password || secret
+            let shown = (if (name.as_str() ?? "") == "" { "text" } else { name.as_str() ?? "" }, if secret { "a password of $value characters" } else { shown_field(value) })
+            whole.push("${quote(shown.0)}${quote(value)}")
+            size += shown.0.len() + shown.1.len()
+            fields.push(shown)
+        }
+    }
+    if deed.action == "type" && deed.text.trim() != "" {
+        size += deed.text.len()
+        fields.push(("typed now", deed.text.clone()))
+    }
+    let title = app_words(text_at(answer, "title"), MOST_APP_TEXT)
+    let said = [app_words(one, MOST_APP_TEXT) for one in texts_at(answer, "said")]
+    // A small window asks one thing. In a big one only the first words are about its button.
+    if said.len() > MOST_ABOUT { said = said[0..MOST_ABOUT / 2].to_vec() }
+    let about = "$title ${std.text.join(said, " ")}"
+    // The person has to see what an OK or a Yes is the answer to.
+    if names.any({ name => YES.contains("|${letters_of(name)}|") }) {
+        size += about.len()
+        let asked: Vec<(str, str)> = [("the app asks", about.trim().clone())]
+        for field in fields { asked.push(field.clone()) }
+        fields = asked
+    }
+    if size > MAX_SENDING_BYTES { return .None }
+    let app = app_words(text_at(answer, "app"), MOST_APP_NAME)
+    // A password that stands in a window goes out with any button but one that calls it off.
+    let calls_off = names.any({ name => CALLS_OFF.contains("|${letters_of(name)}|") })
+    let on_button = presses && (if spot is .Some(on) { on.role.contains("button") } else { false }) || !names.is_empty() && key != ""
+    .Some(Sending {
+        site: app.clone(), to: app, act, names: [name.clone() for name in names if !begins_with_act(name) || is_app_act(name)], fields, hidden: 0, link: false, submits: false, method: "script", password: password && on_button && !calls_off, search: false, writes: false, about, mark: hex(digest_of("$whole$about")),
+    })
+}
+
+/// A window with more texts than these is more than a question.
+priv const MOST_ABOUT: u64 = 8
+priv const CALLS_OFF: str = "|cancel|close|back|abbrechen|schließen|annuler|fermer|cancelar|cerrar|annulla|chiudi|fechar|annuleren|sluiten|show password|minimize|maximize|help|"
+
+/// How the way to paste is called. English, German, French, Spanish, Italian, Portuguese and Dutch.
+priv const PASTERS: str = "|paste|einfügen|coller|pegar|incolla|colar|plakken|"
+priv const NO_PASTE: str = "something secret was filled in, and from then on nothing is pasted. Type the text instead"
+
+/// Whether a key puts in what was copied somewhere else.
+priv fn is_paste_key(deed: AppDeed) -> bool {
+    let held = deed.text.split("+")
+    let key = bare_key(deed.text)
+    deed.action == "key" && (key == "v" && held.contains("ctrl") || key == "insert" && held.contains("shift"))
+}
+
+/// Whether a button or a line of a menu does it, such as "Paste Special".
+priv fn is_paste_part(name: str) -> bool { PASTERS.contains("|${letters_of(name).split(" ")[0]}|") }

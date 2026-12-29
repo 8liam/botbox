@@ -81,7 +81,7 @@ priv fn window_list(windows: std.sync.Mutex<Vec<Window>>, vault: std.sync.Mutex<
     for window in all_windows(windows) {
         let proposal = if window.proposal is .Some(shown) { "{\"id\":${quote(shown.id)},\"shown\":${shown.text}}" } else { "null" }
         let asked = if window.asked is .Some(site) { quote(site) } else { "null" }
-        list.push("{\"name\":${quote(window.name)},\"asked\":$asked,\"proposal\":$proposal,\"secret\":${card_text(vault, window.name)},\"busy\":${window.busy},\"used\":${window.used},\"watch\":${window.watch},\"mine\":${holds_window(windows, window.name, viewer, now)}}")
+        list.push("{\"name\":${quote(window.name)},\"asked\":$asked,\"proposal\":$proposal,\"secret\":${card_text(vault, window.name)},\"busy\":${window.busy},\"used\":${window.used},\"watch\":${window.watch},\"shows\":${quote(window.shows)},\"installs\":${quote(window.installs)},\"mine\":${holds_window(windows, window.name, viewer, now)}}")
     }
     "[${std.text.join(list, ",")}]"
 }
