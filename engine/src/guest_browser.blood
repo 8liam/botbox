@@ -83,8 +83,11 @@ pub fn browser_script() -> str {
     let server = "{\"type\":\"stdio\",\"command\":\"/usr/bin/nc\",\"args\":[\"-N\",\"127.0.0.1\",\"$GUEST_DESK_PORT\"]}"
     """
     set -eu
+    # A file that is right stays as it is, so a full disk does not stop a start. The dots keep the last line ends.
+    is_right() { [ "$$(sudo -n stat -c '%F %a %U' "$$2" 2>/dev/null)" = "regular file $$1 root" ] && [ "$$(sudo -n cat "$$2"; printf .)" = "$$text" ]; }
     # A run that is on already never sees half a file.
-    put() { n=$$(sudo -n mktemp /etc/$PROGRAM_NAME.XXXXXX); sudo -n tee "$$n" >/dev/null; sudo -n chmod "$$1" "$$n"; sudo -n mv -T "$$n" "$$2"; }
+    put() { text=$$(cat; printf .); if is_right "$$1" "$$2"; then return 0; fi; printf %s "$${text%.}" | write "$$1" "$$2"; }
+    write() { n=$$(sudo -n mktemp /etc/$PROGRAM_NAME.XXXXXX); sudo -n tee "$$n" >/dev/null; sudo -n chmod "$$1" "$$n"; sudo -n mv -T "$$n" "$$2"; }
     # Anything else in the folder of the rules, or a link in its place, would add rules of its own.
     odd=$$(sudo -n find $GUEST_CLAUDE_RULES -mindepth 1 ! '(' -type f '(' -name managed-settings.json -o -name CLAUDE.md ')' ')' 2>/dev/null || true)
     if [ -L $GUEST_CLAUDE_RULES ] || [ -n "$$odd" ]; then sudo -n rm -rf $GUEST_CLAUDE_RULES; fi

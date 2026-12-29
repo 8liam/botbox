@@ -126,6 +126,9 @@ pub const FIRST_BOOT_WAIT_SEC: u64 = 180
 /// A machine says its first word after about 4 seconds. Now and then one hangs before that, and then it
 /// never says any.
 pub const SILENCE_LIMIT_SEC: u64 = 20
+/// While it starts: how often it is asked, and how long one question may take.
+pub const BOOT_LOOK_NS: u64 = SECOND_NS / 20
+pub const ANSWER_LIMIT_NS: u64 = 3 * SECOND_NS
 /// What Lima gets on top of that for itself.
 pub const START_MARGIN_NS: u64 = 60 * SECOND_NS
 /// How long `down` waits for another botbox to end by itself.
@@ -140,12 +143,25 @@ pub const COPY_LIMIT_NS: u64 = 120 * SECOND_NS
 /// How long a machine that hangs may take to end once it was killed.
 pub const KILL_LIMIT_NS: u64 = 10 * SECOND_NS
 pub const QUICK_LIMIT_NS: u64 = 60 * SECOND_NS
-/// How long the tunnel gets to stand, and how long to wait before it is built again.
-pub const TUNNEL_LIMIT_NS: u64 = 20 * SECOND_NS
+/// How often the machine is asked whether it is there, and how many questions in a row it may miss.
+pub const PULSE_NS: u64 = 30 * SECOND_NS
+pub const MOST_MISSED: u64 = 3
+/// A machine that ended starts again this often in this time. The same holds for a part of botbox.
+pub const MOST_RETURNS: u64 = 4
+pub const RETURNS_SPAN_NS: u64 = 600 * SECOND_NS
 /// What one command in the machine may print. The rest is dropped.
 pub const MAX_OUTPUT_BYTES: u64 = 1_048_576
 /// The settings of the reviewed machine must hold these lines.
 pub const NEEDED_SETTINGS: [str; 4] = ["plain: true", "mounts: []", "  hostLoopback: false", "  forwardAgent: false"]
+/// With less room than this on its disk, the machine clears what it can get again.
+pub const LEAST_ROOM_KB: u64 = 300000
+/// The reviewed settings give the machine 6 GiB. It never gives back what it once used, so with these it
+/// grew to that size on a long day. The swap lies in the same memory, compressed.
+pub const REVIEWED_MEMORY: str = "\nmemory: 6GiB\n"
+pub const PINNED_MEMORY: str = "\nmemory: 3GiB\n"
+pub const GUEST_SWAP: str = "3G"
+/// In the machine: says which changes to its start were made.
+pub const LEAN_MARK: str = "/etc/botbox-lean"
 /// Below the checkout: the settings of the machine as they were read before its first start.
 pub const REVIEWED_SETTINGS: str = "dev/ubuntu-arm64.yaml"
 
@@ -218,6 +234,8 @@ pub const HOME_FILE: str = "home.txt"
 pub const HOME_LIMIT_SEC: u64 = 10
 /// The provider of this home can give it another address. The run looks again this often.
 pub const HOME_LOOK_NS: u64 = 300 * SECOND_NS
+/// The same while nobody knows it, because this Mac has no internet.
+pub const HOME_RETRY_NS: u64 = 3 * SECOND_NS
 /// When this much time went by between two looks at the machine, the Mac slept or its clock was put right.
 pub const CLOCK_JUMP_NS: u64 = 5 * SECOND_NS
 /// Addresses, text and the zone's own record. The last takes another way through the gateway.

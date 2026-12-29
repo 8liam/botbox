@@ -26,3 +26,8 @@ pub fn learn_home(folder: str) needs { std.sys.Process, std.sys.Fs } fails { Pro
     let .Some(address) = found else { fail Problem { text: "nobody told the public address of this home, so the proxy could not keep the router closed" } }
     try { std.sys.Fs.write_atomic("$folder/$HOME_FILE", "ip=${address.text()}\n")? } catch { error => fail problem_of("the address of this home", error) }
 }
+
+/// From now on nobody knows it. The file stays, for it also says that a Bot used this machine.
+pub fn forget_home(folder: str) needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.write_atomic("$folder/$HOME_FILE", "ip=\n")? } catch { error => fail problem_of("the address of this home", error) }
+}
