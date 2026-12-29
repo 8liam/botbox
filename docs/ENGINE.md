@@ -37,7 +37,7 @@ It ends with 0 when everything held, with 1 when something was broken, and with 
 
 A sign-in that never enters the machine cannot be taken there. So the agent program runs on the Mac, and only its tools reach the machine.
 
-- It is the unmodified Claude Code. The signature has to be Anthropic's. It uses the sign-in that the person already has: it runs in a home folder made for the bots, where the person's settings, talks and connectors are not, and that folder names the person's login Keychain. Claude Code finds its own entry there, reads it and renews it. botbox never does.
+- It is the unmodified Claude Code. The signature has to be Anthropic's. A program that passed is read again only when its file has changed. It uses the sign-in that the person already has: it runs in a home folder made for the bots, where the person's settings, talks and connectors are not, and that folder names the person's login Keychain. Claude Code finds its own entry there, reads it and renews it. botbox never does.
 - It starts without built-in tools, connectors, settings, plug-ins, commands and memory. It gets a list of tools of ours: the browser through its desk, and a shell and files in the machine. At every start botbox reads the list of tools that the live program reports and ends it when anything differs from the expected list.
 - It stands in a macOS sandbox. It reads its own home folder, its own program and the files of macOS itself, starts nothing but the bridge and the Keychain tool, reads and writes one file of the person, the login Keychain, and connects to the bridge and to a gate that leads to two sites: the model's service and the one that renews the sign-in.
 - The bridge takes calls of the listed tools with the listed fields. Everything has a length. An answer from the machine is text for the agent and never an order to the Mac: nothing in the machine can start a run, choose a tool or name a path here.
@@ -146,12 +146,16 @@ A bot is a folder with a machine, ports, a list of sites, a browser profile and 
 
 ## The browser
 
-- The agent reads the accessibility tree and clicks what the tree names. [Bloodwright](https://github.com/Thimorrow/bloodwright) 0.1.3 steers the real Chrome, which keeps its own sandbox. The Mac brings the program along and puts it in the machine at each start, unless it is there already.
+- The agent reads the text of a page. A script in the page writes it in short lines with names, prices and addresses, and gives a ref such as `[r12]` to what can be clicked or filled in. Menus and footers are left out. Each step that opens or changes a page answers with this text once the page stands still, up to 8,000 bytes, and after a step on the same page only with what is new. The agent can read on, look for words in all of the page, or ask for the tree of all elements.
+- A ref is the way to one element of one page. Before a step the desk looks whether the same element is still there. When it is gone, nothing is done. The question to the person is about the element that the step then takes.
+- One tool searches up to four sites, each with its own search, and one reads up to four pages. They open the pages side by side and close them again. They follow addresses only and send no form. A site that hides its search has to be searched step by step.
+- The page writes its own text, so all of it is data. It cannot begin a line the way the desk does, and the desk limits its length.
+- [Bloodwright](https://github.com/Thimorrow/bloodwright) 0.1.3 steers the real Chrome, which keeps its own sandbox. The Mac brings the program along and puts it in the machine at each start, unless it is there already.
 - `engine/bloodwright/` has a change to it and the script that builds it. As released it opens local addresses only. It is young, and its mode for these tools is not documented, so the version is fixed.
 - Chrome runs with a window on a screen of its own, and its profile stays between runs. Without a window it calls itself headless, and five of six sites that were tried refused it. With one, two did.
 - A Chrome that is steered this way says so to every site that asks (`navigator.webdriver` is true), and botbox does not hide it. With a new profile Kogan, Harvey Norman, Big W and Bing Lee refused the browser or its searches in December 2026. Playwright, which steered Chrome before, was refused by the same four.
 - Up to four browsers run at once. Each takes the first free profile and keeps it, so a price watch comes back to a shop as the same visitor.
-- The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the tree.
+- The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the text.
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
 - Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.
 

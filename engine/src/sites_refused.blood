@@ -24,7 +24,7 @@ priv const WWW: str = "www."
 priv const MAX_PART_BYTES: u64 = 60
 
 /// The site and its part, without anything that the machine could shape beyond plain letters.
-priv fn place_of(address: str) -> Option<(str, str)> {
+priv fn site_part(address: str) -> Option<(str, str)> {
     let host = host_of(address)
     if host == "" { return .None }
     let folder = address.split("/")
@@ -66,7 +66,7 @@ priv fn rest_of(refusal: ShutSite) -> u64 {
 
 /// The list after a page has settled. None when nothing changes.
 priv fn after_page(all: Vec<ShutSite>, address: str, standing: Standing, now: u64) -> Option<Vec<ShutSite>> {
-    let .Some((host, part)) = place_of(address) else { return .None }
+    let .Some((host, part)) = site_part(address) else { return .None }
     let kept: Vec<ShutSite> = []
     let changed = false
     match standing {
@@ -109,7 +109,7 @@ priv fn hours(seconds: u64) -> str {
 /// What an agent hears instead of the page, and the list with that in mind. None when the page is to
 /// be opened: nothing is known, the rest is over, or the agent was told and asks again.
 priv fn before_page(all: Vec<ShutSite>, address: str, now: u64) -> Option<(str, Vec<ShutSite>)> {
-    let .Some((host, part)) = place_of(address) else { return .None }
+    let .Some((host, part)) = site_part(address) else { return .None }
     let kept: Vec<ShutSite> = []
     let said: Option<str> = .None
     for one in all {

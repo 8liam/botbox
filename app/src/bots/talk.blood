@@ -144,6 +144,10 @@ priv fn about_deed(tool: str, about: str) -> str {
     // The text of a file is long, and its name says more.
     if tool.ends_with("_file") { return first_line(text_at(value, "path")) }
     if text_at(value, "regex") != "" { return words_of_pattern(text_at(value, "regex")) }
+    if value.get_view("urls") is .Some(urls) && urls.at_view(0) is .Some(first) {
+        let address = first_line(first.as_str() ?? "")
+        return if urls.len() > 1 { "$address and ${urls.len() - 1} more" } else { address }
+    }
     for key in TELLING { if text_at(value, key) != "" { return first_line(text_at(value, key)) } }
     ""
 }
