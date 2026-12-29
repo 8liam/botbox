@@ -1,0 +1,427 @@
+// The hard parts of booking forms: a day in the calendar of a page, a field that opens another one to type
+// into, and a calendar that stays open over the next button. Each click of these is a step with all checks.
+namespace botbox
+
+priv struct Day {
+    year: u64
+    month: u64
+    day: u64
+}
+
+/// What a choice says when it is read as a day.
+priv enum NamedDay {
+    /// It is no day, such as the name of a town.
+    Other
+    Day { day: Day }
+    /// It is one, but nobody can tell which.
+    Unclear { why: str }
+}
+
+/// What came of a choice in a calendar.
+priv enum Picked {
+    /// The agent called it off.
+    Off
+    /// It was done, or the tale says why not.
+    Done
+    /// There is no calendar here, so it is a choice like any other.
+    NoCalendar
+}
+
+/// The calendar that a day was chosen in, by the ways to it and to its field, and what the field said then.
+priv struct UsedCalendar {
+    box: str
+    field: str
+    said: str
+}
+
+/// What a page shows for a field and a wanted day.
+priv struct Calendar {
+    /// The field is a list of the browser itself.
+    list: bool
+    /// `date` or `month` when the browser has a calendar of its own for the field, and the days that it takes.
+    input: str
+    least: str
+    most: str
+    /// The name of the field and what it says.
+    name: str
+    said: str
+    /// The open calendar is known to belong to the field.
+    owned: bool
+    /// The way to the calendar when it lies over the page.
+    box: str
+    /// The months that it shows, oldest first, each as the number that `month_number` has for it.
+    months: Vec<u64>
+    /// The way to the wanted day. Nothing when it cannot be chosen, and then `gone` says whether it is there.
+    day: str
+    gone: bool
+    /// The ways to the buttons that page it.
+    next: str
+    previous: str
+}
+
+priv fn month_number(year: u64, month: u64) -> u64 { year * MONTH_NAMES.len() + month - 1 }
+
+priv fn month_words(number: u64) -> str { "${MONTH_NAMES[number % MONTH_NAMES.len()]} ${number / MONTH_NAMES.len()}" }
+
+priv fn day_words(day: Day) -> str { "${day.day} ${month_words(month_number(day.year, day.month))}" }
+
+priv fn two_digits(count: u64) -> str { if count < 10 { "0$count" } else { "$count" } }
+
+/// Which of the names a word is, counted from one. It can be cut short, such as `feb`.
+priv fn place_among(names: [str], word: str) -> Option<u64> {
+    if word.len() < LEAST_NAME_LETTERS { return .None }
+    for at in 0..names.len() { if names[at].starts_with(word) { return .Some(at + 1) } }
+    .None
+}
+
+/// `10`, or `10th`.
+priv fn count_in(word: str) -> Option<u64> {
+    let bare = word.clone()
+    for ending in ["st", "nd", "rd", "th"] { if word.ends_with(ending) { bare = word[0..word.len() - ending.len()].clone() } }
+    if !is_number(bare) { return .None }
+    let count: Option<u64> = try std.text.parse_u64(bare)
+    count
+}
+
+priv fn known_day(year: u64, month: u64, day: u64) -> NamedDay {
+    let leap = month == 2 && year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    if month < 1 || month > MONTH_NAMES.len() || day < 1 || day > MONTH_DAYS[month - 1] + (if leap { 1 } else { 0 }) { return .Unclear { why: "there is no such day" } }
+    .Day { day: Day { year, month, day } }
+}
+
+/// The day that a choice names, such as `10 February 2027`, `Wed, Feb 10 2027` or `2027-02-10`. With any
+/// other word in it, it is no day.
+priv fn day_named(text: str) -> NamedDay {
+    let numbers: Vec<u64> = []
+    let named: Option<u64> = .None
+    for word in plain_words(text) {
+        if count_in(word) is .Some(count) { numbers.push(count) } else if place_among(MONTH_NAMES, word) is .Some(month) {
+            if named is .Some(_) { return .Other }
+            named = .Some(month)
+        } else if place_among(DAY_NAMES, word) is .None && word != "of" { return .Other }
+    }
+    if named is .Some(month) {
+        if numbers.len() != 2 { return .Other }
+        if numbers[1] >= LEAST_YEAR { return known_day(numbers[1], month, numbers[0]) }
+        return if numbers[0] >= LEAST_YEAR { known_day(numbers[0], month, numbers[1]) } else { .Other }
+    }
+    if numbers.len() != 3 { return .Other }
+    if numbers[0] >= LEAST_YEAR { return known_day(numbers[0], numbers[1], numbers[2]) }
+    if numbers[2] < LEAST_YEAR { return .Other }
+    let (first, second) = (numbers[0], numbers[1])
+    if first == second || second <= MONTH_NAMES.len() && first > MONTH_NAMES.len() { return known_day(numbers[2], second, first) }
+    if second > MONTH_NAMES.len() { return known_day(numbers[2], first, second) }
+    .Unclear { why: "it can be ${day_words(Day { year: numbers[2], month: second, day: first })} or ${day_words(Day { year: numbers[2], month: first, day: second })}. Write the month as a word" }
+}
+
+/// Finds the months that a page shows, for the scripts below. A month is a heading such as "February 2027"
+/// with the numbers of its days under it. The numbers have to end with the last day of that month, or they
+/// belong to something else.
+priv const MONTHS_SCRIPT: str = r#"
+  const every = (root, found = []) => { for (const one of root.querySelectorAll('*')) { found.push(one); if (one.shadowRoot) every(one.shadowRoot, found); } return found; };
+  const around = (one, fits) => { for (let at = one; at; at = at.parentElement || at.getRootNode().host) if (fits(at)) return at; return null; };
+  const DIALOG = 'dialog,[role=dialog],[role=alertdialog],[aria-modal=true]';
+  const shown = every(doc).filter(canBeSeen), short = shown.filter(one => one.textContent.length < 60);
+  const names = ['en', doc.documentElement.lang || 'en'].flatMap(language => [...Array(12).keys()].map(month => { try { return new Date(Date.UTC(2027, month, 1)).toLocaleDateString(language, { month: 'long', timeZone: 'UTC' }).toLowerCase(); } catch { return ''; } }));
+  const monthOf = one => {
+    const words = clean(one.innerText).toLowerCase().split(/[\s.,]+/).filter(Boolean), year = words.find(word => /^[12]\d{3}$/.test(word)), name = words.find(word => word !== year) || '';
+    const month = name.length < 3 ? -1 : names.findIndex(known => known.startsWith(name));
+    return words.length === 2 && year && month >= 0 ? year * 12 + month % 12 : 0;
+  };
+  // The number that stands in a box itself. A price can stand beside it in a box of its own.
+  const numberOf = one => { const own = clean([...one.childNodes].filter(node => node.nodeType === 3).map(node => node.textContent).join('')); return /^(0?[1-9]|[12]\d|3[01])$/.test(own) ? +own : 0; };
+  const days = short.filter(one => numberOf(one) && !around(one, at => at.matches('th,[role=rowheader]')));
+  const daysIn = part => days.filter(one => part.contains(one));
+  const heads = short.filter(monthOf);
+  const months = heads.map(head => {
+    const root = around(head, at => daysIn(at).length >= 7);
+    if (!root || root === doc.body || root === doc.documentElement) return null;
+    const number = monthOf(head), last = new Date(Math.floor(number / 12), number % 12 + 1, 0).getDate(), runs = [];
+    for (const one of daysIn(root)) { const run = runs[runs.length - 1]; if (run && numberOf(one) === numberOf(run[run.length - 1]) + 1) run.push(one); else runs.push([one]); }
+    const ends = run => !!run && numberOf(run[run.length - 1]) === last, whole = runs.filter(run => numberOf(run[0]) === 1 && run.length >= 28);
+    const beside = [...new Set(heads.filter(other => root.contains(other)).map(monthOf))];
+    // Days that are over can be left out, and then the month begins later.
+    const run = whole.length ? whole.length === beside.length && whole[beside.indexOf(number)] : beside.length === 1 && runs.filter(ends).pop();
+    return { number, root, run: ends(run) ? run : [] };
+  }).filter(Boolean);"#
+
+/// Runs with the field. `WANT_MONTH` is the number of the wanted month and `WANT_DAY` the day in it.
+priv const CALENDAR_SCRIPT: str = r#"(given) => {
+  WAYS
+  const one = given.control || given, field = fieldNow(one);
+  if (one.tagName === 'SELECT') return { list: true };
+  const about = { list: false, input: one.matches('input[type=date]') ? 'date' : one.matches('input[type=month]') ? 'month' : '', least: one.getAttribute('min') || '', most: one.getAttribute('max') || '', name: field[0], said: field[2] ? '' : clean(field[1]) };
+  if (about.input) return about;
+  MONTHS_SHOWN
+  // The outermost box over the page that does not have the field in it too.
+  const boxOf = root => { let box = null; for (let at = root; at && !at.contains(one); at = at.parentElement || at.getRootNode().host) if (at.matches(DIALOG) || /^(absolute|fixed)$/.test(getComputedStyle(at).position)) box = at; return box; };
+  const controls = (one.getAttribute('aria-controls') || one.getAttribute('aria-owns') || '').split(/\s+/).filter(Boolean).map(id => one.getRootNode().getElementById(id)).filter(Boolean);
+  const isNamed = root => controls.some(other => other.contains(root) || root.contains(other));
+  const place = one.getBoundingClientRect(), far = part => { const box = part.getBoundingClientRect(); return Math.hypot(box.x - place.x, box.y - place.y); };
+  // A page can show several calendars: the one that the field names, then what lies over the page, then the nearest.
+  const order = months.map(month => ({ ...month, box: boxOf(month.root) })).sort((a, b) => isNamed(b.root) - isNamed(a.root) || !!b.box - !!a.box || far(a.box || a.root) - far(b.box || b.root));
+  const first = order[0];
+  const mine = !first ? [] : order.filter(month => month.box === first.box && isNamed(month.root) === isNamed(first.root));
+  const numbers = [...new Set(mine.map(month => month.number))].sort((a, b) => a - b);
+  // Two calendars in the page itself: nobody knows which one is meant.
+  if (!first || new Set(mine.map(month => month.number + ' ' + pathOf(month.root))).size > numbers.length) return { ...about, months: [] };
+  const alone = part => daysIn(part).length === 1;
+  const isGone = one => {
+    const classes = (one.getAttribute('class') || '').split(/\s+/).filter(name => !name.includes(':') && !/(not|non)[-_]?(disabled|blocked)/i.test(name)).join(' ');
+    return one.hasAttribute('disabled') || one.getAttribute('aria-disabled') === 'true' || getComputedStyle(one).pointerEvents === 'none' || /disabled|unavailable|unselectable|blocked|sold-?out/i.test(classes) || /\b(unavailable|not available|disabled|sold out)\b/i.test([one.getAttribute('aria-label'), one.getAttribute('title')].join(' '));
+  };
+  const wanted = mine.find(month => month.number === WANT_MONTH && month.run.length), number = wanted && wanted.run.find(one => numberOf(one) === WANT_DAY);
+  let day = '', gone = !!wanted;
+  if (number) {
+    const cell = around(number, at => at.matches('button,a,[role=button],[role=gridcell],[role=option],td')), aim = cell && alone(cell) ? cell : number;
+    gone = false;
+    for (let at = number; at && alone(at) && at !== wanted.root; at = at.parentElement) gone = gone || isGone(at);
+    if (!gone) day = pathOf(aim);
+  }
+  // The button that pages it: by the word month in its name, by a sign or its class, or by the word next. A
+  // button behind the days that is called Next goes on to another part of the form.
+  const turn = on => {
+    const month = mine.find(month => month.number === numbers[on ? numbers.length - 1 : 0]);
+    const says = on ? /\b(next|forward|later)\b|^\W*[>\u203a\u00bb\u2192\u25b6\u276f]\W*$/ : /\b(prev|previous|back|earlier)\b|^\W*[<\u2039\u00ab\u2190\u25c0\u276e]\W*$/;
+    const looks = on ? /(^|[-_\s])next|Next|(chevron|arrow)[-_]?right/ : /(^|[-_\s])prev|Prev|(chevron|arrow)[-_]?left/;
+    const rank = other => {
+      const text = clean(other.innerText), name = clean(other.getAttribute('aria-label') || other.getAttribute('title') || text).toLowerCase(), look = [other.getAttribute('class'), other.id, other.getAttribute('data-testid')].join(' ');
+      if (/\byear|decade/.test(name) || /year|super/i.test(look) || !says.test(name) && !looks.test(look) || other.matches('[type=submit]') || isGone(other)) return 0;
+      const pages = /month/.test(name + ' ' + look.toLowerCase());
+      if (!pages && /[a-z]{2}/i.test(text) && shown.indexOf(other) > shown.indexOf(daysIn(month.root)[0])) return 0;
+      return (pages ? 1 : 3) + (other.matches('button,a,[role=button]') ? 0 : 1);
+    };
+    for (let at = month.root; at && at !== doc.body && (at === month.root || !at.contains(one)); at = at.parentElement) {
+      const found = every(at).filter(other => canBeSeen(other) && rank(other) && !daysIn(other).length && !heads.some(head => other.contains(head))).sort((a, b) => rank(a) - rank(b));
+      if (found.length) return pathOf(found[0]);
+    }
+    return '';
+  };
+  const owned = one.getAttribute('aria-expanded') === 'true' || one === doc.activeElement;
+  return { ...about, owned, box: first.box ? pathOf(first.box) : '', months: numbers, day, gone, next: turn(true), previous: turn(false) };
+}"#
+
+/// Runs with an element that a click did not reach. `BOX` is the way to the calendar and `FIELD` the one to its
+/// field. The calendar may be closed when it alone lies over the element, and nothing on the page asks
+/// something: the key that closes a calendar closes a dialog or a banner as well.
+priv const COVER_SCRIPT: str = r#"(given) => {
+  WAYS
+  MONTHS_SHOWN
+  const box = end(BOX), field = end(FIELD), said = field ? clean(fieldNow(field)[1]) : '', place = given.getBoundingClientRect();
+  const hit = doc.elementFromPoint(place.x + place.width / 2, place.y + place.height / 2);
+  if (!box || !hit || !box.contains(hit) || box.contains(given)) return { covers: false, closes: false, said };
+  const consent = /\b(cookies?|consent|gdpr)\b/i, isLoud = one => one.matches('[role=alertdialog]');
+  const asks = isLoud(box) || box.innerText.includes('?') || consent.test(box.innerText) || every(box).some(one => canBeSeen(one) && (isLoud(one) || isTyped(one)));
+  const others = shown.some(one => one !== box && !box.contains(one) && (one.matches(DIALOG) || !one.contains(given) && /^(fixed|sticky)$/.test(getComputedStyle(one).position) && consent.test([one.id, one.getAttribute('class'), one.getAttribute('aria-label'), one.getAttribute('title'), one.textContent].join(' '))));
+  return { covers: true, closes: !asks && !others && months.some(month => box.contains(month.root)), said };
+}"#
+
+/// Runs with a field that took no text. It tells which fields of the page do, and which of them has the keys.
+priv const OPEN_FIELDS_SCRIPT: str = r#"(given) => {
+  WAYS
+  const every = (root, found = []) => { for (const one of root.querySelectorAll('*')) { found.push(one); if (one.shadowRoot) every(one.shadowRoot, found); } return found; };
+  const takes = one => isTyped(one) && canBeSeen(one) && !shutPart(one) && !one.readOnly && one.getAttribute('aria-readonly') !== 'true' && !one.disabled && !/^(checkbox|radio|file|range|color|password)$/.test(one.type);
+  let held = doc.activeElement;
+  while (held && held.shadowRoot && held.shadowRoot.activeElement) held = held.shadowRoot.activeElement;
+  const fields = every(doc).filter(takes);
+  return { name: fieldNow(given)[0], fields: fields.map(pathOf), names: fields.map(one => fieldNow(one)[0]), held: held && fields.includes(held) ? pathOf(held) : '' };
+}"#
+
+/// Asks the page something about one element.
+priv fn ask_about(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, script: str, path: str) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(script)},\"element\":\"the element\",\"target\":${quote(path)}}")?
+    if said is .Some(message) { result_in(text_of(message)) ?? std.json.Value.Null } else { std.json.Value.Null }
+}
+
+/// The way to what a step names, or nothing. The ways inside of a frame lead nowhere from the page around it.
+priv fn way_to(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, target: str) -> str needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    if is_tree_ref(target) { return if target.starts_with("f") { "" } else { target.clone() } }
+    if ref_number(target) is .None { return target.clone() }
+    if find_paths(client, mut child, mut sitting, [target.clone()])? is .Some(paths) { paths[0].clone() } else { "" }
+}
+
+priv fn calendar_script(day: Day) -> str { CALENDAR_SCRIPT.replace("WAYS", WAYS).replace("MONTHS_SHOWN", MONTHS_SCRIPT).replace("WANT_MONTH", "${month_number(day.year, day.month)}").replace("WANT_DAY", "${day.day}") }
+
+priv fn cover_script(used: UsedCalendar) -> str { COVER_SCRIPT.replace("WAYS", WAYS).replace("MONTHS_SHOWN", MONTHS_SCRIPT).replace("BOX", quote(used.box)).replace("FIELD", quote(used.field)) }
+
+priv fn calendar_of(answer: std.json.Value) -> Calendar {
+    let months: Vec<u64> = []
+    if answer.get_view("months") is .Some(list) { for at in 0..list.len() { if list.at_view(at) is .Some(one) { months.push(one.as_u64() ?? 0) } } }
+    Calendar { list: flag_at(answer, "list"), input: text_at(answer, "input"), least: text_at(answer, "least"), most: text_at(answer, "most"), name: text_at(answer, "name"), said: text_at(answer, "said"), owned: flag_at(answer, "owned"), box: text_at(answer, "box"), months, day: text_at(answer, "day"), gone: flag_at(answer, "gone"), next: text_at(answer, "next"), previous: text_at(answer, "previous") }
+}
+
+/// The calendar once it shows other months than `before` and stands still, for many slide. The last look counts
+/// when the time is up.
+priv fn await_calendar(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, path: str, day: Day, before: Vec<u64>) -> Calendar needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let script = calendar_script(day)
+    let started = std.sys.Clock.now()
+    let last = ask_about(client, mut child, mut sitting, script, path)?
+    loop {
+        if std.sys.Clock.now() - started > OPEN_LIMIT_NS { return calendar_of(last) }
+        pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
+        let now = ask_about(client, mut child, mut sitting, script, path)?
+        let shown = calendar_of(now)
+        if now.encode() == last.encode() && !shown.months.is_empty() && shown.months != before { return shown }
+        last = now
+    }
+}
+
+priv fn covered_name(veil: Veil, name: str) -> str { quote(short_text(one_line(veil.cover(name)), MAX_CHOICE_BYTES)) }
+
+/// Chooses a day in the calendar of a field: opens it, pages it to the month and clicks the day.
+priv fn pick_date(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, target: str, named: NamedDay, mut tale: Tale, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Picked
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if named is .Other { return .NoCalendar }
+    let path = way_to(client, mut child, mut sitting, target)?
+    if path == "" { return .NoCalendar }
+    // A day that is not clear is refused only where a calendar is, for a list can have such words in it.
+    let day = if named is .Day { day: known } { known } else { Day { year: LEAST_YEAR, month: 1, day: 1 } }
+    let why = if named is .Unclear { why: told } { "this day is not clear: $told" } else { "" }
+    let shown = calendar_of(ask_about(client, mut child, mut sitting, calendar_script(day), path)?)
+    if shown.list { return .NoCalendar }
+    if shown.input != "" {
+        let month = "${day.year}-${two_digits(day.month)}"
+        let text = if shown.input == "month" { month } else { "$month-${two_digits(day.day)}" }
+        if why == "" && (shown.least != "" && text < shown.least || shown.most != "" && text > shown.most) { why = "${covered_name(sitting.veil, shown.name)} takes only days ${if shown.least == "" { "" } else { "from ${sitting.veil.cover(shown.least)} " }}${if shown.most == "" { "" } else { "to ${sitting.veil.cover(shown.most)}" }}".trim().clone() }
+        if why != "" {
+            tale.broken = why
+            tale.held = true
+            return .Done
+        }
+        let typed = Deed { tool: "browser_type", arguments: "{\"target\":${quote(target)},\"text\":${quote(text)}}" }
+        return if do_deed(client, mut child, mut sitting, key, typed, "", mut tale, bot, windows, asks, vault)? { .Done } else { .Off }
+    }
+    // A calendar that is open can be that of another field. A click on the own field closes it when it is not.
+    if shown.months.is_empty() || !shown.owned {
+        let tries: u64 = if shown.months.is_empty() { 1 } else { 2 }
+        for _ in 0..tries {
+            let opens = Deed { tool: "browser_click", arguments: "{\"target\":${quote(target)}}" }
+            if !do_deed(client, mut child, mut sitting, key, opens, "", mut tale, bot, windows, asks, vault)? { return .Off }
+            if tale.broken != "" { return .Done }
+            shown = await_calendar(client, mut child, mut sitting, path, day, [])?
+            if !shown.months.is_empty() { break }
+        }
+        if shown.months.is_empty() { return .NoCalendar }
+    }
+    if why != "" {
+        tale.broken = why
+        return .Done
+    }
+    let wanted = month_number(day.year, day.month)
+    let name = covered_name(sitting.veil, shown.name)
+    let pages: u64 = 0
+    while !shown.months.contains(wanted) {
+        let (first, last) = (shown.months[0], shown.months[shown.months.len() - 1])
+        let way = if wanted > last { shown.next.clone() } else if wanted < first { shown.previous.clone() } else { "" }
+        if way == "" || pages == MOST_DATE_PAGES {
+            tale.broken = "the calendar of $name shows ${month_words(first)}${if first == last { "" } else { " to ${month_words(last)}" }} ${if way == "" { "and has no way" } else { "after $pages pages and did not come" }} to ${month_words(wanted)}"
+            return .Done
+        }
+        // Many pages take a while, and a person who took over goes first.
+        match leave_gap(client, mut child, mut sitting, key, windows)? {
+            .Off => return .Off
+            .Person => {
+                tale.broken = PERSON_BETWEEN.clone()
+                return .Done
+            }
+            .Nobody => {}
+        }
+        let turns = Deed { tool: "browser_click", arguments: "{\"target\":${quote(way)}}" }
+        if !do_deed(client, mut child, mut sitting, key, turns, "", mut tale, bot, windows, asks, vault)? { return .Off }
+        if tale.broken != "" { return .Done }
+        pages += 1
+        let before = shown.months.clone()
+        shown = await_calendar(client, mut child, mut sitting, path, day, before)?
+        if shown.months.is_empty() || (if wanted > last { shown.months[shown.months.len() - 1] <= last } else { shown.months[0] >= first }) {
+            tale.broken = "the calendar of $name does not page on from ${month_words(if wanted > last { last } else { first })} to ${month_words(wanted)}"
+            return .Done
+        }
+    }
+    if shown.day == "" {
+        tale.broken = if shown.gone { "${day_words(day)} cannot be chosen in the calendar of $name: the page has shut that day" } else { "the calendar of $name shows ${month_words(wanted)}, but the desk cannot read its days. Click the day itself" }
+        return .Done
+    }
+    let chosen = Deed { tool: "browser_click", arguments: "{\"target\":${quote(shown.day)}}" }
+    if !do_deed(client, mut child, mut sitting, key, chosen, "", mut tale, bot, windows, asks, vault)? { return .Off }
+    if tale.broken != "" { return .Done }
+    let after = calendar_of(ask_about(client, mut child, mut sitting, calendar_script(day), path)?)
+    // The field says now what the page calls the day.
+    sitting.typed.retain({ one => one.path != path })
+    if shown.box != "" { tale.calendar = .Some(UsedCalendar { box: shown.box.clone(), field: path, said: after.said.clone() }) }
+    tale.parts.push("(${day_words(day)} was clicked in the calendar of $name.${if after.said == "" { "" } else { " The field says ${covered_name(sitting.veil, after.said)} now." }})")
+    .Done
+}
+
+/// Does a step that went wrong in another way, when the page only asks for one more click or key first. None when
+/// that is not so, and else whether the chain goes on.
+priv fn clear_way(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, step: Deed, said: str, about: str, mut tale: Tale, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Option<bool>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    if step.tool == "browser_type" && said.contains(NOT_EDITABLE_WORDS) { return type_inside(client, mut child, mut sitting, key, step, mut tale, bot, windows, asks, vault)? }
+    let .Some(used) = tale.calendar.clone() else { return .None }
+    if step.tool != "browser_click" || !said.contains(COVERED_WORDS) || said.contains(CLICKED_WORDS) { return .None }
+    let path = way_to(client, mut child, mut sitting, text_at(arguments_of(step_request(key, step)), "target"))?
+    if path == "" { return .None }
+    let script = cover_script(used)
+    if !flag_at(ask_about(client, mut child, mut sitting, script, path)?, "closes") { return .None }
+    // One try, whatever comes of it.
+    tale.calendar = .None
+    // The key sends nothing, so the desk still looks after what was typed.
+    let typed = sitting.typed.clone()
+    let closes = Deed { tool: "browser_press_key", arguments: "{\"key\":${quote(CLOSE_KEY)}}" }
+    let goes_on = do_deed(client, mut child, mut sitting, key, closes, "", mut tale, bot, windows, asks, vault)?
+    sitting.typed = typed
+    if !goes_on || tale.broken != "" { return .Some(goes_on) }
+    let started = std.sys.Clock.now()
+    let now = ask_about(client, mut child, mut sitting, script, path)?
+    while flag_at(now, "covers") && std.sys.Clock.now() - started < OPEN_LIMIT_NS {
+        pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
+        now = ask_about(client, mut child, mut sitting, script, path)?
+    }
+    if flag_at(now, "covers") {
+        tale.broken = "the calendar lies over it, and $CLOSE_KEY does not close that"
+        return .Some(true)
+    }
+    if text_at(now, "said") != used.said {
+        tale.broken = "the calendar lay over it, and when it was closed its field changed to ${covered_name(sitting.veil, text_at(now, "said"))}"
+        return .Some(true)
+    }
+    tale.parts.push("(The calendar lay over the next thing and was closed.)")
+    .Some(do_deed(client, mut child, mut sitting, key, Deed { words: "", again: true, ..step.clone() }, about, mut tale, bot, windows, asks, vault)?)
+}
+
+/// Types into the field that opens when a field that takes no text itself is clicked.
+priv fn type_inside(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, step: Deed, mut tale: Tale, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Option<bool>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let arguments = arguments_of(step_request(key, step))
+    let target = text_at(arguments, "target")
+    let path = way_to(client, mut child, mut sitting, target)?
+    if path == "" { return .None }
+    let script = OPEN_FIELDS_SCRIPT.replace("WAYS", WAYS)
+    let before = ask_about(client, mut child, mut sitting, script, path)?
+    let opens = Deed { tool: "browser_click", arguments: "{\"target\":${quote(target)}}" }
+    if !do_deed(client, mut child, mut sitting, key, opens, "", mut tale, bot, windows, asks, vault)? { return .Some(false) }
+    if tale.broken != "" { return .Some(true) }
+    let started = std.sys.Clock.now()
+    let inner = ""
+    let name = ""
+    let lone = ""
+    while inner == "" && std.sys.Clock.now() - started < OPEN_LIMIT_NS {
+        let now = ask_about(client, mut child, mut sitting, script, path)?
+        let (fields, held) = (all_words(now, "fields"), text_at(now, "held"))
+        let fresh = [one.clone() for one in fields if !all_words(before, "fields").contains(one)]
+        // The page gives it the keys, mostly a moment after it is there. Without them it has to be the only new one.
+        if held != "" && held != text_at(before, "held") { inner = held } else if fresh.len() == 1 && fresh[0] == lone { inner = lone.clone() }
+        lone = if fresh.len() == 1 { fresh[0].clone() } else { "" }
+        for at in 0..fields.len() { if fields[at] == inner { name = words_at(now.get_view("names") ?? std.json.Value.Null, at) } }
+        if inner == "" { pause(client, mut child, mut sitting, SIDE_PAUSE_NS)? }
+    }
+    let outer = covered_name(sitting.veil, text_at(before, "name"))
+    if inner == "" {
+        tale.broken = "$outer takes no text itself, and a click on it opened no field that does"
+        return .Some(true)
+    }
+    let types = Deed { tool: "browser_type", arguments: "{\"target\":${quote(inner)},\"text\":${quote(text_at(arguments, "text"))}}", again: true }
+    let goes_on = do_deed(client, mut child, mut sitting, key, types, "", mut tale, bot, windows, asks, vault)?
+    if goes_on && tale.broken == "" { tale.parts.push("($outer takes no text itself. A click on it opened ${covered_name(sitting.veil, name)}, and the text is in there.)") }
+    .Some(goes_on)
+}

@@ -31,6 +31,8 @@ priv struct Deed {
     /// The words that name its element, when no ref does, and what kind of element that is.
     words: str = ""
     kind: str = ""
+    /// The way was cleared for it once already.
+    again: bool = false
 }
 
 /// What came of a step at the browser: its answer, or why nothing was done.
@@ -97,7 +99,10 @@ priv const NAMED_SCRIPT: str = r#"() => {
   if (found.every(one => names(one)[0] === names(found[0])[0])) found = uppermost(found);
   const twins = one => seen.filter(other => sameOf(other) === sameOf(one)).length > 1;
   const said = one => names(one).find(name => name === want) || names(one).find(name => name.length < 300 && name.includes(want)) || '';
-  return { address: location.href, count: found.length, shut, offers, want, said: found.slice(0, 50).map(said), marks: found.slice(0, 50).map(one => [pathOf(one), sameOf(one), twins(one) && !leads(one) ? nearOf(one) : '', leads(one) && /^https?:/.test(one.href) && one.href.length < 1000 ? one.href : '']), names: found.slice(0, 50).map(one => `${names(one)[0]}${leads(one) ? '' : ` (${nearOf(one).slice(0, 80)})`}`) };
+  // Suggestions are told by all of their words. The nearest words around one are only those of the others.
+  const whole = one => { const words = clean(one.innerText), label = clean(one.getAttribute('aria-label')); return !label || words.includes(label) ? words : words ? `${words} (${label})` : label; };
+  const told = one => KIND === 'offer' || one.matches(kinds.offer) ? whole(one) : `${names(one)[0]}${leads(one) ? '' : ` (${nearOf(one).slice(0, 80)})`}`;
+  return { address: location.href, count: found.length, shut, offers, want, said: found.slice(0, 50).map(said), marks: found.slice(0, 50).map(one => [pathOf(one), sameOf(one), twins(one) && !leads(one) ? nearOf(one) : '', leads(one) && /^https?:/.test(one.href) && one.href.length < 1000 ? one.href : '']), names: found.slice(0, 50).map(told) };
 }"#
 
 /// An address that the agent wrote, with the usual beginning if it has none.
@@ -273,6 +278,8 @@ priv struct Tale {
     page: Option<Found> = .None
     /// It opened a page, so the agent hears all of it.
     opened: bool = false
+    /// The calendar that a day was chosen in last. It can stay open and lie over the next thing.
+    calendar: Option<UsedCalendar> = .None
 }
 
 /// Whether these words stand on the page soon, or with `gone`, whether they are gone from it. They are
@@ -326,6 +333,13 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
         return !sitting.cancelled.contains(key)
     }
     let target = text_at(arguments, "target")
+    if step.tool == "browser_select_option" {
+        match pick_date(client, mut child, mut sitting, key, target, day_named(texts_at(arguments, "values")[0]), mut tale, bot, windows, asks, vault)? {
+            .Off => return false
+            .Done => return true
+            .NoCalendar => {}
+        }
+    }
     if step.tool == "browser_select_option" && ref_number(target) is .Some(_) {
         match aim_refs(client, mut child, mut sitting, [target.clone()])? {
             .Err(why) => {
@@ -368,6 +382,7 @@ priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitt
             tale.held = true
         }
         .Answer { message } => {
+            if went_wrong(message) && !step.again && clear_way(client, mut child, mut sitting, key, step, text_of(message), about, mut tale, bot, windows, asks, vault)? is .Some(goes_on) { return goes_on }
             // Covered before it is shortened, or a part of a value could be left.
             let said = sitting.veil.cover(text_of(message)).replace(DIALOG_WAY, "answered by the steps yes and no")
             tale.told = is_named(step.tool, TELLING_TOOLS)
