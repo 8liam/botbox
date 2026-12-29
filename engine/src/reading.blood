@@ -105,6 +105,7 @@ priv const READ_SCRIPT: str = r#"
 async () => {
   const given = GIVEN;
   WAYS
+  const isFile = doc.contentType === 'application/pdf';
   try {
   const money = /[$\u00a3\u20ac]\s?\d|\d\s?\u20ac/;
   const began = performance.now(), wait = ms => new Promise(done => setTimeout(done, ms));
@@ -134,7 +135,7 @@ async () => {
   const awaits = () => performance.getEntriesByType('resource').length < 250 && [...doc.scripts].some(one => one.src && !one.noModule && (!one.type || /javascript|module/.test(one.type)) && performance.now() < (isOwn(one.src) ? given.old : given.others) && !performance.getEntriesByName(one.src).length);
   const isYoung = () => performance.now() - loadedAt() < given.young;
   let last = -1, still = began;
-  for (;;) {
+  while (!isFile) {
     const now = performance.now(), here = size();
     if (here !== last) { last = here; still = now; }
     const quiet = now - still, done = doc.readyState === 'complete' || now > given.old;
@@ -142,6 +143,34 @@ async () => {
     if (doc.readyState !== 'loading' && !isYoung() && (quiet >= wanted || hadTime() && !leaving() && !busy()) || now - began > given.most) break;
     await wait(25);
   }
+
+  // The viewer of the browser knows the text of a PDF, and tells it only to a page that shows the file
+  // inside of itself. So the page does that for a moment, over the viewer, for one that cannot be seen
+  // does not load.
+  const fileLines = async () => {
+    const text = await new Promise(done => {
+      const file = doc.createElement('embed');
+      const end = said => { clearTimeout(late); clearInterval(hello); window.removeEventListener('message', hear); file.remove(); done(said); };
+      const hear = ({ data }) => {
+        if (!data || typeof data !== 'object') return;
+        if (data.type === 'documentLoaded') clearInterval(hello);
+        if (data.type === 'documentLoaded' && data.load_state !== 'success') end(null);
+        else if (data.type === 'documentLoaded') for (const type of ['selectAll', 'getSelectedText']) file.postMessage({ type });
+        else if (data.type === 'getSelectedTextReply') end(String(data.selectedText || ''));
+      };
+      const late = setTimeout(() => end(null), given.file);
+      // The viewer answers nobody who has not spoken first, and it takes a moment before it listens.
+      const hello = setInterval(() => { try { file.postMessage({ type: 'selectAll' }); } catch {} }, 100);
+      window.addEventListener('message', hear);
+      file.type = 'application/pdf';
+      file.src = location.href;
+      file.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%';
+      doc.body.append(file);
+    });
+    if (text === null) return ['(This is a PDF, and the browser did not give its text. The shell can: fetch it with curl -L -o file.pdf ADDRESS, then pdftotext file.pdf -, which the package poppler-utils brings.)'];
+    if (!clean(text)) return ['(This is a PDF without any text in it, such as a scan.)'];
+    return ['(This is a PDF. All of its text follows, and it does not say where a page ends.)', ...text.split(/[\r\n]+/)];
+  };
 
   const lines = [], marks = [];
   const blocks = /^(block|flex|grid|table|table-row|list-item|flow-root|table-cell|table-caption|table-row-group|table-header-group)$/;
@@ -330,7 +359,7 @@ async () => {
   };
 
   const all = [];
-  if (doc.body) say(doc.body, all, {});
+  if (isFile) all.push(...(await fileLines()).flatMap(line => [line, BREAK])); else if (doc.body) say(doc.body, all, {});
   // From here on it is about lines: texts between two breaks.
   const rows = [[]];
   for (const part of all) if (part === BREAK) { if (rows[rows.length - 1].length) rows.push([]); } else rows[rows.length - 1].push(part);
@@ -452,7 +481,8 @@ async () => {
       if (units.size < 2 && all.length > rows.length / 2) facts.push(`(Column ${head} of the table, highest: ${all.slice(0, 3).map(one => one[1]).join(', ')}; lowest: ${all.slice(-3).reverse().map(one => one[1]).join(', ')}.)`);
     });
   }
-  return { ...(PAGE)(), name: doc.title.slice(0, 300), lines: [...facts, ...shown], prices: [...facts, ...shown].map(costs), marks: kept, lowest };
+  const fileName = () => { const last = location.pathname.split('/').pop(); try { return decodeURIComponent(last); } catch { return last; } };
+  return { ...(PAGE)(), name: (doc.title || (isFile ? fileName() : '')).slice(0, 300), lines: [...facts, ...shown], prices: [...facts, ...shown].map(costs), marks: kept, lowest };
   } catch (error) {
     const page = { ...(PAGE)(), name: doc.title.slice(0, 300) };
     if (given.find) return { ...page, lines: [`(${error.message})`], marks: [] };
@@ -523,7 +553,7 @@ priv fn go_script(address: str, text: str) -> str { "() => { location.href = ${q
 
 priv fn read_script(wanted: Wish) -> str {
     let find = if wanted.text == "" && wanted.regex == "" { "null" } else { "{\"text\":${quote(wanted.text)},\"regex\":${quote(wanted.regex)}}" }
-    let given = "{\"quiet\":${if wanted.calm { PAGE_CALM_MS } else { PAGE_QUIET_MS }},\"most\":$PAGE_READ_MS,\"old\":$PAGE_OLD_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"links\":${wanted.links},\"calm\":${wanted.calm},\"others\":$PAGE_OTHERS_MS,\"enough\":$PAGE_ENOUGH_MS,\"young\":${if wanted.calm { PAGE_YOUNG_MS } else { 0 }},\"about\":${quote(wanted.about)},\"all\":${wanted.all},\"refs\":${wanted.refs},\"lines\":$MOST_PAGE_LINES,\"find\":$find}"
+    let given = "{\"quiet\":${if wanted.calm { PAGE_CALM_MS } else { PAGE_QUIET_MS }},\"most\":$PAGE_READ_MS,\"old\":$PAGE_OLD_MS,\"left\":${quote(wanted.left)},\"moved\":${wanted.moved},\"links\":${wanted.links},\"calm\":${wanted.calm},\"others\":$PAGE_OTHERS_MS,\"enough\":$PAGE_ENOUGH_MS,\"file\":$PDF_LIMIT_MS,\"young\":${if wanted.calm { PAGE_YOUNG_MS } else { 0 }},\"about\":${quote(wanted.about)},\"all\":${wanted.all},\"refs\":${wanted.refs},\"lines\":$MOST_PAGE_LINES,\"find\":$find}"
     READ_SCRIPT.replace("WAYS", WAYS).replace("PAGE", PAGE_QUESTION).replace("GIVEN", given)
 }
 

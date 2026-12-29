@@ -81,3 +81,10 @@ test "a host is read from an address and nothing else is" {
     assert host_of("https://Shop.example:8443/a?b") == "shop.example:8443"
     for odd in ["", "about:blank", "https://", "javascript://shop.example/", "https://a\"b/", "https://user@shop.example/"] { assert host_of(odd) == "" }
 }
+
+test "a PDF is a page that is open, unless the site refused it" {
+    let page = Page { kind: PDF_KIND.clone(), ..plain_page("", 200, "", "", []) }
+    assert standing_of(page) == .Clear
+    page.status = 403
+    assert standing_of(page) == .Blocked
+}

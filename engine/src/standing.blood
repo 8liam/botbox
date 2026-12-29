@@ -34,7 +34,16 @@ pub struct Page {
     asks: bool
     /// Buttons and fields that can be seen.
     buttons: u64
+    /// What the server said that it is, such as `text/html`.
+    kind: str = ""
 }
+
+/// A file that the browser shows in a viewer of its own. The page around it has no text and no title.
+priv const PDF_KIND: str = "application/pdf"
+
+/// How the browser calls a page of its own, which stands where the site's page did not come.
+priv const OWN_PAGE: str = "chrome-error:"
+priv const SIGN_IN_STATUS: u64 = 401
 
 /// Runs in the page and answers a `Page`. Text comes in small letters and with plain marks, so the
 /// words below need one spelling. The badge of a guard that only listens is no question.
@@ -48,7 +57,7 @@ pub const PAGE_QUESTION: str = r#"() => {
   const answer = document.querySelector('[name=cf-turnstile-response]');
   if (answer && answer.parentElement) boxes.push(answer.parentElement);
   return {
-    address: location.href, title: tidy(document.title), text: tidy(all.slice(0, 3000)), length: all.length,
+    address: location.href, kind: document.contentType || '', title: tidy(document.title), text: tidy(all.slice(0, 3000)), length: all.length,
     status: (performance.getEntriesByType('navigation')[0] || {}).responseStatus || 0,
     inner: tidy([...document.querySelectorAll('iframe')].map(f => { try { return seen(f.contentDocument) } catch { return '' } }).join(' ').slice(0, 1000)),
     sources: [...document.querySelectorAll('script[src],iframe[src]')].slice(0, 80).map(from),
@@ -124,6 +133,8 @@ priv fn is_captcha_place(address: str) -> bool { address.split("?")[0].contains(
 pub fn standing_of(page: Page) -> Standing {
     let refused = false
     for status in BLOCKED_STATUSES { refused = refused || page.status == status }
+    // A guard sends a page and no file.
+    if page.kind == PDF_KIND && !refused { return .Clear }
     // A page with this much text is one, whatever words stand in it.
     if page.length > GUARD_PAGE_LENGTH && !refused { return .Clear }
     let words = "${page.title}\n${page.text}"
@@ -157,7 +168,7 @@ pub fn page_of(answer: std.json.Value) -> Option<Page> {
     }
     .Some(Page {
         address: text_at(answer, "address"), title: text_at(answer, "title"), status: number_at(answer, "status"), text: text_at(answer, "text"), length: number_at(answer, "length"),
-        inner: text_at(answer, "inner"), sources, links: number_at(answer, "links"), age: number_at(answer, "age"), asks: flag_at(answer, "asks"), buttons: number_at(answer, "buttons"),
+        inner: text_at(answer, "inner"), sources, links: number_at(answer, "links"), age: number_at(answer, "age"), asks: flag_at(answer, "asks"), buttons: number_at(answer, "buttons"), kind: text_at(answer, "kind"),
     })
 }
 

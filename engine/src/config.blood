@@ -372,6 +372,8 @@ pub const PAGE_OTHERS_MS: u64 = 800
 pub const PAGE_YOUNG_MS: u64 = 300
 /// A page that still moves this long after its document was there is read as it stands.
 pub const PAGE_ENOUGH_MS: u64 = 2000
+/// How long the viewer of the browser may take to load a PDF and tell its text.
+pub const PDF_LIMIT_MS: u64 = 15000
 /// How long the desk waits for what the page fetches from its own site, and from other ones, how often
 /// it looks, and how often a page can begin to fetch anew.
 pub const OWN_FETCH_NS: u64 = 1_500_000_000
