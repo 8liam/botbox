@@ -147,8 +147,9 @@ const MAKING_GRACE_NS: i64 = 5_000_000_000
 const SETTLE_NS: u64 = 1_500_000_000
 const TOAST_NS: u64 = 6_000_000_000
 const TOAST_MARGIN: f32 = 16.0
-/// How long the caret stays in one state, at most.
-const CARET_NS: u64 = 250_000_000
+/// Without a click or a key for this long, new things may take a second to show.
+const LEFT_ALONE_NS: u64 = 20_000_000_000
+const MS_NS: u64 = 1_000_000
 /// Between two looks at the clock while something counts seconds.
 const TICK_NS: u64 = 1_000_000_000
 const SECOND_NS: u64 = 1_000_000_000

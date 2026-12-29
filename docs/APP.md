@@ -237,6 +237,12 @@ goes on from the same line while the chat grows, and begins later only when a me
 The form of a new bot has the same choice and begins with a plan whose program is on this Mac. When
 nobody is signed in there, it says so and has the button for it.
 
+**Rest** (`run_loop` in `app/src/window.blood`): the window is drawn again only when something changed. What moves by
+itself says when it moves next: a spinner 12 times a second, the seconds of a run, the caret. The caret stands still
+after 20 seconds without a key and is gone while another app has the keyboard. When nobody can see the window,
+nothing in it moves and no picture of a browser is fetched. The helpers look for news 4 times a second, once a
+second when the person is away, and at once when another chat is opened.
+
 **Keys** (`app/src/keys.blood`):
 
 | Key | Does |

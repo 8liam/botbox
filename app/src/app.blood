@@ -111,6 +111,10 @@ struct App {
     size: Room
     /// The window has the keyboard. Else the person is told what happens.
     in_front: bool = true
+    /// Some of the window can be seen. Else nothing in it has to move.
+    in_sight: bool = true
+    /// When the person did something here last.
+    touched_ns: u64 = 0
     now_ns: u64 = 0
     /// The time of day, in nanoseconds since 1970.
     wall_ns: i64 = 0
@@ -266,8 +270,8 @@ priv fn shown_of(bot: botbox.bots.Bot) -> Option<botbox.bots.Browser> {
 
 /// What the tasks beside the window have to look after.
 fn App.wish(app: App) -> botbox.bots.Wish {
-    let (viewed, browser) = if app.live() is .Some((bot, found)) { (bot.id.clone(), found.name.clone()) } else { ("", "") }
-    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front }
+    let (viewed, browser) = if app.in_sight && app.live() is .Some((bot, found)) { (bot.id.clone(), found.name.clone()) } else { ("", "") }
+    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, away: !app.in_front || app.is_left_alone() }
 }
 
 /// Two bots can have steps with the same name.
@@ -279,9 +283,22 @@ fn App.is_settled(app: App, bot: str, step: str) -> bool {
     false
 }
 
+/// Nobody touched the window for a while, and the open bot or group is not at work.
+fn App.is_left_alone(app: App) -> bool { app.now_ns >= app.touched_ns + LEFT_ALONE_NS && !app.is_working() && !app.is_counting() }
+
+/// Something turns on the screen.
+priv fn App.is_spinning(app: App) -> bool {
+    if app.page == .New { return app.seen.setup is .Working { .. } }
+    if app.page != .Talk || app.old != "" { return false }
+    let opens = app.live() is .Some((_, browser)) && !(app.screen is .Some(shown) && shown.browser == browser.name)
+    opens || app.is_working() || app.is_counting()
+}
+
 /// How long nothing changes by itself.
 fn App.quiet_ns(app: App) -> u64 {
-    let due = app.now_ns + if app.is_counting() { TICK_NS } else { 60 * TICK_NS }
+    let due = app.now_ns + if !app.in_sight { 60 * TICK_NS } else if app.is_spinning() { botbox.icons.SPIN_STEP_NS } else if app.is_counting() { TICK_NS } else { 60 * TICK_NS }
+    // Then the helpers can look less often.
+    if app.in_front && app.touched_ns + LEFT_ALONE_NS > app.now_ns { due = std.num.min(due, app.touched_ns + LEFT_ALONE_NS) }
     for one in app.looked { if one.whole_ns is .Some(since) && since + SETTLE_NS > app.now_ns { due = std.num.min(due, since + SETTLE_NS) } }
     if app.toast is .Some((_, since)) { due = std.num.min(due, since + TOAST_NS) }
     std.num.max(due, app.now_ns) - app.now_ns
@@ -293,8 +310,9 @@ fn App.is_counting(app: App) -> bool { app.bot() is .Some(bot) && bot.now.phase 
 fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked { .. } || app.page == .New && app.seen.setup != .Ready || app.page == .Talk && app.bot() is .None && app.group() is .None { .None } else { app.focus.take() } }
 
 fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
-    let tended = app.text.tend(app.now_ns, host).with(app.name.tend(app.now_ns, host)).with(app.job.tend(app.now_ns, host)).with(app.sites.tend(app.now_ns, host))
-        .with(app.share.tend(app.now_ns, host)).with(app.watch_name.tend(app.now_ns, host)).with(app.watch_page.tend(app.now_ns, host))
+    let (now, front) = (app.now_ns, app.in_front && app.in_sight)
+    let tended = app.text.tend(now, host, front).with(app.name.tend(now, host, front)).with(app.job.tend(now, host, front)).with(app.sites.tend(now, host, front))
+        .with(app.share.tend(now, host, front)).with(app.watch_name.tend(now, host, front)).with(app.watch_page.tend(now, host, front))
     if !tended.focused { let _ = ui.WindowHost.set_ime_cursor(host, [ui.ImeCursor.inactive()]) }
     tended
 }
@@ -309,6 +327,7 @@ fn App.turn(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.Glyphs
 fn App.hear_inbox(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
     app.now_ns = now_ns
     app.wall_ns = wall_ns
+    if app.inbox.any({ msg => !(msg is .Wake) }) { app.touched_ns = now_ns }
     for msg in std.mem.take(mut app.inbox) { app.hear(msg) }
 }
 

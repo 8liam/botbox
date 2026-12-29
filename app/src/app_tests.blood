@@ -229,3 +229,53 @@ test "a click on the new build ends the window" {
         assert app.wants_restart && app.orders.is_empty()
     }
 }
+
+test "the window sleeps when nothing moves, and always when nobody sees it" {
+    provide { botbox.input.Glyphs.Columns(LETTER), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(LETTER) } {
+        let app = test_app()
+        let seen = bot_that_asks("a lamp")
+        seen.bots[0].now = botbox.bots.Now { phase: .Ready, browsers: [] }
+        app.see(seen.clone())
+        app.inbox.push(.OpenFind)
+        app.turn(SECOND, 0)
+        assert !app.wish().away && app.quiet_ns() == LEFT_ALONE_NS
+        app.turn(SECOND + LEFT_ALONE_NS, 0)
+        assert app.wish().away && app.quiet_ns() == 60 * SECOND
+        // A call from the helpers is not the person.
+        app.inbox.push(.Wake)
+        app.turn(2 * SECOND + LEFT_ALONE_NS, 0)
+        assert app.wish().away
+        seen.bots[0].now.phase = .Working
+        app.see(seen)
+        app.turn(3 * SECOND + LEFT_ALONE_NS, 0)
+        assert !app.wish().away && app.quiet_ns() == botbox.icons.SPIN_STEP_NS
+        app.in_sight = false
+        assert app.quiet_ns() == 60 * SECOND
+    }
+}
+
+test "a picture is only asked for while the window can be seen" {
+    provide { botbox.input.Glyphs.Columns(LETTER) } {
+        let app = test_app()
+        app.see(bot_that_asks("a lamp"))
+        assert app.wish().viewed == "one"
+        app.in_sight = false
+        assert app.wish().viewed == "" && app.wish().browser == ""
+    }
+}
+
+test "a chat that was not read yet is not called empty" {
+    provide { botbox.input.Glyphs.Columns(LETTER) } {
+        let app = test_app()
+        // The first look only finds the bot, and the second one reads its chat.
+        app.see(bot_that_asks("a lamp"))
+        assert !app.is_read()
+        app.see(bot_that_asks("a lamp"))
+        assert app.is_read()
+        let two = bot_that_asks("a lamp")
+        two.bots.push(botbox.bots.Bot { id: "two", ..two.bots[0].clone() })
+        app.see(two)
+        app.show("two")
+        assert !app.is_read()
+    }
+}

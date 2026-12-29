@@ -6,13 +6,10 @@ namespace botbox
 struct WindowFailed { reason: str }
 
 priv const NO_WINDOW: str = "the window could not be opened"
-priv const CLOCK: str = "clock"
 
 /// What `Runner` hands to the functions that draw and listen.
 priv struct Session {
     app: App
-    /// When to look again without an event, on the clock of the window.
-    due_ns: u64 = 0
     doorbell: i32
 }
 
@@ -20,7 +17,6 @@ priv fn declare(session: Session, mut shell: ui.app.Shell<ui.app.Main, Msg>) {
     shell.window_with(ui.app.MAIN, TITLE, window_spec(if session.app.kit.theme.appearance == .Dark { .Dark } else { .Light }))
     shell.on_change({ info => .Window { info } })
     shell.fd(session.doorbell, .Wake)
-    shell.at(CLOCK, session.due_ns, .Wake)
 }
 
 priv fn window_spec(theme: ui.tokens.Theme) -> ui.app.WindowSpec {
@@ -59,6 +55,7 @@ fn run_window()
     defer { let _ = std.sync.Mutex.into_inner(move newest) }
     let orders: std.sync.Channel<botbox.bots.Order> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move orders)
+    let _ = orders.try_send(look_at_once())
     let seen: std.sync.Channel<botbox.bots.Seen> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move seen)
     let shelf = std.sync.Mutex.new(botbox.bots.Shelf {})
@@ -103,6 +100,7 @@ priv fn open_and_run(
     if !runner.is_open(ui.app.MAIN) { fail WindowFailed { reason: NO_WINDOW } }
     let size = if native.keep_window(TITLE) is .Some((w, h)) { Room { w, h } } else { Room { w: WIDTH, h: HEIGHT } }
     let _ = native.close_hides(TITLE)
+    let _ = native.watch_sight(TITLE)
     let _ = native.take_files(TITLE, MOST_GIVEN_BYTES)
     fill_menus()
     let host = runner.window_handle(ui.app.MAIN)
@@ -121,7 +119,7 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
     seen: std.sync.Channel<botbox.bots.Seen>, newest: std.sync.Mutex<Option<botbox.bots.Picture>>,
     shelf: std.sync.Mutex<botbox.bots.Shelf>, doorbell: std.os.Fd,
 )
-    needs { ui.WindowHost, ui.desktop.Host, native.MenuSys, native.PanelSys, native.GivenSys, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Net, std.sys.Clock, std.sys.Process } {
+    needs { ui.WindowHost, ui.desktop.Host, native.WindowSys, native.MenuSys, native.PanelSys, native.GivenSys, botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters, std.sys.Net, std.sys.Clock, std.sys.Process } {
     let host = runner.window_handle(ui.app.MAIN)
     // Something the window drew only now, and that gets the keyboard next.
     let focus: Option<ui.Id> = .None
@@ -132,6 +130,7 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
         silence(doorbell)
         if focus.take() is .Some(id) { let _ = runner.send(mut session, ui.app.MAIN, .Wake, { mut _session, move _msg, mut cmds => cmds.focus(id) }) }
         let clock = runner.now_ns()
+        session.app.in_sight = native.in_sight()
         let is_due = clock >= session.app.now_ns + session.app.quiet_ns()
         let recalled = take_found(mut session.app, shelf)
         if exchange(mut session.app, wish, orders, seen, newest, clock, host) || is_due || recalled { runner.invalidate(ui.app.MAIN) }
@@ -163,7 +162,9 @@ priv fn run_loop(mut runner: ui.app.Runner<ui.app.Main, Msg>, mut session: Sessi
         let tended = session.app.tend(host)
         if tended.changed { runner.invalidate(ui.app.MAIN) }
         let quiet = session.app.quiet_ns()
-        session.due_ns = clock + std.num.min(tidings.wait_ns(clock), if tended.focused { std.num.min(quiet, CARET_NS) } else { quiet })
+        // Only a wait: when it ends, the window is drawn again if something is due then. One millisecond
+        // more, or it would end a moment too early.
+        runner.set_idle_wait_ms(std.num.min(std.num.min(tidings.wait_ns(clock), quiet), tended.quiet_ns) / MS_NS + 1)
     }
 }
 
