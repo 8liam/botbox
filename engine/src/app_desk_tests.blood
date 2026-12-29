@@ -50,9 +50,10 @@ priv fn deeds_told(steps: str) -> str fails { Problem } {
 }
 
 test "steps that cannot be are noticed before the first one is done" {
-    assert deeds_told("[{\"do\":\"open\",\"on\":\"Calc\"},{\"do\":\"type\",\"text\":\"a\\tb\"},{\"do\":\"key\",\"on\":\"Enter\"}]")? == "open Calc; type  a\tb; key Enter enter"
+    assert deeds_told("[{\"do\":\"open\",\"on\":\"Calc\"},{\"do\":\"type\",\"text\":\"a\\tb\"},{\"do\":\"key\",\"on\":\"Enter\"}]")? == "open Calc; type  a\tb; key  enter"
     assert deeds_told("[{\"do\":\"open\",\"on\":\"Calc\"},{\"do\":\"click\"}]")? == "Step 2: click needs something in \"on\""
     assert deeds_told("[{\"do\":\"choose\",\"on\":\"Font\"}]")? == "Step 1: choose needs something in \"text\""
+    assert deeds_told("[{\"do\":\"key\",\"on\":\"Send\",\"text\":\"Enter\"}]")?.starts_with("Step 1: a key goes to the part that was clicked")
     assert deeds_told("[{\"do\":\"shoot\"}]")?.starts_with("Step 1: there is no step \"shoot\"")
     assert deeds_told("[]")? == ""
 }

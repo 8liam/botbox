@@ -381,11 +381,14 @@ priv fn app_deeds(arguments: std.json.Value) -> Result<Vec<AppDeed>, str> {
         let .Some(step) = steps.at_view(at) else { continue }
         let deed = AppDeed { action: text_at(step, "do"), on: text_at(step, "on").trim().clone(), text: text_at(step, "text") }
         // The key can stand in either.
-        if deed.action == "key" && deed.text == "" { deed.text = deed.on.clone() }
+        if deed.action == "key" && deed.text == "" {
+            deed.text = deed.on.clone()
+            deed.on = ""
+        }
         if is_named(deed.action, ["type", "choose"]) { deed.text = typed_text(deed.text) }
         let key: Option<str> = if deed.action == "key" { app_key(deed.text) } else { .None }
         if key is .Some(form) { deed.text = form.clone() }
-        let wrong = if !is_named(deed.action, APP_DEEDS) { "there is no step \"${deed.action}\". Take one of: ${std.text.join(APP_DEEDS.to_vec(), ", ")}" } else if is_named(deed.action, AIMED_DEEDS) && deed.on == "" { "${deed.action} needs something in \"on\"" } else if is_named(deed.action, WORDED_DEEDS) && deed.text.trim() == "" { "${deed.action} needs something in \"text\"" } else if deed.action == "key" && key is .None { "there is no key \"${app_words(deed.text, MOST_APP_NAME)}\". Take one such as Enter, F5, a or Ctrl+Shift+S" } else { "" }
+        let wrong = if !is_named(deed.action, APP_DEEDS) { "there is no step \"${deed.action}\". Take one of: ${std.text.join(APP_DEEDS.to_vec(), ", ")}" } else if is_named(deed.action, AIMED_DEEDS) && deed.on == "" { "${deed.action} needs something in \"on\"" } else if is_named(deed.action, WORDED_DEEDS) && deed.text.trim() == "" { "${deed.action} needs something in \"text\"" } else if deed.action == "key" && deed.on != "" { "a key goes to the part that was clicked or typed into last. Click \"${app_words(deed.on, MOST_APP_NAME)}\" first and leave on out" } else if deed.action == "key" && key is .None { "there is no key \"${app_words(deed.text, MOST_APP_NAME)}\". Take one such as Enter, F5, a or Ctrl+Shift+S" } else { "" }
         if wrong != "" { return .Err("Step ${at + 1}: $wrong") }
         deeds.push(deed)
     }
