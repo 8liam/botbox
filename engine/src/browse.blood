@@ -31,6 +31,8 @@ priv const DIALOG_WORDS: str = "### Modal state"
 priv const UNREAD_NOTE: str = "The page cannot be read. A dialog may be open: browser_handle_dialog answers it."
 priv const BLOCKED_NOTE: str = "\n$STATE_WORDS blocked\nThe site refused this browser, also after a reload. A person cannot change that. Take another route: a public interface or feed of the site, a shopping search, another shop."
 
+priv const SIGN_IN_NOTE: str = "\n$STATE_WORDS sign-in\nThis page wants a user name and a password in the browser's own sign-in window. Botbox cannot fill in that window yet. This is no block: other pages of the site may open. Do not ask for the password, for it could not be used, not even from a card. Take another route, or tell the person that this page needs such a sign-in."
+
 /// One agent and its browser, without the connection and the process.
 priv struct Sitting {
     window: str
@@ -261,7 +263,7 @@ priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
         pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
         found = look(client, mut child, mut sitting, script)?
     }
-    if found.standing == .Unread || found.standing == .Clear || found.standing == .Check { return found }
+    if found.standing == .Unread || found.standing == .Clear || found.standing == .Check || found.standing == .SignIn { return found }
     let started = std.sys.Clock.now()
     let reloaded = false
     while std.sys.Clock.now() - started < PAGE_LIMIT_NS {
@@ -273,7 +275,7 @@ priv fn settle_page(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: 
         pause(client, mut child, mut sitting, PAGE_PAUSE_NS)?
         found = look(client, mut child, mut sitting, script)?
         found.changed = true
-        if found.standing == .Clear || found.standing == .Check || found.standing == .Unread || found.standing == .Blocked && reloaded { return found }
+        if found.standing == .Clear || found.standing == .Check || found.standing == .SignIn || found.standing == .Unread || found.standing == .Blocked && reloaded { return found }
     }
     // A check that never ends by itself waits for a click.
     if found.standing == .Checking { found.standing = .Check }
@@ -290,6 +292,7 @@ priv fn state_note(standing: Standing) -> str {
     match standing {
         .Check => CHECK_NOTE.clone()
         .Blocked => BLOCKED_NOTE.clone()
+        .SignIn => SIGN_IN_NOTE.clone()
         .Clear | .Checking | .Unread => ""
     }
 }
@@ -446,6 +449,7 @@ priv fn read_side_by_side(client: std.os.Fd, mut child: std.sys.IoChild, mut sit
             .Clear | .Checking => if lost.contains(at) { "The search of this site was not found. Open it with browser_navigate and type into its search field." } else if about == "" { lines_text(mut sitting.view, sheet, 0, SHARED_PAGE_ROOM, "Open the page alone to read on.") } else { answer_about(mut sitting.view, sheet, about, SHARED_ABOUT_ROOM) }
             .Check => "This page asks something that only a person can answer. Take another route."
             .Blocked => "The site refused this browser. Take another route."
+            .SignIn => "This page wants a user name and a password in the browser's own sign-in window. Botbox cannot fill in that window yet. This is no block."
             .Unread => "The page did not open."
         }
         parts.push("== ${at + 1}. ${if found.standing == .Unread { addresses[at].clone() } else { sheet_head(sheet) }}\n$page")
@@ -576,7 +580,8 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
     let standing = found.standing
     let site = sitting.veil.cover(host_of(found.address))
     if standing == .Clear { return "The page is open. Nobody was asked.\n${fresh_view(client, mut child, mut sitting, 0, bot.folder)?}" }
-    if standing == .Unread { return "Nobody was asked, for this page cannot be read. A dialog may be open: browser_handle_dialog answers it." }
+    if standing == .Unread { return "Nobody was asked, for this page cannot be read. A dialog may be open: the steps yes and no of $CHAIN_TOOL answer it." }
+    if standing == .SignIn { return "Nobody was asked.$SIGN_IN_NOTE" }
     if standing == .Blocked || site == "" { return "Nobody was asked, for a person cannot change this.$BLOCKED_NOTE" }
     if !may_ask(asks, site, std.sys.Clock.now()) { return "The person was asked about $site already, or about many sites, and is not asked again now. Take another route, or leave this site out and say so." }
     note(bot.folder, "person asked about $site")?

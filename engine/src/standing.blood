@@ -9,6 +9,8 @@ pub enum Standing {
     /// Only a person can answer what it asks.
     Check
     Blocked
+    /// The server wants a user name and a password in the browser's own window, and got none.
+    SignIn
     /// The browser cannot say. A dialog may stand in front of the page.
     Unread
 }
@@ -130,7 +132,13 @@ priv fn has_captcha(page: Page) -> bool {
 /// mark can be any text.
 priv fn is_captcha_place(address: str) -> bool { address.split("?")[0].contains(PERSON_SOURCE_WORD) }
 
+/// The browser tells no header to a page. But it asks for a name and a password only when the server sent
+/// `WWW-Authenticate`, and leaves an empty page of its own when nobody gives them. After any other 401 it
+/// shows what the site sent, or a page with words.
+priv fn wants_sign_in(page: Page) -> bool { page.status == SIGN_IN_STATUS && page.address.starts_with(OWN_PAGE) && page.length == 0 && page.title == "" }
+
 pub fn standing_of(page: Page) -> Standing {
+    if wants_sign_in(page) { return .SignIn }
     let refused = false
     for status in BLOCKED_STATUSES { refused = refused || page.status == status }
     // A guard sends a page and no file.

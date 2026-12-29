@@ -88,3 +88,12 @@ test "a PDF is a page that is open, unless the site refused it" {
     page.status = 403
     assert standing_of(page) == .Blocked
 }
+
+test "a sign-in window of the browser is no refusal" {
+    let page = Page { address: "chrome-error://chromewebdata/", ..plain_page("", 401, "", "", []) }
+    assert standing_of(page) == .SignIn
+    assert state_note(.SignIn).contains("sign-in window") && !state_note(.SignIn).contains("refused")
+    // Without the header the browser asks for nothing, and shows what came or a page with words.
+    assert standing_of(Page { address: "chrome-error://chromewebdata/", ..plain_page("shop.example", 401, "HTTP ERROR 401", "", []) }) == .Blocked
+    assert standing("", 401, "Requires authentication", "", []) == .Blocked
+}

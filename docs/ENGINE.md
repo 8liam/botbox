@@ -271,7 +271,7 @@ A run before the last one put the file into the home folder and said that the ol
 
 ## When a site refuses
 
-The agent talks to its browser through a desk on the Mac. After each step that can lead to another page the desk looks at the page and puts it in one of four states. The agent sees the result only when the page has settled, so waiting costs no tokens.
+The agent talks to its browser through a desk on the Mac. After each step that can lead to another page the desk looks at the page and puts it in one of five states. The agent sees the result only when the page has settled, so waiting costs no tokens.
 
 | State | What it means | What happens |
 |---|---|---|
@@ -279,6 +279,7 @@ The agent talks to its browser through a desk on the Mac. After each step that c
 | checking | the page checks the browser by itself | the desk waits. A page that still checks after ten seconds is loaded once more, and then counts as a check or as blocked |
 | check | a person has to answer, and can: a question or a button is on the page | other routes first, then the person is asked once |
 | blocked | a flat refusal | one reload, then other routes. The person is never asked, for there is nothing to do |
+| sign-in | the server wants a user name and a password in the browser's own window | the agent hears that the desk cannot fill that window. This is no refusal and is not remembered |
 
 Other routes are a public interface or feed of the site, a shopping search, and another shop. The desk asks the person about the same site once an hour, and about ten sites an hour at most. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
 
