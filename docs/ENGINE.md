@@ -281,16 +281,16 @@ The agent talks to its browser through a desk on the Mac. After each step that c
 | clear | an ordinary page | the agent goes on |
 | checking | the page checks the browser by itself | the desk waits. A page that still checks after ten seconds is loaded once more, and then counts as a check or as blocked |
 | check | a person has to answer, and can: a question or a button is on the page | other routes first, then the person is asked once |
-| blocked | a flat refusal | one reload, then other routes. The person is never asked, for there is nothing to do |
+| blocked | a flat refusal | one reload, then other routes. When only this site will do, the person can [open the page by hand](#opening-a-page-by-hand) |
 | sign-in | the server wants a user name and a password in the browser's own window | the agent hears that the desk cannot fill that window. This is no refusal and is not remembered |
 
 Other routes are a public interface or feed of the site, and another site that has the same. What a search engine says about the site is none.
 
 A site that is down for everybody is no refusal. A long page with status 503 goes to the agent as it is, and when the search of a shop refuses, the agent also reads the shop's front page, where such a notice stands. In December 2026 Big W and Woolworths were down like this.
 
-Harvey Norman and Amazon refuse a Chrome that a program steers. The same Chrome in the same machine opened both when nobody steered it, and neither when botbox did, also not in a profile that a person had opened them with first.
+Harvey Norman and Amazon refuse a Chrome that a program steers. The same Chrome in the same machine opened both when nobody steered it, and neither when botbox did, also not in a profile that a person had opened them with first. Later that day, after many visits, Harvey Norman refused the one that nobody steered too.
 
-The desk asks the person about the same site once an hour, and about ten sites an hour at most. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
+The desk asks the person about the same site once an hour, and about ten sites an hour at most. A page to open by hand it can ask for again when the person has written since. A page that cannot be read, such as one with a dialog open, goes to the agent as it is.
 
 The states are told apart by the status, the length of the text, the number of links and buttons, a box with a question that can be seen, and the addresses and words of known guards. The words are there in thirteen languages. A guard that is not known, answers with status 200 and uses none of these words looks like an ordinary page.
 
@@ -299,6 +299,17 @@ The desk remembers which part of a site refused, in `refused.txt` in the bot's f
 Tried on 56 addresses, most of them large shops, in December 2026. 37 opened. Kmart, Harvey Norman, bol, Home Depot, adidas, El Corte Inglés and the search of Big W were blocked. Kogan, Bing Lee, Catch, Coles, Fnac, Leboncoin, Etsy, Allegro, Cdiscount, Ozon and the search of Google asked for a person. Shopee was not noticed: it shows its page first and asks a few seconds later, when the desk has looked already. Some of these had opened an hour before, so a shop can change its mind about the same browser.
 
 botbox does not disguise the browser, imitate a hand on the mouse or solve a check.
+
+### Opening a page by hand
+
+A second Chrome opens over that of the bot. No program steers it, and it begins with an empty profile and a page of ours: which site refused, what the bot looks for, and the address as a link. The person takes over, clicks the link, goes where they like and hands the screen back. Then the program for the apps reads the page of the front tab once, through the same tree as the windows of apps, and that Chrome ends with its profile.
+
+- The program starts this Chrome, reads it once and ends it. It has no step that clicks, types or opens an address there, and the windows that `app_do` knows leave it out. Root in the machine could still act in it, as in any other window there.
+- The agent gets the lines of text and the address, up to 8,000 letters, and finds the rest by words. What stands in fields is left out. All else that the page shows goes to the agent, so an account that the person signs in to there can be read too.
+- It needs the person at each visit, so a price watch cannot use it.
+- When the site refuses the person too, the agent hears that and asks no more.
+
+Tried with Amazon in December 2026: it refused the bot, opened for the person, and the bot read the prices from its search page.
 
 ## A person takes over
 

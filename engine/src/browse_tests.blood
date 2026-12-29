@@ -101,7 +101,7 @@ test "a site that refuses twice sends the agent another way" {
     }
 }
 
-test "nobody is asked about a site that refuses" {
+test "nobody is asked to open a page when the machine has no window for it" {
     provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
         let said = agent_hears(step("browser_ask_person"), [page_words(403, 0, "[]")], [])?
         assert said.contains("Nobody was asked")

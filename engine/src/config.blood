@@ -728,6 +728,8 @@ pub const APP_MEMORY_MB: u64 = 250
 pub const MOST_APP_CHOICES: u64 = 30
 /// The cells of a table that the agent hears of when they did not take what was typed.
 pub const MOST_CELLS_NAMED: u64 = 5
+/// How many lines of a page that a person opened go with one that the agent looked for.
+pub const HAND_LINES_NEAR: u64 = 10
 /// How near an app is whose name was given with what it is for. Lower numbers have the name itself.
 pub const MEANT_RANK: u64 = 2
 /// The parts of one field that a person sees before a step in an app, in letters.

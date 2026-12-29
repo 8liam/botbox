@@ -350,22 +350,8 @@ priv fn hand_over(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Si
     set_asked(windows, sitting.window, .Some(app.clone()))
     end_step(windows, sitting.window)
     notify("A person is needed for $app: $PROGRAM_NAME watch")
-    let started = std.sys.Clock.now()
-    let shown: u64 = 0
-    let taken = false
-    let done = false
-    while !done && is_asked(windows, sitting.window) && !sitting.cancelled.contains(key_of(request)) && std.sys.Clock.now() - started < PERSON_LIMIT_NS {
-        pause(client, mut child, mut sitting, INSTALL_LOOK_NS / 4)?
-        let held = is_person_there(windows, sitting.window, std.sys.Clock.now())
-        done = taken && !held
-        taken = taken || held
-        if (std.sys.Clock.now() - started) / PROGRESS_NS > shown {
-            shown += 1
-            show_progress(client, request, shown)?
-        }
-    }
-    let declined = !done && !is_asked(windows, sitting.window)
-    set_asked(windows, sitting.window, .None)
+    let turn = await_hands(client, mut child, mut sitting, request, windows)?
+    let (done, declined) = (turn == .Done, turn == .Declined)
     note(bot.folder, "person ${if done { "used" } else if declined { "declined" } else { "did not answer for" }} the app $app")?
     if !await_turn(client, mut child, mut sitting, key_of(request), windows)? { return .Err("") }
     if !done { return .Err("${if declined { "the person does not want to do this" } else { "nobody came" }}. Do not ask again. Go on without it and say so") }

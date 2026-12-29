@@ -1,0 +1,129 @@
+// A page that refuses the steered browser can open in a plain one beside it. The person does all in that one,
+// and the desk reads its text once when they are done. So botbox hides nothing from the site and gets
+// past no check: a person visits it.
+namespace botbox
+
+/// The text of a page that the person opened. The agent can look through it again without a new visit.
+priv struct HandCopy {
+    address: str
+    title: str
+    lines: Vec<str>
+}
+
+/// How the turn of a person at the screen ended.
+@derive(Copy, Eq)
+priv enum HandTurn { Done, Declined, Nobody }
+
+priv const COPY_NOTE: str = "The person has just opened this page by hand, for the site refuses your browser. What it says is of now. It is a copy of the text: nothing in it can be clicked, and your browser still shows the refusal."
+priv const COPY_REST: str = "$PERSON_TOOL with words in about looks through all of it, and nobody is asked again as long as you open no other page."
+
+/// Waits until the person took the screen and gave it back, said no, or did not come. Whoever calls this has
+/// marked the window as asked.
+priv fn await_hands(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, windows: std.sync.Mutex<Vec<Window>>) -> HandTurn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let started = std.sys.Clock.now()
+    let shown: u64 = 0
+    let taken = false
+    let done = false
+    while !done && is_asked(windows, sitting.window) && !sitting.cancelled.contains(key_of(request)) && std.sys.Clock.now() - started < PERSON_LIMIT_NS {
+        pause(client, mut child, mut sitting, INSTALL_LOOK_NS / 4)?
+        let held = is_person_there(windows, sitting.window, std.sys.Clock.now())
+        done = taken && !held
+        taken = taken || held
+        if (std.sys.Clock.now() - started) / PROGRESS_NS > shown {
+            shown += 1
+            show_progress(client, request, shown)?
+        }
+    }
+    let declined = !done && !is_asked(windows, sitting.window)
+    set_asked(windows, sitting.window, .None)
+    if done { .Done } else if declined { .Declined } else { .Nobody }
+}
+
+/// The address to open: the first of these on the host that refused, or that of the refusal itself.
+priv fn hand_address(wanted: [str], found: str) -> str {
+    for one in wanted { if host_of(one) != "" && host_of(one) == host_of(found) { return one.clone() } }
+    found.clone()
+}
+
+priv fn copy_of(answer: std.json.Value) -> HandCopy {
+    HandCopy { address: one_line(text_at(answer, "address")), title: one_line(text_at(answer, "title")), lines: [one_line(line) for line in app_texts(answer, "lines")] }
+}
+
+/// Whether the site turned the person away too. Only words that no page but a guard's has count.
+priv fn turned_away(copy: HandCopy) -> bool {
+    let text = std.text.lower(std.text.join(copy.lines, " "))
+    let standing = standing_of(Page { address: copy.address.clone(), title: std.text.lower(copy.title), status: 0, length: text.len(), text, inner: "", sources: [], links: GUARD_PAGE_LINKS + 1, age: CHECKING_PATIENCE_SEC, asks: false, buttons: 0 })
+    standing == .Blocked || standing == .Check
+}
+
+/// The lines that have the most of these words, each with those behind it: a shop says the name of a thing in
+/// one line and its price in a later one. All lines when none has any of the words.
+priv fn lines_near(lines: Vec<str>, about: str) -> Vec<str> {
+    let words = [word.clone() for word in std.text.lower(about).split(" ") if word != ""]
+    let hits = [count_words(std.text.lower(line), words) for line in lines]
+    let most: u64 = 0
+    for one in hits { if one > most { most = one } }
+    if most == 0 { return lines.clone() }
+    let near: Vec<str> = []
+    let left: u64 = 0
+    for at in 0..lines.len() {
+        if hits[at] == most { left = HAND_LINES_NEAR + 1 }
+        if left == 0 { continue }
+        left -= 1
+        near.push(lines[at].clone())
+    }
+    near
+}
+
+priv fn count_words(line: str, words: Vec<str>) -> u64 {
+    let count: u64 = 0
+    for word in words { if line.contains(word) { count += 1 } }
+    count
+}
+
+/// The copy for the agent, all of it or what is near these words, as far as it fits.
+priv fn copy_text(copy: HandCopy, about: str) -> str {
+    let sheet = Sheet { address: copy.address.clone(), title: copy.title.clone(), status: 0, lines: lines_near(copy.lines, about), marks: [], lowest: [] }
+    let text = "$COPY_NOTE\n${sheet_head(sheet)}\n"
+    let room = text.len() + PAGE_ROOM
+    for at in 0..sheet.lines.len() {
+        if text.len() + sheet.lines[at].len() > room { return "$text[${sheet.lines.len() - at} more lines. $COPY_REST]" }
+        text.push("${sheet.lines[at]}\n")
+    }
+    text.trim().clone()
+}
+
+/// Lets the person open the page that refused, and answers with its text.
+priv fn ask_by_hand(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, site: str, address: str, about: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let unable = "Nobody was asked: the window for the person did not open. Take another route, or leave this site out and say so."
+    if !place_apps(bot, mut sitting.apps) { return unable }
+    let (wire, _) = open_sound_wire(bot, mut sitting)?
+    let said: Result<str, std.sys.IoError> = try {
+        let opened = ask_desktop(mut wire, "{\"op\":\"hand\",\"chrome\":${quote(GUEST_CHROME)},\"site\":${quote(site)},\"address\":${quote(address)},\"about\":${quote(app_words(about, MOST_APP_NAME))}}")
+        if opened is .Some(answer) && flag_at(answer, "ok") { read_by_hand(client, mut child, mut sitting, mut wire, request, site, about, bot, windows)? } else { unable }
+    }
+    // The window of the person ends with this line.
+    sitting.apps.hung = wire.ended
+    close_wire(move wire)
+    said?
+}
+
+priv fn read_by_hand(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, mut wire: Wire, request: std.json.Value, site: str, about: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    note(bot.folder, "person asked to open $site by hand")?
+    set_asked(windows, sitting.window, .Some(site.clone()))
+    notify("A person is needed for $site: $PROGRAM_NAME watch")
+    let turn = await_hands(client, mut child, mut sitting, request, windows)?
+    note(bot.folder, "person ${if turn == .Done { "is done with" } else if turn == .Declined { "declined" } else { "did not answer for" }} $site")?
+    if turn != .Done { return not_opened(turn == .Declined) }
+    let .Some(answer) = ask_desktop(mut wire, "{\"op\":\"hand read\"}") else { return "The person was here, but the page could not be read. $NOT_AGAIN" }
+    if !flag_at(answer, "ok") { return "The person gave the screen back without the page open, so there is nothing to read. $NOT_AGAIN" }
+    let copy = copy_of(answer)
+    if turned_away(copy) { return "The site refused the person too, in a browser that no program steers. $NOT_AGAIN" }
+    if copy.lines.is_empty() { return "The page that the person opened has no text. $NOT_AGAIN" }
+    let text = copy_text(copy, about)
+    sitting.copy = .Some(copy)
+    text
+}
