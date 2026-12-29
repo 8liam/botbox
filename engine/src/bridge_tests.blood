@@ -1,0 +1,50 @@
+namespace botbox
+
+priv fn ask_line(socket: std.os.Fd, method: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.send(socket, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":{\"name\":\"browser_click\",\"arguments\":{\"target\":\"r1\"}}}\n")?
+    let got = std.bytes.Bytes.new()
+    while !std.text.from_utf8_lossy(got).contains("\n") && std.sys.Net.recv(socket, mut got)? > 0 {}
+    std.text.from_utf8_lossy(got)
+}
+
+/// Plays an agent program that is there first, and another one that comes while it waits.
+priv fn play_two(first: std.os.Fd, port: u16) -> Vec<str> needs { std.sys.Net } fails { std.sys.IoError } {
+    let heard: Vec<str> = [ask_line(first, "tools/list")?]
+    let second = std.sys.Net.connect(std.sys.SocketAddr.V4 { ip: std.sys.Ipv4Addr.LOCALHOST, port }, .None)?
+    let list: Result<str, std.sys.IoError> = try ask_line(second, "tools/list")
+    std.sys.Net.close_quiet(move second)
+    heard.push(list?)
+    heard.push(ask_line(first, "ping")?)
+    heard.push(ask_line(first, "tools/call")?)
+    std.sys.Net.shutdown_write(first)?
+    heard
+}
+
+test "a program and its rehearsal both get the list, and a hidden tool is refused by its name" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.tasks.PoolTasks } {
+        let listener = listen_to_viewers(0)?
+        defer std.sys.Net.close_quiet(move listener)
+        std.sys.Net.set_nonblocking(listener, true)?
+        let port = std.sys.Net.local_port(listener)?
+        let (near, far) = socket_pair()?
+        defer std.sys.Net.close_quiet(move near)
+        defer std.sys.Net.close_quiet(move far)
+        let (desk, browser) = socket_pair()?
+        defer std.sys.Net.close_quiet(move desk)
+        defer std.sys.Net.close_quiet(move browser)
+        let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "", purse: "/bot" }
+        let line = Line { heard: std.bytes.Bytes.new(), seen: 0, asked: 0 }
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        let heard: Result<Vec<str>, std.sys.IoError> = scope {
+            let programs = fork { play_two(far, port)? }
+            let _: Result<(), std.sys.IoError> = try serve_program(near, listener, false, bot, mut desk, mut line, vault)
+            std.tasks.Task.join(move programs)
+        }
+        let said = heard?
+        assert said[0].contains(CHAIN_TOOL)
+        assert said[1] == said[0]
+        assert said[2].contains("\"result\":{}")
+        assert said[3].contains("There is no tool with this name")
+    }
+}

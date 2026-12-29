@@ -1,0 +1,37 @@
+// How sites search themselves, kept on the Mac from one errand to the next. A page said it, so it is
+// data: an address of the same site with a place for the words, and nothing else is ever read from it.
+namespace botbox
+
+priv const WAYS_FILE: str = "searches.txt"
+
+/// Whether this can be the address under which the site with this front page searches itself.
+priv fn is_way(front: str, way: str) -> bool {
+    let bytes: [u8] = way
+    for byte in bytes { if byte <= ' ' || byte >= 127 || byte == '"' || byte == '<' || byte == '\\' { return false } }
+    let host = host_of("$way/")
+    way.len() <= LONGEST_WAY && way.contains(SEARCH_SIGN) && host != "" && front_page(front) == front && owner_of(host) == owner_of(host_of(front))
+}
+
+priv fn ways_in(text: str) -> Vec<(str, str)> {
+    let ways: Vec<(str, str)> = []
+    for line in text.lines() {
+        let parts = line.split(" ")
+        if parts.len() == 2 && ways.len() < MOST_WAYS && is_way(parts[0], parts[1]) { ways.push((parts[0].clone(), parts[1].clone())) }
+    }
+    ways
+}
+
+/// What the bot knows. Without a file, or with a broken one, it learns anew.
+priv fn read_ways(folder: str) -> Vec<(str, str)> needs { std.sys.Fs } {
+    let text: Option<str> = try std.sys.Fs.read_text("$folder/$WAYS_FILE")
+    ways_in(text ?? "")
+}
+
+/// Changes what is known about one site. An empty way forgets it. Other browsers of the bot write here
+/// too, so the file is read anew.
+priv fn keep_way(folder: str, front: str, way: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lines: Vec<str> = []
+    if is_way(front, way) { lines.push("$front $way") }
+    for (site, known) in read_ways(folder) { if site != front && lines.len() < MOST_WAYS { lines.push("$site $known") } }
+    std.sys.Fs.write_atomic("$folder/$WAYS_FILE", "${std.text.join(lines, "\n")}\n")?
+}

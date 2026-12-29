@@ -25,7 +25,7 @@ priv fn page_words(status: u64, length: u64, sources: str) -> str {
     "{\"address\":\"https://shop.example/a\",\"title\":\"\",\"status\":$status,\"text\":\"\",\"length\":$length,\"inner\":$sources,\"sources\":$sources,\"lines\":[\"\\ue0000\\ue001 Arden Kettle | $$20\"],\"marks\":[[\"#kettle\",\"A /p/1 Arden Kettle\"]]}"
 }
 
-priv fn serve_one(client: std.os.Fd, pages: Vec<str>, asked: Vec<str>)
+priv fn serve_one(client: std.os.Fd, pages: Vec<str>, asked: Vec<str>, secrets: Vault)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(client, true)?
     let words: Vec<str> = ["/usr/bin/python3", "-I", "-c", FAKE_BROWSER]
@@ -38,7 +38,7 @@ priv fn serve_one(client: std.os.Fd, pages: Vec<str>, asked: Vec<str>)
     let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "", purse: "/bot" }
     let asks = std.sync.Mutex.new<Vec<Ask>>([])
     defer { let _ = std.sync.Mutex.into_inner(move asks) }
-    let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+    let vault = std.sync.Mutex.new(secrets.clone())
     defer { let _ = std.sync.Mutex.into_inner(move vault) }
     for site in asked { let _ = may_ask(asks, site, std.sys.Clock.now()) }
     let child = std.sys.spawn_io(std.sys.argv_command(words), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
@@ -56,12 +56,16 @@ priv fn serve_one(client: std.os.Fd, pages: Vec<str>, asked: Vec<str>)
 
 /// Gives the desk what an agent says and answers what the agent hears.
 priv fn agent_hears(request: str, pages: Vec<str>, asked: Vec<str>) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } { agent_hears_with(request, pages, asked, Vault { folder: "/bot" })? }
+
+/// The same for a bot that has secrets.
+priv fn agent_hears_with(request: str, pages: Vec<str>, asked: Vec<str>, secrets: Vault) -> str
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let (client, program) = socket_pair()?
     defer std.sys.Net.close_quiet(move program)
     let served: Result<(), std.sys.IoError> = try {
         std.sys.Net.send(program, "$request\n")?
-        serve_one(client, pages, asked)?
+        serve_one(client, pages, asked, secrets)?
     }
     std.sys.Net.close_quiet(move client)
     if served is .Err(error) { fail error }

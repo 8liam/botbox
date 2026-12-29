@@ -300,6 +300,21 @@ priv fn Veil.over(veil: Veil, value: std.json.Value) -> str {
     }
 }
 
+/// Parts of what a script of the desk answers that an agent reads. The others say where things are, and a
+/// way to an element that lacks a word does not lead there any more.
+priv const SHOWN_PARTS: [str; 3] = ["title", "lines", "lowest"]
+
+/// The answer of a script without any of the values in what the agent reads. The desk shortens these
+/// texts, and a part of a value that is left alone is not known as one any more.
+pub fn Veil.shown(veil: Veil, answer: std.json.Value) -> std.json.Value {
+    if veil.covers.is_empty() { return answer.clone() }
+    let .Object { keys, values } = answer else { return answer.clone() }
+    let parts: Vec<str> = []
+    for at in 0..keys.len() { parts.push("${quote(keys[at])}:${if SHOWN_PARTS.any({ key => key == keys[at] }) { veil.over(values[at]) } else { values[at].encode() }}") }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse("{${std.text.join(parts, ",")}}")
+    parsed ?? std.json.Value.Null
+}
+
 /// A whole message without any of the values. All that goes to an agent passes here.
 pub fn Veil.message(veil: Veil, line: str) -> str {
     if veil.covers.is_empty() { return line.clone() }

@@ -99,3 +99,11 @@ test "base64 leaves no letter that holds a part of the value" {
     }
     assert Veil { covers: [cover_of("a", "74205518", false)] }.cover("code NzQyMDU1MTg= ok") == "code [hidden a] ok"
 }
+
+test "the way to an element stays as it is" {
+    let veil = Veil { covers: [cover_of("shop.example/username", "clara", true)] }
+    let answer = words("{\"address\":\"https://shop.example/clara\",\"title\":\"Clara\",\"lines\":[\"Hello clara\"],\"lowest\":[[100,\"clara\"]],\"marks\":[[\"#clara\",\"A clara\"]]}")
+    let shown = veil.shown(answer).encode()
+    assert shown.contains("\"title\":\"[hidden shop.example/username]\"") && shown.contains("Hello [hidden") && shown.contains("[100,\"[hidden")
+    assert shown.contains("\"address\":\"https://shop.example/clara\"") && shown.contains("[[\"#clara\",\"A clara\"]]")
+}

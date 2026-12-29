@@ -207,6 +207,8 @@ test "sites are names, or the sign for all of them" {
 test "a long input that was cut still says what it was about" {
     assert about_deed("browser_type", "{\"target\":\"e3\",\"text\":\"Line one\\nand mo") == "Line one"
     assert about_deed("browser_type", "{\"target\":\"e3\",\"te") == ""
+    assert about_deed("browser_do", "{\"steps\":[{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"click\",\"on\":\"Lamps\"}]}") == "shop.example"
+    assert about_deed("browser_do", "{\"steps\":[{\"do\":\"click\",\"on\":\"[r4]\"}],\"about\":\"5 stars\"}") == "5 stars"
 }
 
 test "a price watch and what it says" {

@@ -66,7 +66,7 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
         "bot" => if text.trim() != "" { parts.push(Part { at, by, name, piece: .Bot { text: if is_no_find(parts, text) { NOTHING_FOUND } else { text } } }) }
         "routine" => parts.push(Part { at, piece: .Watch { name: text_at(value, "name"), count: text_at(value, "count") } })
         "step" => if is_offer(text_at(value, "tool")) {
-            if offer_in(text_at(value, "tool"), text_at(value, "about")) is .Some(offer) { parts.push(Part { at, piece: .Offers { id: text_at(value, "id"), offer: offer.clone() } }) }
+            if offer_in(text_at(value, "tool"), text_at(value, "about"), text_at(value, "id")) is .Some(offer) { parts.push(Part { at, piece: .Offers { id: text_at(value, "id"), offer: offer.clone() } }) }
         } else {
             let deed = Deed { id: text_at(value, "id"), tool: text_at(value, "tool"), about: about_deed(text_at(value, "tool"), text_at(value, "about")), answer: .None, wrong: false }
             if parts.len() > 0 && parts[parts.len() - 1].piece is .Deeds(before) {
@@ -148,8 +148,28 @@ priv fn about_deed(tool: str, about: str) -> str {
         let address = first_line(first.as_str() ?? "")
         return if urls.len() > 1 { "$address and ${urls.len() - 1} more" } else { address }
     }
+    if value.get_view("steps") is .Some(steps) { return about_steps(steps, text_at(value, "about")) }
     for key in TELLING { if text_at(value, key) != "" { return first_line(text_at(value, key)) } }
     ""
+}
+
+/// What several steps are about: the first address or words in them. A ref says nothing to a person.
+priv fn about_steps(steps: std.json.Value, about: str) -> str {
+    for at in 0..steps.len() {
+        let .Some(step) = steps.at_view(at) else { continue }
+        for key in ["on", "text"] {
+            let words = first_line(text_at(step, key))
+            if words != "" && !is_ref(words) { return words }
+        }
+    }
+    first_line(about)
+}
+
+/// `r12` or `[r12]`.
+priv fn is_ref(words: str) -> bool {
+    let bare = words.replace("[", "").replace("]", "")
+    let number: Option<u64> = if bare.starts_with("r") { try std.text.parse_u64(bare[1..]) } else { .None }
+    number is .Some(_)
 }
 
 /// The shortest piece of a pattern that still says something to a person.

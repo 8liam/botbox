@@ -1,0 +1,485 @@
+// Several steps in one call. The agent names what it wants to do, the desk does one step after the
+// other as if each came alone, and answers once. So a form or a list needs one turn of the model.
+namespace botbox
+
+pub const CHAIN_TOOL: str = "browser_do"
+/// What a step can do. The tool of the browser behind each has the same checks as when it is called alone.
+priv const DEEDS: [str; 16] = ["open", "click", "type", "secret", "choose", "key", "hover", "back", "wait", "script", "yes", "no", "tab", "requests", "request", "tree"]
+/// It works, but the list does not tell of it. A model that knows it waits after each step for nothing.
+priv const UNTOLD_DEED: str = "wait"
+priv const PERSON_BETWEEN: str = "a person used the browser meanwhile"
+priv const LINK_KIND: str = "press"
+priv const FIELD_KIND: str = "field"
+priv const LIST_KIND: str = "list"
+
+/// One step in the words of the browser server.
+priv struct Deed {
+    tool: str
+    arguments: str
+    /// The words that name its element, when no ref does, and what kind of element that is.
+    words: str = ""
+    kind: str = ""
+}
+
+/// What came of a step at the browser: its answer, or why nothing was done.
+priv enum Done {
+    /// The agent called it off.
+    Off
+    Refused { why: str }
+    Answer { message: std.json.Value }
+}
+
+/// Finds what a step means by its words. Exactly the name counts before a part of it, and what cannot
+/// be seen does not count. `KIND` says what to look among, `TEXT` holds the words.
+priv const NAMED_SCRIPT: str = r#"() => {
+  WAYS
+  const kinds = {
+    press: 'a[href],button,input[type=submit],input[type=button],input[type=image],input[type=checkbox],input[type=radio],summary,label,[role=button],[role=link],[role=tab],[role=option],[role=menuitem],[role=switch],[role=checkbox],[role=radio],[onclick]',
+    field: 'input:not([type=hidden]):not([type=submit]):not([type=button]):not([type=image]):not([type=reset]):not([type=checkbox]):not([type=radio]),textarea,[contenteditable=""],[contenteditable=true],[role=textbox],[role=combobox],[role=searchbox]',
+    list: 'select,[role=combobox],[role=listbox]',
+  };
+  const plain = text => clean(text).toLowerCase().replace(/^\W+|[\s:*]+$/g, ''), want = plain(TEXT);
+  const all = (root, found = []) => { for (const one of root.querySelectorAll('*')) { if (one.matches(kinds[KIND])) found.push(one); if (one.shadowRoot) all(one.shadowRoot, found); } return found; };
+  const labelText = one => one.labels && one.labels[0] ? (one.labels[0].contains(one) ? [...one.labels[0].childNodes].filter(node => !node.contains(one)).map(node => node.textContent).join(' ') : one.labels[0].innerText) : '';
+  const names = one => [KIND === 'press' || one.isContentEditable ? one.innerText : '', one.getAttribute('aria-label'), labelText(one), one.placeholder, one.title, one.getAttribute('name'), KIND === 'press' && one.tagName === 'INPUT' ? one.value : '', KIND === 'press' && !clean(one.innerText) ? (one.querySelector('img[alt]') || {}).alt : ''].map(plain).filter(Boolean);
+  const seen = all(doc).filter(one => one.checkVisibility({ visibilityProperty: true }));
+  let found = want ? seen.filter(one => names(one).includes(want)) : [];
+  if (!found.length && want) found = seen.filter(one => names(one).some(name => name.length < 300 && name.includes(want)));
+  // A label stands for its box, and a thing inside of another one is the same click.
+  found = found.filter(one => !(one.tagName === 'LABEL' && (!one.control || found.includes(one.control) || !/^(checkbox|radio)$/.test(one.control.type))) && !found.some(other => other !== one && one.contains(other) && other.tagName !== 'LABEL'));
+  // Two links to one address are as good as one.
+  const places = new Set();
+  found = found.filter(one => { if (!leads(one)) return true; const to = one.href.split('#')[0]; if (places.has(to)) return false; places.add(to); return true; });
+  const twins = one => seen.filter(other => sameOf(other) === sameOf(one)).length > 1;
+  return { address: location.href, count: found.length, marks: found.slice(0, 8).map(one => [pathOf(one), sameOf(one), twins(one) && !leads(one) ? nearOf(one) : '', leads(one) && /^https?:/.test(one.href) && one.href.length < 1000 ? one.href : '']), names: found.slice(0, 8).map(one => `${names(one)[0]}${leads(one) ? '' : ` (${nearOf(one).slice(0, 80)})`}`) };
+}"#
+
+/// An address that the agent wrote, with the usual beginning if it has none.
+priv fn whole_address(text: str) -> str {
+    let bare = text.trim().clone()
+    if bare.contains("://") || bare == "" || bare.starts_with("about:") { return bare }
+    // A test shop, or a thing at home, has a port and no certificate.
+    if bare.split("/")[0].contains(":") { "http://$bare" } else { "https://$bare" }
+}
+
+priv const SECOND_WORDS: [str; 4] = ["s", "sec", "second", "seconds"]
+
+/// `12`, `12 s` or `12 seconds`.
+priv fn seconds_in(text: str) -> Option<u64> {
+    let words = plain_words(text)
+    if words.is_empty() || words.len() > 2 { return .None }
+    if words.len() == 2 && !SECOND_WORDS.any({ word => word == words[1] }) { return .None }
+    let count: Option<u64> = try std.text.parse_u64(words[0])
+    count
+}
+
+/// The step that the agent asks for, or what is wrong with it.
+priv fn deed_of(step: std.json.Value) -> Result<Deed, str> {
+    let what = text_at(step, "do")
+    let on = text_at(step, "on")
+    let text = text_at(step, "text")
+    let ref = ref_number(on) is .Some(_)
+    let aim = if ref { "\"target\":${quote(on)}" } else { "\"target\":\"\"" }
+    // A row of links is told as "One | Two", and the first of them is meant.
+    let words = if ref { "" } else { on.split(" | ")[0].clone() }
+    match what {
+        "open" => {
+            let place = if on == "" { text } else { on }
+            if place == "" { return .Err("open needs an address or a ref in \"on\"") }
+            .Ok(Deed { tool: "browser_navigate", arguments: "{\"url\":${quote(if ref_number(place) is .Some(_) { place } else { whole_address(place) })}}" })
+        }
+        "click" | "hover" => {
+            if on == "" { return .Err("$what needs a ref or the words of the element in \"on\"") }
+            .Ok(Deed { tool: "browser_$what", arguments: "{$aim}", words, kind: LINK_KIND })
+        }
+        "type" => {
+            if on == "" { return .Err("type needs a ref or the name of the field in \"on\"") }
+            .Ok(Deed { tool: "browser_type", arguments: "{$aim,\"text\":${quote(text)}}", words, kind: FIELD_KIND })
+        }
+        "secret" => {
+            if on == "" || text == "" { return .Err("secret needs the field in \"on\" and the name of the secret in \"text\"") }
+            .Ok(Deed { tool: FILL_SECRET_TOOL, arguments: "{$aim,\"secret\":${quote(text)}}", words, kind: FIELD_KIND })
+        }
+        "choose" => {
+            if on == "" || text == "" { return .Err("choose needs the list in \"on\" and the choice in \"text\"") }
+            .Ok(Deed { tool: "browser_select_option", arguments: "{$aim,\"values\":[${quote(text)}]}", words, kind: LIST_KIND })
+        }
+        "key" => {
+            let key = if text == "" { on } else { text }
+            if key == "" { return .Err("key needs its name in \"text\", such as Enter") }
+            .Ok(Deed { tool: "browser_press_key", arguments: "{\"key\":${quote(key)}}" })
+        }
+        "back" => .Ok(Deed { tool: "browser_navigate_back", arguments: "{}" })
+        "wait" => {
+            if text == "" { text = on }
+            if seconds_in(text) is .Some(count) { return .Ok(Deed { tool: "browser_wait_for", arguments: "{\"time\":${std.num.min(count, MOST_WAIT_SEC)}}" }) }
+            if text == "" { return .Err("wait needs words or a number of seconds in \"text\"") }
+            .Ok(Deed { tool: "browser_wait_for", arguments: "{\"text\":${quote(text)}}" })
+        }
+        "script" => if text == "" { .Err("script needs a function in \"text\"") } else { .Ok(Deed { tool: "browser_evaluate", arguments: "{\"function\":${quote(text)}}" }) }
+        "yes" => .Ok(Deed { tool: "browser_handle_dialog", arguments: if text == "" { "{\"accept\":true}" } else { "{\"accept\":true,\"promptText\":${quote(text)}}" } })
+        "no" => .Ok(Deed { tool: "browser_handle_dialog", arguments: "{\"accept\":false}" })
+        "tab" => {
+            let number: Option<u64> = try std.text.parse_u64((if on == "" { text } else { on }).trim())
+            .Ok(Deed { tool: "browser_tabs", arguments: if number is .Some(index) { "{\"action\":\"select\",\"index\":$index}" } else { "{\"action\":\"list\"}" } })
+        }
+        "requests" => .Ok(Deed { tool: "browser_network_requests", arguments: if text == "" { "{\"static\":false}" } else { "{\"static\":false,\"filter\":${quote(text)}}" } })
+        "request" => {
+            let number: Option<u64> = try std.text.parse_u64((if on == "" { text } else { on }).trim())
+            if number is .Some(index) { .Ok(Deed { tool: "browser_network_request", arguments: "{\"index\":$index}" }) } else { .Err("request needs its number in \"on\"") }
+        }
+        "tree" => .Ok(Deed { tool: READ_TOOL, arguments: if ref { "{\"tree\":true,$aim}" } else { "{\"tree\":true}" } })
+        _ => .Err("there is no step \"$what\". Take one of: ${std.text.join(DEEDS.to_vec(), ", ")}")
+    }
+}
+
+/// The ref of the one element that these words name, or why there is none.
+priv fn ref_by_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, deed: Deed) -> Result<str, str> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let script = NAMED_SCRIPT.replace("WAYS", WAYS).replace("KIND", quote(deed.kind)).replace("TEXT", quote(deed.words))
+    let started = std.sys.Clock.now()
+    loop {
+        let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(script)}}")?
+        let found: Option<std.json.Value> = if said is .Some(message) { result_in(text_of(message)) } else { .None }
+        let count = if found is .Some(answer) { number_at(answer, "count") } else { 0 }
+        if count == 0 {
+            // It may come in a moment.
+            if std.sys.Clock.now() - started < NAMED_LIMIT_NS {
+                pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
+                continue
+            }
+            return .Err("nothing here is called \"${deed.words}\"")
+        }
+        let answer = found ?? std.json.Value.Null
+        let refs: Vec<str> = ["r${number_of(mut sitting.view, mark)}" for mark in sheet_of(answer).marks]
+        if count == 1 && refs.len() == 1 { return .Ok(refs[0].clone()) }
+        let names = names_in(answer, "names", "") ?? []
+        let told: Vec<str> = []
+        for at in 0..refs.len() { told.push("[${refs[at]}] ${if at < names.len() { short_text(one_line(sitting.veil.cover(names[at])), MAX_CHOICE_BYTES) } else { "" }}") }
+        return .Err("$count things here are called \"${deed.words}\": ${std.text.join(told, "; ")}. Name one by its ref")
+    }
+}
+
+/// The address behind a ref, or nothing. The page of the ref can be gone.
+priv fn place_behind(view: View, ref: str) -> str {
+    let number = ref_number(ref) ?? 0
+    if number <= view.gone || number > view.gone + view.marks.len() { "" } else { view.marks[number - view.gone - 1].to.clone() }
+}
+
+/// Whether the ref belongs to another page than the open one.
+priv fn is_elsewhere(view: View, ref: str) -> bool {
+    let number = ref_number(ref) ?? 0
+    number > view.gone && number <= view.gone + view.marks.len() && view.marks[number - view.gone - 1].place != view.place
+}
+
+/// How the browser itself gets a step.
+priv fn step_request(key: str, deed: Deed) -> std.json.Value {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse("{\"jsonrpc\":\"2.0\",\"id\":$key,\"method\":\"tools/call\",\"params\":${call_params(deed.tool, deed.arguments)}}")
+    parsed ?? std.json.Value.Null
+}
+
+priv fn arguments_of(request: std.json.Value) -> std.json.Value {
+    if request.get_view("params") is .Some(params) && params.get_view("arguments") is .Some(told) { told.to_owned() } else { std.json.Value.Null }
+}
+
+/// After these the page can be another one, so the next step waits until it is ready.
+priv const TURNING_TOOLS: [str; 7] = ["browser_navigate", "browser_navigate_back", "browser_click", "browser_press_key", "browser_select_option", "browser_tabs", "browser_handle_dialog"]
+/// What these say is what the agent asked for.
+priv const TELLING_TOOLS: [str; 4] = ["browser_evaluate", "browser_network_requests", "browser_network_request", READ_TOOL]
+
+/// What a chain has said so far.
+priv struct Tale {
+    parts: Vec<str>
+    /// Why it ended before its last step.
+    broken: str = ""
+    /// The last step only told something, so the page is no news.
+    told: bool = false
+    page: Option<Found> = .None
+    /// It opened a page, so the agent hears all of it.
+    opened: bool = false
+}
+
+/// Whether these words stand on the page soon.
+priv fn await_words(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, words: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let script = "() => ({ there: (document.body ? document.body.innerText : '').toLowerCase().includes(${quote(words)}.toLowerCase()) })"
+    let started = std.sys.Clock.now()
+    loop {
+        let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(script)}}")?
+        if said is .Some(message) && result_in(text_of(message)) is .Some(answer) && flag_at(answer, "there") { return true }
+        if std.sys.Clock.now() - started > WORDS_LIMIT_NS { return false }
+        pause(client, mut child, mut sitting, SIDE_PAUSE_NS)?
+    }
+}
+
+/// Does one step of a chain. None when the agent called it off.
+priv fn do_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, deed: Deed, about: str, mut tale: Tale, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let step = deed.clone()
+    if step.words != "" {
+        match ref_by_words(client, mut child, mut sitting, step)? {
+            .Ok(ref) => step.arguments = step.arguments.replace("\"target\":\"\"", "\"target\":${quote(ref)}")
+            .Err(why) => {
+                tale.broken = why
+                return true
+            }
+        }
+    }
+    let request = step_request(key, step)
+    let arguments = arguments_of(request)
+    if step.tool == "browser_wait_for" && text_at(arguments, "text") != "" {
+        // The page is ready anyway, so the next step can still be done.
+        if !await_words(client, mut child, mut sitting, text_at(arguments, "text"))? { tale.parts.push("(${quote(text_at(arguments, "text"))} did not come. No step needs a wait, for each waits until the page is ready.)") }
+        return !sitting.cancelled.contains(key)
+    }
+    let target = text_at(arguments, "target")
+    // A link of a page that is gone still leads somewhere.
+    let place = if step.tool == "browser_navigate" { place_behind(sitting.view, text_at(arguments, "url")) } else if step.tool == "browser_click" && is_elsewhere(sitting.view, target) { place_behind(sitting.view, target) } else { "" }
+    if place != "" {
+        step = Deed { tool: "browser_navigate", arguments: "{\"url\":${quote(place)}}" }
+        request = step_request(key, step)
+        arguments = arguments_of(request)
+    }
+    if step.tool == "browser_navigate" {
+        if ref_number(text_at(arguments, "url")) is .Some(_) {
+            tale.broken = "${text_at(arguments, "url")} is no link"
+            return true
+        }
+        if known_refusal(bot.folder, text_at(arguments, "url"))? is .Some(why) {
+            tale.broken = why
+            return true
+        }
+        tale.opened = true
+    }
+    match carry_out(client, mut child, mut sitting, request, step.tool, arguments, bot, windows, asks, vault)? {
+        .Off => return false
+        .Refused { why } => tale.broken = why.clone()
+        .Answer { message } => {
+            // Covered before it is shortened, or a part of a value could be left.
+            let said = sitting.veil.cover(text_of(message))
+            tale.told = is_named(step.tool, TELLING_TOOLS)
+            if tale.told {
+                let result = other_words(said)
+                tale.parts.push(short_text(if step.tool == READ_TOOL { said } else if step.tool == "browser_evaluate" { result_about(result, about) } else { result }, PAGE_ROOM))
+            } else if other_words(said) != "" { tale.parts.push(other_words(said)) }
+            if went_wrong(message) { tale.broken = "it went wrong" }
+            // A dialog stands in front of the page, and only its answer goes on.
+            if said.starts_with(DIALOG_WORDS) {
+                tale.told = true
+                if tale.broken == "" { tale.broken = "a dialog is open. The steps yes and no answer it" }
+            }
+        }
+    }
+    true
+}
+
+priv const GOES_ON: str = "(This is only a part of the list. For the rest call $CHAIN_TOOL once with no steps and with more.)"
+
+/// Where a list goes on.
+priv struct ListWays {
+    next: str
+    /// The button that brings more.
+    button: str
+    /// How many pages are left, when the page says so by its numbers.
+    left: Option<u64>
+}
+
+/// The pages that are left: by "page 1 of 6", by "showing 1 to 20 of 60", or by the highest number
+/// among the links to pages. Below zero when none of these is there.
+priv const LEFT_SCRIPT: str = r#"(() => {
+  const text = clean((document.querySelector('main,[role=main]') || document.body).innerText).slice(0, 200000);
+  const count = words => parseInt(String(words).replace(/[.,\s]/g, '')) || 0, pages = (all, till, each) => each > 0 && all >= till ? Math.ceil((all - till) / each) : -1;
+  let found = text.match(/\bpage\s+(\d+)\s+(?:of|\/)\s+(\d+)/i);
+  if (found) return Math.max(0, count(found[2]) - count(found[1]));
+  found = text.match(/(\d[\d.,]*)\s*(?:-|\u2013|to)\s*(\d[\d.,]*)\s+of\s+(\d[\d.,]*)/i);
+  if (found) return pages(count(found[3]), count(found[2]), count(found[2]) - count(found[1]) + 1);
+  found = text.match(/(\d[\d.,]*)\s+(?:results|items|products|things)\b.{0,20}?(\d[\d.,]*)\s*(?:-|\u2013|to)\s*(\d[\d.,]*)/i);
+  if (found) return pages(count(found[1]), count(found[3]), count(found[3]) - count(found[2]) + 1);
+  found = text.match(/\b(?:showing|viewed|viewing|seen|displaying|loaded)\D{0,12}(\d[\d.,]*)\s+of\s+(\d[\d.,]*)/i);
+  if (found) return pages(count(found[2]), count(found[1]), Math.min(count(found[1]), 24));
+  const next = nextOf(document, location.href);
+  if (!next) return -1;
+  // The links that differ from the next one only in a number.
+  const shape = address => address.split('#')[0].replace(/\d+/g, '0'), like = shape(next);
+  const numbers = [...document.querySelectorAll('a[href]')].filter(one => shape(one.href) === like && /^\d{1,4}$/.test(clean(one.textContent))).map(one => count(one.textContent));
+  const now = [...document.querySelectorAll('a[href]')].filter(one => one.href.split('#')[0] === next && /^\d{1,4}$/.test(clean(one.textContent))).map(one => count(one.textContent) - 1)[0];
+  return numbers.length && now ? Math.max(0, Math.max(...numbers) - now) : -1;
+})()"#
+
+priv fn list_ways(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting) -> ListWays needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let script = page_question("({ next: nextOf(document, location.href), more: moreButton(), left: String($LEFT_SCRIPT) })")
+    let said = ask_browser(client, mut child, mut sitting, "browser_evaluate", "{\"function\":${quote(script)}}")?
+    let ways = if said is .Some(message) { result_in(text_of(message)) ?? std.json.Value.Null } else { std.json.Value.Null }
+    let left: Option<u64> = try std.text.parse_u64(text_at(ways, "left"))
+    ListWays { next: text_at(ways, "next"), button: text_at(ways, "more"), left }
+}
+
+priv fn lists_things(sheet: Sheet) -> bool {
+    let count: u64 = 0
+    for price in sheet.prices { if price > 0 { count += 1 } }
+    count >= LEAST_PRICED
+}
+
+/// What a person does between two steps of a chain.
+priv enum Between { Nobody, Person, Off }
+
+/// Lets a person who took control go before the next step, for a chain can be long. The agent can have
+/// called it off meanwhile, too.
+priv fn leave_gap(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, windows: std.sync.Mutex<Vec<Window>>) -> Between needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    if sitting.cancelled.contains(key) { return .Off }
+    end_step(windows, sitting.window)
+    if begin_step(windows, sitting.window, std.sys.Clock.now()) { return .Nobody }
+    if await_turn(client, mut child, mut sitting, key, windows)? { .Person } else { .Off }
+}
+
+/// Reads further pages of a list into the sheet: by the link to the next one, or by the button that
+/// brings more.
+priv fn read_further(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, key: str, mut sheet: Sheet, count: u64, about: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let started = std.sys.Clock.now()
+    let read: u64 = 0
+    let why = ""
+    while read < count {
+        if std.sys.Clock.now() - started > FURTHER_LIMIT_NS {
+            why = "the time is up"
+            break
+        }
+        match leave_gap(client, mut child, mut sitting, key, windows)? {
+            .Off => return ""
+            .Person => {
+                why = PERSON_BETWEEN.clone()
+                break
+            }
+            .Nobody => {}
+        }
+        let ListWays { next, button, .. } = list_ways(client, mut child, mut sitting)?
+        if next == "" && button == "" {
+            why = "that is all of the list"
+            break
+        }
+        if next != "" && known_refusal(bot.folder, next)? is .Some(_) {
+            why = "the next page did not open"
+            break
+        }
+        let deed = if next != "" { Deed { tool: "browser_navigate", arguments: "{\"url\":${quote(next)}}" } } else { Deed { tool: "browser_click", arguments: "{\"element\":\"more things\",\"target\":${quote(button)}}" } }
+        let request = step_request(key, deed)
+        match carry_out(client, mut child, mut sitting, request, deed.tool, arguments_of(request), bot, windows, asks, vault)? {
+            .Off => return ""
+            .Refused { .. } => {
+                why = "the next page needs a click by itself"
+                break
+            }
+            .Answer { message } => if went_wrong(message) {
+                why = "the next page did not open"
+                break
+            }
+        }
+        let found = read_ready(client, mut child, mut sitting, Wish { about: about.clone(), ..whole_page() })?
+        note_state(bot.folder, found)?
+        if found.standing != .Clear {
+            why = "the next page did not open"
+            break
+        }
+        let later = sheet_of(found.answer)
+        keep_seen(mut sitting.view, later)
+        read += 1
+        if add_rows(mut sheet, later) == 0 {
+            why = "the next page had nothing new"
+            break
+        }
+    }
+    sheet.lowest = lowest_of(sheet)
+    "($read further ${if read == 1 { "page" } else { "pages" }} read too, ${if why == "" { "and the list goes on after them" } else { "and $why" }}.)"
+}
+
+/// The whole call. None when the agent called it off.
+priv fn do_chain(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>, vault: std.sync.Mutex<Vault>) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let key = key_of(request)
+    let about = text_at(arguments, "about")
+    let deeds: Vec<Deed> = []
+    // A step that cannot be is noticed before the first one is done.
+    if arguments.get_view("steps") is .Some(steps) {
+        if steps.len() > MOST_DEEDS { return .Some(answer_text(key, "Nothing was done: $MOST_DEEDS steps at most go into one call.", true)) }
+        for at in 0..steps.len() {
+            let .Some(step) = steps.at_view(at) else { continue }
+            match deed_of(step) {
+                .Ok(deed) => deeds.push(deed.clone())
+                .Err(why) => return .Some(answer_text(key, "Nothing was done. Step ${at + 1}: $why.", true))
+            }
+        }
+    }
+    let tale = Tale { parts: [] }
+    let wish = Wish { about: about.clone(), ..whole_page() }
+    for at in 0..deeds.len() {
+        let deed = deeds[at].clone()
+        if at > 0 {
+            match leave_gap(client, mut child, mut sitting, key, windows)? {
+                .Off => return .None
+                .Person => {
+                    // The page is no longer the one that the steps were made for.
+                    tale.page = .None
+                    tale.told = false
+                    tale.broken = PERSON_BETWEEN.clone()
+                    tale.parts.push("Step ${at + 1} of ${deeds.len()} was not done: $PERSON_BETWEEN. The steps before it are done.")
+                    break
+                }
+                .Nobody => {}
+            }
+        }
+        // A page that was only opened is one that the agent wants to read, also when the next step leaves it.
+        if at > 0 && deed.tool == "browser_navigate" && deeds[at - 1].tool == "browser_navigate" && tale.page is .Some(left) && left.standing != .Unread {
+            let sheet = sheet_of(left.answer)
+            keep_seen(mut sitting.view, sheet)
+            tale.parts.push("${sheet_head(sheet)}\n${answer_about(mut sitting.view, sheet, about, SHARED_ABOUT_ROOM)}${state_note(left.standing)}\n")
+        }
+        if !do_deed(client, mut child, mut sitting, key, deed, about, mut tale, bot, windows, asks, vault)? { return .None }
+        if is_named(deed.tool, TURNING_TOOLS) && !tale.told {
+            let found = read_ready(client, mut child, mut sitting, Wish { moved: deed.tool == "browser_click", ..wish.clone() })?
+            tale.page = .Some(found.clone())
+            if found.standing == .Clear { sitting.view.place = place_of(found.address) } else if tale.broken == "" && at + 1 < deeds.len() { tale.broken = "the page is not open" }
+        } else if !tale.told { tale.page = .None }
+        if tale.broken != "" {
+            let before = if at == 0 { "" } else { " The steps before it are done." }
+            tale.parts.push("Step ${at + 1} of ${deeds.len()} stopped here: ${tale.broken.trim()}.$before".replace("..", "."))
+            break
+        }
+    }
+    if tale.told && tale.page is .None && (tale.broken != "" || number_at(arguments, "more") == 0) { return .Some(answer_text(key, std.text.join(tale.parts, "\n"), tale.broken != "")) }
+    let found = if tale.page is .Some(known) { known.clone() } else { read_ready(client, mut child, mut sitting, wish)? }
+    if found.standing == .Unread {
+        tale.parts.push(UNREAD_NOTE.clone())
+        return .Some(answer_text(key, std.text.join(tale.parts, "\n"), tale.broken != ""))
+    }
+    let last = if deeds.is_empty() { "" } else { deeds[deeds.len() - 1].tool.clone() }
+    if !tale.opened && tale.broken == "" && is_named(last, TURNING_TOOLS) && last != "browser_tabs" && nothing_new(sitting.view, sheet_of(found.answer)) {
+        // The site may still be at it.
+        pause(client, mut child, mut sitting, STILL_PAUSE_NS)?
+        let later = read_ready(client, mut child, mut sitting, wish)?
+        if later.standing != .Unread { found = later }
+    }
+    note_state(bot.folder, found)?
+    let sheet = sheet_of(found.answer)
+    let news: Option<str> = if tale.opened || deeds.is_empty() || about != "" { .None } else { news_text(mut sitting.view, sheet) }
+    keep_seen(mut sitting.view, sheet)
+    let further = number_at(arguments, "more")
+    // Three pages of a list of six say nothing about the cheapest thing in it.
+    let pages = if further > 0 && asks_for_all(about) { std.num.max(std.num.min(further, MOST_FURTHER), FURTHER_UNASKED) } else { std.num.min(further, MOST_FURTHER) }
+    let note = ""
+    if further == 0 && found.standing == .Clear && tale.broken == "" && lists_things(sheet) {
+        let ways = list_ways(client, mut child, mut sitting)?
+        if ways.next != "" || ways.button != "" {
+            // A model that sees one page of a short list takes it for all of it.
+            if asks_for_all(about) && ways.left is .Some(left) && left > 0 && left <= FURTHER_UNASKED { pages = FURTHER_UNASKED } else { note = GOES_ON }
+        }
+    }
+    if pages > 0 && found.standing == .Clear && tale.broken == "" {
+        note = read_further(client, mut child, mut sitting, key, mut sheet, pages, about, bot, windows, asks, vault)?
+        if sitting.cancelled.contains(key) { return .None }
+        news = .None
+    }
+    let view = if news is .Some(text) { if note == "" { text.clone() } else { "$text\n$note" } } else {
+        let head = "${sheet_head(sheet)}\n${if note == "" { "" } else { "$note\n" }}${if sheet.lowest.is_empty() { "" } else { "${lowest_text(sheet.lowest)}\n" }}"
+        "$head${answer_about(mut sitting.view, sheet, about, if pages == 0 { ABOUT_ROOM } else { FURTHER_ROOM })}"
+    }
+    tale.parts.push("$view${state_note(found.standing)}")
+    .Some(answer_text(key, std.text.join(tale.parts, "\n"), tale.broken != ""))
+}

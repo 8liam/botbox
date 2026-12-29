@@ -1,0 +1,94 @@
+namespace botbox
+
+priv fn list_sheet(lines: Vec<(str, u64)>) -> Sheet {
+    let words: Vec<str> = []
+    let prices: Vec<str> = []
+    for (line, cents) in lines {
+        words.push(quote(line))
+        prices.push("$cents")
+    }
+    sheet_of(std.json.Value.parse("{\"address\":\"https://shop.example/a\",\"name\":\"Shop\",\"status\":200,\"lines\":[${std.text.join(words, ",")}],\"prices\":[${std.text.join(prices, ",")}],\"marks\":[[\"#a\",\"A /p/1\"],[\"#b\",\"A /p/2\"]]}") ?? std.json.Value.Null)
+}
+
+test "a question is taken by its words, and a number that is written out by its digit" {
+    assert wanted_words("Which is the cheapest lamp with five stars?") == ["lamp", "5", "star"]
+    let line = "Onyx lamps | 5 stars | $$36"
+    assert score_of(line, weighed([line.clone()], "lamp five stars")) == 4
+    // A short word has to stand by itself.
+    assert score_of("Lamp 15 | $$50", weighed([line.clone()], "5")) == 0
+    // A word that few lines have says more than one that all have.
+    let wants = weighed([line.clone(), "Dune lamps | 3 stars", "Ash lamps | 3 stars", "Birch lamps | 3 stars"], "Onyx lamp")
+    assert score_of(line, wants) > 2 * score_of("Dune lamps | 3 stars", wants)
+}
+
+test "the best things stand first, then the cheapest, and what is sold out last" {
+    let filler = "x".repeat(SMALL_PAGE_BYTES)
+    let sheet = list_sheet([(filler, 0), ("# Lamps", 0), ("- Dune | 5 stars | $$90", 9000), ("- Ash | 3 stars | $$10", 1000), ("- Birch | 5 stars | $$40 | Sold out", 4000), ("- Cove | 5 stars | $$60", 6000)])
+    let view = new_view()
+    let said = answer_about(mut view, sheet, "5 stars", ABOUT_ROOM)
+    let lines = said.lines()
+    assert lines[0].contains("Cove")
+    assert lines[1].contains("Dune")
+    assert lines[2].contains("Birch")
+    assert said.contains("lines that fit less are left out")
+    // Nothing fits: the page itself is told, and that nothing fits.
+    assert answer_about(mut view, sheet, "zebra", ABOUT_ROOM).contains("No line has these words")
+}
+
+test "a short page comes whole" {
+    let view = new_view()
+    let said = answer_about(mut view, list_sheet([("- Dune | $$90", 9000), ("Open until six", 0)]), "Dune", ABOUT_ROOM)
+    assert said.contains("Open until six")
+}
+
+test "a further page adds each thing once, with refs of its own" {
+    let all = list_sheet([("- \u{e000}0\u{e001} Arden | $$20", 2000)])
+    let more = list_sheet([("- \u{e000}0\u{e001} Arden | $$20", 2000), ("- \u{e000}1\u{e001} Birch | $$30", 3000), ("# Kettles", 0)])
+    assert add_rows(mut all, more) == 1
+    assert all.lines[1] == "- \u{e000}3\u{e001} Birch | $$30"
+    assert all.prices[1] == 3000
+    assert all.marks.len() == 4
+    assert add_rows(mut all, more) == 0
+}
+
+test "the lowest prices of a long list leave out what is sold out" {
+    let lines: Vec<(str, u64)> = [("- Ash | $$1 | Sold out", 100)]
+    for number in 2..12 { lines.push(("- Lamp $number | $$$number", number * 100)) }
+    let lowest = lowest_of(list_sheet(lines))
+    assert lowest.len() == LOWEST_PRICES
+    assert lowest[0].0 == 200
+}
+
+test "of a long paragraph only the sentences that fit are told" {
+    let line = "${"The board met on Monday. ".repeat(10)}Marta kept the light for 37 years. ${"The tide came in. ".repeat(12)}The end."
+    let told = told_part(line, weighed([line.clone(), "The board met on Monday"], "who kept the light"))
+    assert told == "... Marta kept the light for 37 years ..."
+    assert told_part("Short. Marta kept the light.", weighed([line.clone()], "light")) == "Short. Marta kept the light."
+}
+
+test "the longest is found where it is told as longer than all others" {
+    let lines: Vec<str> = ["Marta kept the light longer than anybody else."]
+    for _ in 0..20 { lines.push("The keepers of the light wrote little down, though not for long. ${"The tide came in. ".repeat(20)}") }
+    let wants = weighed(lines, "who kept the light the longest")
+    assert paragraph_score(lines[0], wants) > paragraph_score(lines[1], wants)
+}
+
+test "a row of many links is cut to those that fit" {
+    let links: Vec<str> = ["Category number $number of the shop" for number in 0..40]
+    links.push("Mystery")
+    let row = std.text.join(links, " | ")
+    assert told_part(row, weighed([row.clone(), "Other"], "Mystery")) == "Mystery | ... 40 more"
+}
+
+test "a question about all of a list is known by its words" {
+    assert asks_for_all("the cheapest lamp")
+    assert asks_for_all("Compare every tent")
+    assert !asks_for_all("price of the Arden kettle")
+}
+
+test "a long result of a script is cut to what fits, and a short one is not touched" {
+    assert result_about("[1,2]", "zebra") == "[1,2]"
+    let long = "\"${"The tide came in\\n".repeat(200)}The zebra left\""
+    assert result_about(long, "zebra").starts_with("The zebra left")
+    assert result_about(long, "") == long
+}

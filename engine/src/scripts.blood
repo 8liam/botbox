@@ -2,7 +2,7 @@
 namespace botbox
 
 priv const SCRIPT_REFUSED: str = "Nothing was sent: a script only reads here. Fill fields and click with browser_type and browser_click, one step each."
-priv const SCRIPT_SHUT: str = "No script runs here: something secret was filled in on this site. Read the page with browser_snapshot and browser_find."
+priv const SCRIPT_SHUT: str = "No script runs here: something secret was filled in on this site. Read the text of the page instead."
 
 /// Runs the agent's script. While it runs, and for a while after, whatever it calls to send is
 /// refused. The name in `sourceURL` stands in the list of callers, so what the page itself sends goes
