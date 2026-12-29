@@ -13,7 +13,7 @@ is_right() { echo "$SUM  $1" | shasum -a 256 --check --status 2>/dev/null; }
 if ! is_right "$kept"; then
   mkdir -p "$(dirname "$kept")"
   new=$(mktemp "$kept.XXXXXX")
-  curl --fail --silent --show-error --location --output "$new" \
+  curl --fail --silent --show-error --location --retry 3 --output "$new" \
     "https://github.com/8liam/botbox/releases/download/$RELEASE/bloodwright-linux-arm64.tar.gz"
   if ! is_right "$new"; then
     echo "The checksum of $RELEASE is wrong." >&2
