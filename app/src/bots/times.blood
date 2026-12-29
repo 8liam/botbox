@@ -14,6 +14,8 @@ pub struct Timed {
     pub days: Vec<bool>
     /// When it goes out next, in nanoseconds since 1970.
     pub next: i64 = 0
+    /// The step in which the bot offered it, or empty. The person can have changed it since.
+    pub offer: str = ""
 }
 
 /// The first moment after `after` on one of the days at that minute. 0 when no day is chosen.
@@ -35,7 +37,7 @@ priv fn ahead_at(zone: time.TimeZone, at: i64) -> i64 { zone.offset_at_timestamp
 
 fn timed_text(timed: Timed, since: i64) -> str {
     let days = std.text.join([if on { "1" } else { "0" } for on in timed.days], "")
-    "{\"text\":${quote(timed.text)},\"minute\":${timed.minute},\"days\":\"$days\",\"since\":$since}\n"
+    "{\"text\":${quote(timed.text)},\"minute\":${timed.minute},\"days\":\"$days\",\"since\":$since,\"offer\":${quote(timed.offer)}}\n"
 }
 
 /// `sent` is when it went out last. None when the file does not make sense.
@@ -43,7 +45,7 @@ fn timed_in(name: str, text: str, sent: i64, zone: time.TimeZone) -> Option<Time
     let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
     let .Some(value) = parsed else { return .None }
     let days = [letter == '1' for letter in text_at(value, "days").chars()]
-    let timed = Timed { name: name.clone(), text: text_at(value, "text"), minute: number_at(value, "minute"), days }
+    let timed = Timed { name: name.clone(), text: text_at(value, "text"), minute: number_at(value, "minute"), days, offer: text_at(value, "offer") }
     if timed.text.trim() == "" || timed.minute >= DAY_MINUTES || timed.days.len() != 7 { return .None }
     timed.next = next_time(std.num.max(sent, number_at(value, "since").to_i64()), timed.minute, timed.days, zone)
     if timed.next == 0 { .None } else { .Some(timed) }

@@ -36,6 +36,7 @@ priv fn days_words(days: Vec<bool>) -> str {
 fn App.open_timed(mut app: App, timed: Option<botbox.bots.Timed>) needs { botbox.input.Glyphs } {
     app.page = .Timed
     app.timed = if timed is .Some(one) { one.name.clone() } else { "" }
+    app.offered = if timed is .Some(one) { one.offer.clone() } else { "" }
     app.days = if timed is .Some(one) { one.days.clone() } else { [true; 7].to_vec() }
     app.job.set_text(if timed is .Some(one) { one.text } else { "" })
     app.name.set_text(if timed is .Some(one) { clock_words(one.minute) } else { FIRST_TIME })
@@ -47,7 +48,7 @@ fn App.timed_in_form(app: App) -> Option<botbox.bots.Timed> {
     let text = app.job.text().trim()
     let .Some(minute) = minute_of(app.name.text().to_owned()) else { return .None }
     if text == "" || !app.days.contains(true) { return .None }
-    .Some(botbox.bots.Timed { name: app.timed.clone(), text, minute, days: app.days.clone() })
+    .Some(botbox.bots.Timed { name: app.timed.clone(), text, minute, days: app.days.clone(), offer: app.offered.clone() })
 }
 
 /// In the column at the right, for a bot and for a group.
