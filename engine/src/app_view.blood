@@ -1,0 +1,414 @@
+// What the agent sees of an app: the names that the app itself gives to the parts of its window, in
+// short lines with a ref for what can be used. The app says all of it, so it is data of a limited length.
+namespace botbox
+
+/// One cell of a row in a list or a table.
+priv struct Cell {
+    id: u64
+    /// Such as B7 in an office table, or nothing.
+    name: str
+    text: str
+}
+
+/// One part of a window, as the machine tells it.
+priv struct Part {
+    id: u64
+    role: str
+    name: str
+    text: str
+    /// A letter for each state. `f` gets the keys, `s` is chosen, `c` is on, `x` is open, `e` can be filled
+    /// in, `l` has many lines, `d` is what Enter means, `z` cannot be used now.
+    states: str
+    /// What it lies in.
+    group: str
+    /// The kind of bar that it is in: menus, tools, tabs, status, or nothing.
+    bar: str
+    cells: Vec<Cell>
+}
+
+priv struct Pane {
+    id: u64
+    title: str
+    app: str
+}
+
+/// What the agent has read of the apps so far.
+priv struct AppView {
+    front: u64
+    panes: Vec<Pane>
+    parts: Vec<Part>
+    /// The lines that the agent has read of each window, so that only new ones are said again.
+    known: Vec<(u64, Vec<str>)>
+    /// The tools of the window in front and whether they are on.
+    tools: Vec<str>
+    /// The app says what is in its window.
+    speaks: bool
+    /// The program for the apps is in the machine.
+    placed: bool
+    /// An app lies over the browser.
+    on_top: bool
+}
+
+priv fn new_app_view() -> AppView { AppView { front: 0, panes: [], parts: [], known: [], tools: [], speaks: false, placed: false, on_top: false } }
+
+priv const FIELD_ROLES: [str; 9] = ["text", "entry", "password text", "terminal", "spin button", "editbar", "date editor", "document text", "document email"]
+priv const SWITCH_ROLES: [str; 6] = ["check box", "radio button", "toggle button", "switch", "check menu item", "radio menu item"]
+priv const GAUGE_ROLES: [str; 4] = ["slider", "progress bar", "level bar", "dial"]
+/// Only words. A click on them mostly does nothing.
+priv const WORD_ROLES: [str; 9] = ["label", "group", "column", "popup", "table", "panel", "filler", "image", "canvas"]
+priv const TOOLS_BAR: str = "tools"
+priv const TOOLS_LINE: str = "Tools"
+priv const BAR_HEADS: [(str, str); 4] = [("menus", "Menus"), ("tabs", "Tabs"), (TOOLS_BAR, TOOLS_LINE), ("status", "Status")]
+
+/// A text of the app in one line of a limited length, without anything that looks like a ref.
+priv fn app_words(text: str, most: u64) -> str {
+    let line = one_line(text).trim().clone()
+    for digit in 0..10 { line = line.replace("[a$digit", "[ a$digit").replace("[w$digit", "[ w$digit") }
+    if line.len() <= most { return line }
+    let short = ""
+    for letter in line.chars() {
+        if short.len() >= most { break }
+        std.text.push_char(mut short, letter)
+    }
+    "$short..."
+}
+
+priv fn cells_in(node: std.json.Value) -> Vec<Cell> {
+    let cells: Vec<Cell> = []
+    if node.get_view("c") is .Some(list) {
+        for at in 0..list.len() {
+            let .Some(one) = list.at_view(at) else { continue }
+            let (.Some(id), .Some(name), .Some(text)) = (one.at_view(0), one.at_view(1), one.at_view(2)) else { continue }
+            cells.push(Cell { id: id.as_u64() ?? 0, name: (name.as_str() ?? "").clone(), text: (text.as_str() ?? "").clone() })
+        }
+    }
+    cells
+}
+
+priv fn parts_in(answer: std.json.Value) -> Vec<Part> {
+    let parts: Vec<Part> = []
+    if answer.get_view("nodes") is .Some(nodes) {
+        for at in 0..nodes.len() {
+            let .Some(node) = nodes.at_view(at) else { continue }
+            parts.push(Part { id: number_at(node, "i"), role: text_at(node, "r"), name: text_at(node, "n"), text: text_at(node, "t"), states: text_at(node, "s"), group: text_at(node, "g"), bar: text_at(node, "b"), cells: cells_in(node) })
+        }
+    }
+    parts
+}
+
+priv fn panes_in(answer: std.json.Value) -> Vec<Pane> {
+    let panes: Vec<Pane> = []
+    if answer.get_view("windows") is .Some(list) {
+        for at in 0..list.len() { if list.at_view(at) is .Some(one) { panes.push(Pane { id: number_at(one, "id"), title: text_at(one, "title"), app: text_at(one, "app") }) } }
+    }
+    panes
+}
+
+priv fn Part.is_field(part: Part) -> bool { is_named(part.role, FIELD_ROLES) || part.states.contains("e") && part.role != "table" && part.role != "combo box" }
+
+/// What stands behind a name: only the states that tell the agent something.
+priv fn state_words(part: Part) -> str {
+    "${if part.states.contains("z") { " (off)" } else { "" }}${if part.states.contains("s") { " (chosen)" } else { "" }}${if part.states.contains("d") { " (Enter)" } else { "" }}"
+}
+
+priv fn switch_sign(part: Part) -> str { if part.states.contains("c") { "(x) " } else { "( ) " } }
+
+/// A field with its text. A long text has lines of its own.
+priv fn field_lines(part: Part) -> Vec<str> {
+    let name = app_words(part.name, MOST_APP_NAME)
+    let head = "[a${part.id}] ${if part.role == "password text" { "password" } else { "field" }}${if name == "" { "" } else { " \"$name\"" }}${if part.states.contains("f") { " (active)" } else { "" }}${state_words(part)}"
+    if part.role == "password text" { return [if part.text == "0" || part.text == "" { head } else { "$head, ${part.text} letters" }] }
+    let rows = part.text.trim_end().split("\n")
+    if rows.len() < 2 { return [if part.text == "" { head } else { "$head = \"${app_words(part.text, MOST_APP_TEXT)}\"" }] }
+    let lines: Vec<str> = ["$head, ${rows.len()} lines:"]
+    for row in rows { lines.push("> ${app_words(row, MOST_APP_TEXT)}") }
+    lines
+}
+
+/// One part in a few words, or nothing.
+priv fn part_words(part: Part) -> str {
+    let name = app_words(part.name, if part.role == "label" { MOST_APP_TEXT } else { MOST_APP_NAME })
+    let ref = "[a${part.id}]"
+    if part.role == "label" { return name }
+    if part.role == "combo box" { return "$ref choice${if name == "" || part.name == part.text { "" } else { " \"$name\"" }}${if part.text == "" { "" } else { " = \"${app_words(part.text, MOST_APP_NAME)}\"" }}${state_words(part)}" }
+    if is_named(part.role, SWITCH_ROLES) { return "$ref ${switch_sign(part)}$name${state_words(part)}" }
+    if is_named(part.role, GAUGE_ROLES) { return if name == "" && part.role != "slider" { "" } else { "$ref ${part.role} \"$name\" = ${app_words(part.text, MOST_APP_NAME)}" } }
+    if is_named(part.role, WORD_ROLES) { return if name == "" && part.role != "canvas" { "" } else { "$ref $name (${part.role})" } }
+    if name == "" { "$ref (${part.role} without a name)" } else { "$ref $name${state_words(part)}" }
+}
+
+/// A row of a list with one ref. The cells of an office table have names of their own instead.
+priv fn row_words(part: Part) -> str {
+    let words: Vec<str> = []
+    for cell in part.cells { if cell.text != "" { words.push(if cell.name == "" { app_words(cell.text, MOST_APP_NAME) } else { "${cell.name} ${app_words(cell.text, MOST_APP_NAME)}" }) } }
+    if words.is_empty() { return "" }
+    let named = part.cells.any({ cell => cell.name != "" })
+    "${if named { "" } else { "- [a${part.id}] " }}${std.text.join(words, " | ")}${state_words(part)}"
+}
+
+/// The names in the bars of a window, a line for each bar and for each open menu. All tools stand in one
+/// line, for it says nothing which bar one is in.
+priv fn bar_lines(parts: Vec<Part>, bar: str, head: str, all: bool) -> Vec<str> {
+    let groups: Vec<str> = []
+    let whole = bar == TOOLS_BAR
+    for part in parts { if part.bar == bar && !groups.contains(part.group) && !(whole && !groups.is_empty()) { groups.push(part.group.clone()) } }
+    let lines: Vec<str> = []
+    for group in groups {
+        let words: Vec<str> = []
+        let title = head.clone()
+        for part in parts {
+            if "${part.id}" == group && part.bar == bar && part.name != "" { title = "$head, ${app_words(part.name, MOST_APP_NAME)} is open" }
+            if part.bar != bar || !whole && part.group != group { continue }
+            if part.is_field() || part.role == "combo box" {
+                words.push(if part.is_field() { field_lines(part)[0].clone() } else { part_words(part) })
+                continue
+            }
+            let name = app_words(part.name, if whole { MOST_TOOL_NAME } else { MOST_APP_NAME })
+            if name == "" || words.contains(name) { continue }
+            let on = if bar == "tabs" && part.states.contains("s") { " (open)" } else if part.states.contains("c") { " (on)" } else { "" }
+            words.push("$name$on${if part.states.contains("z") { " (off)" } else { "" }}")
+        }
+        if words.is_empty() { continue }
+        let more = if whole && !all && words.len() > SHOWN_TOOLS { words.len() - SHOWN_TOOLS } else { 0 }
+        if more > 0 { words = words[0..SHOWN_TOOLS].to_vec() }
+        lines.push("$title: ${std.text.join(words, ", ")}${if more == 0 { "" } else { " and $more more. app_read with text $head names all" }}")
+    }
+    lines
+}
+
+/// A name that is there for the makers of the app only.
+priv fn is_inner(name: str) -> bool { name.ends_with(" Stack") || name.ends_with(" Revealer") }
+
+/// The window in lines. What stands side by side in it stands in one line. `all` leaves no tool out.
+priv fn app_lines(parts: Vec<Part>, all: bool) -> Vec<str> {
+    let lines: Vec<str> = []
+    for (bar, head) in BAR_HEADS { if bar != "status" { for line in bar_lines(parts, bar, head, all) { lines.push(line.clone()) } } }
+    // The name of a field stands beside it too, and those of a group and of an item stand in it.
+    let named: Map<str, bool> = Map.new()
+    for part in parts { if part.name != "" && part.bar == "" && (part.is_field() || part.role == "combo box" || part.role == "group" || part.role == "slider" || part.role == "list item") { named.insert(part.name.clone(), true) } }
+    let open: Vec<str> = []
+    let group = ""
+    let size: u64 = 0
+    for part in parts {
+        if part.bar != "" { continue }
+        let alone: Vec<str> = if part.role == "row" { [row_words(part)] } else if part.is_field() { field_lines(part) } else {
+            match part.role {
+                "group" => [if is_inner(part.name) { "" } else { "## ${app_words(part.name, MOST_APP_NAME)}" }]
+                "table" => ["Table ${app_words(part.name, MOST_APP_NAME)}${if parts.any({ row => row.role == "row" && row.group == "${part.id}" }) { ":" } else { " (empty)" }}".replace("  ", " ")]
+                "popup" => [if part.name == "" { "" } else { "Open: ${app_words(part.name, MOST_APP_NAME)}" }]
+                _ => []
+            }
+        }
+        if part.role == "label" && named.lookup(part.name) is .Some(_) { continue }
+        let words = if alone.is_empty() { part_words(part) } else { "" }
+        if alone.is_empty() && words == "" || part.role == "column" && part.name.len() < 3 { continue }
+        if !open.is_empty() && (!alone.is_empty() || part.group != group || size > LONGEST_APP_LINE) {
+            lines.push(std.text.join(open, " | "))
+            open = []
+            size = 0
+        }
+        for line in alone { if line != "" && (lines.is_empty() || lines[lines.len() - 1] != line || line.starts_with(">")) { lines.push(line.clone()) } }
+        if words == "" { continue }
+        group = part.group.clone()
+        size += words.len()
+        open.push(if part.role == "column" { app_words(part.name, MOST_APP_NAME) } else { words })
+    }
+    if !open.is_empty() { lines.push(std.text.join(open, " | ")) }
+    for line in bar_lines(parts, "status", "Status", all) { lines.push(line.clone()) }
+    lines
+}
+
+/// The windows by a number from the first that is open.
+priv fn window_words(view: AppView) -> str {
+    let words: Vec<str> = []
+    for at in 0..view.panes.len() {
+        let pane = view.panes[at].clone()
+        if pane.id != view.front { words.push("[w${at + 1}] ${app_words(pane.title, MOST_APP_NAME)} (${app_words(pane.app, MOST_APP_NAME)})") }
+    }
+    if words.is_empty() { "" } else { "\nOther windows: ${std.text.join(words, ", ")}" }
+}
+
+priv fn front_app(view: AppView) -> str {
+    for pane in view.panes { if pane.id == view.front { return app_words(pane.app, MOST_APP_NAME) } }
+    "the app"
+}
+
+priv fn app_head(view: AppView) -> str {
+    for pane in view.panes { if pane.id == view.front { return "Window \"${app_words(pane.title, MOST_APP_NAME)}\" of ${app_words(pane.app, MOST_APP_NAME)}" } }
+    "No app has a window open."
+}
+
+priv fn silent_text(view: AppView) -> str { "${app_head(view)}\n${front_app(view)} does not say what is in its window, so it cannot be read here. Keys and text still reach it. app_act with ask_person lets the person do a step in it.${window_words(view)}" }
+
+/// The lines from one on, as many as fit.
+priv fn some_lines(lines: Vec<str>, from: u64, rest: str) -> str {
+    let text = ""
+    for at in from..lines.len() {
+        if text != "" && text.len() + lines[at].len() > PAGE_ROOM { return "$text[${lines.len() - at} more lines. ${rest.replace("AT", "$at")}]" }
+        text.push("${lines[at]}\n")
+    }
+    if text == "" { "(No more text.)" } else { text.trim().clone() }
+}
+
+/// Takes in what the machine answered.
+priv fn take_window(mut view: AppView, answer: std.json.Value) {
+    view.front = number_at(answer, "front")
+    view.panes = panes_in(answer)
+    view.parts = parts_in(answer)
+    view.speaks = flag_at(answer, "tree")
+    view.on_top = view.front != 0
+}
+
+priv fn known_lines(view: AppView) -> Option<Vec<str>> {
+    for (id, lines) in view.known { if id == view.front { return .Some(lines.clone()) } }
+    .None
+}
+
+priv fn keep_lines(mut view: AppView, lines: Vec<str>) {
+    let kept: Vec<(u64, Vec<str>)> = [one.clone() for one in view.known if one.0 != view.front && view.panes.any({ pane => pane.id == one.0 })]
+    kept.push((view.front, lines.clone()))
+    view.known = kept
+}
+
+/// The whole window for the agent, or only the lines with some words.
+priv fn window_text(mut view: AppView, from: u64, text: str) -> str {
+    if view.front == 0 { return "No app has a window open. app_open opens one." }
+    if !view.speaks { return silent_text(view) }
+    view.tools = tool_words(view.parts)
+    let lines = app_lines(view.parts, text != "")
+    if text == "" { keep_lines(mut view, lines) } else {
+        let wanted = std.text.lower(text)
+        lines = [line.clone() for line in lines if std.text.lower(line).contains(wanted)]
+        if lines.is_empty() { return "${app_head(view)}\nNo line has these words." }
+    }
+    "${app_head(view)}\n${some_lines(lines, from, "app_read with from AT goes on.")}${window_words(view)}"
+}
+
+priv fn tool_words(parts: Vec<Part>) -> Vec<str> {
+    let lines = bar_lines(parts, TOOLS_BAR, "", true)
+    if lines.is_empty() { return [] }
+    let line = lines[0][2..].clone()
+    line.split(", ")
+}
+
+/// What a step has changed in the window. All of it when the agent does not know this window, or when
+/// most of it is new. The tools stay out when more has changed: with each step some of them turn on or off.
+priv fn step_text(mut view: AppView, answer: std.json.Value) -> str {
+    let panes = view.panes.len()
+    take_window(mut view, answer)
+    let seen = known_lines(view)
+    let .Some(before) = seen else { return window_text(mut view, 0, "") }
+    if !view.speaks { return silent_text(view) }
+    let known: Map<str, bool> = Map.new()
+    for line in before { known.insert(line.clone(), true) }
+    let lines = app_lines(view.parts, false)
+    let news: Vec<str> = [line.clone() for line in lines if known.lookup(line) is .None && !line.starts_with(TOOLS_LINE)]
+    if news.len() * 2 > lines.len() && lines.len() > FEW_APP_LINES { return window_text(mut view, 0, "") }
+    keep_lines(mut view, lines)
+    let turned: Vec<str> = [one.clone() for one in tool_words(view.parts) if !view.tools.contains(one)]
+    view.tools = tool_words(view.parts)
+    if news.is_empty() && !turned.is_empty() && turned.len() <= MOST_TURNED { news = ["Tools: ${std.text.join(turned, ", ")}"] }
+    let others = if view.panes.len() != panes { window_words(view) } else { "" }
+    if news.is_empty() { return "${app_head(view)}\n(${if lines.len() < before.len() { "Nothing new, and ${before.len() - lines.len()} lines are gone" } else { "Nothing changed" }}.)$others" }
+    "${app_head(view)}\nNew in this window, all else is as you know it:\n${some_lines(news, 0, "app_read reads the whole window.")}$others"
+}
+
+/// What a target of the agent means.
+priv enum Aim {
+    /// A part or a cell of the window.
+    One { id: u64 }
+    /// A cell of an office table, which can lie outside of the window.
+    Place { name: str }
+    /// It can only be an item of a menu that is closed.
+    Menu
+    Several { text: str }
+}
+
+/// The name as people write it: without the dots or the colon at its end, in small letters.
+priv fn bare_name_of(text: str) -> str {
+    let name = std.text.lower(one_line(text)).replace("\u{2019}", "'").trim().clone()
+    while name.ends_with("...") || name.ends_with("\u{2026}") || name.ends_with(":") {
+        name = if name.ends_with(":") { name[0..name.len() - 1].trim().clone() } else { name[0..name.len() - 3].trim().clone() }
+    }
+    name
+}
+
+/// The number in a ref such as [a12].
+priv fn app_ref(text: str, letter: str) -> Option<u64> {
+    let bare = text.trim().replace("[", "").replace("]", "")
+    if !bare.starts_with(letter) { return .None }
+    let number: Option<u64> = try std.text.parse_u64(bare[letter.len()..])
+    number
+}
+
+/// Such as B7.
+priv fn is_place(text: str) -> bool {
+    let bytes: [u8] = text
+    let letters: u64 = 0
+    while letters < bytes.len() && std.text.is_ascii_alpha(bytes[letters]) { letters += 1 }
+    if letters == 0 || letters > 3 || letters == bytes.len() || bytes.len() > 10 { return false }
+    for at in letters..bytes.len() { if !std.text.is_ascii_digit(bytes[at]) { return false } }
+    true
+}
+
+/// Finds the part that the agent means. `fills` is a step that puts text into it.
+priv fn aim_at(view: AppView, target: str, fills: bool) -> Aim {
+    if app_ref(target, "a") is .Some(id) { return .One { id } }
+    let sheet = view.parts.any({ part => part.cells.any({ cell => cell.name != "" }) }) || view.parts.any({ part => part.role == "table" && part.name.starts_with("Sheet") })
+    if sheet && is_place(target.trim()) { return .Place { name: std.text.upper(target.trim()) } }
+    if target.contains(" > ") { return .Menu }
+    let wanted = bare_name_of(target)
+    // The best kind of match counts, and two of the same kind are a question back.
+    for whole in [true, false] {
+        let found: Vec<(u64, u64, str)> = []
+        for part in view.parts {
+            let name = bare_name_of(part.name)
+            let field = part.is_field() || part.role == "combo box"
+            if part.role == "popup" || part.role == "table" || fills && !field { continue }
+            if part.role == "row" {
+                for cell in part.cells { if whole && bare_name_of(cell.text) == wanted { found.push((2, cell.id, "in a row")) } }
+                continue
+            }
+            let fits = if whole { name == wanted || field && name == "" && wanted == "field" } else { wanted.len() > 2 && name.starts_with(wanted) }
+            if fits { found.push((if is_named(part.role, WORD_ROLES) { 3 } else if part.bar == TOOLS_BAR { 1 } else { 0 }, part.id, if part.bar == "" { part.role.clone() } else { "in the ${part.bar}" })) }
+        }
+        for kind in 0..4 {
+            let same: Vec<(u64, u64, str)> = [one.clone() for one in found if one.0 == kind]
+            if same.len() == 1 || same.len() > 1 && kind == 3 { return .One { id: same[0].1 } }
+            if same.len() > 1 {
+                let words: Vec<str> = []
+                for (_, id, what) in same { words.push("[a$id] $what") }
+                return .Several { text: std.text.join(words, ", ") }
+            }
+        }
+    }
+    .Menu
+}
+
+/// The item of a menu with this name or this way, such as "File > Save As". The machine tells all items
+/// with their ways. None when there is none, or more than one.
+priv fn menu_item(answer: std.json.Value, target: str) -> Option<u64> {
+    let way: Vec<str> = []
+    for step in target.split(">") { way.push(bare_name_of(step)) }
+    let wanted = std.text.join(way, " > ")
+    let found: Vec<u64> = []
+    let .Some(menus) = answer.get_view("menus") else { return .None }
+    for at in 0..menus.len() {
+        let .Some(item) = menus.at_view(at) else { continue }
+        let (.Some(id), .Some(path)) = (item.at_view(0), item.at_view(1)) else { continue }
+        let steps: Vec<str> = []
+        for step in (path.as_str() ?? "").split(" > ") { steps.push(bare_name_of(step)) }
+        if std.text.join(steps, " > ") == wanted { return .Some(id.as_u64() ?? 0) }
+        if steps[steps.len() - 1] == wanted { found.push(id.as_u64() ?? 0) }
+    }
+    if found.len() == 1 { .Some(found[0]) } else { .None }
+}
+
+/// The window that the agent means, by its number or by words of its title. 0 is the one in front.
+priv fn pane_of(view: AppView, wanted: str) -> Option<u64> {
+    if wanted.trim() == "" { return .Some(0) }
+    if app_ref(wanted, "w") is .Some(number) { return if number > 0 && number <= view.panes.len() { .Some(view.panes[number - 1].id) } else { .None } }
+    let words = std.text.lower(wanted.trim())
+    for pane in view.panes { if std.text.lower(pane.title).contains(words) || std.text.lower(pane.app).contains(words) { return .Some(pane.id) } }
+    .None
+}

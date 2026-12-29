@@ -1,0 +1,900 @@
+// The program in the machine that finds, installs and opens apps and tells what their windows show. It
+// comes into the machine with the first step in an app, and nothing of it runs before.
+namespace botbox
+
+/// `find NAME FROM` and `install KIND WHAT SPARE` print one line of JSON. `serve NAME` stays: it puts a
+/// window manager on the screen of the browser NAME, starts apps there and reads their trees (AT-SPI, the
+/// interface for people who cannot see a screen). It takes one line of JSON at a time over a socket. All
+/// that it says is the machine's word: the desk on the Mac makes the lines and chooses the parts.
+priv const APPS_PROGRAM: str = r#"
+import fcntl, glob, gzip, json, os, re, shlex, shutil, signal, socket, subprocess, sys, time, urllib.request
+WORK, RUN = os.path.expanduser("~/desk"), "/run/user/%d/" % os.getuid()
+LISTS, ENTRIES = "/var/lib/apt/lists/", ["/usr/share/applications", "/var/lib/flatpak/exports/share/applications", "/usr/local/share/applications"]
+FLATHUB = "https://flathub.org/api/v2/"
+
+def ran(words): return subprocess.run(words, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+def run(words): return ran(words).stdout
+def plain(text): return re.sub(r"[^a-z0-9+]", "", (text or "").lower())
+
+def entry(place):
+    # The part of a desktop file that says how to start the app.
+    found = {}
+    try:
+        for line in open(place, encoding="utf-8", errors="replace").read().split("[Desktop Entry]", 1)[-1].split("\n[", 1)[0].splitlines():
+            key, sign, value = line.partition("=")
+            if sign: found.setdefault(key.strip(), value.strip())
+    except OSError: pass
+    return found
+
+def installed():
+    apps = {}
+    for folder in ENTRIES:
+        for place in sorted(glob.glob(folder + "/*.desktop")):
+            one, id = entry(place), os.path.basename(place)[:-8]
+            if one.get("Type") == "Application" and one.get("NoDisplay") != "true" and one.get("Terminal") != "true" and one.get("Exec"):
+                apps.setdefault(id, dict(id=id, name=one.get("Name", id), about=one.get("Comment", ""), command=one["Exec"], kind=one.get("StartupWMClass", "")))
+    return list(apps.values())
+
+def packaged():
+    # What Ubuntu says about the apps in its packages for this machine.
+    apps = {}
+    for place in sorted(glob.glob(LISTS + "*_dep11_Components-*.yml.gz")):
+        for part in gzip.open(place, "rt", encoding="utf-8", errors="replace").read().split("\n---\n"):
+            if "Type: desktop-application" not in part: continue
+            field = lambda what: (re.search(what, part, re.M) or [None, ""])[1].strip().strip("'\"")
+            id = field(r"^ID: (.*)$").removesuffix(".desktop")
+            apps[id] = dict(id=id, package=field(r"^Package: (.*)$"), name=field(r"^Name:\n(?:  .*\n)*?  C: (.*)$"), about=field(r"^Summary:\n(?:  .*\n)*?  C: (.*)$"))
+    return list(apps.values())
+
+def rank(app, wanted):
+    # 0 is this app, 1 has these words in its name, and the others are only near.
+    names = [app["name"], app["id"], app["id"].split(".")[-1], app.get("package") or ""]
+    if wanted in map(plain, names): return 0
+    words = [plain(one) for one in re.split(r"[^A-Za-z0-9+]+", app["name"])]
+    if any(wanted == "".join(words[at:end]) for at in range(len(words)) for end in range(at + 1, len(words) + 1)): return 1
+    if any(plain(one).startswith(wanted) for one in names): return 2
+    if any(wanted in plain(one) for one in names): return 3
+    return 4 if len(wanted) > 3 and wanted in plain(app["about"]) else 9
+
+def best(apps, wanted):
+    ranked = sorted(((rank(app, wanted), len(app["name"]), app["name"], at) for at, app in enumerate(apps)))
+    return [dict(apps[at], rank=score) for score, _, _, at in ranked if score < 9][:6]
+
+def fetch(address, body=None, limit=15):
+    asked = urllib.request.Request(address, json.dumps(body).encode() if body else None, {"content-type": "application/json"} if body else {})
+    with urllib.request.urlopen(asked, timeout=limit) as answer: return json.load(answer)
+
+def find(name, source):
+    wanted = plain(name)
+    said = dict(installed=[], packages=[], flathub=[], asked=False)
+    if not wanted: return said
+    if not source: said["installed"] = best(installed(), wanted)
+    if said["installed"] and said["installed"][0]["rank"] < 2: return said
+    if source != "flathub":
+        said["packages"] = best(packaged(), wanted)
+        if said["packages"] and said["packages"][0]["rank"] == 0: return said
+        # Not every package with an app says so. It is only near, for its name can be that of another thing.
+        about = run(["apt-cache", "show", "--no-all-versions", name.lower()]) if re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", name.lower()) else ""
+        summary = re.search(r"^Description(?:-en)?: (.*)$", about, re.M) if about else None
+        if summary: said["packages"].insert(0, dict(id="", package=name.lower(), name=name.lower(), about=summary[1], rank=0 if source else 2))
+    if source == "ubuntu": return said
+    try:
+        for hit in fetch(FLATHUB + "search", dict(query=name))["hits"][:8]:
+            one = dict(id=hit["app_id"], name=hit["name"], about=hit.get("summary") or "", arm="aarch64" in (hit.get("arches") or []))
+            one["rank"] = rank(one, wanted)
+            if one["rank"] < 4: said["flathub"].append(one)
+        said["flathub"].sort(key=lambda one: one["rank"])
+        said["asked"] = True
+    except (OSError, ValueError, KeyError): pass
+    return said
+
+def room():
+    free = shutil.disk_usage("/").free // 1000000
+    memory = dict(line.split(":") for line in open("/proc/meminfo"))
+    return dict(disk=free, memory=int(memory["MemAvailable"].split()[0]) // 1000)
+
+# Without these an app shows, but does not say what is in its window.
+EXTRAS = dict(libreoffice="libreoffice-gtk3")
+APT = ["sudo", "-n", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "-q", "-o", "DPkg::Lock::Timeout=600", "-o", "Acquire::Retries=2", "--no-install-recommends"]
+
+def tell(why, **more): return dict(ok=False, why=why, **more)
+
+def bytes_in(text, what):
+    found = re.search("(?:" + what + r")\D*([\d.,]+)\s*([kMG]?B)", text)
+    return int(float(found[1].replace(",", "")) * dict(B=1e-6, kB=1e-3, MB=1, GB=1000)[found[2]]) if found else 0
+
+def install_packages(names, spare):
+    for turn in range(2):
+        tried = run(APT + ["--assume-no", "install"] + names)
+        need = bytes_in(tried, "disk space will be used|Space needed:") or bytes_in(tried, "After this operation,")
+        load = bytes_in(tried, "Need to get") or bytes_in(tried, "Download size:")
+        if "Unable to locate" in tried or "no installation candidate" in tried or "unmet dependencies" in tried:
+            if turn == 0:
+                run(APT[:6] + ["update"])
+                continue
+            return tell("missing", said=tried[-300:])
+        if need + load + spare > room()["disk"]: return tell("disk", need=need + load + spare, free=room()["disk"])
+        done = ran(APT + ["-y", "install"] + names)
+        if done.returncode == 0:
+            run(["sudo", "-n", "apt-get", "clean"])
+            return dict(ok=True, load=load, need=need)
+        # The lists are old, so the names of the files are too.
+        if turn == 0: run(APT[:6] + ["update"])
+    return tell("failed", said=done.stdout[-500:])
+
+def install(kind, what, spare):
+    before = {app["id"] for app in installed()}
+    if kind == "package": said = install_packages([what] + [extra for start, extra in EXTRAS.items() if what.startswith(start)], spare)
+    elif kind == "deb":
+        folder = run(["mktemp", "-d"]).strip()
+        place = folder + "/app.deb"
+        got = ran(["curl", "-sSfL", "--max-time", "540", "--max-filesize", "1000000000", "-o", place, what])
+        if got.returncode != 0: return tell("download", said=got.stdout[-300:])
+        arch = run(["dpkg-deb", "-f", place, "Architecture"]).strip()
+        if arch not in ("arm64", "all"): said = tell("arch", said=arch[:80])
+        else:
+            os.chmod(folder, 0o755)
+            said = install_packages([place], spare)
+        shutil.rmtree(folder, ignore_errors=True)
+    else:
+        try: about = fetch(FLATHUB + "summary/" + what)
+        except (OSError, ValueError): return tell("download", said="Flathub did not answer")
+        if "aarch64" not in about.get("arches", []): return tell("arch", said=", ".join(about.get("arches", [])))
+        # The first app brings the runtime that it stands on, which is mostly bigger than the app.
+        need = (about.get("installed_size", 0) + about.get("download_size", 0)) // 1000000 + 1500
+        if need + spare > room()["disk"]: return tell("disk", need=need + spare, free=room()["disk"])
+        if not shutil.which("flatpak"):
+            said = install_packages(["flatpak"], spare)
+            if not said["ok"]: return said
+        flatpak = ["sudo", "-n", "env", "https_proxy=" + os.environ.get("https_proxy", ""), "flatpak"]
+        run(flatpak + ["remote-add", "--system", "--if-not-exists", "flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"])
+        done = ran(flatpak + ["install", "--system", "--noninteractive", "-y", "flathub", what])
+        said = dict(ok=True) if done.returncode == 0 else tell("failed", said=done.stdout[-500:])
+    if said["ok"]: said["apps"] = [dict(id=app["id"], name=app["name"]) for app in installed() if app["id"] not in before][:6]
+    return said
+
+def install_apart(kind, what, spare):
+    # Asked again and again until it is done. It goes on when nobody asks any more, for half an app is worse than a late one.
+    mark = RUN + "botbox-install-" + re.sub(r"\W", "_", what)[-80:]
+    with open(mark + ".lock", "w") as lock:
+        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError: return dict(busy=True)
+        if os.path.exists(mark):
+            old = time.time() - os.path.getmtime(mark) > 900
+            with open(mark) as file: said = json.load(file)
+            os.unlink(mark)
+            if not old: return said
+        if os.fork(): return dict(busy=True)
+        os.setsid()
+        quiet = os.open(os.devnull, os.O_RDWR)
+        for at in 0, 1, 2: os.dup2(quiet, at)
+        try: said = install(kind, what, spare)
+        except Exception as wrong: said = tell("failed", said=repr(wrong)[:300])
+        with open(mark + ".new", "w") as file: json.dump(said, file)
+        os.replace(mark + ".new", mark)
+        os._exit(0)
+
+if sys.argv[1] == "find": print(json.dumps(dict(find(sys.argv[2], sys.argv[3]), **room())))
+if sys.argv[1] == "install": print(json.dumps(install_apart(sys.argv[2], sys.argv[3], int(sys.argv[4]))))
+if sys.argv[1] != "serve": sys.exit()
+
+# From here on: the windows of the apps on one screen.
+SOCKET, SETTINGS = RUN + "botbox-" + sys.argv[2] + ".apps", RUN + "botbox-openbox.xml"
+OPENBOX = """<?xml version="1.0"?><openbox_config xmlns="http://openbox.org/3.4/rc"><placement><policy>Smart</policy><center>yes</center></placement>
+<theme><name>Clearlooks</name><titleLayout>NLIMC</titleLayout></theme><desktops><number>1</number></desktops><mouse><dragThreshold>4</dragThreshold>
+<context name="Titlebar"><mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind><mousebind button="Left" action="Drag"><action name="Move"/></mousebind><mousebind button="Left" action="DoubleClick"><action name="ToggleMaximize"/></mousebind></context>
+<context name="Client"><mousebind button="Left" action="Press"><action name="Focus"/><action name="Raise"/></mousebind></context>
+<context name="Close"><mousebind button="Left" action="Click"><action name="Close"/></mousebind></context>
+<context name="Maximize"><mousebind button="Left" action="Click"><action name="ToggleMaximize"/></mousebind></context>
+<context name="BRCorner"><mousebind button="Left" action="Drag"><action name="Resize"/></mousebind></context></mouse>
+<applications><application class="Google-chrome*"><decor>no</decor></application></applications></openbox_config>"""
+
+def screen_of(name):
+    # The number of the browser's screen: the screen server that holds the socket of this name has it open.
+    ends = {line.split()[6]: line.split()[7] for line in open("/proc/net/unix").read().splitlines()[1:] if len(line.split()) > 7}
+    for folder in glob.glob("/proc/[0-9]*"):
+        try:
+            if ("botbox-" + name + ".sock").encode() not in open(folder + "/cmdline", "rb").read(): continue
+            for file in os.listdir(folder + "/fd"):
+                held = re.match(r"socket:\[(\d+)\]", os.readlink(folder + "/fd/" + file))
+                number = held and re.search(r"/tmp/\.X11-unix/X(\d+)$", ends.get(held[1], ""))
+                if number: return ":" + number[1]
+        except OSError: continue
+    sys.exit("no screen")
+
+SURROUNDINGS = dict(DISPLAY=screen_of(sys.argv[2]), GDK_BACKEND="x11", GSK_RENDERER="cairo", GTK_A11Y="atspi", QT_QPA_PLATFORM="xcb", QT_ACCESSIBILITY="1", QT_LINUX_ACCESSIBILITY_ALWAYS_ON="1",
+    SAL_USE_VCLPLUGIN="gtk3", ACCESSIBILITY_ENABLED="1", LIBGL_ALWAYS_SOFTWARE="1", GTK_USE_PORTAL="0", XDG_CURRENT_DESKTOP="openbox")
+os.environ.update(SURROUNDINGS)
+import gi
+gi.require_version("Atspi", "2.0")
+from gi.repository import Atspi, Gio, GLib
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+# A bus of its own for the trees, so that the browser never hears of it and stays as fast as it is.
+os.environ["AT_SPI_BUS_ADDRESS"] = bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress", None, None, 0, 5000, None).unpack()[0]
+from Xlib import X, display, protocol
+NODES, CELLS, DEPTH, LETTERS, QUIET, LONGEST = 3000, 2000, 70, 60000, 0.12, 5.0
+PATIENCE, PRESSING = (3000, 8000), (500, 500)
+context, moved, focus, opened = GLib.MainContext.default(), 0.0, None, []
+
+def pump(seconds):
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            while context.iteration(False): pass
+        except SystemError: pass
+        left = end - time.monotonic()
+        if left <= 0: return
+        time.sleep(min(left, 0.01))
+
+def heard(event):
+    # The bindings stumble over what some toolkits send along with an event.
+    global moved, focus
+    try:
+        kind, on = event.type, event.detail1
+        if kind.endswith("focused") and on: focus = event.source
+        if kind.startswith("window:"): opened[:] = [one for one in opened if one != event.source][-20:] + [event.source]
+    except SystemError: pass
+    moved = time.monotonic()
+
+def settle(least=0.12, most=LONGEST):
+    # The window stands still when no part of it has changed for a moment.
+    began = time.monotonic()
+    pump(least)
+    while time.monotonic() - moved < QUIET and time.monotonic() - began < most: pump(0.03)
+
+def ask(what, *told, other=None):
+    try: return what(*told)
+    except (GLib.Error, SystemError, TypeError, AttributeError): return other
+
+screen = display.Display()
+screen.set_error_handler(lambda *_: None)
+root = screen.screen().root
+
+def property_of(window, name):
+    try: found = window.get_full_property(screen.intern_atom(name), X.AnyPropertyType)
+    except Exception: return None
+    return found.value if found else None
+
+def words_of(window, name):
+    found = property_of(window, name)
+    return found.decode("utf-8", "replace") if isinstance(found, bytes) else found if isinstance(found, str) else ""
+
+def windows(browser=False):
+    # From the lowest to the one on top.
+    found = []
+    for number in property_of(root, "_NET_CLIENT_LIST_STACKING") or []:
+        window = screen.create_resource_object("window", number)
+        try:
+            kind, at, size = window.get_wm_class() or ("", ""), root.translate_coords(window, 0, 0), window.get_geometry()
+            types = [screen.get_atom_name(one) for one in property_of(window, "_NET_WM_WINDOW_TYPE") or []]
+        except Exception: continue
+        if (kind[1] == "Google-chrome") != browser: continue
+        if any(one.endswith(end) for one in types for end in ("_SPLASH", "_NOTIFICATION", "_TOOLTIP", "_DOCK", "_DESKTOP")): continue
+        found.append(dict(id=int(number), title=words_of(window, "_NET_WM_NAME") or words_of(window, "WM_NAME"), kind=kind[1] or kind[0],
+            pid=int((property_of(window, "_NET_WM_PID") or [0])[0]), x=at.x, y=at.y, w=size.width, h=size.height))
+    return found
+
+def tell_window(window, name, *data):
+    event = protocol.event.ClientMessage(window=screen.create_resource_object("window", window), client_type=screen.intern_atom(name), data=(32, (list(data) + [0] * 5)[:5]))
+    root.send_event(event, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+    screen.sync()
+
+def raise_window(window): tell_window(window, "_NET_ACTIVE_WINDOW", 2, X.CurrentTime)
+
+names, owners = {}, {}
+def app_name(window):
+    if not names or window["kind"].lower() not in names:
+        for app in installed():
+            for one in app["id"], app["id"].split(".")[-1], app["kind"], os.path.basename((app["command"].split() or [""])[0].strip('"')): names.setdefault(one.lower(), app["name"])
+    known = names.get(window["kind"].lower())
+    if known: owners[window["pid"]] = known
+    return known or owners.get(window["pid"]) or window["kind"] or window["title"]
+
+# The tree of a window.
+PRESS = "click press activate push toggle switch jump check uncheck select open doDefault dodefault".split()
+BARS = {"menu bar": "menus", "tool bar": "tools", "page tab list": "tabs", "status bar": "status"}
+WRITTEN = {"text", "entry", "password text", "terminal", "spin button", "editbar", "date editor", "document text", "document email"}
+PRESSED = {"button", "push button", "toggle button", "check box", "radio button", "menu", "menu item", "check menu item", "radio menu item", "page tab", "link", "switch", "tear off menu item", "push button menu", "combo box", "list item", "tree item",
+    "slider", "progress bar", "level bar", "dial", "color chooser", "calendar", "icon", "table column header", "table row header", "column header", "row header"}
+SAID = {"label", "heading", "static", "caption", "info bar", "tool tip", "paragraph", "text leaf", "description value", "description term", "block quote", "alert", "notification", "footnote", "comment"}
+NUMBERS = {"slider", "spin button", "progress bar", "level bar", "dial", "scale"}
+GROWN = {"table", "tree table", "tree", "list box", "list"}
+STATES = [("focused", "f"), ("selected", "s"), ("checked", "c"), ("pressed", "c"), ("expanded", "x"), ("indeterminate", "m"), ("editable", "e"), ("multi-line", "l"), ("is-default", "d"), ("modal", "o")]
+STATES = [(getattr(Atspi.StateType, name.replace("-", "_").upper()), letter) for name, letter in STATES]
+SHOWING, LIVE, SENSITIVE, SELECTABLE, HOLDS, SINGLE = (getattr(Atspi.StateType, name) for name in ("SHOWING", "ENABLED", "SENSITIVE", "SELECTABLE", "MANAGES_DESCENDANTS", "SINGLE_LINE"))
+ids, nodes, lines = {}, {}, []
+
+def number(node):
+    if node not in ids:
+        ids[node] = len(ids) + 1
+        nodes[ids[node]] = node
+    return ids[node]
+
+def role_of(node): return ask(node.get_role_name, other="") or ""
+def clean(text): return re.sub(r"</?\w[^>]*>" if (text or "").startswith("<") else "\ufffc", "", text or "").strip()
+def name_of(node): return clean(ask(node.get_name)) if node else ""
+def hint_of(node): return clean(ask(node.get_description)) if node else ""
+def children(node, most=600): return [one for one in (ask(node.get_child_at_index, at) for at in range(min(ask(node.get_child_count, other=0), most))) if one] if node else []
+def text_of(node, most=LETTERS):
+    count = ask(Atspi.Text.get_character_count, node, other=0) if ask(node.get_text_iface) else 0
+    return ask(Atspi.Text.get_text, node, 0, min(count, most), other="") or "" if count > 0 else ""
+
+def states_of(node):
+    held = ask(node.get_state_set)
+    if not held: return None, ""
+    return held, "".join(letter for state, letter in STATES if held.contains(state)) + ("" if held.contains(LIVE) or held.contains(SENSITIVE) else "z")
+
+def called(node, deep=True):
+    # A button of some toolkits has no name but a label in it.
+    name = name_of(node) or hint_of(node)
+    if name or not deep: return name
+    for link in ask(node.get_relation_set, other=[]) or []:
+        if link.get_relation_type() == Atspi.RelationType.LABELLED_BY:
+            name = " ".join(filter(None, (name_of(link.get_target(at)) or clean(text_of(link.get_target(at), 200)) for at in range(link.get_n_targets()))))
+            if name: return name
+    found, rest = [], [node]
+    while rest and len(found) < 4:
+        for one in children(rest.pop(0), 12):
+            if role_of(one) in WRITTEN: continue
+            held = name_of(one) or clean(text_of(one, 200))
+            if held and role_of(one) not in ("separator",): found.append(held)
+            else: rest.append(one)
+    return " ".join(dict.fromkeys(found))
+
+def below(node, most=40):
+    found, rest = [], children(node, 20)
+    while rest and len(found) < most:
+        one = rest.pop(0)
+        found.append(one)
+        rest += children(one, 20)
+    return found
+
+def cell_text(cell):
+    name, text = name_of(cell), clean(text_of(cell, 400))
+    if text or name: return name, text
+    return "", called(cell)
+
+def add(node, role, name, text="", states="", group="", bar=""):
+    if role not in ("popup", "group") and any(line["i"] == number(node) and line["r"] == role for line in lines[-60:]): return
+    lines.append(dict(i=number(node), r=role, n=clean(name)[:300], t=text, s=states, g=group, b=bar))
+
+def read_rows(table, group):
+    # Only the part that a person sees. Of a big one the corners say which that is.
+    rows, columns, box = ask(Atspi.Table.get_n_rows, table, other=0), ask(Atspi.Table.get_n_columns, table, other=0), ask(table.get_extents, Atspi.CoordType.SCREEN)
+    if rows < 1 or columns < 1: return False
+    first, final, left, right = 0, rows, 0, columns
+    if rows * columns > CELLS and box:
+        def place(x, y):
+            at = ask(ask(table.get_component_iface, other=table).get_accessible_at_point, x, y, Atspi.CoordType.SCREEN)
+            at = ask(at.get_index_in_parent, other=-1) if at else -1
+            return divmod(at, columns) if at >= 0 else None
+        start, end = place(box.x + 3, box.y + 3), place(box.x + box.width - 3, box.y + box.height - 3)
+        first, left = start or (0, 0)
+        final, right = (end[0] + 1, end[1] + 1) if end else (first + 60, left + 30)
+        final, right = min(final, first + 120, rows), min(right, left + 60, columns)
+    count, began = 0, False
+    for row in range(first, final):
+        cells = []
+        for column in range(left, right):
+            cell = ask(Atspi.Table.get_accessible_at, table, row, column)
+            if not cell: continue
+            name, text = cell_text(cell)
+            held, states = states_of(cell) if name or text or not cells else (None, "")
+            if not cells and held and not held.contains(SHOWING) and not held.contains(HOLDS):
+                cells = None
+                break
+            count += 1
+            if text or name and not re.fullmatch(r"[A-Z]{1,3}\d+", name): cells.append([number(cell), name if text else "", text or name, states])
+        if cells is None:
+            if began: break
+            continue
+        began = True
+        if cells: lines.append(dict(i=cells[0][0], r="row", n="", t="", s="s" if any("s" in cell[3] for cell in cells) else "", g=group, b="", c=[cell[:3] for cell in cells]))
+        if count > CELLS or len(lines) > NODES: break
+    return True
+
+def walk(node, depth, group, bar):
+    if len(lines) > NODES or depth > DEPTH: return
+    held, states = states_of(node)
+    role = role_of(node)
+    if not held or not held.contains(SHOWING) or role in ("separator", "scroll bar", "tool tip"): return
+    size = ask(node.get_extents, Atspi.CoordType.SCREEN)
+    if size and (size.width <= 0 or size.height <= 0) and role not in ("page tab", "list item"): return
+    if role in BARS: group, bar = str(number(node)), BARS[role]
+    if role == "password text": return add(node, role, called(node), str(ask(Atspi.Text.get_character_count, node, other=0)), states, group, bar)
+    editable = "e" in states
+    if role in WRITTEN or editable and role not in GROWN and role not in PRESSED and ask(node.get_text_iface) and role not in ("document spreadsheet", "table cell", "document web", "document frame"):
+        parts = [clean(text_of(one)) for one in children(node)] if role in ("document text", "document email") else []
+        text = "\n".join(parts) if parts else text_of(node)
+        if role == "spin button" and not text: text = "%g" % ask(Atspi.Value.get_current_value, node, other=0)
+        return add(node, role, called(node, False) or called(node), text, states, group, bar)
+    if role in PRESSED:
+        name, text = called(node, role != "menu"), ""
+        if role in ("list item", "tree item"):
+            # Its name can be a hint for people who do not see. What stands in it is what a person sees.
+            seen = [name_of(one) or clean(text_of(one, 300)) for one in below(node) if role_of(one) in SAID]
+            name = " ".join(filter(None, seen[:6])) or name
+            if not any(role_of(one) != "icon" and role_of(one) in PRESSED or role_of(one) in WRITTEN for one in below(node)): return add(node, role, name, "", states, group, bar)
+        if role == "icon" and not name: return
+        if role == "menu" and not name:
+            for one in children(node): walk(one, depth + 1, str(number(node)), bar)
+            return
+        if role in NUMBERS and ask(node.get_value_iface): text = "%g" % round(ask(Atspi.Value.get_current_value, node, other=0), 3)
+        if role == "combo box":
+            inner = next((one for one in children(node, 8) if role_of(one) in WRITTEN), None)
+            text = clean(text_of(inner or node, 300)) or (name_of(ask(Atspi.Selection.get_selected_child, node, 0)) if ask(Atspi.Selection.get_n_selected_children, node, other=0) else "")
+            if not text: text = " ".join(dict.fromkeys(clean(text_of(one, 200)) or name_of(one) for one in below(node) if role_of(one) in SAID and is_shown(one) and name_of(one) != name))
+        add(node, role, name, text, states, group, bar)
+        # What lies behind a tab, below an open menu and in a branch is read too.
+        if role in ("page tab", "menu", "menu item", "list item", "tree item", "push button menu") or "x" in states and role != "combo box":
+            inside = children(node)
+            if "button" in role:
+                # What the button has opened hangs below it and is taller than the button.
+                inside = [one for one in inside + [part for one in inside for part in children(one, 8)] if role_of(one) != "toggle button" and (ask(one.get_extents, Atspi.CoordType.WINDOW) or size).height > size.height * 1.5] if size else []
+            for one in inside:
+                if role_of(one) not in ("label", "image", "static"): walk(one, depth + 1, str(number(node)), "" if role == "page tab" else bar)
+        return
+    if role in ("table", "tree table", "tree", "document spreadsheet") and ask(node.get_table_iface):
+        add(node, "table", called(node, False), "", states, group, bar)
+        for one in children(node, 60) if ask(node.get_child_count, other=0) < CELLS else []:
+            if "header" in role_of(one): add(one, "column", called(one), "", states_of(one)[1], "h" + str(number(node)), "")
+        if read_rows(node, str(number(node))): return
+        lines.pop()
+    own = name_of(node)
+    inside = children(node)
+    if role in SAID or not inside:
+        said = clean(text_of(node, 4000)) or own or (hint_of(node) if role not in ("panel", "filler") else "")
+        if said and not inside: return add(node, "label" if role in SAID else role, said, "", states, group, bar)
+        if role == "canvas" or role == "drawing area": return add(node, role, own, "", states, group, bar)
+    if own and role in ("dialog", "alert", "panel", "grouping", "list", "list box", "document web", "form", "landmark") and depth > 0: add(node, "group", own, "", "", group, bar)
+    begun = len(lines)
+    for one in inside: walk(one, depth + 1, group if bar else str(number(node)), bar)
+    if begun == len(lines) and role in SAID and (own or text_of(node, 10)): add(node, "label", clean(text_of(node, 4000)) or own, "", states, group, bar)
+
+def toplevels(window):
+    # The part of the tree that belongs to this window of the screen, and what pops up beside it.
+    desktop, own, beside = Atspi.get_desktop(0), [], []
+    for app in children(desktop):
+        if ask(app.get_process_id) != window["pid"] and not (window["pid"] == 0 or ask(app.get_process_id) is None): continue
+        # Some windows are not in the list of their app and only say that they opened.
+        inside = children(app)
+        for one in inside + [one for one in opened if one not in inside and ask(one.get_application) == app]:
+            held, _ = states_of(one)
+            if not held: continue
+            size = ask(one.get_extents, Atspi.CoordType.SCREEN)
+            title = name_of(one)
+            far = abs(size.width - window["w"]) + abs(size.height - window["h"]) if size else 999
+            if role_of(one) in ("popup menu", "window", "menu", "list", "combo box", "tool tip") and title != window["title"].strip(): beside.append(one) if held.contains(SHOWING) else None
+            else: own.append((title != window["title"].strip(), not held.contains(Atspi.StateType.ACTIVE), far, one))
+    own.sort(key=lambda one: one[:3])
+    return (own[0][3] if own and (not own[0][0] or not own[0][1] or own[0][2] < 80 or len(own) == 1) else None), beside
+
+def front_window():
+    found = windows()
+    active = (property_of(root, "_NET_ACTIVE_WINDOW") or [0])[0]
+    return next((one for one in found if one["id"] == active), found[-1] if found else None), found
+
+def bring(want=0):
+    # The browser or another window can lie on top, and keys go to the one on top.
+    front, all = front_window()
+    want = want if any(one["id"] == want for one in all) else front["id"] if front else 0
+    if want and want != (property_of(root, "_NET_ACTIVE_WINDOW") or [0])[0]:
+        raise_window(want)
+        settle()
+
+def read():
+    front, all = front_window()
+    if not front: return dict(ok=True, front=None, windows=[], nodes=[], tree=False)
+    lines[:] = []
+    top, beside = toplevels(front)
+    if top:
+        ask(top.clear_cache)
+        for one in beside:
+            ask(one.clear_cache)
+            add(one, "popup", name_of(one))
+            walk(one, 0, "", "")
+        shown = len(lines)
+        for one in children(top): walk(one, 1, "", "")
+        if role_of(top) in ("dialog", "alert") and not any(line["r"] == "label" for line in lines) and ask(top.get_description): add(top, "label", ask(top.get_description))
+    else: shown = 0
+    said = [dict(id=one["id"], title=one["title"], app=app_name(one)) for one in all]
+    return dict(ok=True, front=front["id"], windows=said, nodes=lines, tree=bool(top) and len(lines) > shown or shown > 0, cut=len(lines) > NODES)
+
+def menus():
+    # All that the menus of the window hold, also while they are closed.
+    front, _ = front_window()
+    top, _ = toplevels(front) if front else (None, None)
+    found, rest = [], [(top, "", False, 0)] if top else []
+    while rest and len(found) < 1500:
+        node, path, inside, depth = rest.pop(0)
+        role, name = role_of(node), name_of(node)
+        inside = inside or role == "menu bar"
+        if inside and name and "menu" in role and role not in ("menu bar", "popup menu"):
+            path = path + " > " + name if path else name
+            found.append([number(node), path, ask(node.get_child_count, other=0) == 0, "z" not in states_of(node)[1]])
+        if inside or depth < 12: rest += [(one, path, inside, depth + 1) for one in children(node, 200) if inside or role_of(one) in ("panel", "filler", "menu bar", "viewport", "scroll pane", "grouping", "root pane")]
+    return dict(ok=True, menus=found)
+
+def is_there(node):
+    held, _ = states_of(node)
+    return bool(held) and not held.contains(Atspi.StateType.DEFUNCT)
+
+def focused():
+    global focus
+    if focus and is_there(focus) and "f" in states_of(focus)[1]: return focus
+    return next((nodes[line["i"]] for line in lines if line["i"] in nodes and "f" in states_of(nodes[line["i"]])[1]), None)
+
+def about(node):
+    role, name = role_of(node), called(node)
+    return dict(i=number(node), r=role, n=name, d=hint_of(node), s=states_of(node)[1], names=list(dict.fromkeys(filter(None, (name, name_of(node), hint_of(node), clean(ask(node.get_help_text)))))))
+
+def aim(id, key):
+    # What a step would press, and what else stands in the window that a person would want to see.
+    front, all = front_window()
+    if not front: return dict(ok=False, why="window")
+    node = nodes.get(id) if id else focused()
+    if id and (not node or not is_there(node)): return dict(ok=False, why="gone")
+    top, _ = toplevels(front)
+    said = dict(ok=True, front=front["id"], title=front["title"], app=app_name(front), role=role_of(top) if top else "", on=about(node) if node else None, buttons=[], fields=[], said=[])
+    if node and id:
+        # The words of the menus that lead to an item say what it does.
+        up, path = ask(node.get_parent), []
+        while up and role_of(up) in ("menu", "menu item") and len(path) < 5:
+            path.insert(0, name_of(up))
+            up = ask(up.get_parent)
+        said["path"] = path
+    for line in lines:
+        node = nodes.get(line["i"])
+        if line["r"] in ("button", "push button", "push button menu") and line["b"] != "tools" or line["r"] in ("button", "push button") and key:
+            if is_there(node): said["buttons"].append([line["n"], states_of(node)[1], key_of(node) if key else ""])
+        elif line["r"] in WRITTEN or line["r"] == "combo box" or "e" in line["s"] and line["r"] not in ("row", "table"):
+            text = str(ask(Atspi.Text.get_character_count, node, other=0)) if line["r"] == "password text" else text_of(node) or line["t"]
+            if text.strip() and text != "0": said["fields"].append([line["n"], text, line["r"]])
+        elif line["r"] in ("label", "group") and len(line["n"]) > 1: said["said"].append(line["n"])
+    return said
+
+def key_of(node): return ask(Atspi.Action.get_key_binding, node, 0, other="") or "" if ask(node.get_action_iface) else ""
+
+def is_gtk(node, version):
+    app = ask(node.get_application)
+    return bool(app) and (ask(app.get_toolkit_name) or "").lower() == "gtk" and (ask(app.get_toolkit_version) or "").startswith(version)
+
+def middle(node):
+    front, _ = front_window()
+    box = ask(node.get_extents, Atspi.CoordType.SCREEN)
+    if not front or not box or box.width <= 0 or box.x < -10000: return None
+    if is_gtk(node, "4."):
+        # These know their place in the window only.
+        box = ask(node.get_extents, Atspi.CoordType.WINDOW)
+        x, y = front["x"] + box.x, front["y"] + box.y
+    else:
+        x, y, up, low = box.x, box.y, node, box
+        while up:
+            # An office window counts the parts that it draws itself without its menus, and those of GTK in it with them.
+            above = ask(up.get_parent)
+            size = ask(above.get_extents, Atspi.CoordType.SCREEN) if above else None
+            if not size: break
+            if (size.width, size.height) == (low.width, low.height) and (size.x, size.y) != (low.x, low.y):
+                x, y = x + max(0, size.x - low.x), y + max(0, size.y - low.y)
+                break
+            up, low = above, size
+    x, y = x + box.width // 2, y + box.height // 2
+    size = root.get_geometry()
+    return (x, y) if 0 <= x < size.width and 0 <= y < size.height else None
+
+def tool(*words): subprocess.run(["xdotool", *map(str, words)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+
+def point(node, button=1, times=1):
+    ask(node.scroll_to, Atspi.ScrollType.ANYWHERE)
+    at = middle(node)
+    if not at: return False
+    tool("mousemove", *at, "click", "--repeat", times, "--delay", 80, button)
+    return True
+
+def is_shown(node):
+    held, _ = states_of(node)
+    return bool(held) and held.contains(SHOWING)
+
+def menus_above(node):
+    above, up = [], ask(node.get_parent)
+    while up and role_of(up) in ("menu", "menu item"):
+        above.insert(0, up)
+        up = ask(up.get_parent)
+    return above
+
+def by_hand(node):
+    # With the pointer, and through the menus that lead to it.
+    for one in menus_above(node):
+        if any(is_shown(part) for part in children(one, 12)): continue
+        if not is_shown(one) or not point(one): return False
+        # Such a menu takes no press in its first half second.
+        settle(0.55)
+    return is_shown(node) and point(node)
+
+def act_on(node):
+    # By what the app itself offers.
+    role, count = role_of(node), ask(node.get_n_actions, other=0) or 0
+    does = [(ask(Atspi.Action.get_action_name, node, at, other="") or "").lower() for at in range(min(count, 40))]
+    for one in PRESS + (["showmenu"] if role in ("menu", "menu item", "push button menu", "combo box") else []):
+        if one not in does: continue
+        # An app that opens a dialog often answers only when the dialog is gone. It has pressed all the same.
+        Atspi.set_timeout(*PRESSING)
+        began = time.monotonic()
+        done = ask(Atspi.Action.do_action, node, does.index(one), other=False)
+        Atspi.set_timeout(*PATIENCE)
+        if done or time.monotonic() - began > PRESSING[0] / 1100: return True
+    return False
+
+def press(node):
+    role, name = role_of(node), name_of(node)
+    # An app on GTK 3 says nothing more while a dialog is open that its own action has opened. The office
+    # only looks like one: its menus are its own.
+    if is_gtk(node, "3.") and name_of(ask(node.get_application)) != "soffice" and by_hand(node): return True
+    count = ask(node.get_n_actions, other=0) or 0
+    if role == "button" and not count:
+        # A button with a menu holds the part that takes the press.
+        inner = next((one for one in children(node, 4) if role_of(one) == "toggle button"), None)
+        if inner: return press(inner)
+    if act_on(node): return True
+    held = states_of(node)[0]
+    if "menu" in role and not is_shown(node):
+        # Some items take a press only while their menu is open.
+        above = menus_above(node)
+        for one in above:
+            if not any(is_shown(part) for part in children(one, 12)): act_on(one)
+            settle()
+        # An open menu can have made its items anew, with more words in them.
+        node = node if is_shown(node) else next((one for one in children(above[-1]) if is_shown(one) and name_of(one).startswith(name)), None) if above else None
+        return bool(node) and act_on(node)
+    above = ask(node.get_parent)
+    if role in ("page tab", "list item", "icon", "tree item") and held and held.contains(SELECTABLE) and above and ask(above.get_selection_iface) and ask(Atspi.Selection.select_child, above, ask(node.get_index_in_parent, other=0), other=False):
+        if role == "page tab": return True
+    if role == "table cell" and re.fullmatch(r"[A-Z]{1,3}\d+", name_of(node)) and ask(node.grab_focus, other=False): return True
+    if point(node): return True
+    if ask(node.grab_focus, other=False):
+        if role not in WRITTEN: tool("key", "space" if "button" in role or "box" in role else "Return")
+        return True
+    return False
+
+def put_text(node, text):
+    # In place of what is in a field. A page of text, a cell and a terminal get it key by key.
+    role, (held, states) = role_of(node), states_of(node)
+    if role == "combo box":
+        inner = next((one for one in children(node, 8) if role_of(one) in WRITTEN), None)
+        if inner: node, role, (held, states) = inner, role_of(inner), states_of(inner)
+    if role in ("table cell", "terminal", "document spreadsheet", "table"):
+        press(node)
+        pump(0.15)
+        return type_keys(text)
+    if role == "spin button" and ask(node.get_value_iface) and re.fullmatch(r"-?[\d.]+", text) and ask(Atspi.Value.set_current_value, node, float(text), other=False) and abs(ask(Atspi.Value.get_current_value, node, other=0) - float(text)) < 1e-6: return True
+    if not ask(node.grab_focus, other=False) or not is_focused(node): point(node)
+    pump(0.05)
+    body, ends = (text[:-1], True) if text.endswith("\n") and "l" not in states else (text, False)
+    if not ("\n" in body and "l" not in states) and ask(node.get_editable_text_iface) and ask(Atspi.EditableText.set_text_contents, node, body, other=False):
+        pump(0.05)
+        if text_of(node).strip() == body.strip():
+            return finish(node) if ends else True
+    tool("key", "ctrl+a")
+    return type_keys(text) if text else tool("key", "Delete") or True
+
+def finish(node):
+    # A list with suggestions can swallow the key, so the button that Enter means is pressed itself.
+    settle()
+    front, _ = front_window()
+    top, _ = toplevels(front) if front else (None, None)
+    if top and role_of(top) in DIALOGS:
+        for one in below(top, 1500):
+            held, states = states_of(one)
+            if held and "d" in states and "z" not in states and held.contains(SHOWING) and "button" in role_of(one) and press(one): return True
+    tool("key", "Return")
+    return True
+
+def is_focused(node):
+    pump(0.03)
+    return "f" in states_of(node)[1]
+
+def bind_letters(text):
+    # Letters that the keyboard does not have get free keys, all of them before the first is typed, or the app misses some.
+    first, count = screen.display.info.min_keycode, screen.display.info.max_keycode - screen.display.info.min_keycode + 1
+    held = [list(one) for one in screen.get_keyboard_mapping(first, count)]
+    signs = [ord(one) if ord(one) < 256 else 0x1000000 + ord(one) for one in dict.fromkeys(text) if ord(one) > 126]
+    signs, free = [one for one in signs if not any(one in keys for keys in held)], [at for at, keys in enumerate(held) if not any(keys)]
+    if not signs or len(free) < len(signs): return
+    for at, sign in zip(reversed(free), signs): screen.change_keyboard_mapping(first + at, [[sign] * len(held[at])])
+    screen.sync()
+    pump(0.15)
+
+def type_keys(text):
+    bind_letters(text)
+    for part in re.findall(r"[^\n\t]{1,400}|\n|\t", text.replace("\r\n", "\n")):
+        if part in "\n\t": tool("key", "Return" if part == "\n" else "Tab")
+        else: tool("type", "--delay", 1, "--args", 1, "--", part) if part.isascii() else tool("type", "--delay", 12, "--args", 1, "--", part)
+        pump(0.01)
+    return True
+
+KEYS = dict(enter="Return", esc="Escape", escape="Escape", tab="Tab", space="space", backspace="BackSpace", delete="Delete", up="Up", down="Down", left="Left", right="Right", arrowup="Up", arrowdown="Down", arrowleft="Left", arrowright="Right",
+    pageup="Prior", pagedown="Next", home="Home", end="End", insert="Insert", ctrl="ctrl", control="ctrl", shift="shift", alt="alt", meta="super", cmd="super", super="super", plus="plus", minus="minus")
+def press_key(key):
+    parts = [part for part in re.split(r"\+(?=.)", key.strip()) if part]
+    tool("key", "+".join(KEYS.get(part.lower(), part if re.fullmatch(r"F\d\d?|\w", part) else "") or "space" for part in parts))
+    return True
+
+def sheet_cell(name):
+    # A cell of an office table by its name, also one that is not on the screen.
+    found = re.fullmatch(r"([A-Z]{1,3})(\d{1,7})", name.upper())
+    if not found: return None
+    column = 0
+    for letter in found[1]: column = column * 26 + ord(letter) - 64
+    for line in lines:
+        if line["r"] != "table": continue
+        cell = ask(Atspi.Table.get_accessible_at, nodes[line["i"]], int(found[2]) - 1, column - 1)
+        if cell and name_of(cell) == name.upper(): return cell
+    return None
+
+CHOICES = ("menu item", "list item", "table cell", "radio menu item", "check menu item", "tree item", "label")
+def choice_in(node, wanted):
+    found, rest = [], [node]
+    while rest and len(found) < 40:
+        one = rest.pop(0)
+        rest += children(one, 400)
+        if one is not node and role_of(one) in CHOICES and called(one).lower() == wanted: found.append(one)
+    return sorted(found, key=lambda one: (not is_shown(one), CHOICES.index(role_of(one))))
+
+def choose(node, text):
+    # Some lists take the choice while they are closed. The others are opened first.
+    wanted = text.lower()
+    for one in choice_in(node, wanted):
+        above = ask(one.get_parent)
+        if role_of(one) == "list item" and above and ask(above.get_selection_iface) and ask(Atspi.Selection.select_child, above, ask(one.get_index_in_parent, other=0), other=False): return True
+        if is_shown(one): return press(one)
+    press(node)
+    settle(0.3)
+    front, _ = front_window()
+    top, beside = toplevels(front) if front else (None, [])
+    for place in beside + [node] + ([top] if top else []):
+        found = next(iter(choice_in(place, wanted)), None)
+def leave_menus(top):
+    # A dialog that came from a menu can leave the keys with the row of menus, and what is typed then is lost.
+    if any(role_of(one) == "menu bar" and "f" in states_of(one)[1] for one in below(top)):
+        tool("key", "Escape")
+        pump(0.05)
+
+DIALOGS = ("dialog", "alert", "file chooser")
+def act(asked):
+    front, _ = front_window()
+    top, _ = toplevels(front) if front else (None, None)
+    before = list(lines)
+    what, id, text = asked["do"], asked.get("id", 0), asked.get("text", "")
+    if front and asked.get("front") and front["id"] != asked["front"]: return dict(ok=False, why="window")
+    node = nodes.get(id) if id else None
+    if id and (not node or not is_there(node)): return dict(ok=False, why="gone")
+    if top and what in ("key", "type"): leave_menus(top)
+    if what == "close": tell_window(front["id"], "_NET_CLOSE_WINDOW", X.CurrentTime, 2)
+    elif what == "key": press_key(text)
+    elif what == "type": put_text(node, text) if node else type_keys(text)
+    elif what == "double":
+        if not point(node, 1, 2): press(node)
+    elif what == "right":
+        if not point(node, 3):
+            ask(node.grab_focus)
+            tool("key", "shift+F10")
+    elif what == "choose":
+        if not choose(node, text.strip()):
+            said = read()
+            there = [cell[2] for line in lines if line["r"] == "row" for cell in line["c"] if not cell[1]] + [line["n"] for line in lines if line["r"] in CHOICES[:-1] and not line["b"]]
+            tool("key", "Escape")
+            settle()
+            return dict(ok=False, why="choice", choices=list(dict.fromkeys(filter(None, there)))[:30])
+    elif not press(node): return dict(ok=False, why="press")
+    settle(0.2 if what in ("click", "key", "close", "double") else 0.12)
+    if top and role_of(top) in DIALOGS and (what == "type" and text.endswith("\n") or what == "key" and text.lower() == "enter" or what == "click" and role_of(node) in ("button", "push button")):
+        # A dialog that has its answer mostly goes, but some save the file first.
+        began = time.monotonic()
+        while time.monotonic() - began < 0.8 and (front_window()[0] or {}).get("id") == front["id"]: pump(0.05)
+        settle()
+    said = read()
+    if front and front["id"] == said["front"] and (lines == before or what == "click" and role_of(node) in ("toggle button", "page tab") and len(lines) == len(before)):
+        # It may still be at it.
+        settle(0.6)
+        said = read()
+    return dict(said, ok=True)
+
+def start(id, file):
+    app = next((one for one in installed() if one["id"] == id), None)
+    if not app: return dict(ok=False, why="gone")
+    before = {one["id"] for one in windows()}
+    words = []
+    for word in shlex.split(app["command"]):
+        if word in ("%f", "%F", "%u", "%U"): words += [file] if file else []
+        elif not re.fullmatch(r"%[a-zA-Z]", word) and word not in ("@@", "@@u"): words.append(word.replace("%%", "%"))
+    if file and file not in words: words.append(file)
+    path = shutil.which(words[0]) or words[0]
+    # An app that stands on a browser builds its tree only when it is told to.
+    if glob.glob(os.path.dirname(os.path.realpath(path)) + "/*.pak") or "electron" in " ".join(words).lower() or id in ELECTRONS: words.append("--force-renderer-accessibility")
+    if words[0].endswith("soffice") or words[0].startswith("libreoffice"): words[1:1] = ["--norestore", "--nofirststartwizard"]
+    os.makedirs(WORK, exist_ok=True)
+    child = subprocess.Popen(words, cwd=WORK, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    began = time.monotonic()
+    while time.monotonic() - began < 40:
+        pump(0.1)
+        fresh = [one for one in windows() if one["id"] not in before]
+        if fresh: break
+        # One that runs already shows its window again and ends.
+        if child.poll() is not None and time.monotonic() - began > 4 and windows(): break
+        if child.poll() not in (None, 0): return dict(ok=False, why="ended", said=str(child.returncode))
+    else: return dict(ok=False, why="window")
+    # The tree of a window comes a moment after its picture.
+    for _ in range(40):
+        settle(0.3)
+        said = read()
+        if said["tree"] and len(said["nodes"]) > 1 or time.monotonic() - began > 45: break
+        if fresh and time.monotonic() - began > 12: break
+    return dict(said, ok=True)
+ELECTRONS = set()
+
+def answer(asked):
+    what = asked["op"]
+    if what == "start": return start(asked["id"], asked.get("file", ""))
+    if what in ("read", "act"): bring(asked.get("window", 0))
+    if what == "read": return read()
+    if what == "menus": return menus()
+    if what == "cell":
+        cell = sheet_cell(asked["name"])
+        return dict(ok=bool(cell), i=number(cell) if cell else 0, why="gone")
+    if what == "aim": return aim(asked.get("id", 0), asked.get("key", False))
+    if what == "act": return act(asked)
+    if what == "browser":
+        for one in windows(True): raise_window(one["id"])
+        return dict(ok=True)
+    return dict(ok=False, why="op")
+
+def serve():
+    with open(SETTINGS, "w") as file: file.write(OPENBOX)
+    keeper = subprocess.Popen(["openbox", "--config-file", SETTINGS])
+    Atspi.init()
+    Atspi.set_timeout(*PATIENCE)
+    listener = Atspi.EventListener.new(heard)
+    for one in "object:children-changed", "object:state-changed", "object:text-changed", "object:visible-data-changed", "window": listener.register(one)
+    if os.path.exists(SOCKET): os.unlink(SOCKET)
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(SOCKET + ".new")
+    os.chmod(SOCKET + ".new", 0o600)
+    server.listen(4)
+    os.rename(SOCKET + ".new", SOCKET)
+    server.settimeout(0.25)
+    try:
+        # The screen ends with its browser, and all apps on it with this program.
+        while keeper.poll() is None:
+            pump(0)
+            try: client, _ = server.accept()
+            except TimeoutError: continue
+            with client:
+                client.settimeout(20)
+                heard_of = b""
+                while not heard_of.endswith(b"\n"):
+                    part = client.recv(65536)
+                    if not part: break
+                    heard_of += part
+                try: said = answer(json.loads(heard_of))
+                except Exception as wrong:
+                    import traceback; traceback.print_exc()
+                    said = dict(ok=False, why="broke", said=repr(wrong)[:300])
+                try: client.sendall(json.dumps(said).encode() + b"\n")
+                except OSError: pass
+    finally:
+        try: os.unlink(SOCKET)
+        except OSError: pass
+serve()
+"#
+
+/// Asks this program about the windows on the screen of a browser. It starts when it does not run yet, on a
+/// session bus of its own: a browser that finds a reader on its bus builds trees too, and gets slow. When
+/// memory runs out, apps go before the browser.
+priv fn apps_line(window: str) -> str {
+    let (unit, socket) = ("$PROGRAM_NAME-apps-$window", "$GUEST_SCREENS$window.apps")
+    let start = "rm -f $socket; systemctl --user reset-failed $unit 2>/dev/null; systemd-run --user --collect --quiet --unit=$unit -p OOMScoreAdjust=500 -- dbus-run-session -- python3 -I -W ignore $GUEST_APPS serve $window </dev/null"
+    "systemctl --user --quiet is-active $unit || { $start; }; for i in {1..200}; do [ -S $socket ] && break; sleep 0.05; done; exec nc -N -U $socket"
+}
+
+/// The way out for programs that read no settings of the system.
+priv fn proxy_words() -> str { "http_proxy=http://127.0.0.1:$GUEST_PROXY_PORT https_proxy=http://127.0.0.1:$GUEST_PROXY_PORT" }
