@@ -147,9 +147,13 @@ priv fn plan_of(answer: std.json.Value, name: str, from: str) -> Plan {
     let installed = known_at(answer, "installed")
     let packages = known_at(answer, "packages")
     let flathub = known_at(answer, "flathub")
-    if !installed.is_empty() && installed[0].rank < 2 { return .Start { id: installed[0].id.clone(), name: installed[0].name.clone() } }
+    // A name with what the app is for, such as "VLC media player", counts when it fits one app only.
+    let meant: Vec<str> = []
+    for list in [installed.clone(), packages.clone(), flathub.clone()] { for one in list { if one.rank == MEANT_RANK && !meant.contains(one.name) { meant.push(one.name.clone()) } } }
+    let ranks = if meant.len() == 1 { MEANT_RANK + 1 } else { MEANT_RANK }
+    if !installed.is_empty() && installed[0].rank < ranks { return .Start { id: installed[0].id.clone(), name: installed[0].name.clone() } }
     // The very name in one place goes before a name with these words in another.
-    for rank in 0..2 {
+    for rank in 0..ranks {
         if !packages.is_empty() && packages[0].rank == rank && from != FROM_FLATHUB { return .Install { kind: "package", what: packages[0].package.clone(), name: packages[0].name.clone() } }
         for one in flathub {
             if one.rank != rank { continue }

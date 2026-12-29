@@ -49,19 +49,26 @@ def packaged():
             apps[id] = dict(id=id, package=field(r"^Package: (.*)$"), name=field(r"^Name:\n(?:  .*\n)*?  C: (.*)$"), about=field(r"^Summary:\n(?:  .*\n)*?  C: (.*)$"))
     return list(apps.values())
 
-def rank(app, wanted):
-    # 0 is this app, 1 has these words in its name, and the others are only near.
-    names = [app["name"], app["id"], app["id"].split(".")[-1], app.get("package") or ""]
-    if wanted in map(plain, names): return 0
-    words = [plain(one) for one in re.split(r"[^A-Za-z0-9+]+", app["name"])]
-    if any(wanted == "".join(words[at:end]) for at in range(len(words)) for end in range(at + 1, len(words) + 1)): return 1
-    if any(plain(one).startswith(wanted) for one in names): return 2
-    if any(wanted in plain(one) for one in names): return 3
-    return 4 if len(wanted) > 3 and wanted in plain(app["about"]) else 9
+# How near an app is to a name: this very one, one with these words in its name, one that is called so with
+# what it is for, and those that only begin so, have it somewhere or speak of it.
+EXACT, WORDS, MEANT, BEGINS, HOLDS_IT, SPEAKS, FAR = range(7)
+def words_in(text): return [one for one in map(plain, re.split(r"[^A-Za-z0-9+]+", text or "")) if one]
 
-def best(apps, wanted):
-    ranked = sorted(((rank(app, wanted), len(app["name"]), app["name"], at) for at, app in enumerate(apps)))
-    return [dict(apps[at], rank=score) for score, _, _, at in ranked if score < 9][:6]
+def rank(app, wanted, name=""):
+    names = [app["name"], app["id"], app["id"].split(".")[-1], app.get("package") or ""]
+    if wanted in map(plain, names): return EXACT
+    words = words_in(app["name"])
+    if any(wanted == "".join(words[at:end]) for at in range(len(words)) for end in range(at + 1, len(words) + 1)): return WORDS
+    # Such as "VLC media player" for the app VLC, which says that it is a media player.
+    told = words_in(name)
+    if words and told[:len(words)] == words and set(told[len(words):]) <= set(words_in(app["about"])): return MEANT
+    if any(plain(one).startswith(wanted) for one in names): return BEGINS
+    if any(wanted in plain(one) for one in names): return HOLDS_IT
+    return SPEAKS if len(wanted) > 3 and wanted in plain(app["about"]) else FAR
+
+def best(apps, wanted, name):
+    ranked = sorted(((rank(app, wanted, name), len(app["name"]), app["name"], at) for at, app in enumerate(apps)))
+    return [dict(apps[at], rank=score) for score, _, _, at in ranked if score < FAR][:6]
 
 def fetch(address, body=None, limit=15):
     asked = urllib.request.Request(address, json.dumps(body).encode() if body else None, {"content-type": "application/json"} if body else {})
@@ -71,21 +78,21 @@ def find(name, source):
     wanted = plain(name)
     said = dict(installed=[], packages=[], flathub=[], asked=False)
     if not wanted: return said
-    if not source: said["installed"] = best(installed(), wanted)
-    if said["installed"] and said["installed"][0]["rank"] < 2: return said
+    if not source: said["installed"] = best(installed(), wanted, name)
+    if said["installed"] and said["installed"][0]["rank"] < BEGINS: return said
     if source != "flathub":
-        said["packages"] = best(packaged(), wanted)
-        if said["packages"] and said["packages"][0]["rank"] == 0: return said
+        said["packages"] = best(packaged(), wanted, name)
+        if said["packages"] and said["packages"][0]["rank"] == EXACT: return said
         # Not every package with an app says so. It is only near, for its name can be that of another thing.
         about = run(["apt-cache", "show", "--no-all-versions", name.lower()]) if re.fullmatch(r"[a-z0-9][a-z0-9+.-]+", name.lower()) else ""
         summary = re.search(r"^Description(?:-en)?: (.*)$", about, re.M) if about else None
-        if summary: said["packages"].insert(0, dict(id="", package=name.lower(), name=name.lower(), about=summary[1], rank=0 if source else 2))
+        if summary: said["packages"].insert(0, dict(id="", package=name.lower(), name=name.lower(), about=summary[1], rank=EXACT if source else BEGINS))
     if source == "ubuntu": return said
     try:
         for hit in fetch(FLATHUB + "search", dict(query=name))["hits"][:8]:
             one = dict(id=hit["app_id"], name=hit["name"], about=hit.get("summary") or "", arm="aarch64" in (hit.get("arches") or []))
-            one["rank"] = rank(one, wanted)
-            if one["rank"] < 4 and not is_browser(one["id"]): said["flathub"].append(one)
+            one["rank"] = rank(one, wanted, name)
+            if one["rank"] < SPEAKS and not is_browser(one["id"]): said["flathub"].append(one)
         said["flathub"].sort(key=lambda one: one["rank"])
         said["asked"] = True
     except (OSError, ValueError, KeyError): pass
