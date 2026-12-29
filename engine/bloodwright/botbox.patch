@@ -1,0 +1,228 @@
+diff --git a/mcp_reference.blood b/mcp_reference.blood
+index 8165589..da18c5f 100644
+--- a/mcp_reference.blood
++++ b/mcp_reference.blood
+@@ -1,3 +1,6 @@
++// Changed for Botbox: with `anySite` this mode opens every http and https address, waits
++// `loadPatience` milliseconds for pages that never finish, and sees the tabs that a page or a
++// person opens. Its downloads then come to the caller too.
+ namespace playwright
+ 
+ // The public loopback mode returns page text and URLs inline. The conformance
+@@ -173,6 +176,7 @@ priv fn Page.reference_sync(mut p: Page, mut state: AgentState, allow_empty: boo
+         }
+     }
+     state.reference_tabs = remaining
++    if std.json.Cursor.new(state.reference.clone()).bool_or("anySite", false)? { p.reference_newcomers(mut state)? }
+     if p.tabs.contains(p.session) { return "" }
+     p.mcp_chooser = ""
+     p.mcp_modal_kind = ""
+@@ -269,6 +273,9 @@ priv fn Page.reference_start(mut p: Page, mut state: AgentState) needs { std.sys
+         // A connected browser keeps its own downloads, viewport and navigator.
+         if !p.attachment.connected && p.downloads.dirs.get_view(state.context).is_none() {
+             p.setup_downloads(state.context, std.json.Cursor.new("{}"))?
++        } else if config.bool_or("anySite", false)? && p.downloads.dirs.get_view(state.context).is_none() {
++            // This browser is ours alone, so its downloads are the caller's.
++            p.setup_downloads(state.context, std.json.Cursor.new(r#"{"downloadsPath":"/tmp"}"#))?
+         }
+         p.reference_intercept_files()?
+         if !p.attachment.connected && config.opt_field("context")?.is_none() {
+@@ -699,7 +706,85 @@ priv fn Page.reference_pdf(mut p: Page, args: std.json.Cursor) -> str
+     reference_code("[Page as pdf]($name)", "await page.pdf({ path: ${reference_quote(name)} });")
+ }
+ 
+-priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64)
++// A tab that this program did not open gets what the first one got.
++priv fn Page.reference_equip(mut p: Page) needs { std.sys.Clock, std.sys.Stdio }
++    fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
++    let _ = p.call("Runtime.enable", "{}")?
++    let _ = p.call("Page.addScriptToEvaluateOnNewDocument", p.utility_world_params())?
++    let _ = p.call("Network.enable", "{}")?
++    let session = p.session.clone()
++    p.send_quietly(session, "Log.enable", "{}")?
++    p.send_quietly(session, "Inspector.enable", "{}")?
++    p.watch_page_targets(session)?
++}
++
++// Links open tabs of their own, and so does a person who uses the same browser.
++// They come after the known ones, and the current tab stays.
++priv fn Page.reference_newcomers(mut p: Page, mut state: AgentState) needs { std.sys.Clock, std.sys.Stdio }
++    fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
++    let context = p.attachment.context.clone()
++    if context.is_empty() || p.attachment.extension || !p.mcp_modal_kind.is_empty() { return }
++    let known: Set<str> = Set.new<str>()
++    for session in p.tabs.keys_view() { if p.tabs.get_view(session) is .Some(tab) { let _ = known.insert(tab.target.clone()) } }
++    let current = p.session.clone()
++    p.session = ""
++    let reply = p.call("Target.getTargets", r#"{"filter":[{"type":"page"},{"exclude":true}]}"#)?
++    p.session = current.clone()
++    let targets = std.json.Cursor.new(reply).field("targetInfos")?
++    while targets.next_elem()? is .Some(info) {
++        let target = info.field("targetId")?.as_str()?
++        if info.str_or("browserContextId", "")? != context || known.contains(target) { continue }
++        p.session = ""
++        try {
++            let attached = p.call("Target.attachToTarget", "{\"targetId\":${std.json.encode(target)},\"flatten\":true}")?
++            let session = std.json.Cursor.new(attached).field("sessionId")?.as_str()?
++            p.tabs.insert(session.clone(), Tab { context: context.clone(), target: target.clone() })
++            p.session = session.clone()
++            let _ = p.call("Page.enable", "{}")?
++            p.initialize_page(context, session)?
++            p.reference_equip()?
++            state.reference_tabs.push(ReferenceTab { context: context.clone(), session, label: "default" })
++        } catch {
++            // It closed again already.
++            BrowserError { .. } => {},
++            _ => ?
++        }
++        p.session = current.clone()
++        p.loaded.clear()
++    }
++}
++
++// The caller answers for what the browser may reach, for example with a proxy of its own.
++priv fn reference_any_site(config: std.json.Cursor, url: str) -> bool fails { std.json.Bad } {
++    config.bool_or("anySite", false)? && (url.starts_with("http://") || url.starts_with("https://"))
++}
++
++// An action can lead to another page. Wait for its document, and `patience` milliseconds at most
++// for the rest: a page with a tracker that hangs never finishes.
++priv fn Page.reference_arrive(mut p: Page, before: u64, patience: u64)
++    needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
++    let deadline = std.sys.Clock.now() + patience * 1000000
++    let moved = false
++    while std.sys.Clock.now() < deadline && p.mcp_modal_kind.is_empty() {
++        let waiting = false
++        for entry in p.network_log.entries {
++            if entry.serial < before || entry.session != p.session || entry.kind != "document" { continue }
++            moved = true
++            if entry.status == 0 && entry.failure.is_empty() { waiting = true }
++        }
++        if !moved { return }
++        let ready = !waiting && try { p.eval_string("document.readyState")? == "complete" } catch {
++            // The old document can go while the question is on its way.
++            BrowserError { .. } => false,
++            _ => ?
++        }
++        if ready { return }
++        let _ = p.pump()?
++    }
++}
++
++// With a `patience` the page may still load when this returns: it has its document by then.
++priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64, patience: u64)
+     needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, BrowserError, std.Malformed, std.json.Bad } {
+     if p.engine != "chromium" { fail BrowserError { message: "Custom navigation deadlines require Chromium" } }
+     let deadline = std.sys.Clock.now() + timeout * 1000000
+@@ -715,8 +800,10 @@ priv fn Page.reference_goto(mut p: Page, url: str, timeout: u64)
+         response = p.poll_task(page, id, false)?
+     }
+     let loader = response["navigation:".len()..response.len()].clone()
++    let patient = std.sys.Clock.now() + patience * 1000000
+     while !loader.is_empty() && !p.loaded.contains(loader) {
+         if p.mcp_dialogs && !p.mcp_modal_kind.is_empty() { return }
++        if patience > 0 && std.sys.Clock.now() >= patient { return }
+         if std.sys.Clock.now() >= deadline {
+             let _ = p.call("Page.stopLoading", "{}")?
+             fail BrowserError { message: "Timeout ${timeout}ms exceeded." }
+@@ -829,10 +916,10 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
+             fail BrowserError { message: "Invalid isolated context name" }
+         }
+         let url = args.str_or("url", "about:blank")?
+-        let origin = config.field("origin")?.as_str()?
+-        if url != origin && !url.starts_with("$origin/") && !reference_local_url(url) {
++        let origin = config.str_or("origin", "about:blank")?
++        if url != origin && !url.starts_with("$origin/") && !reference_local_url(url) && !reference_any_site(config, url)? {
+             if p.mcp_routes.denies(url) { fail BrowserError { message: "Origin policy: net::ERR_BLOCKED_BY_CLIENT" } }
+-            fail BrowserError { message: "Only local fixtures are supported" }
++            fail BrowserError { message: if config.bool_or("anySite", false)? { "Only http and https addresses open" } else { "Only local fixtures are supported" } }
+         }
+         let context = ""
+         for tab in state.reference_tabs {
+@@ -848,9 +935,11 @@ priv fn Page.reference_tabs(mut p: Page, mut state: AgentState, config: std.json
+         let created = ""
+         try {
+             created = p.new_page(context, p.attachment.extension && args.bool_or("background", false)?)?
++            if config.bool_or("anySite", false)? { p.reference_equip()? }
+             if p.web_enabled(config)? { p.web_refresh()? }
+             p.mcp_route_sync()?
+-            if url != "about:blank" { p.goto(url)? }
++            let limit = config.u64_or("navigationTimeout", 0)?
++            if url != "about:blank" { if limit == 0 { p.goto(url)? } else { p.reference_goto(url, limit, config.u64_or("loadPatience", 0)?)? } }
+         } catch {
+             e => {
+                 if fresh { p.close_context(context)? }
+@@ -935,6 +1024,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+     let fence = "js"
+     let http_status = ""
+     let inline = name == "browser_snapshot"
++    let asked = p.network_log.added
+     let local = config.bool_or("inlineOnly", false)?
+     if local && args.opt_field("filename")?.is_some() {
+         fail BrowserError { message: "File output is disabled. Read the inline result instead." }
+@@ -1023,7 +1113,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+             fail BrowserError { message: "Invalid arguments for tool \"$name\": Invalid input: expected string, received $kind at url" }
+         }
+         let url = args.field("url")?.as_str()?
+-        let origin = config.field("origin")?.as_str()?
++        let origin = config.str_or("origin", "about:blank")?
+         if url.starts_with("localhost:") || url.starts_with("127.0.0.1:") { url = "http://$url" }
+         // The public mode stays on its one origin.
+         let version_page = !local && url == "chrome://version"
+@@ -1032,16 +1122,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+             fail BrowserError { message: "Error: Access to \"file:\" protocol is blocked. Attempted URL: \"$url\"" }
+         }
+         let proxy_fixture = !local && config.opt_field("context")? is .Some(settings) && settings.opt_field("proxy")?.is_some() && reference_proxy_url(url)
+-        if !proxy_fixture && url != origin && !url.starts_with("$origin/") && url != "about:blank" && !file_allowed && !version_page && (local || !reference_local_url(url)) {
++        if !proxy_fixture && url != origin && !url.starts_with("$origin/") && url != "about:blank" && !file_allowed && !version_page && (local || !reference_local_url(url)) && !reference_any_site(config, url)? {
+             if p.mcp_routes.denies(url) { fail BrowserError { message: "Origin policy: net::ERR_BLOCKED_BY_CLIENT" } }
+-            fail BrowserError { message: "Only local fixtures are supported" }
++            fail BrowserError { message: if config.bool_or("anySite", false)? { "Only http and https addresses open" } else { "Only local fixtures are supported" } }
+         }
+         if p.web_enabled(config)? { p.web_refresh()? }
+         let navigation_timeout = config.u64_or("navigationTimeout", 0)?
+         let before = p.network_log.added
+         try {
+             if navigation_timeout == 0 { p.goto(url)? }
+-            else { p.reference_goto(url, navigation_timeout)? }
++            else { p.reference_goto(url, navigation_timeout, config.u64_or("loadPatience", 0)?)? }
+         } catch {
+             BrowserError { message } => {
+                 if message.contains("Download is starting") {
+@@ -1098,7 +1188,7 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+         let message = ""
+         if name == "browser_route" {
+             if args.opt_str("upstream")? is .Some(url) && !reference_local_url(url) {
+-                fail BrowserError { message: "Only local fixtures are supported" }
++                fail BrowserError { message: if config.bool_or("anySite", false)? { "Only http and https addresses open" } else { "Only local fixtures are supported" } }
+             }
+             let body = ""
+             if args.opt_str("bodyFile")? is .Some(path) {
+@@ -1208,6 +1298,16 @@ priv fn Page.reference_tool(mut p: Page, mut session: AgentState, config: std.js
+     } else if !inline {
+         fail BrowserError { message: "Tool \"$name\" not found" }
+     }
++    let patience = config.u64_or("loadPatience", 0)?
++    if patience > 0 && !inline && name != "browser_navigate" {
++        if name == "browser_press_key" || name == "browser_type" {
++            let until = std.sys.Clock.now() + 500000000
++            while std.sys.Clock.now() < until && p.mcp_modal_kind.is_empty() { let _ = p.pump()? }
++        }
++        p.reference_arrive(asked, patience)?
++        http_status = p.reference_http_status(asked)
++        p.reference_newcomers(mut session)?
++    }
+     if !local && (!p.mcp_modal_kind.is_empty() || !p.mcp_chooser.is_empty()) {
+         let out = if code.is_empty() { "" } else { "### Ran Playwright code\n```$fence\n$code\n```\n" }
+         return "${out}${p.reference_modal_section(p.mcp_chooser)}"
+diff --git a/package.blood b/package.blood
+index 76eeba9..cca16c4 100644
+--- a/package.blood
++++ b/package.blood
+@@ -2,5 +2,5 @@ Package {
+     name: "playwright"
+     version: "0.1.3"
+     entry: "playwright.main"
+-    toolchain: "0.0.24"
++    toolchain: "0.0.26"
+ }
