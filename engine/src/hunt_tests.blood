@@ -15,8 +15,9 @@ test "a find says the thing, both prices, why, and where" {
 
 test "the finds are those that the answer names" {
     assert named_in("2. Desk, 59.90\n\n**3.** Chair", 3) == [1u64, 2].to_vec()
-    assert named_in("The desk is a price error.", 2) == [0u64, 1].to_vec()
-    assert named_in("9. Out of the list", 1) == [0u64].to_vec()
+    // What no number names is no find, whatever the answer says.
+    for said in ["", "The desk is a price error.", "No price errors found.", "9. Out of the list", "2.50 dollars is little for it", "1"] { assert named_in(said, 2).is_empty() }
+    assert named_in("### 1) Desk, 59.90", 3) == [0u64].to_vec()
     assert named_in("1. Lamp, 59.90\n\n2. NOT A FIND: the last one of an old model", 2) == [0u64].to_vec()
     assert named_in("1. Lamp: no price error", 1).is_empty()
 }
@@ -27,7 +28,34 @@ test "a nearly sure find does not vanish with an answer that leaves it out" {
     let all = [candidate("Lamp", .Stands), candidate("Desk", .Unread), weak].to_vec()
     assert [one.odd.thing.name.clone() for one in turned_down(all, "")] == ["Lamp"].to_vec()
     assert turned_down(all, "1. Lamp, 59.90").is_empty()
-    assert turned_down(all, "3. Chair").len() == 1
+    assert turned_down(all, "3. Chair").len() == 1 && turned_down(all, "No price errors found.").len() == 1
+}
+
+test "nobody waits for ever for an agent" {
+    assert given_up(true, ERRAND_WAIT_NS) == "" && given_up(true, ERRAND_WAIT_NS + 1) != ""
+    assert given_up(false, ERRAND_WORK_NS) == "" && given_up(false, ERRAND_WORK_NS + 1) != ""
+}
+
+test "an agent that hangs gets no second errand" {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
+        let errand = std.sync.Mutex.new(Errand { working: true })
+        let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "", purse: "/bot" }
+        let judged: Result<str, Problem> = try judge_on_plan("shop", "https://shop.example", 1, "text", bot, errand)
+        assert judged is .Err(_)
+        let now = std.sync.Mutex.into_inner(move errand)
+        assert now.waiting is .None && now.outcome is .None
+    }
+}
+
+test "a find stays news until its file has it" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.SystemStdio } {
+        let one = candidate("Lamp", .Stands)
+        let book = new_book()
+        note_prices(mut book, [one.odd.thing.clone()], 100, [], 0)
+        // There is no folder for the file yet.
+        let told: Result<(), Problem> = try tell_finds("/bot", "shop", [one.clone()], "1. Lamp", mut book)
+        assert told.is_err() && past_of(book, one.odd.thing.id) is .Some(past) && past.judged == 0
+    }
 }
 
 test "an answer without a find is one, and no answer is none" {

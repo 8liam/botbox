@@ -62,22 +62,27 @@ pub fn errand_text(address: str, candidates: Vec<Candidate>) -> str {
 /// What an answer says of one that it lists though it is no find.
 priv const NOT_ONE: [str; 4] = ["not a find", "no find", "no price error", "not a price error"]
 
-/// The numbers of the list that an answer calls finds, or all when it has no numbers.
+/// The number that a line begins with, when a point or a bracket stands behind it. 59.90 is a price.
+priv fn number_before(line: str) -> u64 {
+    let bytes: [u8] = line
+    let end: u64 = 0
+    while end < bytes.len() && std.text.is_ascii_digit(bytes[end]) { end += 1 }
+    if end == 0 || end >= bytes.len() || bytes[end] != '.' && bytes[end] != ')' || end + 1 < bytes.len() && std.text.is_ascii_digit(bytes[end + 1]) { return 0 }
+    let number: Option<u64> = try std.text.parse_u64(line[0..end])
+    number ?? 0
+}
+
+/// The numbers of the list that an answer calls finds. What it does not name by its number is none.
 pub fn named_in(said: str, count: u64) -> Vec<u64> {
     let named: Vec<u64> = []
-    let numbered = false
     for line in said.lines() {
-        let plain = line.replace("*", "").trim().clone()
-        let point = try plain.find(".")
-        let .Ok(at) = point else { continue }
-        let number: Option<u64> = try std.text.parse_u64(plain[0..at])
-        let .Some(one) = number else { continue }
+        let plain = line.replace("*", "").replace("#", "").trim().clone()
+        let one = number_before(plain)
         if one == 0 || one > count { continue }
-        numbered = true
         let lower = std.text.ascii_lower_str(plain)
         if !named.contains(one - 1) && !NOT_ONE.any({ words => lower.contains(words) }) { named.push(one - 1) }
     }
-    if !numbered { [at for at in 0..count] } else { named }
+    named
 }
 
 /// A find in plain words: the thing, its price, what is odd about it, and the link.
@@ -109,14 +114,24 @@ priv fn read_program(command: std.sys.Command, limit_ns: u64) -> str needs { std
     std.text.from_utf8_lossy(bytes)
 }
 
+/// Why nobody waits for the agent any longer, or an empty text. It never came, for example because it
+/// could not be started at all, or it began and hangs.
+pub fn given_up(waits: bool, span: u64) -> str { if waits && span > ERRAND_WAIT_NS { "the agent had no time for it" } else if !waits && span > ERRAND_WORK_NS { "the agent did not finish" } else { "" } }
+
 /// Lets the agent on this Mac judge the news, on the person's plan. It has the bot's tools.
 priv fn judge_on_plan(name: str, address: str, count: u64, text: str, bot: Bot, errand: std.sync.Mutex<Errand>) -> str needs { std.sys.Clock, std.sys.Fs } fails { Problem } {
-    std.sync.Mutex.with(errand) { mut now =>
-        now.outcome = .None
-        now.waiting = .Some(text.clone())
+    // One that was given up may still hang. Its answer would be about another list.
+    let free = std.sync.Mutex.with(errand) { mut now =>
+        if !now.working {
+            now.outcome = .None
+            now.waiting = .Some(text.clone())
+        }
+        !now.working
     }
+    if !free { fail Problem { text: "the agent still hangs at an earlier errand" } }
     try { record(bot.folder, "routine", [("name", name.clone()), ("address", address.clone()), ("count", "$count")])? } catch { error => fail problem_of("the talk", error) }
     let begun = std.sys.Clock.now()
+    let taken: u64 = 0
     while !std.tasks.scope_cancelled() {
         let done = std.sync.Mutex.with(errand) { mut now => now.outcome.take() }
         if done is .Some(outcome) {
@@ -125,13 +140,14 @@ priv fn judge_on_plan(name: str, address: str, count: u64, text: str, bot: Bot, 
                 .Err(wrong) => fail Problem { text: wrong.clone() }
             }
         }
-        // An agent that never came, for example because it could not be started at all.
-        let unheard = std.sync.Mutex.with(errand) { mut now =>
-            let late = now.waiting is .Some(_) && std.sys.Clock.now() - begun > ERRAND_WAIT_NS
-            if late { now.waiting = .None }
-            late
+        let why = std.sync.Mutex.with(errand) { mut now =>
+            let waits = now.waiting is .Some(_)
+            if !waits && taken == 0 { taken = std.sys.Clock.now() }
+            let over = given_up(waits, std.sys.Clock.now() - if waits { begun } else { taken })
+            if over != "" { now.waiting = .None }
+            over
         }
-        if unheard { fail Problem { text: "the agent had no time for it" } }
+        if why != "" { fail Problem { text: why } }
         std.sys.Clock.sleep(std.time.millis(DESK_PAUSE_MS))
     }
     fail Problem { text: "botbox ended" }
@@ -181,12 +197,18 @@ priv fn keep_findings(folder: str, name: str, said: str) needs { std.sys.Fs, std
     try { std.sys.Fs.write_atomic(place, kept)? } catch { error => fail problem_of("the findings", error) }
 }
 
-/// Tells the person about these, in the file of the routine and with a notice.
-priv fn tell_finds(folder: str, name: str, finds: Vec<Candidate>, said: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Problem } {
+/// Nobody wants the prices of a routine that is gone.
+priv fn save_book(folder: str, name: str, book: Book) needs { std.sys.Fs } fails { Problem } { if routine_names(folder).contains(name) { keep_book(folder, name, book)? } }
+
+/// Tells the person about these, in the file of the routine and with a notice. They stay news until the
+/// file has them. The book knows it before the notice, so a crash does not tell them twice.
+priv fn tell_finds(folder: str, name: str, finds: Vec<Candidate>, said: str, mut book: Book) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let parts: Vec<str> = []
     for one in finds { parts.push(find_text(one)) }
     parts.push(said.clone())
     keep_findings(folder, name, std.text.join(parts, "\n\n"))?
+    mark_judged(mut book, [one.odd.clone() for one in finds])
+    save_book(folder, name, book)?
     notify("The routine $name found something: $PROGRAM_NAME routine show $name")
 }
 
@@ -203,21 +225,21 @@ priv fn show_unjudged(folder: str, name: str, address: str, finds: Vec<Candidate
 }
 
 priv const UNJUDGED: str = "No agent had time to compare this with other shops. Look at the shop before you buy."
-priv const TURNED_DOWN: str = "The agent that compared this with other shops sees no price error. The rules are nearly sure of one. Look at the shop before you buy."
+priv const TURNED_DOWN: str = "The agent that compared this with other shops does not name it as a price error. The rules are nearly sure of one. Look at the shop before you buy."
 
 priv fn is_sure(one: Candidate) -> bool { one.odd.score >= SURE_SCORE && one.second == .Stands }
 
 /// Those that the rules are nearly sure of, and that an answer does not name.
 pub fn turned_down(candidates: Vec<Candidate>, said: str) -> Vec<Candidate> {
-    let named: Vec<u64> = if said == "" { [] } else { named_in(said, candidates.len()) }
+    let named = named_in(said, candidates.len())
     [candidates[at].clone() for at in 0..candidates.len() if is_sure(candidates[at]) && !named.contains(at)]
 }
 
 /// Tells of finds that only the rules stand for.
-priv fn tell_unjudged(folder: str, name: str, address: str, finds: Vec<Candidate>, said: str) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Problem } {
+priv fn tell_unjudged(folder: str, name: str, address: str, finds: Vec<Candidate>, said: str, mut book: Book) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Problem } {
     if finds.is_empty() { return }
+    tell_finds(folder, name, finds, said, mut book)?
     show_unjudged(folder, name, address, finds, said)?
-    tell_finds(folder, name, finds, said)?
 }
 
 /// Follows up what is odd: a second look at each, and then the agent. What the agent could not judge
@@ -236,17 +258,19 @@ priv fn follow_up(bot: Bot, name: str, routine: Routine, odd: Vec<Odd>, asks: bo
     let judged: Result<str, Problem> = try { if !asks { fail Problem { text: "its agent rests" } } else if setting(bot.folder, ROUTINE_AGENT_FILE, "plan") == "key" { judge_with_key(bot, name, text)? } else { judge_on_plan(name, routine.address, candidates.len(), text, bot, errand)? } }
     match judged {
         .Ok(said) => {
-            mark_judged(mut book, [one.odd.clone() for one in candidates])
-            let finds: Vec<Candidate> = if said == "" { [] } else { [candidates[at].clone() for at in named_in(said, candidates.len())] }
-            if !finds.is_empty() { tell_finds(bot.folder, name, finds, said)? }
-            tell_unjudged(bot.folder, name, routine.address, turned_down(candidates, said), TURNED_DOWN)?
+            let named = named_in(said, candidates.len())
+            let finds = [candidates[at].clone() for at in named]
+            let left = turned_down(candidates, said)
+            // Those that nobody hears of are done. The others are once they are told.
+            mark_judged(mut book, [candidates[at].odd.clone() for at in 0..candidates.len() if !named.contains(at) && !is_sure(candidates[at])])
+            if !finds.is_empty() { tell_finds(bot.folder, name, finds, said, mut book)? }
+            tell_unjudged(bot.folder, name, routine.address, left, TURNED_DOWN, mut book)?
             ""
         }
         .Err(problem) => {
             if !std.tasks.scope_cancelled() {
                 let sure = candidates.filter({ one => is_sure(one) })
-                mark_judged(mut book, [one.odd.clone() for one in sure])
-                tell_unjudged(bot.folder, name, routine.address, sure, UNJUDGED)?
+                tell_unjudged(bot.folder, name, routine.address, sure, UNJUDGED, mut book)?
             }
             problem.text.clone()
         }
@@ -267,8 +291,8 @@ priv fn hunt(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<Erran
     let asks = agent_may_start(routine, now)
     let due = odd.filter({ one => asks || one.score >= SURE_SCORE })
     let done: Result<str, Problem> = if due.is_empty() { .Ok("") } else { try follow_up(bot, name, routine, due[0..std.num.min(due.len(), MOST_ODD)].to_vec(), asks, mut book, errand) }
-    // The prices are true, whatever became of the odd ones. Nobody wants those of a routine that is gone.
-    if routine_names(bot.folder).contains(name) { keep_book(bot.folder, name, book)? }
+    // The prices are true, whatever became of the odd ones.
+    save_book(bot.folder, name, book)?
     let unjudged = match done {
         .Ok(why) => why.clone()
         .Err(problem) => fail Problem { text: problem.text.clone() }
