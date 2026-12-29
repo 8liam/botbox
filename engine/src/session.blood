@@ -177,7 +177,7 @@ priv fn begins_again(what: str, broke_off: Result<(), std.sys.IoError>, mut brea
 }
 
 /// From here on a stand-in can start an agent. A check never opens the desk.
-priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, signals: std.sys.SignalWatcher, broke: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>, mut tunnel: std.sys.IoChild)
+priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, signals: std.sys.SignalWatcher, broke: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>, vault: std.sync.Mutex<Vault>, mut tunnel: std.sys.IoChild)
     needs { std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Env, std.sys.Poll, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, std.tasks.Tasks, Seatbelt } fails { Problem } {
     let listener = listen_at(bot, PASS_SOCKET)?
     defer std.sys.Net.close_quiet(move listener)
@@ -202,7 +202,7 @@ priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, 
         let browsers = fork {
             let breaks: Vec<u64> = []
             loop {
-                let broke_off: Result<(), std.sys.IoError> = try serve_browsers(browser_listener, bot, windows)
+                let broke_off: Result<(), std.sys.IoError> = try serve_browsers(browser_listener, bot, windows, vault)
                 if !begins_again("the desk of the browsers", broke_off, mut breaks) { break }
             }
             broke.store(true, .Release)
@@ -210,7 +210,7 @@ priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, 
         let page = fork {
             let breaks: Vec<u64> = []
             loop {
-                let broke_off: Result<(), std.sys.IoError> = try serve_viewers(viewers, bot, token, windows)
+                let broke_off: Result<(), std.sys.IoError> = try serve_viewers(viewers, bot, token, windows, vault)
                 if !begins_again("the page to watch on", broke_off, mut breaks) { break }
             }
             broke.store(true, .Release)
@@ -219,7 +219,7 @@ priv fn open_desk(bot: Bot, stand_in: Option<u16>, browser_listener: std.os.Fd, 
         let home = fork { keep_home(bot) }
         let agent = fork {
             // Without it the browsers and an agent in the machine still work.
-            let served: Result<(), Problem> = try serve_agent_on_mac(bot, person, stand_in, errand)
+            let served: Result<(), Problem> = try serve_agent_on_mac(bot, person, stand_in, errand, vault)
             if served is .Err(problem) { std.sys.Stdio.eprintln("botbox: no agent on this Mac: ${problem.text}") }
         }
         let result: Result<(), Problem> = try keep_watch(bot, signals, broke, mut tunnel)
@@ -238,14 +238,14 @@ priv fn nonce() -> str needs { std.sys.Random } fails { Problem } {
     try { std.Uuid.v4()?.text() } catch { _ => fail Problem { text: "this Mac gave no random bytes" } }
 }
 
-priv fn do_task(bot: Bot, browser_listener: std.os.Fd, gap: Gap, task: Task, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>) -> Vec<Finding>
+priv fn do_task(bot: Bot, browser_listener: std.os.Fd, gap: Gap, task: Task, signals: std.sys.SignalWatcher, proxy_ended: std.sync.Atomic<bool>, passes: std.sync.Mutex<Vec<Pass>>, vault: std.sync.Mutex<Vault>) -> Vec<Finding>
     needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Dns, std.sys.Poll, std.tasks.Tasks, std.sys.Random, std.sys.Signals, std.sys.Clock, std.sys.Stdio, Seatbelt } fails { Problem } {
     let tunnel = open_tunnel(bot)?
     let done: Result<Vec<Finding>, Problem> = try {
         settle_guest(bot)?
         match task {
             .Serve { stand_in } => {
-                open_desk(bot, stand_in, browser_listener, signals, proxy_ended, passes, mut tunnel)?
+                open_desk(bot, stand_in, browser_listener, signals, proxy_ended, passes, vault, mut tunnel)?
                 []
             }
             .Check { places, port } => run_checks(bot, port, places, gap, nonce()?)?
@@ -273,6 +273,11 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
     let broker = Broker { folder: bot.folder.clone(), purses: purses_of(bot), key: stored_key(), upstream: real_upstream() }
     let passes = std.sync.Mutex.new<Vec<Pass>>([])
     defer { let _ = std.sync.Mutex.into_inner(move passes) }
+    let opened: Result<Vault, Problem> = try open_vault(bot.folder, "", std.sys.Clock.now())
+    // Without its list the bot has nothing secret to use, and the whole web stays closed.
+    if opened is .Err(problem) { std.sys.Stdio.eprintln("botbox: ${problem.text}") }
+    let vault = std.sync.Mutex.new(opened.ok() ?? Vault { folder: bot.folder.clone() })
+    defer { let _ = std.sync.Mutex.into_inner(move vault) }
     let trial: Vec<u16> = match task {
         .Check { port, .. } => [port]
         .Beside { other, .. } => [other.ssh_port, other.watch_port]
@@ -284,7 +289,7 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
         let proxy = fork {
             let breaks: Vec<u64> = []
             loop {
-                let broke_off: Result<(), std.sys.IoError> = try serve_proxy(listener, gate)
+                let broke_off: Result<(), std.sys.IoError> = try serve_proxy(listener, gate, vault)
                 if !begins_again("the proxy", broke_off, mut breaks) { break }
             }
             ended.store(true, .Release)
@@ -297,7 +302,7 @@ priv fn with_proxy(bot: Bot, gap: Gap, task: Task, signals: std.sys.SignalWatche
             }
             ended.store(true, .Release)
         }
-        let result: Result<Vec<Finding>, Problem> = try do_task(bot, browser_listener, gap, task, signals, ended, passes)
+        let result: Result<Vec<Finding>, Problem> = try do_task(bot, browser_listener, gap, task, signals, ended, passes, vault)
         std.tasks.Task.cancel(move brokerage)
         std.tasks.Task.cancel(move proxy)
         result

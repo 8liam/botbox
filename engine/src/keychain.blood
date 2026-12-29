@@ -14,12 +14,18 @@ pub fn stored_key() -> Option<str> needs { std.sys.Process } { secret_in_keychai
 
 /// What the login Keychain keeps for botbox under a name.
 pub fn secret_in_keychain(account: str) -> Option<str> needs { std.sys.Process } {
+    let key = keychain_text("", account)
+    if is_key(key) { .Some(key) } else { .None }
+}
+
+/// The text of one entry, or an empty one. With an empty `home`, it is the Keychain of the person.
+priv fn keychain_text(home: str, account: str) -> str needs { std.sys.Process } {
     let command = std.sys.argv_command([KEYCHAIN_PROGRAM, "find-generic-password", "-s", PROGRAM_NAME, "-a", account.clone(), "-w"])
     command.stdout = .Capture
+    command.stderr = .Null
+    if home != "" { command.env = .Some(["HOME=$home", "PATH=$PLAIN_PATH"]) }
     let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
-    let .Some(output) = ran else { return .None }
-    let key = output.stdout.trim().clone()
-    if is_key(key) { .Some(key) } else { .None }
+    if ran is .Some(output) { output.stdout.trim().clone() } else { "" }
 }
 
 /// Gives the program of the Keychain its orders through a pipe: other programs can read the arguments

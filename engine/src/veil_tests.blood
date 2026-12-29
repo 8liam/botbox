@@ -1,0 +1,84 @@
+namespace botbox
+
+/// Made up, with every sign that some form writes in another way.
+priv const MADE_UP: str = "K\u{f6}hler&\"9%<\\+/ x'Z"
+
+priv fn veil_over(value: str) -> Veil { Veil { covers: [cover_of("shop.example/password", value, false)] } }
+
+priv fn percent(text: str) -> str {
+    let out = ""
+    let bytes: [u8] = text
+    for byte in bytes { out.push("%${std.enc.hex_str([byte])}") }
+    out
+}
+
+test "a value is hidden in the forms that programs and pages write it in" {
+    let veil = veil_over(MADE_UP)
+    let units: [u8] = MADE_UP
+    let numbers = ""
+    let codes = ""
+    let hexes = ""
+    for sign in MADE_UP.chars() {
+        let letter: u32 = sign
+        numbers.push("&#$letter;")
+        codes.push("&#x${std.enc.hex_str([(letter / 256).to_u8(), (letter % 256).to_u8()])};")
+        hexes.push("\\u${std.enc.hex_str([(letter / 256).to_u8(), (letter % 256).to_u8()])}")
+    }
+    let forms: Vec<str> = [
+        MADE_UP.clone(), quote(MADE_UP), quote(quote(MADE_UP)), percent(MADE_UP), percent(MADE_UP).replace("%", "%25"), percent(MADE_UP).replace("%20", "+")
+        MADE_UP.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;").replace("'", "&#39;"), MADE_UP.replace("&", "&amp;").replace("&", "&amp;").replace("<", "&amp;lt;")
+        numbers, codes, hexes, std.enc.hex_str(units), std.text.ascii_upper_str(std.enc.hex_str(units)), std.enc.base64_str(units, .Standard), std.enc.base64_str(units, .Url)
+        std.text.ascii_upper_str(MADE_UP)
+    ]
+    for form in forms {
+        let said = veil.cover("before $form after")
+        if !said.starts_with("before ") || !said.ends_with(" after") || !said.contains("[hidden shop.example/password]") || said.len() > 60 { assert said == form }
+    }
+}
+
+test "base64 hides a value wherever it lies in a longer text" {
+    for value in ["4821", "hunter22", "a longer one with spaces"] {
+        for front in ["", "a", "ab", "abc", "user:"] {
+            for back in ["", "z", "zz"] {
+                let whole = std.enc.base64_str(std.bytes.of_str("$front$value$back"), .Standard)
+                let said = veil_over(value).cover("x: $whole.")
+                assert said.contains("[hidden ")
+                // What is left of it beside the hidden part does not hold the value.
+                assert said.len() < whole.len() + 40
+            }
+        }
+    }
+    let wrapped = std.enc.base64_str(std.bytes.of_str("a longer one with spaces"), .Standard)
+    assert veil_over("a longer one with spaces").cover("${wrapped[0..9]}\n${wrapped[9..]}").starts_with("[hidden ")
+}
+
+test "hex hides a value with signs between its bytes" {
+    for form in ["34 38 32 31", "34:38:32:31", "0x34, 0x38, 0x32, 0x31", "3438 3231", "\\x34\\x38\\x32\\x31"] {
+        let said = veil_over("4821").cover("a $form b")
+        assert said.contains("[hidden shop.example/password] b") && !said.contains("38")
+    }
+}
+
+test "a part of a long value is hidden where a text was cut" {
+    let veil = veil_over("tok_9f8e7d6c5b4a39281706")
+    assert veil.cover("the end is 6c5b4a39281706") == "the end is [hidden shop.example/password]"
+    assert veil.cover("tok_9f8e7d6 [... cut ...]") == "[hidden shop.example/password] [... cut ...]"
+    assert veil.cover("tok_9f8") == "tok_9f8"
+    // A part of a name can be an ordinary word.
+    let name = Veil { covers: [cover_of("shop.example/username", "anna@mail.example", true)] }
+    assert name.cover("mail.example has ANNA@mail.example") == "mail.example has [hidden shop.example/username]"
+}
+
+test "text without the value stays as it is" {
+    let veil = veil_over("4821")
+    for text in ["", "a price of 482 or 4 821", "https://shop.example/?q=48%2F21&b=\\u0034", "caf\u{e9} \u{1f600}"] { assert veil.cover(text) == text && !veil.hides(text) }
+    assert veil.hides("it is 4821") && Veil {}.cover("4821") == "4821"
+}
+
+test "a message stays a message that a program can read" {
+    let veil = Veil { covers: [cover_of("a.example/username", "text", true), cover_of("a.example/password", "result\"1", false)] }
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"text and result\\\"1\"}],\"isError\":false}}"
+    let said = veil.message(line)
+    assert said == "{\"jsonrpc\":\"2.0\",\"id\":\"text\",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"[hidden a.example/username] and [hidden a.example/password]\"}],\"isError\":false}}"
+    assert veil.message("no message, text") == "no message, [hidden a.example/username]"
+}

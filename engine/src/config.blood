@@ -59,6 +59,8 @@ pub const WAITING_CONNECTIONS: u64 = 64
 pub const WANTED_FILES: u64 = 4_096
 /// How long a wait lasts before it looks whether the program stops.
 pub const LOOK_NS: u64 = SECOND_NS / 2
+/// How often an open connection looks whether its site is still open.
+pub const LEAVE_LOOK_NS: u64 = SECOND_NS
 /// `SANDBOX_CHECK_NO_REPORT` of macOS. Without it each answer "denied" can suspend the machine.
 pub const QUIET_QUERY: u64 = 0x2000_0000_4000_0000
 
@@ -301,6 +303,22 @@ pub const KEYCHAIN_PROGRAM: str = "/usr/bin/security"
 pub const KEYCHAIN_ACCOUNT: str = "anthropic"
 pub const MIN_KEY_BYTES: u64 = 20
 pub const MAX_KEY_BYTES: u64 = 300
+
+/// What a person gave a bot to sign in with. This list has no value in it: those lie in the Keychain.
+pub const SECRETS_FILE: str = "secrets.jsonl"
+pub const SECRETS_LOCK_FILE: str = "secrets.lock"
+/// Stands before a value in the Keychain. The program of the Keychain takes lines of some 4,000 letters.
+pub const SECRET_MARK: str = "v1-"
+pub const LEAST_SECRET_BYTES: u64 = 4
+pub const MOST_SECRET_BYTES: u64 = 1000
+/// How long a code can be used, and how long it stays hidden after that.
+pub const CODE_LIFE_NS: u64 = 600 * SECOND_NS
+/// Hosts that a card offers to open, and how long ago the machine can have asked for them.
+pub const MOST_WANTED_HOSTS: u64 = 12
+pub const WANTED_SPAN_NS: i64 = 600 * 1_000_000_000
+pub const LOG_TAIL_BYTES: u64 = 65536
+/// The agent's reason on a card.
+pub const MOST_WHY_BYTES: u64 = 300
 
 /// The browser desk. The agent's browser tools lead from this port in the machine to a socket in the
 /// Bot folder, and from there back to the browser in the machine.

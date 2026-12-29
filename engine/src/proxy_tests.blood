@@ -14,10 +14,12 @@ priv fn answer_to(request: str) -> str needs { std.sys.Net, std.sys.Poll, std.sy
     defer std.sys.Net.close_quiet(move program)
     let waiting = std.sync.Channel.new<std.os.Fd>(1)
     defer hang_up_all(move waiting)
+    let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+    defer { let _ = std.sync.Mutex.into_inner(move vault) }
     let served: Result<(), std.sys.IoError> = try {
         std.sys.Net.send(program, std.bytes.of_str(request))?
         std.sys.Net.shutdown_write(program)?
-        serve_client(client, Gate { folder: "/bot", trial: [], gap: .None }, waiting)?
+        serve_client(client, Gate { folder: "/bot", trial: [], gap: .None }, vault, waiting)?
     }
     std.sys.Net.close_quiet(move client)
     if served is .Err(error) { fail error }
@@ -128,8 +130,10 @@ test "a site that nobody opened is refused before it is looked up" {
 
 test "without a log nothing is let out" {
     provide { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Dns.Memory, std.sys.MemFs } {
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
         // The folder is missing, so the log cannot be written.
-        let connected: Result<std.os.Fd, Denial> = try connect_site(Wanted { host: "site.example", port: 4000, opening: "" }, Gate { folder: "/gone", trial: [4000], gap: .None })
+        let connected: Result<std.os.Fd, Denial> = try connect_site(Wanted { host: "site.example", port: 4000, opening: "" }, Gate { folder: "/gone", trial: [4000], gap: .None }, vault)
         match move connected {
             .Ok(site) => {
                 std.sys.Net.close_quiet(move site)
@@ -144,16 +148,18 @@ test "a site that keeps a page waiting is named in the log" {
     provide { std.sys.Clock.Live, std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/bot")?
         let gate = Gate { folder: "/bot", trial: [], gap: .None }
+        let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+        defer { let _ = std.sync.Mutex.into_inner(move vault) }
         let wanted = Wanted { host: "slow.example", port: 443, opening: "" }
-        note_slow(gate, wanted, std.sys.Clock.now(), "reach")
+        note_slow(gate, vault, wanted, std.sys.Clock.now(), "reach")
         assert !std.sys.Fs.exists("/bot/$LOG_FILE")?
-        note_slow(gate, wanted, std.sys.Clock.now() - 9 * SECOND_NS, "look up")
+        note_slow(gate, vault, wanted, std.sys.Clock.now() - 9 * SECOND_NS, "look up")
         assert std.sys.Fs.read_text("/bot/$LOG_FILE")?.contains("slow to look up slow.example:443, 9 s")
     }
 }
 
 /// Whether a tunnel to `host` goes on after these words, and how much of them the site gets.
-priv fn tunnel(host: str, pieces: [std.bytes.Bytes]) -> (bool, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+priv fn tunnel(host: str, pieces: [std.bytes.Bytes]) -> (bool, u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let (client, program) = socket_pair()?
     defer std.sys.Net.close_quiet(move client)
     defer std.sys.Net.close_quiet(move program)
@@ -165,7 +171,7 @@ priv fn tunnel(host: str, pieces: [std.bytes.Bytes]) -> (bool, u64) needs { std.
     for piece in pieces { std.sys.Net.send(program, piece.view_of())? }
     std.sys.Net.shutdown_write(program)?
     std.sys.Net.shutdown_write(server)?
-    let joined = join_site(client, site, Wanted { host: host.clone(), port: WEB_PORT, opening: "" }, [], waiting)?
+    let joined = join_site(client, site, Wanted { host: host.clone(), port: WEB_PORT, opening: "" }, [], waiting, Gate { folder: "/bot", trial: [], gap: .None })?
     let _: Result<(), std.sys.IoError> = try std.sys.Net.shutdown_write(site)
     let all = std.bytes.Bytes.new()
     while std.sys.Net.recv(server, mut all)? > 0 {}
@@ -173,7 +179,7 @@ priv fn tunnel(host: str, pieces: [std.bytes.Bytes]) -> (bool, u64) needs { std.
 }
 
 test "a tunnel carries only the site that it was opened for" {
-    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live } {
+    provide { std.sys.Net.Live, std.sys.Poll.Live, std.sys.Clock.Live, std.sys.MemFs } {
         let greeting = tls_record(hello_with([name_part("shop.example")]))
         assert tunnel("shop.example", [greeting.clone()])? == (true, greeting.len())
         assert tunnel("Shop.example.", [greeting.clone()])? == (true, greeting.len())

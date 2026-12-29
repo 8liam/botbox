@@ -38,6 +38,8 @@ priv fn serve_one(client: std.os.Fd, pages: Vec<str>, asked: Vec<str>)
     let bot = Bot { folder: "/bot", local: "/bot", machine: "/bot", limactl: "", purse: "/bot" }
     let asks = std.sync.Mutex.new<Vec<Ask>>([])
     defer { let _ = std.sync.Mutex.into_inner(move asks) }
+    let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
+    defer { let _ = std.sync.Mutex.into_inner(move vault) }
     for site in asked { let _ = may_ask(asks, site, std.sys.Clock.now()) }
     let child = std.sys.spawn_io(std.sys.argv_command(words), std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
     let served: Result<(), std.sys.IoError> = try {
@@ -45,7 +47,7 @@ priv fn serve_one(client: std.os.Fd, pages: Vec<str>, asked: Vec<str>)
         pause(client, mut child, mut state, SECOND_NS)?
         while !state.waiting.is_empty() {
             let request = state.waiting.remove(0) ?? std.json.Value.Null
-            serve_request(client, mut child, mut state, request, bot, windows, asks)?
+            serve_request(client, mut child, mut state, request, bot, windows, asks, vault)?
         }
     }
     std.sys.IoChild.abort(move child)

@@ -155,27 +155,27 @@ priv fn check_site(wanted: Wanted, gate: Gate) needs { std.sys.Fs } fails { Deni
 }
 
 /// A page that hangs is often one slow site. The log then says which one, and what took so long.
-fn note_slow(gate: Gate, wanted: Wanted, began: u64, what: str) needs { std.sys.Fs, std.sys.Clock } {
+fn note_slow(gate: Gate, vault: std.sync.Mutex<Vault>, wanted: Wanted, began: u64, what: str) needs { std.sys.Fs, std.sys.Clock } {
     let waited = std.sys.Clock.now() - began
     if waited < SLOW_SITE_NS { return }
-    let _: Result<(), std.sys.IoError> = try note(gate.folder, "slow to $what ${wanted.host}:${wanted.port}, ${waited / SECOND_NS} s")
+    let _: Result<(), std.sys.IoError> = try note_covered(vault, gate.folder, "slow to $what ${wanted.host}:${wanted.port}, ${waited / SECOND_NS} s")
 }
 
-priv fn connect_site(wanted: Wanted, gate: Gate) -> std.os.Fd needs { std.sys.Dns, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Denial } {
+priv fn connect_site(wanted: Wanted, gate: Gate, vault: std.sync.Mutex<Vault>) -> std.os.Fd needs { std.sys.Dns, std.sys.Net, std.sys.Fs, std.sys.Clock } fails { Denial } {
     check_site(wanted, gate)?
-    if (try note(gate.folder, "open ${wanted.host}:${wanted.port}")).is_err() { fail Denial.Log }
+    if (try note_covered(vault, gate.folder, "open ${wanted.host}:${wanted.port}")).is_err() { fail Denial.Log }
     let planted: Option<std.sys.Ipv4Addr> = .None
     if gate.gap is .Proxy(plant) && wanted.host == plant.address.text() && wanted.port == plant.port { planted = .Some(plant.address) }
     // The router may answer from inside at the address that the internet sees this home at.
     let .Some(home) = kept_home(gate.folder) else { fail Denial.Address }
     let began = std.sys.Clock.now()
     let found: Result<std.sys.Ipv4Addr, Denial> = if planted is .Some(address) { .Ok(address) } else { try find_site(wanted.host, home) }
-    note_slow(gate, wanted, began, "look up")
+    note_slow(gate, vault, wanted, began, "look up")
     let ip = found?
     let limit = std.os.Timespec { sec: CONNECT_LIMIT_SEC, nsec: 0 }
     let looked = std.sys.Clock.now()
     let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.V4 { ip, port: wanted.port }, .Some(limit))
-    note_slow(gate, wanted, looked, "reach")
+    note_slow(gate, vault, wanted, looked, "reach")
     match move connected {
         .Ok(site) => site
         .Err(_) => fail Denial.Silent
@@ -184,8 +184,8 @@ priv fn connect_site(wanted: Wanted, gate: Gate) -> std.os.Fd needs { std.sys.Dn
 
 /// Tells the program that its tunnel is open, or gives the site the request, and copies from there.
 /// False when the program greets another site in the tunnel. That one hears nothing.
-priv fn join_site(client: std.os.Fd, site: std.os.Fd, wanted: Wanted, rest: [u8], waiting: std.sync.Channel<std.os.Fd>) -> bool
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+priv fn join_site(client: std.os.Fd, site: std.os.Fd, wanted: Wanted, rest: [u8], waiting: std.sync.Channel<std.os.Fd>, gate: Gate) -> bool
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(site, true)?
     let opening = std.bytes.Bytes.new()
     opening.push_str(wanted.opening)
@@ -198,7 +198,8 @@ priv fn join_site(client: std.os.Fd, site: std.os.Fd, wanted: Wanted, rest: [u8]
             if !greets(greeting_in(opening.view_of()), wanted.host) { return false }
         }
     }
-    relay(client, site, move opening, waiting, Patience {})?
+    let listed = gate.only.is_empty() && !gate.trial.contains(wanted.port) && !(gate.gap is .Sites)
+    relay(client, site, move opening, waiting, Patience {}, Leave { folder: gate.folder.clone(), host: if listed { wanted.host.clone() } else { "" } })?
     true
 }
 
@@ -213,7 +214,7 @@ priv fn read_request(bytes: std.bytes.Bytes, length: u64, trial: Vec<u16>) -> Wa
 }
 
 /// One connection of the machine, from its first byte to its last. `waiting` has those that come next.
-priv fn serve_client(client: std.os.Fd, gate: Gate, waiting: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Dns, std.sys.Fs } fails { std.sys.IoError } {
+priv fn serve_client(client: std.os.Fd, gate: Gate, vault: std.sync.Mutex<Vault>, waiting: std.sync.Channel<std.os.Fd>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Dns, std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.bytes.Bytes.new()
     let .Some(length) = head_of(client, mut bytes, HEAD_LIMIT_NS)? else { return }
     let read: Result<Wanted, Denial> = try read_request(bytes, length, gate.trial)
@@ -225,26 +226,26 @@ priv fn serve_client(client: std.os.Fd, gate: Gate, waiting: std.sync.Channel<st
             return
         }
     }
-    let connected: Result<std.os.Fd, Denial> = try connect_site(wanted, gate)
+    let connected: Result<std.os.Fd, Denial> = try connect_site(wanted, gate, vault)
     match move connected {
         .Ok(site) => {
             defer std.sys.Net.close_quiet(move site)
-            if !join_site(client, site, wanted, bytes.view_range(length, bytes.len()), waiting)? { note(gate.folder, "refused ${wanted.host}:${wanted.port}, ${Denial.Greeting.reason()}")? }
+            if !join_site(client, site, wanted, bytes.view_range(length, bytes.len()), waiting, gate)? { note_covered(vault, gate.folder, "refused ${wanted.host}:${wanted.port}, ${Denial.Greeting.reason()}")? }
         }
         .Err(denial) => {
             std.sys.Net.send(client, denial.answer())?
-            note(gate.folder, "refused ${wanted.host}:${wanted.port}, ${denial.reason()}")?
+            note_covered(vault, gate.folder, "refused ${wanted.host}:${wanted.port}, ${denial.reason()}")?
         }
     }
 }
 
-priv fn work(waiting: std.sync.Channel<std.os.Fd>, gate: Gate) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Dns, std.sys.Fs } {
+priv fn work(waiting: std.sync.Channel<std.os.Fd>, gate: Gate, vault: std.sync.Mutex<Vault>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Dns, std.sys.Fs } {
     while !std.tasks.scope_cancelled() {
         let next = waiting.recv_timeout(LOOK_NS)
         match move next {
             .Ok(client) => {
                 // A connection that broke is the machine's business. The others go on.
-                let _: Result<(), std.sys.IoError> = try serve_client(client, gate, waiting)
+                let _: Result<(), std.sys.IoError> = try serve_client(client, gate, vault, waiting)
                 std.sys.Net.close_quiet(move client)
             }
             .Err(.Timeout) => {}
@@ -279,14 +280,14 @@ priv fn hang_up_all(move waiting: std.sync.Channel<std.os.Fd>) needs { std.sys.N
 }
 
 /// Serves until the task is cancelled or the listener breaks.
-pub fn serve_proxy(listener: std.os.Fd, gate: Gate)
+pub fn serve_proxy(listener: std.os.Fd, gate: Gate, vault: std.sync.Mutex<Vault>)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Dns, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(listener, true)?
     let waiting = std.sync.Channel.new<std.os.Fd>(WAITING_CONNECTIONS)
     defer hang_up_all(move waiting)
     let accepted: Result<(), std.sys.IoError> = scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for _ in 0..WORKERS { tasks.push_linear(fork { work(waiting, gate) }) }
+        for _ in 0..WORKERS { tasks.push_linear(fork { work(waiting, gate, vault) }) }
         let ended: Result<(), std.sys.IoError> = try accept_clients(listener, waiting)
         waiting.close()
         std.Vec.drain_with(move tasks) { move task => std.tasks.Task.join_ok(move task) }
