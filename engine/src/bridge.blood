@@ -159,15 +159,26 @@ priv fn do_call(key: str, name: str, arguments: std.json.Value, bot: Bot, mut de
     }
 }
 
-/// One run of the agent program, from its first message to its last.
-priv fn serve_program(client: std.os.Fd, bot: Bot, mut desk: std.os.Fd, mut line: Line) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+/// One run of the agent program, from its first message to its last. A program and its rehearsal start
+/// side by side, in any order. So one that knows its tools and has used none lets the other one in,
+/// through `listener`, and goes on when that one is gone. `beside` is that other one.
+priv fn serve_program(client: std.os.Fd, listener: std.os.Fd, beside: bool, bot: Bot, mut desk: std.os.Fd, mut line: Line) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(client, true)?
     let heard = std.bytes.Bytes.new()
     let seen: u64 = 0
+    let is_idle = false
     while !std.tasks.scope_cancelled() {
         let next = take_line(mut heard, mut seen)
         let .Some(text) = next else {
             if !still_waits(client, mut heard) { return }
+            if is_idle && !beside {
+                let accepted: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.accept_nonblocking(listener)
+                if move accepted is .Ok(other) {
+                    let served: Result<(), std.sys.IoError> = try serve_program(other, listener, true, bot, mut desk, mut line)
+                    std.sys.Net.close_quiet(move other)
+                    if served is .Err(error) { fail error }
+                }
+            }
             std.sys.Clock.sleep(std.time.millis(BRIDGE_PAUSE_MS))
             continue
         }
@@ -178,8 +189,12 @@ priv fn serve_program(client: std.os.Fd, bot: Bot, mut desk: std.os.Fd, mut line
         let answer = match text_at(message, "method") {
             "initialize" => protocol_answer(key, "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"$PROGRAM_NAME\",\"version\":\"1\"}}")
             "ping" => protocol_answer(key, "{}")
-            "tools/list" => protocol_answer(key, tool_list())
+            "tools/list" => {
+                is_idle = true
+                protocol_answer(key, tool_list())
+            }
             "tools/call" => {
+                is_idle = false
                 let params = message.get_view("params")
                 if params is .Some(told) && told.get_view("arguments") is .Some(arguments) {
                     // What the program says while a step is on stands behind this line, so nothing is lost.
@@ -196,15 +211,15 @@ priv fn serve_program(client: std.os.Fd, bot: Bot, mut desk: std.os.Fd, mut line
 
 /// The errand of a routine gets a browser of its own, which ends with it. What it opened does not lie
 /// before the agent when the person speaks next.
-priv fn serve_errand(client: std.os.Fd, bot: Bot) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
+priv fn serve_errand(client: std.os.Fd, listener: std.os.Fd, bot: Bot) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     let line = Line { heard: std.bytes.Bytes.new(), seen: 0, asked: 0 }
     let desk = open_line(bot, mut line)?
-    let served: Result<(), std.sys.IoError> = try serve_program(client, bot, mut desk, mut line)
+    let served: Result<(), std.sys.IoError> = try serve_program(client, listener, false, bot, mut desk, mut line)
     std.sys.Net.close_quiet(move desk)
     if served is .Err(error) { fail error }
 }
 
-/// Serves the tools until the bot stops. One agent program at a time.
+/// Serves the tools until the bot stops. One agent program at a time, and its rehearsal.
 pub fn serve_tools(listener: std.os.Fd, bot: Bot, errand: std.sync.Mutex<Errand>) needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Net.set_nonblocking(listener, true)?
     let line = Line { heard: std.bytes.Bytes.new(), seen: 0, asked: 0 }
@@ -215,7 +230,7 @@ pub fn serve_tools(listener: std.os.Fd, bot: Bot, errand: std.sync.Mutex<Errand>
             .Ok(client) => {
                 // The program is gone, or the browser is. The next run starts anew.
                 let apart = std.sync.Mutex.with(errand) { mut now => now.working }
-                let _: Result<(), std.sys.IoError> = try { if apart { serve_errand(client, bot)? } else { serve_program(client, bot, mut desk, mut line)? } }
+                let _: Result<(), std.sys.IoError> = try { if apart { serve_errand(client, listener, bot)? } else { serve_program(client, listener, false, bot, mut desk, mut line)? } }
                 std.sys.Net.close_quiet(move client)
             }
             .Err(error) => {
