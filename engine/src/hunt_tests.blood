@@ -25,7 +25,7 @@ test "a nearly sure find does not vanish with an answer that leaves it out" {
     let weak = candidate("Chair", .Stands)
     weak.odd.score = SURE_SCORE - 1
     let all = [candidate("Lamp", .Stands), candidate("Desk", .Unread), weak].to_vec()
-    assert [one.odd.thing.name.clone() for one in turned_down(all, "")] == ["Lamp".clone()].to_vec()
+    assert [one.odd.thing.name.clone() for one in turned_down(all, "")] == ["Lamp"].to_vec()
     assert turned_down(all, "1. Lamp, 59.90").is_empty()
     assert turned_down(all, "3. Chair").len() == 1
 }
