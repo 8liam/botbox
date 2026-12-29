@@ -111,7 +111,7 @@ priv fn told_part(line: str, wants: Vec<Want>) -> str {
     let links = line.split(" | ")
     if links.len() > LONG_ROW {
         let fitting: Vec<str> = [link.clone() for link in links if score_of(link, wants) > 0]
-        if !fitting.is_empty() { return "${std.text.join(fitting, " | ")} | ... ${links.len() - fitting.len()} more" }
+        if !fitting.is_empty() { return if fitting.len() == links.len() { line.clone() } else { "${std.text.join(fitting, " | ")} | ... ${links.len() - fitting.len()} more" } }
     }
     let sentences = line.split(". ")
     let best = paragraph_score(line, wants)
@@ -165,6 +165,9 @@ priv fn shows_places(lines: Vec<str>) -> bool {
     count <= SHOWN_PLACES
 }
 
+/// Whether the reader told a list of boxes to tick in this one line.
+priv fn is_boxes(line: str) -> bool { line.starts_with("(") && line.contains(" boxes to tick") }
+
 /// The lines that fit the question best, and how many were left out. The order is that of the page,
 /// but things with a price stand last, the best and cheapest first. None when no line fits.
 priv fn best_lines(sheet: Sheet, about: str, room: u64) -> Option<(Vec<u64>, u64)> {
@@ -198,6 +201,12 @@ priv fn best_lines(sheet: Sheet, about: str, room: u64) -> Option<(Vec<u64>, u64
             break
         } }
         if at + 1 < sheet.lines.len() && bare_line(sheet.lines[at]).len() < SHORT_LINE_BYTES { texts.push(at + 1) }
+        // What was asked for can be the name of the list, as with the ingredients of a recipe.
+        if !sheet.lines[at].starts_with("#") { continue }
+        for down in at + 1..sheet.lines.len() {
+            if sheet.lines[down].starts_with("#") { break }
+            if is_boxes(sheet.lines[down]) { texts.push(down) }
+        }
     }
     texts.sort()
     let all: Vec<u64> = []
@@ -254,18 +263,102 @@ priv fn shifted(line: str, by: u64) -> str {
     text
 }
 
-/// The lowest prices of a sheet that was put together from several pages.
+priv const MONEY_SIGNS: [str; 3] = ["$$", "£", "€"]
+/// How the reader tells the price before, and where that ends.
+priv const OLD_PRICE: str = "(was "
+
+/// The first price in a text, such as `$$1,249.00`, or nothing. What it was before does not count.
+priv fn money_in(text: str) -> str {
+    let now = ""
+    for part in text.split(OLD_PRICE) {
+        let ended: Option<u64> = if now == "" { .None } else { try part.find(")") }
+        now.push(if ended is .Some(at) { part[at + 1..].clone() } else { "$part " })
+    }
+    let money = ""
+    let begun = false
+    for letter in now.chars() {
+        if money != "" && letter >= '0' && letter <= '9' || begun && (letter == '.' || letter == ',') {
+            std.text.push_char(mut money, letter)
+            begun = true
+            continue
+        }
+        if begun { break }
+        // A space can stand behind the sign.
+        if letter == ' ' && money != "" { continue }
+        money = ""
+        std.text.push_char(mut money, letter)
+        if !MONEY_SIGNS.any({ sign => sign == money }) { money = "" }
+    }
+    if !begun { return "" }
+    while money.ends_with(".") || money.ends_with(",") { money = money[0..money.len() - 1].clone() }
+    money
+}
+
+/// Words that stand behind a price and name no shop.
+priv const NO_SHOP: str = "|off|sale|delivery|shipping|shipped|postage|stock|review|reviews|add|view|see|rated|star|stars|save|saving|was|rrp|per|only|new|free|aud|usd|nzd|inc|incl|gst|vat|from|now|colour|colours|color|colors|size|sizes|option|options|left|sold|ex|each|kg|pack|pay|week|month|member|members|price|stop|night|nights|day|days|total|more|deal|bonus|in|or|ends|online|exclusive|used|refurbished|"
+
+/// Whether the words behind a price can be the name of the shop, as shopping searches write it.
+priv fn is_shop(part: str) -> bool {
+    let words = plain_words(part)
+    if part.len() > SHOP_NAME_BYTES || part.contains("%") || part.contains("(") || part.contains("*") || money_in(part) != "" { return false }
+    words.any({ word => !is_number(word) && word.len() > 1 }) && !words.any({ word => NO_SHOP.contains("|$word|") })
+}
+
+/// The beginning of a text up to the last word that fits.
+priv fn first_words(text: str, most: u64) -> str {
+    let kept = ""
+    for word in text.split(" ") {
+        if kept != "" && kept.len() + word.len() >= most { break }
+        kept.push(if kept == "" { word.clone() } else { " $word" })
+    }
+    kept
+}
+
+/// What a line says of a thing with a price, in few words: the price, its name, and the shop when the
+/// page has one right behind the price.
+priv fn told_thing(line: str) -> str {
+    let price = ""
+    let name = ""
+    let shop = ""
+    let rank: u64 = 0
+    let next = false
+    let parts = line.split(" | ")
+    if parts[0].starts_with("- ") { parts[0] = parts[0][2..].clone() }
+    for raw in parts {
+        let part = with_places(bare_line(raw), false).trim().clone()
+        if part == "" || part.starts_with(OLD_PRICE) { continue }
+        if next {
+            next = false
+            if !raw.contains(MARK_OPENS) && is_shop(part) { shop = part.clone() }
+        }
+        let is_price = MONEY_SIGNS.any({ sign => part.starts_with(sign) })
+        if price == "" {
+            price = money_in(part)
+            next = price != ""
+        }
+        // The link to the thing has its name, and a button before it, such as "Product details", has not.
+        let worth: u64 = if is_price || !part.contains(" ") { 1 } else if raw.contains(PLACE_OPENS) { 4 } else if raw.contains(MARK_OPENS) { 3 } else { 2 }
+        if worth > rank && (worth > 2 || rank == 0) {
+            rank = worth
+            name = part.clone()
+        }
+    }
+    name = first_words(name, THING_NAME_BYTES)
+    "${if name.starts_with(price) { "" } else { "$price " }}$name${if shop == "" { "" } else { ", $shop" }}"
+}
+
+/// The lowest prices of a sheet.
 priv fn lowest_of(sheet: Sheet) -> Vec<(u64, str)> {
     let found: Vec<(u64, str)> = []
     for at in 0..sheet.lines.len() {
         let line = with_places(bare_line(sheet.lines[at]), false)
         if sheet.prices[at] == 0 || !line.starts_with("- ") || is_sold_out(line) { continue }
-        found.push((sheet.prices[at], line[2..].clone()))
+        let told = told_thing(sheet.lines[at])
+        if !found.any({ one => one.1 == told }) { found.push((sheet.prices[at], told)) }
     }
     if found.len() < LEAST_PRICED { return [] }
     found.sort_by({ one, other => if one.0 < other.0 { .Less } else if one.0 > other.0 { .Greater } else { .Equal } })
-    while found.len() > LOWEST_PRICES { let _: Option<(u64, str)> = try found.remove(LOWEST_PRICES) }
-    found
+    [found[at].clone() for at in 0..std.num.min(found.len(), LOWEST_PRICES)]
 }
 
 /// Words that ask about all of a list and not about its first page.

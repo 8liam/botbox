@@ -444,6 +444,9 @@ pub const LEAST_PRICED: u64 = 8
 pub const MOST_PAGE_LINES: u64 = 4000
 /// How many of the lowest prices of a list are named by themselves.
 pub const LOWEST_PRICES: u64 = 3
+/// How much of the name of such a thing and of its shop is told.
+pub const THING_NAME_BYTES: u64 = 120
+pub const SHOP_NAME_BYTES: u64 = 40
 /// Refs that the desk remembers.
 pub const MOST_MARKS: u64 = 5000
 /// A step that seems to have done nothing gets this much more time.
