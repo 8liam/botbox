@@ -57,8 +57,8 @@ test "an offer with a limit says it, and changes the watch that is there" {
 }
 
 test "a limit is typed as a person writes it" {
-    for (typed, limit) in [("", ""), (" ", ""), ("180", "180"), ("$$180", "180"), ("AU$$1,299.50", "1299.50"), ("179,95 \u{20ac}", "179.95"), ("1,299", "1299")] { assert limit_in(typed) == .Some(limit.clone()) }
-    for wrong in ["cheap", "-5", "1.234", "1.2.3", "5%", "."] { assert limit_in(wrong) is .None }
+    for (typed, limit) in [("", ""), (" ", ""), ("180", "180"), ("$$180", "180"), ("AU$$1,299.50", "1299.50"), ("179,95 \u{20ac}", "179.95"), ("1,299", "1299"), ("180 AUD", "180"), ("180aud", "180"), ("A$$ 180", "180"), ("180 dollars", "180")] { assert limit_in(typed) == .Some(limit.clone()) }
+    for wrong in ["cheap", "-5", "1.234", "1.2.3", "5%", ".", "2k", "180 or 200", "180 200", "AUD"] { assert limit_in(wrong) is .None }
 }
 
 test "a click on a watch opens its form, and its end is asked for first" {

@@ -279,6 +279,7 @@ test "a price watch and what it says" {
     let parts = parts_of("""
         {"kind":"routine","name":"lamps","count":"2"}
         {"kind":"bot","text":"NOTHING"}
+        {"kind":"end","why":"done","of":"routine"}
         {"kind":"person","text":"a"}
         {"kind":"bot","text":"NOTHING"}
         """)
@@ -310,6 +311,9 @@ test "what a watch says is laid out in lines, and the list of bots names the wat
     assert parts[0].piece == .Bot { text: "1. A list" }
     assert parts[2].piece == .Bot { text: "**$$65, usually $$249: Kettle**  \nLooks like an error, 2.50 more elsewhere.  \nhttps://shop.example/a" }
     assert last_word(parts).0 == "lamps: $$65, usually $$249: Kettle"
+    // A message that waited meanwhile gets an answer that is not the watch's.
+    let after = parts_of("$watch{\"kind\":\"person\",\"text\":\"And milk?\"}\n$find{\"kind\":\"end\",\"why\":\"done\"}\n{\"kind\":\"bot\",\"text\":\"1. Buy milk\"}")
+    assert after[2].watch == "lamps" && after[3].watch == "" && after[3].piece == .Bot { text: "1. Buy milk" }
     // A look without a find does not put the last answer out of the list.
     let quiet = parts_of("{\"kind\":\"bot\",\"text\":\"Done.\"}\n$watch{\"kind\":\"bot\",\"text\":\"NOTHING\"}")
     assert last_word(quiet).0 == "Done."
@@ -412,9 +416,10 @@ test "a message that no answer can come to any more is seen as one" {
     let person = "{\"kind\":\"person\",\"text\":\"a \\\"kind\\\":\\\"end\\\"\"}\n"
     let routine = "{\"kind\":\"routine\",\"name\":\"lamps\"}\n"
     let end = "{\"kind\":\"end\",\"why\":\"done\"}\n"
+    let done = "{\"kind\":\"end\",\"why\":\"done\",\"of\":\"routine\"}\n"
     let stop = "{\"kind\":\"end\",\"why\":\"stopped\"}\n"
-    for text in ["", end.clone(), "$person$end", "$person$person$stop", "$routine", "$end$person$end"] { assert !is_unanswered(text) }
-    for text in [person, "$person$person$end", "$routine$person$end", "$person$end$person", "$person$routine$end"] { assert is_unanswered(text) }
+    for text in ["", end.clone(), "$person$end", "$person$person$stop", routine.clone(), "$end$person$end", "$person$routine$done$end", "$person$routine$end", "$routine$person$end"] { assert !is_unanswered(text) }
+    for text in [person, "$person$person$end", "$routine$person$done", "$person$end$person", "$person$routine$done"] { assert is_unanswered(text) }
 }
 
 test "a card in the talk says what it asked for" {

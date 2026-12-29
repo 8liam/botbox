@@ -58,9 +58,15 @@ pub fn own_thing(things: Vec<Thing>) -> Option<Thing> {
     if things.find({ thing => !has_page(thing) }) is .Some(own) { .Some(own.clone()) } else { .None }
 }
 
+/// The same for a watch with these words. A list can have one thing without a page of its own too, such
+/// as a gift card, and that is not what the person means.
+pub fn meant_thing(things: Vec<Thing>, words: str) -> Option<Thing> {
+    if own_thing(things) is .Some(own) && (words == "" || is_wanted(own.name, words)) { .Some(own.clone()) } else { .None }
+}
+
 /// What the limit of a watch counts: the thing of the page, or in a list those that its words mean.
 pub fn counted_in(things: Vec<Thing>, words: str) -> Vec<Thing> {
-    if own_thing(things) is .Some(own) { return [own.clone()] }
+    if meant_thing(things, words) is .Some(own) { return [own.clone()] }
     things.filter({ thing => is_wanted(thing.name, words) })
 }
 
@@ -122,7 +128,11 @@ pub fn price_within(thing: Thing, second: Second, limit: u64) -> Option<u64> {
     }
 }
 
-priv fn name_in_line(name: str) -> str { if name.len() <= MOST_NAME_IN_LINE { name.clone() } else { "${name[0..name.floor_char_boundary(MOST_NAME_IN_LINE)].trim()}..." } }
+/// Without addresses, for the only link of a line is the one to the thing.
+priv fn name_in_line(name: str) -> str {
+    let plain = std.text.join([word.clone() for word in name.split(" ") if !word.contains("://")], " ")
+    if plain.len() <= MOST_NAME_IN_LINE { plain } else { "${plain[0..plain.floor_char_boundary(MOST_NAME_IN_LINE)].trim()}..." }
+}
 
 /// What a shop hangs on its links to follow a visitor is longer than any number of a product.
 priv const MOST_LINK_VALUE: u64 = 40

@@ -345,6 +345,8 @@ const WORDS_HELP: str = "For a page with many things, such as a search: the limi
 const NEEDS_WORDS: str = "Click to say what the limit is for"
 /// What stands before an amount.
 const MONEY_SIGNS: [str; 4] = ["$$", "\u{20ac}", "\u{a3}", "\u{a5}"]
+/// What can stand beside it. Any other word means that it is more than an amount, such as 2k.
+const MONEY_WORDS: [str; 18] = ["aud", "usd", "nzd", "cad", "eur", "gbp", "jpy", "chf", "au", "us", "nz", "a", "dollar", "dollars", "euro", "euros", "pound", "pounds"]
 const EDIT_WATCH: str = "Price watch"
 const EVERY_LABEL: str = "Looks"
 const EVERY: [(u64, str); 5] = [(60, "Every hour"), (180, "Every 3 hours"), (360, "Every 6 hours"), (720, "Twice a day"), (1_440, "Once a day")]

@@ -23,13 +23,13 @@ fn App.finds_of(app: App, watch: str) -> Vec<Find> {
         at -= 1
         if parts[at].at < app.wall_ns - FIND_AGE_NS { return [] }
         match parts[at].piece {
-            // Only the last answer before the next message counts, and the talk is gone through from its end.
-            .Bot(text) if found.is_empty() => found = finds_in(text, parts[at].at)
+            // Only the last words of a look count, and the talk is gone through from its end.
+            .Bot(text) if found.is_empty() && parts[at].watch == watch => found = finds_in(text, parts[at].at)
             .Watch { name, .. } => {
                 if name == watch && !found.is_empty() { return found }
                 found = []
             }
-            .Person { .. } | .Fresh => found = []
+            .Fresh => found = []
             _ => {}
         }
     }

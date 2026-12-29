@@ -43,6 +43,10 @@ pub struct Part {
     /// In a group, the bot that it comes from, and what it was called then. Else empty.
     pub by: str = ""
     pub name: str = ""
+    /// The price watch that its words are from, or empty.
+    pub watch: str = ""
+    /// A price watch that has said all of it.
+    pub over: bool = false
 }
 
 pub fn parts_of(text: str) -> Vec<Part> {
@@ -64,7 +68,10 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
     if parts.len() > 0 && parts[parts.len() - 1].piece is .Waits(_) { parts.truncate(parts.len() - 1) }
     match text_at(value, "kind") {
         "person" => parts.push(Part { at, piece: .Person { text } })
-        "bot" => if text.trim() != "" { parts.push(Part { at, by, name, piece: .Bot { text: if watch_over(parts, parts.len()) is .None { text } else if is_no_find(text) { NOTHING_FOUND } else { laid_out(text) } } }) }
+        "bot" => if text.trim() != "" {
+            let watch = watch_now(parts)
+            parts.push(Part { at, by, name, watch: watch.clone(), piece: .Bot { text: if watch == "" { text } else if is_no_find(text) { NOTHING_FOUND } else { laid_out(text) } } })
+        }
         "routine" => parts.push(Part { at, piece: .Watch { name: text_at(value, "name"), count: text_at(value, "count"), why: text_at(value, "why") } })
         "step" => if is_offer(text_at(value, "tool")) {
             if offer_in(text_at(value, "tool"), text_at(value, "about"), text_at(value, "id")) is .Some(offer) { parts.push(Part { at, piece: .Offers { id: text_at(value, "id"), offer: offer.clone() } }) }
@@ -86,7 +93,9 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
         "end" => {
             let why = text_at(value, "why")
             end_deeds(mut parts)
-            if why != "done" { parts.push(Part { at, by, name, piece: .Ended { why, text } }) }
+            let watch = watch_now(parts)
+            for one in 0..parts.len() { if parts[one].piece is .Watch { .. } { parts[one].over = true } }
+            if why != "done" { parts.push(Part { at, by, name, watch, piece: .Ended { why, text } }) }
         }
         "fresh" => if parts.len() > 0 && parts[parts.len() - 1].piece != .Fresh { parts.push(Part { at, piece: .Fresh }) }
         _ => {}
@@ -99,18 +108,19 @@ priv const NOTHING_FOUND: str = "Nothing stands out."
 
 priv fn is_no_find(text: str) -> bool { text.trim() == NO_FIND || text.trim() == "$NO_FIND." }
 
-/// The name of the price watch that the part at this place is about, if it is about one.
-priv fn watch_over(parts: Vec<Part>, place: u64) -> Option<str> {
-    let at = place
+/// The name of the price watch whose words come next, or empty. A message of the person can stand
+/// between, for it waits until the watch is done.
+priv fn watch_now(parts: Vec<Part>) -> str {
+    let at = parts.len()
     while at > 0 {
         at -= 1
         match parts[at].piece {
-            .Watch { name, .. } => return .Some(name.clone())
-            .Person { .. } | .Fresh => return .None
+            .Watch { name, .. } => return if parts[at].over { "" } else { name.clone() }
+            .Fresh => return ""
             _ => {}
         }
     }
-    .None
+    ""
 }
 
 /// A longer first line of a find is no head.
@@ -362,7 +372,8 @@ priv fn last_said(parts: Vec<Part>) -> Option<(u64, str, Speaker)> {
         }
         if text.trim() == "" { continue }
         // In the list nobody sees the line over it that says which watch it is.
-        if by == .Bot && watch_over(parts, at) is .Some(watch) {
+        let watch = parts[at].watch.clone()
+        if by == .Bot && watch != "" {
             if text == NOTHING_FOUND { continue }
             return .Some((at, "$watch: ${bare(first_line(text))}", by))
         }

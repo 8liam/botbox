@@ -117,7 +117,7 @@ test "a limit is an amount" {
 }
 
 test "a changed routine keeps what it knows, unless its page is one of another shop" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.Clock.Live, std.sys.MemFs } {
         add_routine("/bot", "lamps", a_wish("https://shop.example/lamps", "", ""))?
         let looked = load_routine("/bot", "lamps")?
         looked.next = 77
@@ -141,5 +141,20 @@ test "a changed routine keeps what it knows, unless its page is one of another s
         add_routine("/bot", "chairs", a_wish("https://shop.example/chairs", "", ""))?
         let taken: Result<(), Problem> = try change_routine("/bot", "chairs", "desk-lamps", a_wish("https://shop.example/chairs", "", ""))
         assert taken.is_err() && routine_names("/bot").len() == 2
+        // A shorter rest does not wait for the end of the long one, and a look that is cut off by
+        // another name is no failure.
+        let far = load_routine("/bot", "chairs")?
+        far.next = seconds_now() + 80_000
+        keep_routine("/bot", "chairs", far)?
+        change_routine("/bot", "chairs", "chairs", WatchWish { minutes: "60", ..a_wish("https://shop.example/chairs", "", "") })?
+        let near = load_routine("/bot", "chairs")?
+        assert near.next > 0 && near.next <= seconds_now() + 3_600
+        near.began = seconds_now()
+        near.failures = 1
+        near.why = CUT_OFF
+        keep_routine("/bot", "chairs", near)?
+        change_routine("/bot", "chairs", "stools", a_wish("https://shop.example/chairs", "", ""))?
+        let begun = load_routine("/bot", "stools")?
+        assert begun.next == 0 && begun.failures == 0 && begun.why == "" && begun.began == 0
     }
 }

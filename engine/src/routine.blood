@@ -136,14 +136,22 @@ priv fn must_be_free(names: Vec<str>, name: str) fails { Problem } {
 
 /// Gives a routine another name, page, time or limit. What it knows of the prices stays, unless the page
 /// is one of another shop.
-pub fn change_routine(folder: str, name: str, other: str, wish: WatchWish) needs { std.sys.Fs } fails { Problem } {
+pub fn change_routine(folder: str, name: str, other: str, wish: WatchWish) needs { std.sys.Fs, std.sys.Clock } fails { Problem } {
     let before = load_routine(folder, name)?
     let wanted = routine_of(wish)?
     if other != name { must_be_free(routine_names(folder), other)? }
     let moved = wanted.address != before.address
     let next = if moved { wanted.clone() } else { Routine { rest: wanted.rest, limit: wanted.limit, words: wanted.words.clone(), ..before.clone() } }
-    // A look that still goes on writes into the file of the old name or page, and that is gone.
-    if other != name || moved { next.began = 0 }
+    // A shorter rest counts from now on.
+    next.next = std.num.min(next.next, seconds_now() + next.rest)
+    // A look that still goes on writes into the file of the old name or page, and that is gone. So it
+    // does not count as a failed one, and another one begins at once.
+    if before.began > 0 && (other != name || moved) {
+        next.began = 0
+        next.failures -= std.num.min(next.failures, 1)
+        next.why = ""
+        next.next = 0
+    }
     if moved || wanted.limit != before.limit || wanted.words != before.words {
         next.next = 0
         next.fits = 0

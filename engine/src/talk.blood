@@ -618,10 +618,14 @@ priv fn next_work(talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) ->
     }
 }
 
+/// In the end of a routine, so that nobody takes it for the end of an answer to the person.
+priv const OF_ROUTINE: (str, str) = ("of", "routine")
+
 /// The turn of a room is over when its name stands in such a line.
 priv fn record_end(bot: Bot, work: Work, end: Ending) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let fields: Vec<(str, str)> = [("why", end.why.clone()), ("text", end.text.clone()), ("worth", dollars(end.worth))]
     if work.room.id != "" { fields.push(("id", work.room.turn.clone())) }
+    if work.routine != "" { fields.push(OF_ROUTINE.clone()) }
     record(folder_of(bot, work), "end", fields)?
 }
 
@@ -635,7 +639,7 @@ priv fn write_news(bot: Bot, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs,
         let kept: Result<(), std.sys.IoError> = try {
             record(bot.folder, "routine", news.heading)?
             record(bot.folder, "bot", [("text", news.text.clone())])?
-            record(bot.folder, "end", [("why", "done")])?
+            record(bot.folder, "end", [("why", "done"), OF_ROUTINE.clone()])?
         }
         if kept is .Err(_) { std.sys.Stdio.eprintln("botbox: the talk cannot be written down") }
     }

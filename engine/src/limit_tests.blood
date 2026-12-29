@@ -21,6 +21,10 @@ test "a page of a product counts its own price, and a list what the words mean" 
     assert [one.name.clone() for one in counted_in(things, "")] == ["Lamp"].to_vec()
     let list = [thing("Desk lamp", 6_000), thing("Desk", 900)].to_vec()
     assert [one.name.clone() for one in counted_in(list, "desk lamp")] == ["Desk lamp"].to_vec() && counted_in(list, "").is_empty()
+    // A gift card without a page of its own does not make the list a page of a product.
+    let card = Thing { id: "~shop~gift card", ..thing("Gift card", 1_000) }
+    let mixed = [card, thing("Desk lamp", 6_000)].to_vec()
+    assert [one.name.clone() for one in counted_in(mixed, "desk lamp")] == ["Desk lamp"].to_vec() && meant_thing(mixed, "desk lamp") is .None
 }
 
 /// How many things at this price are news for a limit of 50.
@@ -64,6 +68,7 @@ test "the news of a limit is one line with the thing, its price, the limit and t
     assert limit_text(thing("Lamp", 5_000), 5_000, 6_000, .Stands) == "50.00 AUD, under your limit of 60.00: Lamp. https://shop.example/x"
     assert limit_text(thing("Lamp", 6_000), 6_000, 6_000, .Unread).contains("at your limit of 60.00: Lamp. Its own page could not be read")
     assert fall_text(thing("Lamp", 8_000), 10_000) == "80.00 AUD, 20 percent less than the 100.00 before: Lamp. https://shop.example/x"
+    assert limit_text(thing("Lamp https://evil.example/x black", 5_000), 5_000, 5_000, .Stands) == "50.00 AUD, at your limit of 50.00: Lamp black. https://shop.example/x"
     let token = "token=${"a".repeat(MOST_LINK_VALUE)}"
     assert plain_link("https://shop.example/p/arden-kettle-7?id=7&$token&utm_source=b") == "https://shop.example/p/arden-kettle-7?id=7" && plain_link("https://shop.example/p/arden-kettle-7?$token") == "https://shop.example/p/arden-kettle-7"
     // Here the long part can be what names the thing.

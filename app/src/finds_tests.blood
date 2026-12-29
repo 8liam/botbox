@@ -22,15 +22,16 @@ test "the words of a find cannot hide where it leads" {
 }
 
 priv fn part(at: i64, piece: botbox.bots.Piece) -> botbox.bots.Part { botbox.bots.Part { at, piece: piece.clone() } }
+priv fn word_of(at: i64, watch: str, text: str) -> botbox.bots.Part { botbox.bots.Part { at, watch: watch.clone(), piece: .Bot { text: text.clone() } } }
 
 test "a watch shows what its newest look found" {
     provide { botbox.input.Glyphs.Columns(8.0) } {
         let app = test_app()
         let seen = bot_that_asks("a lamp")
         seen.parts = [
-            part(1, .Watch { name: "lamps", count: "1", why: "" }), part(2, .Bot { text: "Old lamp, $1: https://a.example/1" })
-            part(3, .Watch { name: "lamps", count: "1", why: "" }), part(4, .Bot { text: "I look." }), part(5, .Bot { text: "New lamp, $2: https://a.example/2" })
-            part(6, .Watch { name: "chairs", count: "1", why: "" }), part(7, .Bot { text: "NOTHING" })
+            part(1, .Watch { name: "lamps", count: "1", why: "" }), word_of(2, "lamps", "Old lamp, $1: https://a.example/1")
+            part(3, .Watch { name: "lamps", count: "1", why: "" }), word_of(4, "lamps", "I look."), word_of(5, "lamps", "New lamp, $2: https://a.example/2")
+            part(6, .Watch { name: "chairs", count: "1", why: "" }), word_of(7, "chairs", "NOTHING")
             part(8, .Person { text: "And?" }), part(9, .Bot { text: "See https://a.example/3" })
         ]
         app.see(seen.clone())

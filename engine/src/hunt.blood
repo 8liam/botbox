@@ -236,10 +236,11 @@ priv const NEWS_FALL: str = "fall"
 
 /// Tells of prices at the limit, or of a fall: in the file of the routine first, so that a crash loses
 /// nothing, then with a notice and in the talk.
-priv fn tell_prices(folder: str, name: str, address: str, why: str, told: Vec<(Thing, u64)>, lines: Vec<str>, limit: u64, mut book: Book, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Problem } {
+priv fn tell_prices(folder: str, name: str, address: str, why: str, told: Vec<Thing>, lines: Vec<str>, limit: u64, mut book: Book, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, std.sys.Stdio } fails { Problem } {
     let text = std.text.join(lines, "\n\n")
     keep_findings(folder, name, text)?
-    for (thing, cents) in told { mark_told(mut book, thing.id, cents, limit) }
+    // The price of the list, for that is what the next look compares. The own page can ask more.
+    for thing in told { mark_told(mut book, thing.id, thing.cents, limit) }
     save_book(folder, name, book)?
     notify(if why == NEWS_LIMIT { "The price watch $name found a price at your limit" } else { "The price watch $name saw a price fall" })
     show_news(name, address, told.len(), why, text, errand)
@@ -249,21 +250,26 @@ priv fn tell_prices(folder: str, name: str, address: str, why: str, told: Vec<(T
 priv fn tell_limit(bot: Bot, name: str, routine: Routine, haul: Haul, counted: Vec<Thing>, mut book: Book, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs, std.sys.Process, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Problem } {
     let due = news_under(counted, book, routine.limit)
     if due.is_empty() { return }
-    let looked = due[0..std.num.min(due.len(), MOST_ODD)].to_vec()
-    let seconds = look_twice(bot, haul, looked)?
-    let told: Vec<(Thing, u64)> = []
+    let told: Vec<Thing> = []
     let lines: Vec<str> = []
-    for at in 0..looked.len() {
-        let thing = with_link(looked[at], routine.address)
-        if price_within(thing, seconds[at], routine.limit) is .Some(cents) {
-            told.push((thing.clone(), cents))
-            lines.push(limit_text(thing, cents, routine.limit, seconds[at]))
-        } else if seconds[at] is .Other(_) {
-            // Its page asks more. That is looked at again when the price in the list falls further.
-            mark_told(mut book, thing.id, thing.cents, routine.limit)
+    let from: u64 = 0
+    // Cheap ones that turn out to be sold out must not hide the others for good.
+    while told.is_empty() && from < std.num.min(due.len(), MOST_AT_LIMIT) {
+        let looked = due[from..std.num.min(due.len(), from + MOST_ODD)].to_vec()
+        from += looked.len()
+        let seconds = look_twice(bot, haul, looked)?
+        for at in 0..looked.len() {
+            let thing = with_link(looked[at], routine.address)
+            if price_within(thing, seconds[at], routine.limit) is .Some(cents) {
+                told.push(thing.clone())
+                lines.push(limit_text(thing, cents, routine.limit, seconds[at]))
+            } else if seconds[at] is .Other(_) {
+                // Its page asks more. That is looked at again when the price in the list falls further.
+                mark_told(mut book, thing.id, thing.cents, routine.limit)
+            }
         }
     }
-    try { note(bot.folder, "routine $name saw ${due.len()} at the limit, ${told.len()} of ${looked.len()} still stand")? } catch { error => fail problem_of("the log", error) }
+    try { note(bot.folder, "routine $name saw ${due.len()} at the limit, ${told.len()} of $from still stand")? } catch { error => fail problem_of("the log", error) }
     if !told.is_empty() { tell_prices(bot.folder, name, routine.address, NEWS_LIMIT, told, lines, routine.limit, mut book, errand)? }
 }
 
@@ -272,7 +278,7 @@ priv fn tell_fall(bot: Bot, name: str, routine: Routine, haul: Haul, own: Thing,
     let seconds = look_twice(bot, haul, [own.clone()])?
     if seconds[0] != .Stands { return }
     let thing = with_link(own, routine.address)
-    tell_prices(bot.folder, name, routine.address, NEWS_FALL, [(thing.clone(), thing.cents)], [fall_text(thing, usual)], 0, mut book, errand)?
+    tell_prices(bot.folder, name, routine.address, NEWS_FALL, [thing.clone()], [fall_text(thing, usual)], 0, mut book, errand)?
 }
 
 /// A thing without an address is on the page of the routine.
@@ -355,7 +361,7 @@ priv fn hunt(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<Erran
     // A limit is what the person wants to hear about, so a thing that is under it has no other news.
     let within: Vec<Thing> = if routine.limit == 0 { [] } else { counted.filter({ thing => !thing.sold_out && thing.cents <= routine.limit }) }
     let odd = news_in(all_odd, book).filter({ one => !within.any({ thing => thing.id == one.thing.id }) })
-    let own = own_thing(haul.things)
+    let own = meant_thing(haul.things, routine.words)
     try { note(bot.folder, "routine $name read ${haul.things.len()} prices on ${haul.pages} pages in ${(std.sys.Clock.now() - began) / SECOND_NS} s, ${odd.len()} odd${if haul.refused { ", and the shop refused" } else { "" }}")? } catch { error => fail problem_of("the log", error) }
     mark_waiting(mut book, odd)
     // While its agent rests, only what is as good as sure is followed up.
@@ -386,7 +392,7 @@ priv fn hunt(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<Erran
     after.known = book.pasts.len()
     let there = counted.filter({ thing => !thing.sold_out })
     after.currency = currency_of(if there.is_empty() { haul.things } else { there })
-    after.own = own_price(haul.things)
+    after.own = if own is .Some(one) { one.cents } else { 0 }
     after.fits = there.len()
     after.least = 0
     for thing in there { after.least = if after.least == 0 { thing.cents } else { std.num.min(after.least, thing.cents) } }
@@ -423,10 +429,14 @@ priv fn do_errand(bot: Bot, name: str, routine: Routine, errand: std.sync.Mutex<
         drop_book(bot.folder, name)
         return
     }
-    if now.address != routine.address { return }
+    if now.address != routine.address {
+        // The look has written down the prices of the page before.
+        if plain_host(now.address) != plain_host(routine.address) { drop_book(bot.folder, name) }
+        return
+    }
     // The end of botbox is no failure of the page.
     if std.tasks.scope_cancelled() {
-        keep_routine(bot.folder, name, routine)?
+        keep_routine(bot.folder, name, Routine { next: if now.next == 0 { 0 } else { routine.next }, rest: now.rest, limit: now.limit, words: now.words.clone(), ..routine.clone() })?
         return
     }
     let asked = now.next == 0

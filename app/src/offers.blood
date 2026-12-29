@@ -85,11 +85,20 @@ priv fn is_money(letter: std.text.Char) -> bool {
 /// What a person types as an amount, as the engine takes it: "$$1,299.50" is 1299.50. Empty without one,
 /// and None when it is no amount.
 fn limit_in(text: str) -> Option<str> {
-    let digits = ""
-    for letter in text.chars() {
-        if letter >= '0' && letter <= '9' || letter == '.' || letter == ',' { digits.push_char(letter) } else if letter != ' ' && !std.text.is_alphabetic(letter) && !is_money(letter) { return .None }
+    // Apart where letters and digits meet, so that A$$180 and 180AUD are two words each, and 2k too.
+    let spaced = ""
+    let was_letter = false
+    for letter in text.lower().chars() {
+        let is_letter = std.text.is_alphabetic(letter)
+        if is_letter != was_letter || is_money(letter) { spaced.push(" ") }
+        if !is_money(letter) { spaced.push_char(letter) }
+        was_letter = is_letter
     }
-    if digits == "" { return if text.trim() == "" { .Some("") } else { .None } }
+    let words = [word.clone() for word in spaced.split(" ") if word != "" && !MONEY_WORDS.any({ one => one == word })]
+    if words.is_empty() { return if text.trim() == "" { .Some("") } else { .None } }
+    if words.len() > 1 { return .None }
+    for letter in words[0].chars() { if !(letter >= '0' && letter <= '9' || letter == '.' || letter == ',') { return .None } }
+    let digits = words[0].clone()
     let groups = digits.split(",")
     // A comma before two digits at the end is a point in many countries. All others part thousands.
     let plain = if !digits.contains(".") && groups.len() == 2 && groups[1].len() <= MOST_DECIMALS { digits.replace(",", ".") } else { digits.replace(",", "") }
