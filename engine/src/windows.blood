@@ -28,6 +28,8 @@ pub struct Window {
     pub used: u64 = 0
     /// A price watch uses it, and not the talk.
     pub watch: bool = false
+    /// The app that lies over the browser, or nothing.
+    pub shows: str = ""
     /// Names the viewer that has control, or is empty.
     holder: str
     renewed: u64
@@ -75,6 +77,14 @@ pub fn mark_watch(windows: std.sync.Mutex<Vec<Window>>, name: str) {
         for at in 0..all.len() { if all[at].name == name { all[at].watch = true } }
     }
 }
+
+/// Says which app lies over the browser, or that none does.
+pub fn set_shown(windows: std.sync.Mutex<Vec<Window>>, name: str, app: str) {
+    std.sync.Mutex.with(windows) { mut all => for at in 0..all.len() { if all[at].name == name { all[at].shows = app.clone() } } }
+}
+
+/// Whether any person has control now.
+pub fn is_person_there(windows: std.sync.Mutex<Vec<Window>>, name: str, now: u64) -> bool { std.sync.Mutex.with(windows) { mut all => all.any({ window => window.name == name && window.is_held(now) }) } }
 
 pub fn close_window(windows: std.sync.Mutex<Vec<Window>>, name: str) {
     std.sync.Mutex.with(windows) { mut all =>

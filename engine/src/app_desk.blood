@@ -1,0 +1,325 @@
+// The steps of an agent in apps: it finds and installs one, reads its window and uses it. The apps run
+// in the machine on the screen of the bot's browser, so a person sees them and takes over there.
+namespace botbox
+
+pub const APP_OPEN_TOOL: str = "app_open"
+pub const APP_READ_TOOL: str = "app_read"
+pub const APP_ACT_TOOL: str = "app_act"
+priv const APP_ACTIONS: [str; 8] = ["click", "double", "right", "type", "key", "choose", "close", "ask_person"]
+/// These need a target.
+priv const AIMED_ACTIONS: [str; 4] = ["click", "double", "right", "choose"]
+/// Where packages and apps come from.
+priv const PACKAGE_SITES: [str; 2] = ["archive.ubuntu.com", "security.ubuntu.com"]
+priv const FLATHUB_SITES: [str; 2] = ["flathub.org", "dl.flathub.org"]
+priv const FROM_UBUNTU: str = "ubuntu"
+priv const FROM_FLATHUB: str = "flathub"
+
+pub fn is_app_tool(tool: str) -> bool { tool == APP_OPEN_TOOL || tool == APP_READ_TOOL || tool == APP_ACT_TOOL }
+
+/// What the agent hears after a step in an app.
+priv struct Told {
+    text: str
+    wrong: bool
+}
+
+priv fn told(text: str) -> Told { Told { text: text.clone(), wrong: false } }
+
+priv fn told_wrong(text: str) -> Told { Told { text: text.clone(), wrong: true } }
+
+/// One line in the machine that puts out one line of JSON. None when it does not.
+priv fn ask_apps(bot: Bot, line: str, bytes: [u8], limit_ns: u64) -> Option<std.json.Value> needs { std.sys.Process } {
+    let output: Result<std.sys.Output, Problem> = try tell_guest(bot, line, bytes, limit_ns)
+    let .Ok(said) = output else { return .None }
+    try std.json.Value.parse(said.stdout.trim())
+}
+
+/// Puts the program for the apps into the machine, once for each browser.
+priv fn place_apps(bot: Bot, mut view: AppView) -> bool needs { std.sys.Process } {
+    if view.placed { return true }
+    let put: Result<std.sys.Output, Problem> = try tell_guest(bot, "sudo -n sh -c 'umask 022; cat >$GUEST_APPS.new && mv -f $GUEST_APPS.new $GUEST_APPS'", APPS_PROGRAM, QUICK_LIMIT_NS)
+    view.placed = if put is .Ok(output) { output.status == .Code(0) } else { false }
+    view.placed
+}
+
+/// Asks the program that watches the windows on this screen. It starts with the first question.
+priv fn ask_desktop(bot: Bot, window: str, question: str) -> Option<std.json.Value> needs { std.sys.Process } { ask_apps(bot, apps_line(window), "$question\n", APP_STEP_NS) }
+
+priv const NO_ANSWER_TEXT: str = "The window did not answer. Read it again with app_read, or open the app again with app_open."
+
+/// Why a step was not done.
+priv fn refusal_of(answer: std.json.Value) -> str {
+    match text_at(answer, "why") {
+        "gone" => "Nothing was done: this part is not in the window any more. Read it again with app_read."
+        "window" => "Nothing was done: another window is in front now. Read it with app_read."
+        "choice" => {
+            let there: Vec<str> = []
+            for one in texts_at(answer, "choices") { there.push(app_words(one, MOST_APP_NAME)) }
+            "This choice is not there.${if there.is_empty() { "" } else { " These are: ${std.text.join(there, ", ")}." }}"
+        }
+        "press" => "Nothing was done: this part cannot be pressed. Try another one, or a key."
+        _ => NO_ANSWER_TEXT.clone()
+    }
+}
+
+/// The sites of these that the person has not opened, or nothing.
+priv fn closed_sites(folder: str, hosts: [str]) -> str needs { std.sys.Fs } {
+    let closed: Vec<str> = []
+    for host in hosts { if !is_open_site(folder, host) { closed.push(host.clone()) } }
+    if closed.is_empty() { "" } else { "Nothing was installed. It comes from ${std.text.join(closed, " and ")}, which the person has not opened for you. Say so in your answer, and that these are the sites to open." }
+}
+
+/// An app that the machine or a list of apps knows.
+priv struct Known {
+    /// The app when it is installed, or its name at Flathub.
+    id: str
+    package: str
+    name: str
+    about: str
+    rank: u64
+    arm: bool
+}
+
+priv fn known_at(answer: std.json.Value, key: str) -> Vec<Known> {
+    let list: Vec<Known> = []
+    if answer.get_view(key) is .Some(found) {
+        for at in 0..found.len() { if found.at_view(at) is .Some(one) { list.push(Known { id: text_at(one, "id"), package: text_at(one, "package"), name: text_at(one, "name"), about: text_at(one, "about"), rank: number_at(one, "rank"), arm: flag_at(one, "arm") }) } }
+    }
+    list
+}
+
+/// What to do about a name.
+priv enum Plan {
+    Start { id: str, name: str }
+    /// `kind` is package, deb or flathub.
+    Install { kind: str, what: str, name: str }
+    Say { text: str }
+}
+
+priv fn near_words(list: Vec<Known>, note: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for one in list { if words.len() < 4 { words.push("${app_words(one.name, MOST_APP_NAME)}$note${if one.about == "" { "" } else { ", ${app_words(one.about, MOST_APP_NAME)}" }}") } }
+    words
+}
+
+/// Chooses among what the machine found. An app that is only near is named and not taken.
+priv fn plan_of(answer: std.json.Value, name: str, from: str) -> Plan {
+    let installed = known_at(answer, "installed")
+    let packages = known_at(answer, "packages")
+    let flathub = known_at(answer, "flathub")
+    if !installed.is_empty() && installed[0].rank < 2 { return .Start { id: installed[0].id.clone(), name: installed[0].name.clone() } }
+    // The very name in one place goes before a name with these words in another.
+    for rank in 0..2 {
+        if !packages.is_empty() && packages[0].rank == rank && from != FROM_FLATHUB { return .Install { kind: "package", what: packages[0].package.clone(), name: packages[0].name.clone() } }
+        for one in flathub {
+            if one.rank != rank { continue }
+            if one.arm { return .Install { kind: "flathub", what: one.id.clone(), name: one.name.clone() } }
+            if rank == 0 { return .Say { text: "${app_words(one.name, MOST_APP_NAME)} does not exist for this machine: Flathub has it for other processors only, and this is Linux on arm64. Its site may offer it in the browser, or take another app." } }
+        }
+    }
+    // One installed app that is near is what was meant.
+    if installed.len() == 1 && packages.is_empty() && flathub.is_empty() { return .Start { id: installed[0].id.clone(), name: installed[0].name.clone() } }
+    let near: Vec<str> = []
+    for words in [near_words(installed, " (installed)"), near_words(packages, ""), near_words(flathub, " (Flathub)")] { for one in words { near.push(one.clone()) } }
+    let looked = if flag_at(answer, "asked") || from == FROM_UBUNTU { "" } else { " Flathub was not asked, for flathub.org is not open for you or did not answer." }
+    .Say { text: "There is no app \"${app_words(name, MOST_APP_NAME)}\" for this machine, which is Ubuntu on arm64.${if near.is_empty() { "" } else { " Near it: ${std.text.join(near, "; ")}. Call app_open with one of these names, and with from \"ubuntu\" for a package." }}$looked" }
+}
+
+/// Why an app was not installed.
+priv fn install_refusal(answer: std.json.Value, name: str, folder: str) -> str needs { std.sys.Fs } {
+    let said = app_words(text_at(answer, "said"), MOST_APP_TEXT)
+    match text_at(answer, "why") {
+        "disk" => "$name was not installed: it needs ${number_at(answer, "need")} MB on the disk with what has to stay free, and ${number_at(answer, "free")} MB are free."
+        "arch" => "$name was not installed: this one is for ${if said == "" { "another processor" } else { said }}, and the machine is Linux on arm64."
+        "missing" => "$name was not installed: Ubuntu has no package for it here."
+        "download" => "$name was not installed: the download failed. $said ${closed_sites(folder, FLATHUB_SITES)}".trim().clone()
+        _ => "$name was not installed: $said"
+    }
+}
+
+/// Installs an app while the person may use the browser. Answers with the app to start, or with what
+/// the agent hears instead.
+priv fn install_app(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, kind: str, what: str, name: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>) -> Result<str, str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let host = host_of(what)
+    let closed = if kind == "deb" { closed_sites(bot.folder, [host, PACKAGE_SITES[0], PACKAGE_SITES[1]]) } else if kind == "flathub" { closed_sites(bot.folder, FLATHUB_SITES) } else { closed_sites(bot.folder, PACKAGE_SITES) }
+    if closed != "" { return .Err(closed) }
+    note(bot.folder, "app $kind ${app_words(what, MOST_APP_TEXT)}")?
+    let line = "${proxy_words()} python3 -I $GUEST_APPS install $kind ${std.os.shell_quote(what)} $APP_DISK_MB"
+    end_step(windows, sitting.window)
+    let started = std.sys.Clock.now()
+    let shown: u64 = 0
+    let done: Option<std.json.Value> = .None
+    while done is .None && !sitting.cancelled.contains(key_of(request)) && std.sys.Clock.now() - started < INSTALL_LIMIT_NS {
+        let .Some(answer) = ask_apps(bot, line, "", QUICK_LIMIT_NS) else { break }
+        if !flag_at(answer, "busy") {
+            done = .Some(answer)
+            break
+        }
+        pause(client, mut child, mut sitting, INSTALL_LOOK_NS)?
+        if (std.sys.Clock.now() - started) / PROGRESS_NS > shown {
+            shown += 1
+            show_progress(client, request, shown)?
+        }
+    }
+    if !await_turn(client, mut child, mut sitting, key_of(request), windows)? { return .Err("") }
+    let .Some(answer) = done else { return .Err("$name is still being installed, and that goes on. Call app_open with the same words again later.") }
+    if !flag_at(answer, "ok") { return .Err(install_refusal(answer, name, bot.folder)) }
+    let apps = known_at(answer, "apps")
+    if kind == "flathub" { return .Ok(what.clone()) }
+    if apps.is_empty() { return .Err("$name is installed, and it brought no app with a window. Its commands work in the shell.") }
+    for one in apps { if one.name == name { return .Ok(one.id.clone()) } }
+    .Ok(apps[0].id.clone())
+}
+
+/// Finds an app by its name, installs it when it is not there, and opens it.
+priv fn open_app(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>) -> Told
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let name = text_at(arguments, "name").trim().clone()
+    let from = text_at(arguments, "from").trim().clone()
+    if name == "" { return told_wrong("Say the name of the app.") }
+    let plan: Plan = if from.starts_with("https://") { .Install { kind: "deb", what: from.clone(), name: name.clone() } } else {
+        if from != "" && from != FROM_UBUNTU && from != FROM_FLATHUB { return told_wrong("from is \"ubuntu\", \"flathub\", or the address of a .deb file that begins with https://.") }
+        let .Some(answer) = ask_apps(bot, "${proxy_words()} python3 -I $GUEST_APPS find ${std.os.shell_quote(name)} ${std.os.shell_quote(from)}", "", QUICK_LIMIT_NS) else { return told_wrong("The machine did not answer. Try once more.") }
+        let free = number_at(answer, "memory")
+        if free < APP_MEMORY_MB { return told_wrong("Nothing was opened: only $free MB of memory are free. Close an app with app_act close, or tabs of the browser.") }
+        plan_of(answer, name, from)
+    }
+    let id = ""
+    let new = ""
+    match plan {
+        .Say { text } => return told_wrong(text)
+        .Start { id: known, .. } => id = known.clone()
+        .Install { kind, what, name: called } => match install_app(client, mut child, mut sitting, request, kind, what, app_words(called, MOST_APP_NAME), bot, windows)? {
+            .Err(why) => return told_wrong(why)
+            .Ok(known) => {
+                id = known.clone()
+                new = "${app_words(called, MOST_APP_NAME)} is installed.\n"
+            }
+        }
+    }
+    let .Some(answer) = ask_desktop(bot, sitting.window, "{\"op\":\"start\",\"id\":${quote(id)},\"file\":${quote(text_at(arguments, "file"))}}") else { return told_wrong("$new$NO_ANSWER_TEXT") }
+    if !flag_at(answer, "ok") { return told_wrong("$new${if text_at(answer, "why") == "ended" { "The app ended at once. Start it in the shell to read why." } else { "The app opened no window. app_read shows which windows are open." }}") }
+    take_window(mut sitting.apps, answer)
+    told("$new${window_text(mut sitting.apps, 0, "")}")
+}
+
+priv fn read_app(mut sitting: Sitting, arguments: std.json.Value, bot: Bot) -> Told needs { std.sys.Process } {
+    let .Some(pane) = pane_of(sitting.apps, text_at(arguments, "window")) else { return told_wrong("There is no such window.${window_words(sitting.apps)}") }
+    let .Some(answer) = ask_desktop(bot, sitting.window, "{\"op\":\"read\",\"window\":$pane}") else { return told_wrong(NO_ANSWER_TEXT) }
+    if !flag_at(answer, "ok") { return told_wrong(refusal_of(answer)) }
+    take_window(mut sitting.apps, answer)
+    told(window_text(mut sitting.apps, number_at(arguments, "from"), text_at(arguments, "text")))
+}
+
+/// The part of the window that the target names. The text says why there is none.
+priv fn find_part(sitting: Sitting, target: str, fills: bool, bot: Bot) -> Result<u64, str> needs { std.sys.Process } {
+    let shown = app_words(target, MOST_APP_NAME)
+    match aim_at(sitting.apps, target, fills) {
+        .One { id } => .Ok(id)
+        .Several { text } => .Err("Nothing was done: \"$shown\" is there more than once. Take the ref: $text.")
+        .Place { name } => {
+            let .Some(answer) = ask_desktop(bot, sitting.window, "{\"op\":\"cell\",\"name\":${quote(name)}}") else { return .Err(NO_ANSWER_TEXT) }
+            if flag_at(answer, "ok") { .Ok(number_at(answer, "i")) } else { .Err("Nothing was done: there is no cell $name here.") }
+        }
+        .Menu => {
+            if fills { return .Err("Nothing was done: there is no field \"$shown\". Read the window with app_read and take a ref.") }
+            let .Some(answer) = ask_desktop(bot, sitting.window, "{\"op\":\"menus\"}") else { return .Err(NO_ANSWER_TEXT) }
+            if menu_item(answer, target) is .Some(id) { .Ok(id) } else { .Err("Nothing was done: \"$shown\" is not in this window. Read it with app_read, and take a ref or a way through the menus such as File > Save As.") }
+        }
+    }
+}
+
+/// What a step would send, as the window stands now.
+priv fn look_at_deed(bot: Bot, window: str, id: u64, deed: Deed) -> Option<Sending> needs { std.sys.Process } {
+    let .Some(answer) = ask_desktop(bot, window, "{\"op\":\"aim\",\"id\":$id,\"key\":${key_of_deed(deed) != ""}}") else { return .None }
+    app_sending(answer, deed, texts_at(answer, "path"))
+}
+
+/// Stops a step that pays, deletes for good, signs in or sends, until the person has said yes.
+priv fn hold_deed(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, id: u64, deed: Deed, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(sending) = look_at_deed(bot, sitting.window, id, deed) else { return .Some("Nothing was done: this part is not in the window any more, or what stands in the window is too long to show to a person. Read it again with app_read.") }
+    if !needs_person(sending) { return .None }
+    if await_yes(client, mut child, mut sitting, request, sending, bot, windows, asks)? is .Some(why) { return .Some(why) }
+    let again = look_at_deed(bot, sitting.window, id, deed)
+    if again is .Some(now) && sending_text(now) == sending_text(sending) && now.mark == sending.mark { return .None }
+    forget_ask(asks, hex(digest_of(sending_text(sending))))
+    .Some("Nothing was done: the window changed after the person had said yes. Read it again with app_read.")
+}
+
+/// Lets the person do a step that the agent cannot, such as one in a window without names, and waits
+/// until the person has given the screen back.
+priv fn hand_over(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Told
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let app = front_app(sitting.apps)
+    if !may_ask(asks, app, std.sys.Clock.now()) { return told_wrong("The person was asked about $app already, and is not asked again now. Go on without it and say so.") }
+    note(bot.folder, "person asked about the app $app")?
+    set_asked(windows, sitting.window, .Some(app.clone()))
+    end_step(windows, sitting.window)
+    notify("A person is needed for $app: $PROGRAM_NAME watch")
+    let started = std.sys.Clock.now()
+    let shown: u64 = 0
+    let taken = false
+    let done = false
+    while !done && is_asked(windows, sitting.window) && !sitting.cancelled.contains(key_of(request)) && std.sys.Clock.now() - started < PERSON_LIMIT_NS {
+        pause(client, mut child, mut sitting, INSTALL_LOOK_NS / 4)?
+        let held = is_person_there(windows, sitting.window, std.sys.Clock.now())
+        done = taken && !held
+        taken = taken || held
+        if (std.sys.Clock.now() - started) / PROGRESS_NS > shown {
+            shown += 1
+            show_progress(client, request, shown)?
+        }
+    }
+    let declined = !done && !is_asked(windows, sitting.window)
+    set_asked(windows, sitting.window, .None)
+    note(bot.folder, "person ${if done { "used" } else if declined { "declined" } else { "did not answer for" }} the app $app")?
+    if !await_turn(client, mut child, mut sitting, key_of(request), windows)? { return told("") }
+    if !done { return told_wrong("${if declined { "The person does not want to do this" } else { "Nobody came" }}. Do not ask again. Go on without it and say so.") }
+    let read = read_app(mut sitting, std.json.Value.Null, bot)
+    Told { text: "The person was here and is done.\n${read.text}", wrong: read.wrong }
+}
+
+/// Does one thing in the window in front.
+priv fn act_in_app(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Told
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let deed = Deed { action: text_at(arguments, "action"), text: text_at(arguments, "text") }
+    let target = text_at(arguments, "target").trim().clone()
+    if !is_named(deed.action, APP_ACTIONS) { return told_wrong("action is one of ${std.text.join(APP_ACTIONS.to_vec(), ", ")}.") }
+    if sitting.apps.front == 0 { return told_wrong("No app has a window open. app_open opens one.") }
+    if deed.action == "ask_person" { return hand_over(client, mut child, mut sitting, request, bot, windows, asks)? }
+    if is_named(deed.action, AIMED_ACTIONS) && target == "" { return told_wrong("Say in target what to ${deed.action}: a ref such as [a12], a name, or a way through the menus such as File > Save As.") }
+    if (deed.action == "key" || deed.action == "choose") && deed.text.trim() == "" { return told_wrong("Say in text ${if deed.action == "key" { "which key, such as Enter or Ctrl+S" } else { "what to choose" }}.") }
+    let id: u64 = 0
+    if target != "" && deed.action != "key" && deed.action != "close" {
+        match find_part(sitting, target, deed.action == "type", bot) {
+            .Ok(found) => id = found
+            .Err(why) => return told_wrong(why)
+        }
+    }
+    if deed.action != "right" && deed.action != "close" {
+        if hold_deed(client, mut child, mut sitting, request, id, deed, bot, windows, asks)? is .Some(why) { return told_wrong(why) }
+    }
+    let asked = "{\"op\":\"act\",\"do\":${quote(deed.action)},\"id\":$id,\"text\":${quote(deed.text)},\"front\":${sitting.apps.front},\"window\":${sitting.apps.front}}"
+    let .Some(answer) = ask_desktop(bot, sitting.window, asked) else { return told_wrong(NO_ANSWER_TEXT) }
+    if !flag_at(answer, "ok") { return told_wrong(refusal_of(answer)) }
+    told(step_text(mut sitting.apps, answer))
+}
+
+/// Does one step in an app, and answers what the agent hears.
+priv fn do_app_step(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> str
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let key = key_of(request)
+    if !place_apps(bot, mut sitting.apps) { return answer_text(key, "Apps do not work now: the machine takes no files. Its disk may be full.", true) }
+    let said = if tool == APP_OPEN_TOOL { open_app(client, mut child, mut sitting, request, arguments, bot, windows)? } else if tool == APP_READ_TOOL { read_app(mut sitting, arguments, bot) } else { act_in_app(client, mut child, mut sitting, request, arguments, bot, windows, asks)? }
+    set_shown(windows, sitting.window, if sitting.apps.on_top { front_app(sitting.apps) } else { "" })
+    answer_text(key, said.text, said.wrong)
+}
+
+/// Before a step of the browser: its window comes to the front again.
+priv fn show_browser(mut sitting: Sitting, bot: Bot, windows: std.sync.Mutex<Vec<Window>>) needs { std.sys.Process } {
+    if !sitting.apps.on_top { return }
+    sitting.apps.on_top = false
+    let _ = ask_desktop(bot, sitting.window, "{\"op\":\"browser\"}")
+    set_shown(windows, sitting.window, "")
+}

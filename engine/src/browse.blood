@@ -51,10 +51,11 @@ priv struct Sitting {
     searches: Vec<(str, str)>
     /// A price watch said hello, and its window is not marked yet.
     watch: bool
+    apps: AppView
 }
 
 priv fn new_sitting(window: str) -> Sitting {
-    Sitting { window: window.clone(), from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), client_seen: 0, child_seen: 0, waiting: [], listing: [], cancelled: [], questions: 0, view: new_view(), searches: [], watch: false }
+    Sitting { window: window.clone(), from_client: std.bytes.Bytes.new(), from_child: std.bytes.Bytes.new(), client_seen: 0, child_seen: 0, waiting: [], listing: [], cancelled: [], questions: 0, view: new_view(), searches: [], watch: false, apps: new_app_view() }
 }
 
 /// Takes the first whole line, or none. The part up to `seen` has no end of a line.
@@ -486,15 +487,10 @@ priv fn read_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     sending_of(value)
 }
 
-/// Stops a step that pays, deletes, signs in or sends, until a person has seen what goes out and said
-/// yes. Answers what the agent hears instead, or none when the step may go on. The agent's step has
-/// begun before, and is still on afterwards.
-priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, question: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
+/// Shows a step to the person and waits for the answer. Answers what the agent hears instead of the step,
+/// or none when the person said yes. The agent's step has begun before, and is still on afterwards.
+priv fn await_yes(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, sending: Sending, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
-    let .Some(sending) = read_sending(client, mut child, mut sitting, request, question)? else { return .Some("Nothing was done: the desk could not read what this step sends, or it is too long to show to a person. Take a new snapshot, and click the button itself instead of pressing a key.") }
-    let whole = if request.get_view("params") is .Some(params) { !is_named(text_at(params, "name"), MIXED_TOOLS) } else { true }
-    if !whole && (sending.goes_out() || needs_person(sending)) { return .Some("Nothing was done: a part of this step sends something, and that goes by itself. Do the rest first, then this one with browser_click or browser_select_option.") }
-    if !needs_person(sending) { return .None }
     let text = sending_text(sending)
     let id = hex(digest_of(text))
     if !may_ask(asks, id, std.sys.Clock.now()) { return .Some("Nothing was done: the person was asked about exactly this already, or about many things. Do not ask again. Say in your answer what you wanted to send and why.") }
@@ -518,12 +514,25 @@ priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting:
     note(bot.folder, "person ${if answer == .Some(true) { "allowed" } else if answer == .Some(false) { "refused" } else { "did not answer for" }} a step at ${sending.site}")?
     if !turn { return .Some("") }
     if answer != .Some(true) { return .Some("Nothing was done: ${if answer is .Some(_) { "the person said no" } else { "nobody answered" }}. Do not ask again. Say in your answer what you wanted to send and why.") }
+    .None
+}
+
+/// Stops a step that pays, deletes, signs in or sends, until a person has seen what goes out and said
+/// yes. Answers what the agent hears instead, or none when the step may go on. The agent's step has
+/// begun before, and is still on afterwards.
+priv fn hold_sending(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, question: str, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    let .Some(sending) = read_sending(client, mut child, mut sitting, request, question)? else { return .Some("Nothing was done: the desk could not read what this step sends, or it is too long to show to a person. Take a new snapshot, and click the button itself instead of pressing a key.") }
+    let whole = if request.get_view("params") is .Some(params) { !is_named(text_at(params, "name"), MIXED_TOOLS) } else { true }
+    if !whole && (sending.goes_out() || needs_person(sending)) { return .Some("Nothing was done: a part of this step sends something, and that goes by itself. Do the rest first, then this one with browser_click or browser_select_option.") }
+    if !needs_person(sending) { return .None }
+    if await_yes(client, mut child, mut sitting, request, sending, bot, windows, asks)? is .Some(why) { return .Some(why) }
     // Exactly what the person saw goes out, and what the page hides is as it was then. Or nothing.
     let again = read_sending(client, mut child, mut sitting, request, question)?
     if sitting.cancelled.contains(key_of(request)) { return .Some("") }
-    if again is .Some(now) && sending_text(now) == text && now.mark == sending.mark { return .None }
+    if again is .Some(now) && sending_text(now) == sending_text(sending) && now.mark == sending.mark { return .None }
     // The person said yes to another content, so the new one is a new question.
-    forget_ask(asks, id)
+    forget_ask(asks, hex(digest_of(sending_text(sending))))
     .Some("Nothing was done: the page changed after the person had said yes. Take a new snapshot.")
 }
 
@@ -566,6 +575,8 @@ priv fn ask_person(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: S
 priv fn do_step(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting: Sitting, request: std.json.Value, tool: str, arguments: std.json.Value, bot: Bot, windows: std.sync.Mutex<Vec<Window>>, asks: std.sync.Mutex<Vec<Ask>>) -> Option<str>
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
     let key = key_of(request)
+    if is_app_tool(tool) { return .Some(do_app_step(client, mut child, mut sitting, request, tool, arguments, bot, windows, asks)?) }
+    show_browser(mut sitting, bot, windows)
     if read_for_agent(client, mut child, mut sitting, tool, arguments, bot.folder)? is .Some(text) { return .Some(answer_text(key, text, false)) }
     let line = request.encode()
     let aimed = arguments.clone()
@@ -615,6 +626,7 @@ priv fn serve_request(client: std.os.Fd, mut child: std.sys.IoChild, mut sitting
         return
     }
     if tool == PERSON_TOOL {
+        show_browser(mut sitting, bot, windows)
         let said = ask_person(client, mut child, mut sitting, request, bot, windows, asks)?
         if !sitting.cancelled.contains(key) { say_to_client(client, answer_text(key, said, false))? }
         return

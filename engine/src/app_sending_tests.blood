@@ -1,0 +1,76 @@
+namespace botbox
+
+/// What the machine says about a window when the step is about the part `on`.
+priv fn window_with(on: str, more: str) -> std.json.Value fails { Problem } { read("{\"ok\":true,\"front\":8,\"title\":\"Compose\",\"app\":\"Mail\",\"on\":$on$more}")? }
+
+priv fn part_on(role: str, name: str) -> str { "{\"i\":1,\"r\":${quote(role)},\"n\":${quote(name)},\"s\":\"\",\"names\":[${quote(name)}]}" }
+
+priv fn waits(answer: std.json.Value, action: str, text: str) -> bool {
+    let sending = app_sending(answer, Deed { action: action.clone(), text: text.clone() }, [])
+    if sending is .Some(found) { needs_person(found) } else { true }
+}
+
+test "a button or a menu item that sends, pays, signs in or deletes for good waits for the person" {
+    for name in ["Send", "Send now", "Place order", "Sign in", "Delete account", "Publish\u{2026}", "Jetzt kaufen", "Delete", "Permanently delete"] { assert waits(window_with(part_on("button", name), "")?, "click", "") }
+    assert waits(window_with(part_on("menu item", "Send Later..."), "")?, "click", "")
+    assert waits(window_with(part_on("combo box", "More"), "")?, "choose", "Delete account")
+}
+
+test "work in an open file never waits" {
+    for name in ["Bold", "Save As...", "OK", "Open", "Delete Rows", "Delete Contents...", "Delete Layer", "Undo", "Print..."] { assert !waits(window_with(part_on("menu item", name), "")?, "click", "") }
+    assert !waits(window_with(part_on("table cell", "B2"), ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "type", "3.5\n")
+    assert !waits(window_with(part_on("text", ""), "")?, "type", "Delete all of it")
+    assert !waits(window_with(part_on("text", ""), "")?, "key", "Ctrl+S")
+}
+
+test "a question of the app counts with its words" {
+    let question = ",\"said\":[\"Do you want to permanently delete the 3 files?\"]"
+    assert waits(window_with(part_on("button", "OK"), question)?, "click", "")
+    assert waits(window_with(part_on("button", "Yes"), question)?, "click", "")
+    assert !waits(window_with(part_on("button", "Cancel"), question)?, "click", "")
+    assert !waits(window_with(part_on("button", "Yes"), ",\"said\":[\"Save the changes?\"]")?, "click", "")
+}
+
+test "Enter counts as the button that it presses" {
+    let field = part_on("entry", "Message")
+    assert waits(window_with(field, ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "key", "Enter")
+    assert waits(window_with(field, ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "type", "Hello\n")
+    assert !waits(window_with(field, ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, "type", "Hello")
+    assert waits(window_with(field, ",\"buttons\":[[\"Delete\",\"d\",\"\"]]")?, "key", "Return")
+    assert !waits(window_with(field, ",\"buttons\":[[\"Delete\",\"\",\"\"]]")?, "key", "Enter")
+    assert waits(window_with(part_on("button", "Post"), "")?, "key", "Space")
+}
+
+test "a key that belongs to a button counts as the button" {
+    let buttons = ",\"buttons\":[[\"Send\",\"\",\"s;;<Alt>s\"],[\"Bold\",\"\",\"<Control>b\"]]"
+    assert waits(window_with(part_on("text", ""), buttons)?, "key", "Alt+S")
+    assert !waits(window_with(part_on("text", ""), buttons)?, "key", "Ctrl+B")
+}
+
+test "a file is deleted past the bin only with a yes, and a text freely" {
+    assert waits(window_with(part_on("list item", "a.txt"), "")?, "key", "Shift+Delete")
+    assert !waits(window_with(part_on("text", ""), "")?, "key", "Shift+Delete")
+    assert !waits(window_with(part_on("list item", "a.txt"), "")?, "key", "Delete")
+}
+
+test "a password in the window goes out with a button, and never stands in the question" {
+    let fields = ",\"fields\":[[\"Password\",\"8\",\"password text\"],[\"Name\",\"arden\",\"entry\"]]"
+    assert waits(window_with(part_on("button", "Next"), fields)?, "click", "")
+    assert !waits(window_with(part_on("button", "Cancel"), fields)?, "click", "")
+    let .Some(sending) = app_sending(window_with(part_on("button", "Next"), fields)?, Deed { action: "click", text: "" }, []) else { fail Problem { text: "no sending" } }
+    assert sending.fields == [("Password", "a password of 8 characters"), ("Name", "arden")]
+}
+
+test "the person sees the way through the menus and what is typed" {
+    let .Some(sending) = app_sending(window_with(part_on("menu item", "Send"), "")?, Deed { action: "click", text: "" }, ["Message"]) else { fail Problem { text: "no sending" } }
+    assert sending.act == "Message > Send"
+    assert sending.site == "Mail"
+    let .Some(typed) = app_sending(window_with(part_on("entry", "Message"), ",\"buttons\":[[\"Send\",\"\",\"\"]]")?, Deed { action: "type", text: "Hello\n" }, []) else { fail Problem { text: "no sending" } }
+    assert typed.fields == [("typed now", "Hello\n")]
+}
+
+test "what is too long for a person, or cannot be read, does not go" {
+    let long = "x".repeat(MAX_SENDING_BYTES)
+    assert app_sending(window_with(part_on("entry", "a"), "")?, Deed { action: "type", text: long }, []) is .None
+    assert app_sending(read("{\"ok\":false}")?, Deed { action: "click", text: "" }, []) is .None
+}

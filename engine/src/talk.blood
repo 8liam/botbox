@@ -89,6 +89,9 @@ pub fn system_text(job: str, room: Room) -> str {
       search with https://www.bing.com/search?q= and, for the prices of many shops side by side, with
       https://www.bing.com/shop?q= and the item.
     - No loops that fetch dozens of pages.
+    - Your machine can also run desktop apps, such as an office or a drawing program. app_open finds,
+      installs and opens one, app_act works in it. Use one when the work needs it or the person names
+      it. For web pages use the browser tools, and for plain text and sums the shell.
     - A page that checks the browser is waited for before you see it. When an answer ends with a state
       of the site, do what it says. Never solve or trick a check.
     - A shop that refuses still lists its prices elsewhere, for example in a shopping search. Say where
