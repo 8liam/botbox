@@ -66,7 +66,7 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
         "bot" => if text.trim() != "" { parts.push(Part { at, by, name, piece: .Bot { text: if is_no_find(parts, text) { NOTHING_FOUND } else { text } } }) }
         "routine" => parts.push(Part { at, piece: .Watch { name: text_at(value, "name"), count: text_at(value, "count") } })
         "step" => if is_offer(text_at(value, "tool")) {
-            if offer_in(text_at(value, "tool"), text_at(value, "about")) is .Some(offer) { parts.push(Part { at, piece: .Offers { id: text_at(value, "id"), offer: offer.clone() } }) }
+            if offer_in(text_at(value, "tool"), text_at(value, "about"), text_at(value, "id")) is .Some(offer) { parts.push(Part { at, piece: .Offers { id: text_at(value, "id"), offer: offer.clone() } }) }
         } else {
             let deed = Deed { id: text_at(value, "id"), tool: text_at(value, "tool"), about: about_deed(text_at(value, "tool"), text_at(value, "about")), answer: .None, wrong: false }
             if parts.len() > 0 && parts[parts.len() - 1].piece is .Deeds(before) {
