@@ -6,13 +6,15 @@ priv fn shown(text: str) -> str {
 }
 
 test "text, colours and cursor moves reach the terminal" {
-    for text in ["plain é ü ✓ \t\r\n", "\u{1b}[1;31mred\u{1b}[0m", "\u{1b}[2J\u{1b}[10;5H\u{1b}[?1049h\u{1b}[?25l", "\u{1b}7\u{1b}8\u{1b}(B", "\u{a0}\u{c2}"] { assert shown(text) == text }
+    for text in ["plain é ü ✓ \t\r\n", "\u{1b}[1;31mred\u{1b}[0m", "\u{1b}[2J\u{1b}[10;5H\u{1b}[?1049h\u{1b}[?25l", "\u{1b}7\u{1b}8\u{1b}(B", "\u{a0}\u{c2}", "\u{1b}[2 q", "\u{1b}[?2026$$p", "\u{1b}[>0q", "\u{1b}[6n", "\u{1b}[>1u"] { assert shown(text) == text }
 }
 
 test "nothing reaches the clipboard, the window, a file or the printer" {
     for evil in [
         "\u{1b}]52;c;ZXZpbA==\u{7}", "\u{1b}]0;title\u{1b}\\", "\u{1b}]1337;File=name=eA==:AAAA\u{7}", "\u{1b}P+q544e\u{1b}\\", "\u{1b}_Gf=100;AAAA\u{1b}\\", "\u{1b}^x\u{1b}\\",
         "\u{1b}[21t", "\u{1b}[5i", "\u{9d}52;c;ZXZpbA==\u{7}", "\u{9b}21t", "\u{0}\u{5}\u{e}\u{7f}", "\u{1b}[3\u{1b}]0;x\u{7}",
+        // Sums over the screen, copies of its parts, and tests.
+        "\u{1b}[1;1;1;1;80;1*y", "\u{1b}[1;1;5;9;1;9;1;1$$v", "\u{1b}[1;1;5;9$$z", "\u{1b}[1;2'z", "\u{1b}[4;1y", "\u{1b}[2;1;1\"q", "\u{1b}[#{", "\u{9b}1;1;1;1;80;1*y",
     ] {
         assert shown("a${evil}b") == "ab"
     }
