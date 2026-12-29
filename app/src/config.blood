@@ -126,6 +126,8 @@ const SECTION_SPACE: f32 = 24.0
 const SIDE_BUTTON: f32 = 110.0
 const SIDE_BUTTONS: f32 = 230.0
 const ASKS_ROW: f32 = 40.0
+/// Of a message that was not sent yet. With less, its words fall under 4.5 to 1 in light.
+const WAITS_OPACITY: f32 = 0.75
 /// The place of the browser while there is none, as a share of its width.
 const NAP_SHARE: f32 = 0.66
 const NAP: f32 = 72.0

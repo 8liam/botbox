@@ -258,7 +258,7 @@ priv fn lay_step(step: botbox.bots.Step, theme: botbox.theme.Theme, width: f32) 
     for (name, value) in shown_fields(step) {
         // Both in full: whoever says yes has to have seen all of it.
         pages.push(botbox.prose.plain_page(botbox.bots.plain(name), theme, .Body, FIELD_NAME - FIELD_GAP, .Dim))
-        pages.push(botbox.prose.plain_page(if value == "" { "empty" } else { botbox.bots.plain(value) }, theme, .Body, inner - FIELD_NAME - 2.0 * ANSWER_PAD, if value == "" { .Faint } else { .Strong }))
+        pages.push(botbox.prose.plain_page(if value == "" { "empty" } else { botbox.bots.plain(value) }, theme, .Body, inner - FIELD_NAME - 2.0 * ANSWER_PAD, if value == "" { .Dim } else { .Strong }))
     }
     let height = 2.0 * STEP_PAD + theme.line_height(.Body) + STEP_GAP + pages[0].height + STEP_GAP + fields_height(pages, step) + STEP_FOOTER + 2.0
     (pages, height + PART_GAP)

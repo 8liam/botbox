@@ -77,7 +77,6 @@ priv fn ink_color(ink: Ink, kit: botbox.widgets.Kit) -> ui.Color {
         .Plain => colors.prose
         .Strong | .Code => colors.ink
         .Dim => colors.dim
-        .Faint => colors.faint
         .Link => colors.link
         .Added => colors.added
         .Removed => colors.removed

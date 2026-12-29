@@ -196,7 +196,7 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
 
 /// `waits` says what the message waits for, and is empty when it does not.
 priv fn draw_person(page: botbox.prose.Page, waits: str, kit: botbox.widgets.Kit, mut v: ui.View<Msg>) {
-    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().bubble), pad: ui.Insets.xy(BUBBLE_PAD, BUBBLE_PAD_Y), opacity: if waits != "" { 0.6 } else { 1.0 } })
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, bg: .Some(kit.colors().bubble), pad: ui.Insets.xy(BUBBLE_PAD, BUBBLE_PAD_Y), opacity: if waits != "" { WAITS_OPACITY } else { 1.0 } })
     let bubble = bubble_width(page)
     v.row("person", ui.Box { h: .Hug, justify: .End, align: .Center, gap: botbox.theme.GAP_2 }) { mut v =>
         if waits != "" {
