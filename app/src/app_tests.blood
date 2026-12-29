@@ -132,6 +132,7 @@ test "files that cannot be read are not the same as no bots" {
 test "a step that is not over yet is told as going on" {
     assert deed_words("browser_click", true).0 == "Pressing"
     assert deed_words("browser_click", false).0 == "Pressed"
+    assert deed_words("browser_do", false).0 == "Used the browser"
     assert deed_words("browser_resize", true).0 == "resize"
 }
 

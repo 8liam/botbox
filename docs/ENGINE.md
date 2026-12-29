@@ -77,7 +77,7 @@ A bot whose model is one of OpenAI runs with Codex as OpenAI ships it, on the pe
 
 - All of its features are turned off, by the list that the installed version prints. So one that comes with an update is off too.
 - Its list of models is replaced by one made from its own, in which the model has no shell, no patches, no search and no helpers.
-- Before each message a rehearsal takes place. A Codex with the same command line sends its request to botbox in place of the service. It has to hold exactly the tools of the list, our own text and the words of the rehearsal. Anything more, such as a folder, an address or a new tool, and the message does not go in. Then a second Codex, started the same way, gets the message. Two things differ. The rehearsal goes without the sign-in, for botbox must not receive it. And a talk that goes on is not shown again. With a made-up sign-in, version 0.180.0 offered the same tools of its own with and without it.
+- Before each message a rehearsal takes place. A Codex with the same command line sends its request to botbox in place of the service. It has to hold exactly the tools of the list, our own text and the words of the rehearsal. Anything more, such as a folder, an address or a new tool, and the message does not go in. A second Codex with the same command line starts beside it and opens the talk, but hears no message before the rehearsal is over and good. Two things differ. The rehearsal goes without the sign-in, for botbox must not receive it. And a talk that goes on is not shown again. With a made-up sign-in, version 0.180.0 offered the same tools of its own with and without it.
 - Four tools stay that nobody can turn off. Three list what a tool server offers beside tools, and the only server is our bridge, which has nothing there. The fourth asks the person a question, and Codex refuses it in this mode.
 - During the run, anything that is not a message or a call of a tool on the list ends it. That comes when the call has begun, so the sandbox is what keeps such a tool from the Mac. So does any question of Codex, for example whether it may run a command.
 - The sandbox opens one more thing than for Claude Code: the file `~/.codex/auth.json`, its lock and the new file that takes its place. Codex renews the sign-in there. Without that the person would be signed out, which a first version of the rules would have done.
@@ -172,7 +172,12 @@ A machine runs a browser and a shell, so botbox leaves out of its start what ser
 
 ## The browser
 
-- The agent reads the text of a page. A script in the page writes it in short lines with names, prices and addresses, and gives a ref such as `[r12]` to what can be clicked or filled in. Menus and footers are left out. Each step that opens or changes a page answers with this text once the page stands still, up to 8,000 bytes, and after a step on the same page only with what is new. The agent can read on, look for words in all of the page, or ask for the tree of all elements.
+- The agent reads the text of a page. A script in the page writes it in short lines with names, prices and addresses, and gives a ref such as `[r12]` to what can be clicked or filled in. Menus and footers are left out. Each step that opens or changes a page answers with this text, up to 8,000 bytes, and after a step on the same page only with what is new. The agent can read on or ask for the tree of all elements.
+- One tool, `browser_do`, does up to 20 steps in one call and answers once, with the page after the last step. A step names its element by a ref or by the words on it. Words that fit several elements stop the chain, and the agent gets the refs of them. Each step passes the same checks as a step alone. One that needs the person asks, and when the answer is not yes the chain stops there. The steps before it stay done, and the agent is told so. Between two steps a person can take over the browser, and the rest of the chain is then dropped. The tools for single steps still exist in the engine, but the agent on the Mac is not told of them and cannot call them. An agent in the machine has them all.
+- The agent says in `about` what it wants to know and gets the lines with these words, the things with a price by how well they fit and then by price. A word that few lines have counts more. The choice goes by words and not by meaning, so a line that says the same in other words can be missing. The answer says how many lines were left out.
+- With `more` the desk reads up to 10 further pages of a list, by the link to the next page or the button for more, and puts all of them into one answer. When the question is about all of a list, such as the cheapest thing, and the page's own numbers say that it has at most 6 more pages, the desk does so without being asked. The numbers are read in English words and in the links to pages.
+- A page is read once its own scripts are there, the text stood still for 150 ms and nothing is on its way that the page asked for. Its own site gets 1.5 seconds for that and others half a second. A host that never answers is not waited for again. A page that never stands still is read two seconds after its document was there, unless a shop page still has no price. Text that comes later than that is missed, and the agent has to read again.
+- How a site is searched is kept in `searches.txt` in the bot's folder, so the next search goes there at once. That address comes from a page, so it is data: it has to lead to the same site and hold the place for the words, or it is dropped. One that finds nothing is forgotten.
 - A ref is the way to one element of one page. Before a step the desk looks whether the same element is still there. When it is gone, nothing is done. The question to the person is about the element that the step then takes.
 - One tool searches up to four sites, each with its own search, and one reads up to four pages. They open the pages side by side and close them again. They follow addresses only and send no form. A site that hides its search has to be searched step by step.
 - The page writes its own text, so all of it is data. It cannot begin a line the way the desk does, and the desk limits its length.
@@ -184,6 +189,37 @@ A machine runs a browser and a shell, so botbox leaves out of its start what ser
 - The tools that steer a desktop by screenshot are closed. A picture costs thousands of tokens and says less than the text.
 - The rules are system settings in the machine. They steer an honest agent. Root there can change them, so nothing on the Mac relies on them.
 - Shops send their prices to shopping search engines. The agent reads a shop that refuses it there, and says that the shop did not confirm the price.
+
+### What an errand costs
+
+Eight errands with known answers, three runs each with gpt-6-luna in December 2026, before and after `browser_do`. The numbers are medians. Two errands use public sites, six use made-up ones in the machine that load slowly on purpose.
+
+| Errand | Seconds before | after | Turns before | after | Input tokens before | after | Right before | after |
+|---|---|---|---|---|---|---|---|---|
+| Compare one headset in two shops | 10.3 | 16.3 | 2 | 3 | 8,300 | 9,054 | 3 | 3 |
+| Cheapest five-star book of a category | 14.6 | 12.0 | 4 | 3 | 20,110 | 8,502 | 3 | 3 |
+| Cheapest five-star lamp on 6 pages | 16.8 | 18.2 | 4 | 4 | 13,781 | 11,528 | 0 | 3 |
+| Fill in a form for a freight quote | 13.5 | 10.5 | 4 | 3 | 12,254 | 6,564 | 3 | 3 |
+| Highest number in a table | 9.6 | 5.1 | 4 | 2 | 23,299 | 4,036 | 1 | 3 |
+| Lightest tent behind "Load more" | 17.5 | 8.8 | 6 | 2 | 24,000 | 5,317 | 3 | 3 |
+| Two facts in a long article | 9.8 | 6.1 | 3 | 2 | 20,367 | 4,597 | 3 | 3 |
+| A price that a script brings late | 12.0 | 8.8 | 4 | 3 | 14,769 | 6,586 | 3 | 3 |
+| All eight | 104.1 | 85.8 | 31 | 22 | 136,880 | 56,184 | 19 of 24 | 24 of 24 |
+
+About 1,900 tokens of each turn are the list of tools and our text, and it was 2,700. The rest is what the pages say. A run needs about 1.3 seconds before the message goes to the model, mostly for the service to say how much of the plan is left: with a stand-in for it the whole run takes 0.4. Two turns of the model take about three more.
+
+Two errands got slower. The comparison of the shops often opens both products after the search, and the list of lamps is now read to its end, which gave the wrong lamp before. An earlier version, which only told the agent that a list goes on, had four of the eight wrong. With Haiku 5.5 five of six errands were right in one run each. It read three of the five further pages of the lamps, and since then the answer says when a list goes on after what was read.
+
+One call without a model, the median of three:
+
+| Step | Seconds before | after | Bytes before | after |
+|---|---|---|---|---|
+| open a page of a list | 1.83 | 1.56 | 2,688 | 1,764 |
+| open a small page | 1.84 | 0.95 | 576 | 543 |
+| read the open page again | 0.68 | 0.24 | 2,688 | 1,764 |
+| choose in a list, and the price changes | 1.23 | 0.92 | 214 | 193 |
+| search one site | 1.45 | 1.15 | 773 | 609 |
+| read four pages side by side | 3.45 | 4.53 | 8,570 | 6,134 |
 
 ## When a site refuses
 

@@ -1,0 +1,114 @@
+namespace botbox
+
+priv fn chain(steps: str, rest: str) -> str { step(CHAIN_TOOL).replace("\"arguments\":{}", "\"arguments\":{\"steps\":[$steps]$rest}") }
+
+/// What the page says about the elements that have these words.
+priv fn named(count: u64) -> str {
+    let marks: Vec<str> = []
+    let names: Vec<str> = []
+    for number in 0..count {
+        marks.push("[\"#b$number\",\"BUTTON b$number\"]")
+        names.push("\"Send $number\"")
+    }
+    "{\"address\":\"https://shop.example/a\",\"count\":$count,\"marks\":[${std.text.join(marks, ",")}],\"names\":[${std.text.join(names, ",")}]}"
+}
+
+priv fn deed_from(text: str) -> Result<Deed, str> fails { Problem } { deed_of(read(text)?) }
+
+test "each kind of step becomes a call of the list" {
+    let steps = [
+        "{\"do\":\"open\",\"on\":\"shop.example\"}", "{\"do\":\"click\",\"on\":\"r3\"}", "{\"do\":\"type\",\"on\":\"r3\",\"text\":\"a\"}", "{\"do\":\"choose\",\"on\":\"r3\",\"text\":\"a\"}", "{\"do\":\"key\",\"text\":\"Enter\"}",
+        "{\"do\":\"hover\",\"on\":\"r3\"}", "{\"do\":\"back\"}", "{\"do\":\"wait\",\"text\":\"done\"}", "{\"do\":\"script\",\"text\":\"() => 1\"}", "{\"do\":\"yes\"}", "{\"do\":\"no\"}", "{\"do\":\"tab\"}", "{\"do\":\"requests\"}", "{\"do\":\"request\",\"on\":\"4\"}", "{\"do\":\"tree\"}",
+    ]
+    assert steps.len() == DEEDS.len()
+    assert !tool_list().contains("\"wait\"")
+    for text in steps {
+        let .Ok(deed) = deed_from(text)? else { fail Problem { text: text.clone() } }
+        assert clean_call(deed.tool, read(deed.arguments)?) is .Some(_)
+    }
+}
+
+test "a step without what it needs, or of another kind, is told before anything is done" {
+    for text in ["{\"do\":\"open\"}", "{\"do\":\"click\"}", "{\"do\":\"choose\",\"on\":\"r1\"}", "{\"do\":\"wait\"}", "{\"do\":\"request\",\"on\":\"first\"}", "{\"do\":\"upload\",\"on\":\"/etc/passwd\"}", "{}"] { assert deed_from(text)? is .Err(_) }
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(chain("{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"run\"}", ""), [page_words(200, 9000, "[]")], [])?
+        assert said.contains("Nothing was done. Step 2")
+        assert !said.contains("went there")
+    }
+}
+
+test "an address without its beginning and a time in words are understood" {
+    assert whole_address("shop.example/a") == "https://shop.example/a"
+    assert whole_address("127.0.0.1:81/a") == "http://127.0.0.1:81/a"
+    assert whole_address("http://shop.example") == "http://shop.example"
+    assert seconds_in("2 seconds") == .Some(2)
+    assert seconds_in("2") == .Some(2)
+    assert seconds_in("2 lamps") is .None
+    assert seconds_in("in stock") is .None
+}
+
+test "a chain does its steps and answers with the last page" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let page = page_words(200, 9000, "[]")
+        let said = agent_hears(chain("{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"hover\",\"on\":\"Send\"}", ""), [page.clone(), named(1), "{\"paths\":[\"#b0\"]}", page.clone()], [])?
+        assert said.contains("Arden Kettle | $$20")
+        assert !said.contains("stopped here")
+    }
+}
+
+test "words that name several things stop the chain, and nothing is clicked" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let page = page_words(200, 9000, "[]")
+        let said = agent_hears(chain("{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"click\",\"on\":\"Send\"}", ""), [page.clone(), named(2), page.clone()], [])?
+        assert said.contains("Step 2 of 2 stopped here: 2 things here are called")
+        assert said.contains("Send 0")
+        assert said.contains("The steps before it are done")
+        assert !said.contains("clicked")
+    }
+}
+
+test "a step that sends stops the chain until a person says so" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let page = page_words(200, 9000, "[]")
+        let words = button_words("Place order", "[]")
+        let sending = sending_of(std.json.Value.parse(words) ?? std.json.Value.Null)
+        assert sending is .Some(_)
+        // The person was asked about exactly this before, so nobody is asked here.
+        let id = if sending is .Some(known) { hex(digest_of(sending_text(known))) } else { "" }
+        let steps = "{\"do\":\"open\",\"on\":\"shop.example\"},{\"do\":\"click\",\"on\":\"Send\"},{\"do\":\"open\",\"on\":\"other.example\"}"
+        let said = agent_hears(chain(steps, ""), [page.clone(), named(1), "{\"paths\":[\"#b0\"]}", words, page.clone()], [id])?
+        assert said.contains("Step 2 of 3 stopped here: Nothing was done")
+        assert !said.contains("clicked")
+        // The third step was not done either: only the first one went anywhere.
+        assert said.split("went there").len() == 2
+    }
+}
+
+test "a dialog stops the chain and keeps its words" {
+    let tale = Tale { parts: [] }
+    assert tale.broken == ""
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let said = agent_hears(chain("{\"do\":\"click\",\"on\":\"Send\"},{\"do\":\"back\"}", ""), [named(1), "{\"paths\":[\"#b0\"]}", "a dialog"], [])?
+        assert said.contains("Step 1 of 2 stopped here")
+        assert !said.contains("clicked")
+    }
+}
+
+test "a chain has a length" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, std.sys.Poll.Live, std.sys.SystemProcess, std.sys.Clock.Live, std.sys.MemFs, std.sys.SystemStdio } {
+        let many: Vec<str> = ["{\"do\":\"back\"}" for _ in 0..MOST_DEEDS + 1]
+        let said = agent_hears(chain(std.text.join(many, ","), ""), [page_words(200, 9000, "[]")], [])?
+        assert said.contains("Nothing was done: $MOST_DEEDS steps at most")
+    }
+}
+
+test "a chain takes only its own fields" {
+    let clean = clean_call(CHAIN_TOOL, read("{\"steps\":[{\"do\":\"click\",\"on\":\"r1\"}],\"about\":\"a\",\"filename\":\"/etc/passwd\"}")?) ?? ""
+    assert clean.contains("\"on\":\"r1\"")
+    assert !clean.contains("passwd")
+    assert clean_call(CHAIN_TOOL, read("{\"steps\":\"click\"}")?) is .None
+    // Of a step only its three words are read, so nothing else in it can name a tool.
+    let .Ok(deed) = deed_from("{\"do\":\"click\",\"on\":\"r1\",\"tool\":\"shell\",\"doubleClick\":true}")? else { fail Problem { text: "a click" } }
+    assert deed.tool == "browser_click"
+    assert deed.arguments == "{\"target\":\"r1\"}"
+}

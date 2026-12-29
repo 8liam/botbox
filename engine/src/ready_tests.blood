@@ -1,0 +1,16 @@
+namespace botbox
+
+test "a request on its way is known by its site, and what brings no text does not count" {
+    let list = "### Result\n1. [GET] https://shop.example/a => [200] OK\n2. [GET] https://api.shop.example/prices\n3. [POST] https://track.example/c\n4. [GET] https://track.example/t.js?v=1\n5. [GET] https://cdn.shop.example/a.png\nNote: more"
+    let way = on_the_way(list, "https://www.shop.example/a")
+    assert way.mine == ["2. [GET] https://api.shop.example/prices"]
+    assert way.others == ["3. [POST] https://track.example/c"]
+    assert way.heard == ["shop.example"]
+}
+
+test "the owner of a host is its last two names, or all of a number" {
+    assert owner_of("www.shop.example") == "shop.example"
+    assert owner_of("shop.example") == "shop.example"
+    assert owner_of("127.0.0.1:8101") == "127.0.0.1:8101"
+    assert owner_of("localhost") == "localhost"
+}

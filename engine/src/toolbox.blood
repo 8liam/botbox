@@ -3,7 +3,7 @@
 namespace botbox
 
 @derive(Copy)
-priv enum Kind { Text, Flag, Number, Texts, Fields }
+priv enum Kind { Text, Flag, Number, Texts, Fields, Steps }
 
 /// One thing a tool can be told.
 priv struct Field {
@@ -33,12 +33,17 @@ priv fn tool(name: str, about: str, fields: Vec<Field>) -> Tool { Tool { name: n
 /// Everything an agent on the Mac can do. All of it happens in the machine.
 priv fn toolbox() -> Vec<Tool> {
     [
+        tool(CHAIN_TOOL, "Does steps in the browser one after another and answers once, with the page after the last. What can be used has a ref such as [r12]. Give all steps that you know already: each one waits until the page is ready. Without steps it reads the open page again, also when it said to wait.", [
+            needs_field("steps", .Steps, "open: address or ref in on. click, hover: on. type, choose: on and text. key: text, such as Enter. script: text as a function, to read what the page text lacks. yes, no: answer a dialog. tab: number in on, none lists them. requests: what the page fetched. request: its number in on. tree: all elements, long")
+            may_field("about", .Text, "Words that the lines you need have, such as lamp 5 stars. You get the best lines, things by price. Without it, the whole page")
+            may_field("more", .Number, "Also read so many further pages of the list, $MOST_FURTHER at most")
+        ])
         tool("browser_navigate", "Opens an address and answers with the text of the page. What can be clicked or filled in has a ref such as [r12].", [needs_field("url", .Text, "The address")])
         tool("browser_navigate_back", "Goes back to the page before.", [])
         tool(READ_TOOL, "Reads the open page again, or reads on in a long one.", [may_field("from", .Number, "The line to begin with"), may_field("tree", .Flag, "The raw tree of all elements instead. It is long, so only when the text lacks something"), may_field("target", .Text, "Only the tree below this element"), may_field("depth", .Number, "How deep to read the tree")])
         tool(FIND_TOOL, "Looks for words in the whole open page, menus and footer too, and answers with the lines that have them. Give text or regex.", [may_field("text", .Text, "Words to look for"), may_field("regex", .Text, "Or a pattern")])
-        tool(PAGES_TOOL, "Opens up to $MOST_SIDE_PAGES pages at the same time and answers with the text of each. For comparing, and for pages behind a list.", [needs_field("urls", .Texts, "Their addresses"), may_field("text", .Text, "Only the lines with these words. All of the text if you do not say")])
-        tool(SITES_TOOL, "Searches up to $MOST_SIDE_PAGES sites at the same time, each with its own search, and answers with what each found: names, prices, links.", [needs_field("sites", .Texts, "Their hosts, such as shop.example"), needs_field("text", .Text, "The name of the thing and nothing else, such as Sony WH-1000XM5. Words such as price find nothing")])
+        tool(PAGES_TOOL, "Opens up to $MOST_SIDE_PAGES pages at once and answers with the text of each.", [needs_field("urls", .Texts, "Addresses or refs of links"), may_field("text", .Text, "Words that the lines you need have")])
+        tool(SITES_TOOL, "Searches up to $MOST_SIDE_PAGES sites at once, each with its own search, and answers with what fits best and today's prices. Open a result only for what is missing here.", [needs_field("sites", .Texts, "Their hosts, such as shop.example"), needs_field("text", .Text, "Only the name of the thing, such as Sony WH-1000XM5")])
         tool("browser_click", "Clicks an element.", [needs_field("target", .Text, TARGET), may_field("element", .Text, ELEMENT), may_field("doubleClick", .Flag, "Clicks twice")])
         tool("browser_type", "Types text into a field.", [needs_field("target", .Text, TARGET), needs_field("text", .Text, "The text"), may_field("element", .Text, ELEMENT), may_field("submit", .Flag, "Presses Enter after it, as for a search")])
         tool("browser_fill_form", "Fills several fields at once.", [needs_field("fields", .Fields, "The fields")])
@@ -51,19 +56,28 @@ priv fn toolbox() -> Vec<Tool> {
         tool("browser_handle_dialog", "Answers a dialog of the page.", [needs_field("accept", .Flag, "Yes or no"), may_field("promptText", .Text, "What to enter")])
         tool("browser_network_requests", "Lists what the page fetched. This can show a public interface of the site that is easier to read than the page.", [needs_field("static", .Flag, "Pictures, fonts and scripts too"), may_field("filter", .Text, "Only addresses that fit this pattern")])
         tool("browser_network_request", "Shows one of these requests with its answer.", [needs_field("index", .Number, "Its number in the list"), may_field("part", .Text, "Only request-headers, request-body, response-headers or response-body")])
-        tool(PERSON_TOOL, "Asks the person at the Mac to answer the check on the current page, and waits until it opens. Only for a page whose state is check, and only when no public interface, feed, shopping search or other shop gives what the task needs. Once for each site.", [])
-        tool(SHELL_TOOL, "Runs a command with bash in your machine and answers with what it printed.", [needs_field("command", .Text, "The command"), may_field("seconds", .Number, "How long it may run, 120 if you do not say, $MOST_SHELL_SECONDS at most")])
-        tool(WRITE_TOOL, "Writes a text file in your machine.", [needs_field("path", .Text, "The file. Without a / in front it lies in your work folder"), needs_field("text", .Text, "All of its text")])
-        tool(WATCH_TOOL, "Offers the person a price watch: a page with a list of prices is read every few hours, and you hear of new offers. The person sets it up with one click, or does not.", [needs_field("name", .Text, "A short name for it"), needs_field("page", .Text, "The address of the list, such as the results of a search in a shop"), may_field("hours", .Number, "How often: 1, 3, 12 or 24")])
-        tool(MESSAGE_TOOL, "Offers the person a message to you that goes out by itself at a set time. The person sets it up with one click, or does not.", [needs_field("text", .Text, "The message, in the words of the person"), needs_field("time", .Text, "The time of day, as in 08:30"), may_field("days", .Texts, "Monday, Tuesday and so on. Every day if you do not say")])
-        tool(FILE_TOOL, "Offers the person a file from your machine, such as a table of prices. The person saves it with one click, or does not. It has to be text and to end in .csv, .txt, .md or .json.", [needs_field("path", .Text, "The file. Without a / in front it lies in your work folder")])
+        tool(PERSON_TOOL, "Asks the person to answer the check on the open page, and waits. Only for a page whose state is check, when no other route gives what the task needs, and once for each site.", [])
+        tool(SHELL_TOOL, "Runs a bash command in your machine.", [needs_field("command", .Text, "The command"), may_field("seconds", .Number, "How long it may run: $SHELL_SECONDS, or up to $MOST_SHELL_SECONDS")])
+        tool(WRITE_TOOL, "Writes a text file in your machine.", [needs_field("path", .Text, "In your work folder, unless it begins with /"), needs_field("text", .Text, "All of its text")])
+        tool(WATCH_TOOL, "Offers the person a price watch: a page with prices is read every few hours, and you hear of new offers.", [needs_field("name", .Text, "A short name for it"), needs_field("page", .Text, "The address of the list, such as a search in a shop"), may_field("hours", .Number, "How often: 1, 3, 12 or 24")])
+        tool(MESSAGE_TOOL, "Offers the person a message to you that goes out by itself at a set time.", [needs_field("text", .Text, "The message, as the person would say it"), needs_field("time", .Text, "Such as 08:30"), may_field("days", .Texts, "Such as Monday. Every day if left out")])
+        tool(FILE_TOOL, "Offers the person a text file from your machine: .csv, .txt, .md or .json.", [needs_field("path", .Text, "In your work folder, unless it begins with /")])
     ]
 }
+
+/// The agent on the Mac does these as steps of `$CHAIN_TOOL`, so they do not stand in its list, which it
+/// pays for with every turn. What they take is checked by the same rules.
+priv const CHAINED_TOOLS: [str; 16] = [
+    "browser_navigate", "browser_navigate_back", "browser_snapshot", "browser_find", "browser_click", "browser_type", "browser_fill_form", "browser_press_key", "browser_select_option",
+    "browser_hover", "browser_evaluate", "browser_tabs", "browser_wait_for", "browser_handle_dialog", "browser_network_requests", "browser_network_request",
+]
+
+priv fn is_offered(one: Tool) -> bool { !CHAINED_TOOLS.any({ name => name == one.name }) }
 
 /// The names as an agent program shows them, in the order of the alphabet.
 pub fn tool_names() -> Vec<str> {
     let names: Vec<str> = []
-    for one in toolbox() { names.push("$TOOL_PREFIX${one.name}") }
+    for one in toolbox() { if is_offered(one) { names.push("$TOOL_PREFIX${one.name}") } }
     names.sort()
     names
 }
@@ -74,6 +88,7 @@ priv fn kind_schema(kind: Kind) -> str {
         .Flag => "\"type\":\"boolean\""
         .Number => "\"type\":\"number\""
         .Texts => "\"type\":\"array\",\"items\":{\"type\":\"string\"}"
+        .Steps => "\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"do\":{\"type\":\"string\",\"enum\":[${std.text.join([quote(deed) for deed in DEEDS if deed != UNTOLD_DEED], ",")}]},\"on\":{\"type\":\"string\",\"description\":\"A ref, or the exact words on the element\"},\"text\":{\"type\":\"string\"}},\"required\":[\"do\"],\"additionalProperties\":false}"
         .Fields => "\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"target\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"},\"type\":{\"type\":\"string\",\"enum\":[\"textbox\",\"checkbox\",\"radio\",\"combobox\",\"slider\"]},\"value\":{\"type\":\"string\"}},\"required\":[\"target\",\"name\",\"type\",\"value\"],\"additionalProperties\":false}"
     }
 }
@@ -92,7 +107,7 @@ priv fn tool_text(one: Tool) -> str {
 /// The list as the agent program asks for it.
 priv fn tool_list() -> str {
     let tools: Vec<str> = []
-    for one in toolbox() { tools.push(tool_text(one)) }
+    for one in toolbox() { if is_offered(one) { tools.push(tool_text(one)) } }
     "{\"tools\":[${std.text.join(tools, ",")}]}"
 }
 
@@ -101,7 +116,7 @@ priv fn fits(value: std.json.Value, kind: Kind) -> bool {
         .Text => value.is_str()
         .Flag => value.is_bool()
         .Number => value.is_number()
-        .Texts | .Fields => value.is_array()
+        .Texts | .Fields | .Steps => value.is_array()
     }
 }
 
