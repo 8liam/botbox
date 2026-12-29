@@ -17,7 +17,7 @@ pub fn erase_talks(bot: Bot) needs { std.sys.Fs, std.sys.Process } fails { Probl
     if keeper_of(bot)? is .Some(_) { fail Problem { text: "botbox runs. Stop it with `botbox down` first." } }
     remove_secrets(bot.folder, "")?
     let places = own_records(bot)
-    for name in [ROOMS_FOLDER, OLD_TALKS_FOLDER, TALK_FILE, TALK_NAME_FILE, CODEX_TALK_FILE] { places.push("${bot.folder}/$name") }
+    for name in [ROOMS_FOLDER, OLD_TALKS_FOLDER, TALK_FILE, TALK_NAME_FILE, TALK_WORTH_FILE, CODEX_TALK_FILE] { places.push("${bot.folder}/$name") }
     // The link to the person's sign-in goes by itself, so that nothing follows it.
     let login = "${codex_of(bot, "", 0, .None).home}/$CODEX_LOGIN_LINK"
     try {
