@@ -36,6 +36,9 @@ test "an @ names a member, and the longest name wins" {
     assert named_in("@Wick\u{2019}s lamp", crew()) == ["w"]
     for none in ["Wick", "@Wicket", "mail me@wick.example", "@ Wick", "@", ""] { assert named_in(none, crew()) == [] }
     assert named_in("@", [Member { id: "x", name: "" }]) == []
+    // The first word is enough, unless two begin with it.
+    let long = [Member { id: "k", name: "Karl \"K\" \u{1f600}" }, Member { id: "a", name: "Old Ferry" }, Member { id: "b", name: "Old Pier" }]
+    assert named_in("@karl takes one, @Old the other, @Old Pier both", long.to_vec()) == ["k", "b"]
 }
 
 test "a message goes to those that it names, or to all in their order" {
