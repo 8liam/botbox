@@ -46,6 +46,14 @@ test "a choice that is not there is answered with those that are" {
     assert why.contains("Kind ${MOST_APP_CHOICES - 1}") && !why.contains("Kind $MOST_APP_CHOICES")
 }
 
+test "a cell that did not take its text is named with what it shows" {
+    let one = "[\"B3\",\"700\",\"620\"]"
+    assert refusal_of(read("{\"ok\":false,\"why\":\"cell\",\"cells\":[$one,[\"B4\",\"a\",\"\"]]}")?) == "B3 did not take \"700\" and still shows \"620\", B4 did not take \"a\" and is empty"
+    let list = std.text.join([one.clone() for _ in 0..MOST_CELLS_NAMED + 2], ",")
+    let some = refusal_of(read("{\"ok\":false,\"why\":\"cell\",\"some\":true,\"cells\":[$list]}")?)
+    assert some.starts_with(HALF_DONE) && some.ends_with(", and 2 more cells")
+}
+
 test "closed sites are named, and nothing is said about open ones" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/bot")?

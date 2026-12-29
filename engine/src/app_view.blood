@@ -60,7 +60,7 @@ priv const GAUGE_ROLES: [str; 4] = ["slider", "progress bar", "level bar", "dial
 priv const WORD_ROLES: [str; 9] = ["label", "group", "column", "popup", "table", "panel", "filler", "image", "canvas"]
 /// The text of a word processor, and what the agent reads instead of the name of the file.
 priv const PAGE_ROLE: str = "document text"
-priv const PAGE_NAME: str = "page of the document, type the text here"
+priv const PAGE_NAME: str = "page of the document, typed text goes to its cursor"
 priv const TOOLS_BAR: str = "tools"
 priv const TOOLS_LINE: str = "Tools"
 priv const BAR_HEADS: [(str, str); 4] = [("menus", "Menus"), ("tabs", "Tabs"), (TOOLS_BAR, TOOLS_LINE), ("status", "Status")]
