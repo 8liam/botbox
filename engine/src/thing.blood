@@ -1,0 +1,190 @@
+// The things that a shop sells, and what each did cost before. The history of a routine is a file of
+// its own beside it, one thing in a line.
+namespace botbox
+
+/// One thing with its price, as one look saw it.
+pub struct Thing {
+    /// Its address in the shop, or its shop and name where it has none of its own.
+    pub id: str
+    pub name: str
+    pub cents: u64
+    /// What the shop says it was before, or 0.
+    pub was: u64
+    /// Three letters, or nothing when the page does not say.
+    pub currency: str
+    pub sold_out: bool
+    pub shop: str
+    pub link: str
+    /// The words around the price.
+    pub text: str
+}
+
+/// What is known of one thing from earlier looks.
+pub struct Past {
+    pub id: str
+    /// When it was last there, in seconds since 1970.
+    pub last: u64
+    /// The price that was followed up already, or 0. It is no news again.
+    pub judged: u64
+    /// It stood out and nobody has followed it up yet.
+    pub waits: bool
+    /// Since when it had which price, the oldest first.
+    pub points: Vec<(u64, u64)>
+}
+
+/// The history of a routine.
+pub struct Book {
+    pub pasts: Vec<Past>
+    places: std.Map<str, u64>
+}
+
+priv const HISTORY_END: str = ".prices"
+/// How the page says that a thing is sold out.
+priv const SOLD_OUT: u64 = 2
+/// Stands between a product and one of its kinds.
+priv const KIND_MARK: str = "#"
+
+priv fn words_at(list: std.json.Value, at: u64) -> str { if list.at_view(at) is .Some(one) { (one.as_str() ?? "").clone() } else { "" } }
+
+priv fn count_at(list: std.json.Value, at: u64) -> u64 { if list.at_view(at) is .Some(one) { one.as_u64() ?? 0 } else { 0 } }
+
+/// Reads what the page answered. A line that is no thing with a price is left out.
+pub fn things_in(answer: std.json.Value) -> Vec<Thing> {
+    let things: Vec<Thing> = []
+    for at in 0..answer.len() {
+        let .Some(one) = answer.at_view(at) else { continue }
+        let thing = Thing {
+            id: words_at(one, 0), name: words_at(one, 1), cents: count_at(one, 2), was: count_at(one, 3), currency: words_at(one, 4), sold_out: count_at(one, 5) == SOLD_OUT, shop: words_at(one, 6),
+            link: words_at(one, 7), text: words_at(one, 8),
+        }
+        if thing.id != "" && thing.name != "" && thing.cents > 0 && thing.cents <= MOST_CENTS && things.len() < MOST_PAGE_THINGS { things.push(thing) }
+    }
+    things
+}
+
+pub fn price_text(cents: u64) -> str { "${cents / 100}.${cents % 100 / 10}${cents % 10}" }
+
+pub fn price_in(cents: u64, currency: str) -> str { if currency == "" { price_text(cents) } else { "${price_text(cents)} $currency" } }
+
+pub fn new_book() -> Book { Book { pasts: [], places: std.Map.new() } }
+
+priv fn product_of(id: str) -> str {
+    let mark = try id.find(KIND_MARK)
+    if mark is .Ok(at) { id[0..at].clone() } else { id.clone() }
+}
+
+/// What is known of a thing. A kind of a product that was never read by itself has the past of the product.
+pub fn past_of(book: Book, id: str) -> Option<Past> {
+    if book.places.lookup_str(id) is .Some(at) { return .Some(book.pasts[at].clone()) }
+    if book.places.lookup_str(product_of(id)) is .Some(at) { .Some(book.pasts[at].clone()) } else { .None }
+}
+
+priv fn past_line(past: Past) -> str {
+    let points: Vec<str> = []
+    for (since, cents) in past.points { points.push("[$since,$cents]") }
+    "[${quote(past.id)},${past.last},${past.judged},[${std.text.join(points, ",")}],${if past.waits { "1" } else { "0" }}]"
+}
+
+priv fn past_in(line: str) -> Option<Past> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+    let .Some(value) = parsed else { return .None }
+    let .Some(list) = value.at_view(3) else { return .None }
+    let points: Vec<(u64, u64)> = []
+    for at in 0..list.len() {
+        let .Some(point) = list.at_view(at) else { continue }
+        if count_at(point, 1) > 0 { points.push((count_at(point, 0), count_at(point, 1))) }
+    }
+    if words_at(value, 0) == "" || points.is_empty() { return .None }
+    .Some(Past { id: words_at(value, 0), last: count_at(value, 1), judged: count_at(value, 2), waits: count_at(value, 4) == 1, points })
+}
+
+priv fn put_past(mut book: Book, past: Past) {
+    if book.places.lookup_str(past.id) is .Some(at) { book.pasts[at] = past.clone() } else {
+        book.places.insert(past.id.clone(), book.pasts.len())
+        book.pasts.push(past.clone())
+    }
+}
+
+/// A broken line costs the past of one thing and no more.
+pub fn book_in(text: str) -> Book {
+    let book = new_book()
+    for line in text.lines() { if past_in(line) is .Some(past) && book.pasts.len() < MOST_KNOWN_THINGS { put_past(mut book, past) } }
+    book
+}
+
+pub fn book_text(book: Book) -> str {
+    let text = ""
+    for past in book.pasts {
+        text.push(past_line(past))
+        text.push("\n")
+    }
+    text
+}
+
+priv fn book_place(folder: str, name: str) -> str { "$folder/$ROUTINES_FOLDER/$name$HISTORY_END" }
+
+pub fn load_book(folder: str, name: str) -> Book needs { std.sys.Fs } {
+    // Without the file nothing is known yet.
+    let text: Option<str> = try std.sys.Fs.read_text(book_place(folder, name))
+    book_in(text ?? "")
+}
+
+pub fn keep_book(folder: str, name: str, book: Book) needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.write_atomic(book_place(folder, name), book_text(book))? } catch { error => fail problem_of("the prices of the routine", error) }
+}
+
+pub fn drop_book(folder: str, name: str) needs { std.sys.Fs } {
+    // There may be none.
+    let _: Result<(), std.sys.IoError> = try std.sys.Fs.remove(book_place(folder, name))
+}
+
+/// Writes down what a look saw. `seen` has the lowest prices by name from before there were
+/// histories, and `before` is when they were true at the latest.
+pub fn note_prices(mut book: Book, things: Vec<Thing>, now: u64, seen: Vec<(str, u64)>, before: u64) {
+    let lowest: std.Map<str, u64> = std.Map.new()
+    for (name, cents) in seen { lowest.insert(name.clone(), cents) }
+    for thing in things {
+        let past = past_of(book, thing.id) ?? Past { id: thing.id.clone(), last: now, judged: 0, waits: false, points: if lowest.lookup_str(thing.name) is .Some(cents) { [(before, cents)] } else { [] } }
+        past.id = thing.id.clone()
+        past.last = now
+        if past.points.is_empty() || past.points[past.points.len() - 1].1 != thing.cents { past.points.push((now, thing.cents)) }
+        if past.points.len() > MOST_POINTS { past.points = past.points[past.points.len() - MOST_POINTS..].to_vec() }
+        // Back at a proper price, so the next slip is news again.
+        if thing.cents >= past.judged * 2 { past.judged = 0 }
+        put_past(mut book, past)
+    }
+    if book.pasts.len() > MOST_KNOWN_THINGS { forget_oldest(mut book) }
+}
+
+/// What was there longest ago goes first.
+priv fn forget_oldest(mut book: Book) {
+    let pasts = book.pasts.clone()
+    pasts.sort_by({ one, other => other.last.cmp(one.last) })
+    let kept = new_book()
+    for past in pasts { if kept.pasts.len() < MOST_KNOWN_THINGS { put_past(mut kept, past) } }
+    book = kept
+}
+
+/// The price that held for most of the time before the present one, or 0 when nobody knows. A price
+/// that has stood for two weeks is the usual one itself, and so is one that never changed, unless it
+/// stood out from the beginning.
+pub fn usual_price(past: Past, now: u64) -> u64 {
+    let last = past.points.len() - 1
+    let settled = now > past.points[last].0 + SETTLED_SEC
+    if settled || last == 0 && past.points[last].0 < now && !past.waits { return past.points[last].1 }
+    let spans: Vec<(u64, u64)> = []
+    let all: u64 = 0
+    for at in 0..last {
+        // A clock that was set back makes no time.
+        let span = if past.points[at + 1].0 > past.points[at].0 { past.points[at + 1].0 - past.points[at].0 } else { 1 }
+        spans.push((past.points[at].1, span))
+        all += span
+    }
+    spans.sort_by({ one, other => one.0.cmp(other.0) })
+    let gone: u64 = 0
+    for (cents, span) in spans {
+        gone += span
+        if gone * 2 >= all { return cents }
+    }
+    0
+}

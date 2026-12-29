@@ -1,14 +1,6 @@
-// Errands that repeat: look at a page with prices, compare with what was there before, and start an
-// agent only for what is new. This file has the plain part, and `hunt.blood` does the errand.
+// Errands that repeat: read the prices of a shop, compare them with what they were before, and start
+// an agent only for what is odd. This file has the plain part, and `hunt.blood` does the errand.
 namespace botbox
-
-pub struct Offer {
-    pub name: str
-    pub cents: u64
-    /// The words around the price, such as the shop.
-    pub text: str
-    pub link: str
-}
 
 pub struct Routine {
     pub address: str
@@ -18,8 +10,17 @@ pub struct Routine {
     pub next: u64
     /// Failures in a row.
     pub failures: u64
-    /// The lowest price that each thing had.
+    /// The lowest price that each thing had, by its name. The window counts them. What the engine goes
+    /// by is the history, see `thing.blood`.
     pub seen: Vec<(str, u64)>
+    /// When the last look was that worked, how many prices it read and how many of them were odd.
+    pub looked: u64 = 0
+    pub read: u64 = 0
+    pub odd: u64 = 0
+    /// Things with a history.
+    pub known: u64 = 0
+    /// Where the next look goes on in a list of products that is longer than one look.
+    pub page: u64 = 1
 }
 
 priv fn routine_place(folder: str, name: str) -> str { "$folder/$ROUTINES_FOLDER/$name.json" }
@@ -33,7 +34,7 @@ pub fn is_routine_name(name: str) -> bool {
 priv fn routine_text(routine: Routine) -> str {
     let seen: Vec<str> = []
     for (name, cents) in routine.seen { seen.push("[${quote(name)},$cents]") }
-    "{\"address\":${quote(routine.address)},\"rest\":${routine.rest},\"next\":${routine.next},\"failures\":${routine.failures},\"seen\":[${std.text.join(seen, ",")}]}"
+    "{\"address\":${quote(routine.address)},\"rest\":${routine.rest},\"next\":${routine.next},\"failures\":${routine.failures},\"looked\":${routine.looked},\"read\":${routine.read},\"odd\":${routine.odd},\"known\":${routine.known},\"page\":${routine.page},\"seen\":[${std.text.join(seen, ",")}]}"
 }
 
 priv fn routine_in(text: str) -> Option<Routine> {
@@ -46,7 +47,7 @@ priv fn routine_in(text: str) -> Option<Routine> {
         let (.Some(name), .Some(cents)) = (one.at_view(0), one.at_view(1)) else { return .None }
         seen.push(((name.as_str() ?? "").clone(), cents.as_u64() ?? 0))
     }
-    let routine = Routine { address: text_at(value, "address"), rest: number_at(value, "rest"), next: number_at(value, "next"), failures: number_at(value, "failures"), seen }
+    let routine = Routine { address: text_at(value, "address"), rest: number_at(value, "rest"), next: number_at(value, "next"), failures: number_at(value, "failures"), seen, looked: number_at(value, "looked"), read: number_at(value, "read"), odd: number_at(value, "odd"), known: number_at(value, "known"), page: std.num.max(number_at(value, "page"), 1) }
     if host_of(routine.address) == "" || routine.rest == 0 { return .None }
     .Some(routine)
 }
@@ -85,6 +86,8 @@ pub fn add_routine(folder: str, name: str, minutes: str, address: str) needs { s
     if names.contains(name) { fail Problem { text: "there is a routine $name already" } }
     if names.len() >= MOST_ROUTINES { fail Problem { text: "there are $MOST_ROUTINES routines already" } }
     try { std.sys.Fs.make_dir_all("$folder/$ROUTINES_FOLDER")? } catch { error => fail problem_of("the routines", error) }
+    // An older routine with this name can have left its prices behind.
+    drop_book(folder, name)
     keep_routine(folder, name, Routine { address: address.clone(), rest: wait * 60, next: 0, failures: 0, seen: [] })?
 }
 
@@ -101,44 +104,12 @@ pub fn rest_after(routine: Routine, failures: u64) -> u64 {
     if wait > longest { longest } else { wait }
 }
 
-/// Reads what the page answered. A line that is no offer is left out.
-pub fn offers_in(answer: std.json.Value) -> Vec<Offer> {
-    let offers: Vec<Offer> = []
-    for at in 0..answer.len() {
-        let .Some(one) = answer.at_view(at) else { continue }
-        let (.Some(name), .Some(price), .Some(text), .Some(link)) = (one.at_view(0), one.at_view(1), one.at_view(2), one.at_view(3)) else { continue }
-        let offer = Offer { name: (name.as_str() ?? "").clone(), cents: price.as_u64() ?? 0, text: (text.as_str() ?? "").clone(), link: (link.as_str() ?? "").clone() }
-        if offer.name != "" && offer.cents > 0 && offer.cents <= MOST_CENTS && offers.len() < MOST_OFFERS { offers.push(offer) }
-    }
-    offers
-}
-
-/// News is a thing that was never there, or one that is a good deal cheaper than ever.
-pub fn news_in(seen: Vec<(str, u64)>, offers: Vec<Offer>) -> Vec<Offer> {
-    let news: Vec<Offer> = []
-    for offer in offers {
-        let known: Option<u64> = .None
-        for (name, cents) in seen { if name == offer.name { known = .Some(cents) } }
-        let fresh = if known is .Some(lowest) { offer.cents * 100 <= lowest * (100 - NEWS_PERCENT) } else { true }
-        if fresh { news.push(offer.clone()) }
-    }
-    news
-}
-
-/// Remembers the lowest prices. What was there longest ago goes first when the list is full.
-pub fn seen_after(seen: Vec<(str, u64)>, offers: Vec<Offer>) -> Vec<(str, u64)> {
+/// Remembers the lowest prices by name. What was there longest ago goes first when the list is full.
+pub fn seen_after(seen: Vec<(str, u64)>, things: Vec<Thing>) -> Vec<(str, u64)> {
+    let lowest: std.Map<str, u64> = std.Map.new()
+    for thing in things { lowest.insert(thing.name.clone(), std.num.min(lowest.lookup_str(thing.name) ?? thing.cents, thing.cents)) }
     let now: Vec<(str, u64)> = []
-    for (name, cents) in seen {
-        let there = false
-        for offer in offers { there = there || offer.name == name }
-        if !there { now.push((name.clone(), cents)) }
-    }
-    for offer in offers {
-        let lowest = offer.cents
-        for (name, cents) in seen { if name == offer.name && cents < lowest { lowest = cents } }
-        now.push((offer.name.clone(), lowest))
-    }
+    for (name, cents) in seen { if lowest.lookup_str(name) is .Some(other) { lowest.insert(name.clone(), std.num.min(cents, other)) } else { now.push((name.clone(), cents)) } }
+    for name in lowest.keys_view() { now.push((name.clone(), lowest.lookup_str(name) ?? 0)) }
     if now.len() > MOST_SEEN { now[now.len() - MOST_SEEN..].to_vec() } else { now }
 }
-
-pub fn price_text(cents: u64) -> str { "${cents / 100}.${cents % 100 / 10}${cents % 10}" }

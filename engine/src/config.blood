@@ -332,12 +332,32 @@ pub const LONGEST_REST_SEC: u64 = 86_400
 pub const FAILURES_BEFORE_NOTICE: u64 = 2
 /// A routine whose file cannot be written does nothing for this long.
 pub const TROUBLE_REST_SEC: u64 = 60
-pub const MOST_OFFERS: u64 = 200
+/// Things that one look reads, those of one page, and those that a routine knows in all.
+pub const MOST_THINGS: u64 = 5_000
+pub const MOST_PAGE_THINGS: u64 = 3_000
+pub const MOST_KNOWN_THINGS: u64 = 20_000
+/// Pages that one look follows after the first, how long it rests before each, and when it stops.
+pub const MOST_PAGES: u64 = 20
+pub const PAGE_REST_MS: i64 = 2_000
+pub const READ_LIMIT_NS: u64 = 150 * SECOND_NS
+/// How often a page that shows more on a click is asked until the new things are there.
+pub const MORE_LOOKS: u64 = 3
 /// A price above ten million dollars is no price.
 pub const MOST_CENTS: u64 = 1_000_000_000
+/// Names with their lowest price, in the file that the window reads.
 pub const MOST_SEEN: u64 = 2000
-/// How much cheaper than ever a known thing has to be before it is news.
-pub const NEWS_PERCENT: u64 = 10
+/// Changes of its price that are kept for each thing.
+pub const MOST_POINTS: u64 = 12
+/// A price that has stood for this long is the usual one, also when it was far higher before.
+pub const SETTLED_SEC: u64 = 14 * 86_400
+/// How odd a price has to be, of 100, before anybody looks closer, and before the person hears of it
+/// also when no agent had the time to compare it.
+pub const ODD_SCORE: u64 = 50
+pub const SURE_SCORE: u64 = 80
+/// How many odd prices one look follows up. The others wait for the next one.
+pub const MOST_ODD: u64 = 5
+/// Nobody wants to hear of a price error that saves less than this, in hundredths.
+pub const LEAST_SAVED: u64 = 1_500
 /// How far below the cheapest other shop a price has to be before the person hears of it.
 pub const FIND_PERCENT: u64 = 30
 /// The agent that judges the news, what one errand may cost, and how long it may take.

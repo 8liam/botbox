@@ -1,0 +1,162 @@
+namespace botbox
+
+priv const HOUR: u64 = 3600
+
+/// What stands out in the second of two looks.
+priv fn odd_after(before: Vec<Thing>, now: Vec<Thing>) -> Vec<Odd> {
+    let book = new_book()
+    note_prices(mut book, before, HOUR, [], 0)
+    note_prices(mut book, now, 2 * HOUR, [], 0)
+    news_in(odd_things(now, book, 2 * HOUR), book)
+}
+
+/// A shop with things that have nothing in common.
+priv fn shop() -> Vec<Thing> {
+    let names = [
+        "Bosch Serie 6 dishwasher", "Dyson V15 vacuum", "Makita 18V drill", "Lego Titanic 10294", "Weber Baby Q grill", "Garmin Fenix 8 watch", "Breville Barista espresso", "Samsung Frame 65 television", "Nespresso Vertuo",
+        "Philips Sonicare 9900",
+    ]
+    let things: Vec<Thing> = []
+    for at in 0..names.len() { things.push(thing(names[at], 30_000 + at * 7_000)) }
+    things
+}
+
+priv fn cheaper(things: Vec<Thing>, percent: u64) -> Vec<Thing> {
+    let sale: Vec<Thing> = []
+    for one in things {
+        let other = one.clone()
+        other.was = one.cents
+        other.cents = one.cents * (100 - percent) / 100
+        sale.push(other)
+    }
+    sale
+}
+
+test "a slipped decimal point is found, with its reason" {
+    for factor in [10u64, 100] {
+        let now = shop()
+        now[3].cents = now[3].cents / factor
+        let odd = odd_after(shop(), now)
+        assert odd.len() == 1
+        assert odd[0].thing.name == "Lego Titanic 10294" && odd[0].score >= 95 && odd[0].usual == 51_000
+        assert odd[0].reasons[0].contains("decimal point")
+    }
+}
+
+test "a price far under its own is found, and an ordinary sale is not" {
+    let now = shop()
+    now[1].cents = 4_900
+    let odd = odd_after(shop(), now)
+    assert odd.len() == 1 && odd[0].score >= SURE_SCORE && odd[0].reasons[0].starts_with("86 percent under its usual price")
+    for percent in [10u64, 20, 30, 50] { assert odd_after(shop(), cheaper(shop(), percent)).is_empty() }
+    // One thing alone at half its price.
+    let half = shop()
+    half[2] = cheaper([half[2].clone()], 50)[0].clone()
+    assert odd_after(shop(), half).is_empty()
+}
+
+test "when the whole shop is cleared out, no price is a mistake for that" { assert odd_after(shop(), cheaper(shop(), 65)).is_empty() }
+
+test "the same price is news once, and again after it was back to normal" {
+    let slipped = shop()
+    slipped[0].cents = 300
+    let book = new_book()
+    note_prices(mut book, shop(), HOUR, [], 0)
+    note_prices(mut book, slipped, 20 * HOUR, [], 0)
+    let odd = news_in(odd_things(slipped, book, 20 * HOUR), book)
+    assert odd.len() == 1
+    mark_judged(mut book, odd)
+    note_prices(mut book, slipped, 21 * HOUR, [], 0)
+    assert news_in(odd_things(slipped, book, 21 * HOUR), book).is_empty()
+    note_prices(mut book, shop(), 22 * HOUR, [], 0)
+    note_prices(mut book, slipped, 40 * HOUR, [], 0)
+    assert news_in(odd_things(slipped, book, 40 * HOUR), book).len() == 1
+}
+
+test "what nobody judged stays news, though the price stands for some looks" {
+    let slipped = shop()
+    slipped[0].cents = 300
+    let book = new_book()
+    note_prices(mut book, shop(), HOUR, [], 0)
+    for at in 2..9 {
+        note_prices(mut book, slipped, at * HOUR, [], 0)
+        assert news_in(odd_things(slipped, book, at * HOUR), book).len() == 1
+    }
+    // The same when it stood out in the first look already.
+    let things = [thing("Desk lamp price error", 900)].to_vec()
+    let fresh = new_book()
+    for at in 1..4 {
+        note_prices(mut fresh, things, at * HOUR, [], 0)
+        let odd = news_in(odd_things(things, fresh, at * HOUR), fresh)
+        assert odd.len() == 1
+        mark_waiting(mut fresh, odd)
+    }
+}
+
+test "a first look finds what is far under things like it, and leaves an accessory alone" {
+    let things = shop()
+    for colour in ["black", "white", "blue", "silver", "red"] { things.push(thing("Sony WH-1000XM6 wireless headphones $colour", 59_900)) }
+    let slip = thing("Sony WH-1000XM6 wireless headphones pink", 5_990)
+    things.push(slip)
+    things.push(thing("Case for Sony WH-1000XM6 wireless headphones", 2_500))
+    let odd = odd_after([], things)
+    assert odd.len() == 1 && odd[0].thing.name == "Sony WH-1000XM6 wireless headphones pink"
+    assert odd[0].reasons[0].contains("under 5 things like it")
+    // The same words with another size are another thing.
+    let sizes: Vec<Thing> = []
+    for maker in ["Corsair", "Kingston", "Crucial", "Lexar"] {
+        sizes.push(thing("$maker Vengeance memory kit DDR5 128GB", 190_000))
+        sizes.push(thing("$maker Vengeance memory kit DDR5 16GB", 20_000))
+    }
+    assert odd_after([], sizes).is_empty()
+}
+
+test "in a search over many shops a third less than all others is odd" {
+    let things: Vec<Thing> = []
+    for (shop, cents) in [("One", 49_500u64), ("Two", 49_900), ("Three", 47_900), ("Four", 51_900), ("Five", 29_900)] {
+        let one = thing("Sony WH-1000XM6 headphones black", cents)
+        one.id = "~$shop~sony wh 1000xm6 headphones black"
+        one.shop = shop.clone()
+        things.push(one)
+    }
+    let odd = odd_after([], things)
+    assert odd.len() == 1 && odd[0].thing.shop == "Five"
+    // The price error of one shop is not the usual price of the other shops.
+    assert odd[0].usual == 49_500
+}
+
+test "a bundle that costs less than a part of it is odd, and its case is no bundle" {
+    let things = [thing("Nintendo Switch 2 console", 69_900), thing("Nintendo Switch 2 console Mario Kart World bundle", 46_900), thing("Carry case with strap for Nintendo Switch 2 console", 2_900), thing("Nintendo Switch 2 console protector pack", 1_900)].to_vec()
+    let odd = odd_after([], things)
+    assert odd.len() == 1 && odd[0].thing.name.ends_with("bundle")
+    assert odd[0].reasons[0].contains("Nintendo Switch 2 console costs 699.00")
+}
+
+test "a crossed out price counts when nothing else is reduced so far, and never against the thing's own past" {
+    let one = shop()
+    one[4].was = one[4].cents * 10
+    assert odd_after([], one).len() == 1
+    // It always cost that.
+    assert odd_after(shop(), one).is_empty()
+    assert odd_after([], cheaper(shop(), 90)).is_empty()
+}
+
+test "what is sold out or saves a few dollars is no find" {
+    let now = shop()
+    now[0].cents = 300
+    now[0].sold_out = true
+    assert odd_after(shop(), now).is_empty()
+    assert odd_after([thing("Pencil 2B", 900)], [thing("Pencil 2B", 9)]).is_empty()
+}
+
+test "names fall into words, also in other letters" {
+    assert words_of("Sony WH-1000XM6 (a) 2 pack") == ["sony", "wh", "1000xm6", "2", "pack"].to_vec()
+    assert words_of("L\u{e4}mpchen") == ["l\u{e4}mpchen"].to_vec()
+    assert words_of("").is_empty()
+}
+
+test "a whole shop is judged in a moment" {
+    let things: Vec<Thing> = []
+    for at in 0..MOST_THINGS { things.push(thing("Maker ${at % 40} thing ${at % 90} in colour ${at % 7} number $at", 10_000 + at % 90 * 100)) }
+    assert odd_after(things, things).is_empty()
+}

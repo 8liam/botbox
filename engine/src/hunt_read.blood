@@ -1,0 +1,340 @@
+// Reads all prices of a shelf or a shop: opens the page through the browser desk as an agent would,
+// takes the shop's own list of products where it gives one, and else goes from page to page.
+namespace botbox
+
+/// What one look read.
+pub struct Haul {
+    pub things: Vec<Thing>
+    /// Pages of the shop, or of its list, that were read.
+    pub pages: u64
+    /// Where the next look goes on in the list.
+    pub next: u64
+}
+
+/// The talk with the browser desk.
+priv struct Visit {
+    heard: std.bytes.Bytes
+    asked: u64
+    began: u64
+}
+
+/// What a page of the shop answered.
+priv struct Shown {
+    /// The path of the shop's own list of products up to the number of its page, or nothing.
+    list: str
+    /// The address of the next page, or nothing.
+    next: str
+    /// Names a button that brings more things, or nothing.
+    more: str
+    /// Why the shop did not answer, or 0.
+    status: u64
+    /// Products on this page of the list.
+    count: u64
+    things: Vec<Thing>
+}
+
+/// Asks the browser desk one thing, as an agent would.
+priv fn ask_desk(desk: std.os.Fd, mut visit: Visit, method: str, params: str) -> std.json.Value needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    visit.asked += 1
+    send_whole(desk, "{\"jsonrpc\":\"2.0\",\"id\":${visit.asked},\"method\":\"$method\",\"params\":$params}\n")?
+    let started = std.sys.Clock.now()
+    let seen: u64 = 0
+    while std.sys.Clock.now() - started < DESK_ANSWER_LIMIT_NS && !std.tasks.scope_cancelled() {
+        let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(desk, mut visit.heard, COPY_BYTES)
+        match got {
+            .Ok(count) => if count == 0 { fail std.sys.io(.Invalid, "the browser is gone") }
+            .Err(error) => {
+                if !is_waiting(error) { fail error }
+                std.sys.Clock.sleep(std.time.millis(DESK_PAUSE_MS))
+            }
+        }
+        if visit.heard.len() > MAX_MESSAGE_BYTES { fail std.sys.io(.Invalid, "an answer of the browser") }
+        while take_line(mut visit.heard, mut seen) is .Some(line) {
+            let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+            if parsed is .Some(message) && message.get_view("method") is .None && number_at(message, "id") == visit.asked { return message.clone() }
+        }
+    }
+    fail std.sys.io(.TimedOut, "the browser")
+}
+
+priv fn call_params(tool: str, arguments: str) -> str { "{\"name\":\"$tool\",\"arguments\":$arguments}" }
+
+/// Opens an address. False when the site refuses, or asks for a person.
+priv fn open_page(desk: std.os.Fd, mut visit: Visit, address: str) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let opened = ask_desk(desk, mut visit, "tools/call", call_params("browser_navigate", "{\"url\":${quote(address)}}"))?
+    !went_wrong(opened) && !text_of(opened).contains(STATE_WORDS)
+}
+
+/// What a function of the reader answers in the page. None when the page could not say.
+priv fn ask_reader(desk: std.os.Fd, mut visit: Visit, call: str) -> Option<std.json.Value> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let answer = ask_desk(desk, mut visit, "tools/call", call_params("browser_evaluate", "{\"function\":${quote(page_question(call))}}"))?
+    if went_wrong(answer) { .None } else { result_in(text_of(answer)) }
+}
+
+/// A page that could not say has shown nothing.
+priv fn ask_shown(desk: std.os.Fd, mut visit: Visit, call: str) -> Shown needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let .Some(said) = ask_reader(desk, mut visit, call)? else { return Shown { list: "", next: "", more: "", status: 0, count: 0, things: [] } }
+    let things: Vec<Thing> = if said.get_view("things") is .Some(list) { things_in(list) } else { [] }
+    Shown { list: text_at(said, "list"), next: text_at(said, "next"), more: text_at(said, "more"), status: number_at(said, "status"), count: number_at(said, "count"), things }
+}
+
+/// Whether one of these was not there before, or has another price now.
+fn brings_new(things: Vec<Thing>, before: Vec<Thing>) -> bool {
+    let known: std.Map<str, u64> = std.Map.new()
+    for thing in before { known.insert(thing.id.clone(), thing.cents) }
+    things.any({ thing => known.lookup_str(thing.id) != .Some(thing.cents) })
+}
+
+/// Adds what a further page showed. True when something of it was not there before.
+priv fn add_things(mut haul: Haul, mut known: std.Set<str>, things: Vec<Thing>) -> bool {
+    let before = haul.things.len()
+    for thing in things {
+        if haul.things.len() >= MOST_THINGS || known.contains(thing.id) { continue }
+        known.insert(thing.id.clone())
+        haul.things.push(thing.clone())
+    }
+    haul.pages += 1
+    haul.things.len() > before
+}
+
+/// Whether a pattern of a rule fits. `*` stands for anything, and `$` for the end of the address.
+priv fn fits_rule(pattern: str, path: str) -> bool {
+    let whole = pattern.ends_with("$$")
+    let parts = (if whole { pattern[0..pattern.len() - 1].clone() } else { pattern.clone() }).split("*")
+    if !path.starts_with(parts[0]) { return false }
+    let at = parts[0].len()
+    for part in parts[1..] {
+        let found = try path.find_from(part, at)
+        let .Ok(place) = found else { return false }
+        at = place + part.len()
+    }
+    !whole || at == path.len() || parts.len() > 1 && path.ends_with(parts[parts.len() - 1])
+}
+
+/// Whether the shop lets everyone follow this path, by its robots.txt. The longest rule counts.
+pub fn may_follow(rules: str, path: str) -> bool {
+    let ours = false
+    let naming = false
+    let longest: u64 = 0
+    let open = true
+    for line in rules.lines() {
+        let plain = line.split("#")[0].trim().clone()
+        let colon = try plain.find(":")
+        let .Ok(at) = colon else { continue }
+        let key = std.text.ascii_lower_str(plain[0..at].trim())
+        let value = plain[at + 1..].trim().clone()
+        if key == "user-agent" {
+            ours = value == "*" || naming && ours
+            naming = true
+            continue
+        }
+        naming = false
+        if !ours || (key != "allow" && key != "disallow") || value == "" || !fits_rule(value, path) { continue }
+        if value.len() > longest || value.len() == longest && key == "allow" {
+            longest = value.len()
+            open = key == "allow"
+        }
+    }
+    open
+}
+
+/// The part of an address behind the host.
+priv fn path_of(address: str) -> str {
+    if address.starts_with("/") { return address.clone() }
+    let parts = address.split("/")
+    if parts.len() < 4 { "/" } else { "/${std.text.join(parts[3..].to_vec(), "/")}" }
+}
+
+priv fn rest_between() needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(PAGE_REST_MS)) }
+
+priv fn has_time(visit: Visit, haul: Haul) -> bool needs { std.sys.Clock } { std.sys.Clock.now() - visit.began < READ_LIMIT_NS && haul.things.len() < MOST_THINGS && !std.tasks.scope_cancelled() }
+
+/// Reads the list of products that the shop gives to everyone. A long one goes on in the next look.
+priv fn read_list(desk: std.os.Fd, mut visit: Visit, list: str, from: u64) -> Haul needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let haul = Haul { things: [], pages: 0, next: 1 }
+    let known: std.Set<str> = std.Set.new()
+    let page = from
+    let full: u64 = 0
+    let wrapped = false
+    for turn in 0..MOST_PAGES {
+        if turn > 0 { rest_between() }
+        if !has_time(visit, haul) { break }
+        let shown = ask_shown(desk, mut visit, "askList(${quote(list)}, $page)")?
+        // The shop does not want to be asked now.
+        if shown.status != 0 { break }
+        if shown.count > 0 { let _ = add_things(mut haul, mut known, shown.things) }
+        full = std.num.max(full, shown.count)
+        // After the end of the list a look that began in the middle goes on at its start.
+        let ended = shown.count == 0 || shown.count < full
+        page = if ended { 1 } else { page + 1 }
+        if ended && (from == 1 || wrapped) || wrapped && page == from { break }
+        wrapped = wrapped || ended
+    }
+    haul.next = page
+    haul
+}
+
+/// Reads the page that is open until no more things come by themselves.
+priv fn read_open(desk: std.os.Fd, mut visit: Visit, first: Shown) -> Shown needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let shown = first.clone()
+    for _ in 1..OFFER_LOOKS {
+        std.sys.Clock.sleep(std.time.seconds(1))
+        let again = ask_shown(desk, mut visit, "askPage()")?
+        let done = !again.things.is_empty() && !brings_new(again.things, shown.things)
+        if !again.things.is_empty() { shown = again }
+        if done { break }
+    }
+    shown
+}
+
+/// Presses the button for more and waits until more is there.
+priv fn press_more(desk: std.os.Fd, mut visit: Visit, button: str, before: Shown) -> Shown needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let pressed = ask_desk(desk, mut visit, "tools/call", call_params("browser_click", "{\"element\":\"more things\",\"target\":${quote(button)}}"))?
+    let shown = Shown { list: "", next: "", more: "", status: 0, count: 0, things: [] }
+    if went_wrong(pressed) || text_of(pressed).contains(STATE_WORDS) { return shown }
+    for _ in 0..MORE_LOOKS {
+        std.sys.Clock.sleep(std.time.seconds(1))
+        shown = ask_shown(desk, mut visit, "askPage()")?
+        if brings_new(shown.things, before.things) { break }
+    }
+    shown
+}
+
+/// Goes from page to page, as far as the shop lets everyone go.
+priv fn read_pages(desk: std.os.Fd, mut visit: Visit, first: Shown) -> Haul needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    let haul = Haul { things: [], pages: 0, next: 1 }
+    let known: std.Set<str> = std.Set.new()
+    let _ = add_things(mut haul, mut known, first.things)
+    let shown = ask_shown(desk, mut visit, "askDown()")?
+    let grew = add_things(mut haul, mut known, shown.things)
+    // Still the same page.
+    haul.pages = 1
+    let rules: Option<str> = .None
+    let visited: Vec<str> = []
+    while haul.pages <= MOST_PAGES && has_time(visit, haul) {
+        rest_between()
+        let next = shown.next.clone()
+        if next != "" && !visited.contains(next) {
+            if rules is .None { rules = .Some(if ask_reader(desk, mut visit, "askRules()")? is .Some(said) { text_at(said, "rules") } else { "" }) }
+            if !may_follow(rules ?? "", path_of(next)) { break }
+            visited.push(next.clone())
+            shown = ask_shown(desk, mut visit, "askFetched(${quote(next)})")?
+            if shown.status != 0 { break }
+            // Some build a page only once it is open.
+            if shown.things.is_empty() {
+                if !open_page(desk, mut visit, next)? { break }
+                let opened = ask_shown(desk, mut visit, "askPage()")?
+                shown = read_open(desk, mut visit, opened)?
+            }
+        } else if shown.more != "" { shown = press_more(desk, mut visit, shown.more, shown)? } else if grew {
+            // Without a link or a button, a page can bring more at its end.
+            shown = ask_shown(desk, mut visit, "askDown()")?
+        } else { break }
+        grew = add_things(mut haul, mut known, shown.things)
+        if !grew { break }
+    }
+    haul
+}
+
+/// Opens the page of a routine and reads its prices.
+priv fn read_shop(desk: std.os.Fd, mut visit: Visit, address: str, from: u64) -> Haul needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, Problem } {
+    if !open_page(desk, mut visit, address)? { fail Problem { text: "the page did not open, or the site refuses" } }
+    let first = ask_shown(desk, mut visit, "askPage()")?
+    if first.list != "" {
+        let rules = if ask_reader(desk, mut visit, "askRules()")? is .Some(said) { text_at(said, "rules") } else { "" }
+        if may_follow(rules, path_of(first.list)) {
+            let haul = read_list(desk, mut visit, first.list, from)?
+            if !haul.things.is_empty() { return haul }
+        }
+    }
+    let shown = read_open(desk, mut visit, first)?
+    if shown.things.is_empty() { fail Problem { text: "the page shows no prices" } }
+    read_pages(desk, mut visit, shown)?
+}
+
+/// How the price stands on the page of the thing itself.
+@derive(Eq, Show)
+pub enum Second {
+    Stands
+    /// It costs this there.
+    Other { cents: u64 }
+    /// The page did not open or shows no price, or the thing has no page here.
+    Unread
+}
+
+/// Judges by what the page of the thing says. Its data counts first, and a few cents make no difference.
+pub fn second_of(thing: Thing, data: Vec<u64>, shown: Vec<u64>) -> Second {
+    let prices = if data.is_empty() { shown.clone() } else { data.clone() }
+    if prices.is_empty() { return .Unread }
+    if prices.any({ cents => cents * 100 <= thing.cents * 102 && cents * 100 >= thing.cents * 50 }) { return .Stands }
+    let lowest = prices[0]
+    for cents in prices { lowest = std.num.min(lowest, cents) }
+    .Other { cents: lowest }
+}
+
+priv fn cents_in(said: std.json.Value, key: str) -> Vec<u64> {
+    let all: Vec<u64> = []
+    if said.get_view(key) is .Some(list) { for at in 0..list.len() { if count_at(list, at) > 0 { all.push(count_at(list, at)) } } }
+    all
+}
+
+priv fn look_again(desk: std.os.Fd, mut visit: Visit, thing: Thing) -> Second needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    if !open_page(desk, mut visit, thing.link)? { return .Unread }
+    for _ in 0..MORE_LOOKS {
+        std.sys.Clock.sleep(std.time.seconds(1))
+        if ask_reader(desk, mut visit, "askOwn()")? is .Some(said) {
+            let second = second_of(thing, cents_in(said, "data"), cents_in(said, "shown"))
+            if second != .Unread { return second }
+        }
+    }
+    .Unread
+}
+
+priv fn begin_reading(desk: std.os.Fd) -> Visit needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(desk, true)?
+    let visit = Visit { heard: std.bytes.Bytes.new(), asked: 0, began: std.sys.Clock.now() }
+    let _ = ask_desk(desk, mut visit, "initialize", "{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"$PROGRAM_NAME\",\"version\":\"1\"}}")?
+    send_whole(desk, "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n")?
+    visit
+}
+
+priv fn connect_desk(bot: Bot) -> std.os.Fd needs { std.sys.Unix } fails { Problem } {
+    let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Unix.connect("${bot.folder}/$BROWSER_SOCKET")
+    match move connected {
+        .Ok(socket) => socket
+        .Err(_) => fail Problem { text: "the browser desk is closed" }
+    }
+}
+
+pub fn look_at_shop(bot: Bot, address: str, from: u64) -> Haul needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { Problem } {
+    let desk = connect_desk(bot)?
+    defer std.sys.Net.close_quiet(move desk)
+    try {
+        let visit = begin_reading(desk)?
+        read_shop(desk, mut visit, address, from)?
+    } catch {
+        std.sys.IoError { .. } => fail Problem { text: "the browser did not answer" }
+        Problem { text } => fail Problem { text }
+    }
+}
+
+/// Opens the page of each thing that has one in this shop, to see whether the price still stands.
+pub fn look_twice(bot: Bot, address: str, odd: Vec<Odd>) -> Vec<Second> needs { std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { Problem } {
+    let desk = connect_desk(bot)?
+    defer std.sys.Net.close_quiet(move desk)
+    let seconds: Vec<Second> = []
+    try {
+        let visit = begin_reading(desk)?
+        for one in odd {
+            // An address that leads on to another shop is left to the agent, for it can be an advertisement.
+            let inside = !one.thing.id.starts_with("~") && host_of(one.thing.link) != "" && plain_host(one.thing.link) == plain_host(address)
+            seconds.push(if inside { look_again(desk, mut visit, one.thing)? } else { .Unread })
+        }
+    } catch { std.sys.IoError { .. } => fail Problem { text: "the browser did not answer" } }
+    seconds
+}
+
+priv fn plain_host(address: str) -> str {
+    let host = host_of(address)
+    if host.starts_with("www.") { host["www.".len()..].clone() } else { host }
+}

@@ -1,0 +1,306 @@
+// Which prices of a shop look like a mistake. Plain rules, no model: each gives a score of 100 at most
+// and says in words why.
+namespace botbox
+
+/// A price that stands out.
+pub struct Odd {
+    pub thing: Thing
+    pub score: u64
+    /// What it cost most of the time before, or what things like it cost, or 0 when nobody knows.
+    pub usual: u64
+    pub reasons: Vec<str>
+}
+
+/// How many percent under, and how odd that is.
+priv const UNDER_USUAL: [(u64, u64); 4] = [(90, 90), (80, 80), (70, 65), (60, 50)]
+priv const UNDER_LIKE: [(u64, u64); 3] = [(90, 80), (80, 70), (70, 55)]
+priv const UNDER_WAS: [(u64, u64); 3] = [(95, 80), (90, 70), (80, 55)]
+/// A tenth or a hundredth of what it should be, to the cent.
+priv const SLIPPED: u64 = 95
+priv const SLIPPED_WAS: u64 = 70
+priv const BUNDLE_UNDER: [(u64, u64); 2] = [(40, 70), (15, 55)]
+priv const SAID: u64 = 60
+/// Another rule that says the same.
+priv const AGREES: u64 = 5
+/// Taken off when much of the shop is reduced as far, for that is a sale.
+priv const SALE: u64 = 30
+/// From this many percent on a price counts as reduced far, and from this many things on it is a sale.
+priv const FAR: u64 = 40
+priv const LEAST_SALE: u64 = 5
+/// One in so many things.
+priv const SALE_PART: u64 = 50
+/// Shops that all ask about the same, and one that asks this much less.
+priv const UNDER_SHOPS: u64 = 35
+priv const LEAST_SHOPS: u64 = 3
+priv const SHOPS_SCORE: u64 = 55
+
+/// Things are alike from this many percent of common words on. Fewer like things prove nothing.
+priv const ALIKE: u64 = 50
+priv const LEAST_ALIKE: u64 = 3
+/// A word with a digit that fewer things have is a number of the maker, and no size or model.
+priv const COMMON: u64 = 3
+/// A word that more things have finds none that are alike.
+priv const MOST_HOLDERS: u64 = 400
+/// Words in the name of a part that a bundle has to repeat.
+priv const LEAST_PART_WORDS: u64 = 2
+
+/// What belongs to a thing, or is not a new thing to keep, costs far less, and that is no mistake.
+priv const LESSER: [str; 58] = [
+    "case", "cases", "cover", "covers", "cable", "cables", "adapter", "adaptor", "strap", "band", "protector", "protectors", "protection", "skin", "skins", "sleeve", "stand", "mount", "bracket", "holder", "dock",
+    "charger", "battery", "batteries", "filter", "filters", "refill", "refills", "bag", "bags", "spare", "replacement", "part", "parts", "remote", "tips", "pads", "cushions", "accessory", "accessories", "hire", "rental",
+    "deposit", "sample", "voucher", "gift", "warranty", "insurance", "installation", "service", "used", "refurbished", "renewed", "damaged", "demo", "openbox", "preowned", "dummy",
+]
+priv const TOGETHER: [str; 9] = ["bundle", "bundles", "pack", "kit", "combo", "set", "twin", "with", "plus"]
+/// What stands behind these is what a thing fits, and not what it is.
+priv const FITS: [str; 6] = ["for", "fits", "suits", "compatible", "fur", "pour"]
+priv const MISTAKE_WORDS: [str; 6] = ["price error", "pricing error", "price mistake", "pricing mistake", "price glitch", "misprice"]
+
+/// All names of a look as words, and who has which.
+priv struct Shelf {
+    words: Vec<str>
+    /// For each word the things that have it.
+    holders: Vec<Vec<u64>>
+    /// For each thing its words, in order and each once.
+    of: Vec<Vec<u64>>
+    /// For each thing the common words with a digit: the model, the size.
+    sizes: Vec<Vec<u64>>
+    /// How much a word says. One that many things have says little, and a number of the maker nothing.
+    weights: Vec<u64>
+}
+
+/// The words of a name in small letters. A word of one letter counts only when it is a digit.
+pub fn words_of(name: str) -> Vec<str> {
+    let words: Vec<str> = []
+    let word = std.bytes.Bytes.new()
+    let bytes: [u8] = std.text.ascii_lower_str(name)
+    for at in 0..bytes.len() + 1 {
+        let inside = at < bytes.len() && (std.text.is_ascii_alnum(bytes[at]) || bytes[at] >= 128)
+        if inside {
+            word.push_byte(bytes[at])
+            continue
+        }
+        if word.len() > 1 || word.len() == 1 && std.text.is_ascii_digit(word.byte(0)) { words.push(std.text.from_utf8_lossy(word)) }
+        word.clear()
+    }
+    words
+}
+
+priv fn has_digit(word: str) -> bool {
+    let bytes: [u8] = word
+    for byte in bytes { if std.text.is_ascii_digit(byte) { return true } }
+    false
+}
+
+priv fn shelf_of(things: Vec<Thing>) -> Shelf {
+    let places: std.Map<str, u64> = std.Map.new()
+    let shelf = Shelf { words: [], holders: [], of: [], sizes: [], weights: [] }
+    for at in 0..things.len() {
+        let mine: Vec<u64> = []
+        for word in words_of(things[at].name) {
+            let place = if places.lookup_str(word) is .Some(known) { known } else {
+                places.insert(word.clone(), shelf.words.len())
+                shelf.words.push(word.clone())
+                shelf.holders.push([])
+                shelf.words.len() - 1
+            }
+            if !mine.contains(place) {
+                mine.push(place)
+                shelf.holders[place].push(at)
+            }
+        }
+        mine.sort()
+        shelf.of.push(mine)
+    }
+    for place in 0..shelf.words.len() {
+        let count = shelf.holders[place].len()
+        let weight: u64 = 1
+        let rest = things.len() / count
+        while rest > 1 {
+            weight += 1
+            rest = rest / 2
+        }
+        shelf.weights.push(if has_digit(shelf.words[place]) && count < COMMON { 0 } else { weight })
+    }
+    for mine in shelf.of { shelf.sizes.push([word for word in mine if shelf.weights[word] > 0 && has_digit(shelf.words[word])]) }
+    shelf
+}
+
+priv fn weight_of(shelf: Shelf, words: Vec<u64>) -> u64 {
+    let sum: u64 = 0
+    for word in words { sum += shelf.weights[word] }
+    sum
+}
+
+/// The things whose names say nearly the same, of the same model and size as far as the names tell.
+priv fn alike(shelf: Shelf, things: Vec<Thing>, at: u64, mut common: Vec<u64>) -> Vec<u64> {
+    let touched: Vec<u64> = []
+    for word in shelf.of[at] {
+        if shelf.weights[word] == 0 || shelf.holders[word].len() > MOST_HOLDERS { continue }
+        for other in shelf.holders[word] {
+            if common[other] == 0 { touched.push(other) }
+            common[other] += shelf.weights[word]
+        }
+    }
+    let mine = weight_of(shelf, shelf.of[at])
+    let found: Vec<u64> = []
+    let product = product_of(things[at].id)
+    for other in touched {
+        let shared = common[other]
+        common[other] = 0
+        if other == at || shared * 100 < (mine + weight_of(shelf, shelf.of[other]) - shared) * ALIKE { continue }
+        if shelf.sizes[at] == shelf.sizes[other] && things[at].currency == things[other].currency && product_of(things[other].id) != product { found.push(other) }
+    }
+    found
+}
+
+priv fn middle_of(prices: Vec<u64>, part: u64) -> u64 {
+    let sorted = prices.clone()
+    sorted.sort()
+    sorted[(sorted.len() - 1) * part / 4]
+}
+
+/// How many percent one price is under another one.
+priv fn under(cents: u64, of: u64) -> u64 { if cents >= of { 0 } else { 100 - (cents * 100 + of - 1) / of } }
+
+priv fn score_in(table: [(u64, u64)], percent: u64) -> u64 {
+    for (least, score) in table { if percent >= least { return score } }
+    0
+}
+
+/// 10 or 100 when a price is this part of another one to the cent, and else 0.
+priv fn slip(cents: u64, of: u64) -> u64 { if cents * 100 == of { 100 } else if cents * 10 == of { 10 } else { 0 } }
+
+priv fn slip_words(factor: u64) -> str { "exactly a ${if factor == 10 { "tenth" } else { "hundredth" }} of it, as if a decimal point had slipped" }
+
+priv fn is_among(word: str, list: [str]) -> bool {
+    for one in list { if one == word { return true } }
+    false
+}
+
+priv fn has_any(shelf: Shelf, words: Vec<u64>, list: [str]) -> bool { words.any({ word => is_among(shelf.words[word], list) }) }
+
+/// The dearest thing on the shelf that is a part of this bundle by its name.
+priv fn part_of(shelf: Shelf, things: Vec<Thing>, at: u64) -> Option<u64> {
+    let name = things[at].name
+    if !(has_any(shelf, shelf.of[at], TOGETHER) || name.contains("+")) || has_any(shelf, shelf.of[at], LESSER) { return .None }
+    let inside: std.Set<str> = std.Set.new()
+    for word in words_of(name) {
+        if is_among(word, FITS) { break }
+        inside.insert(word.clone())
+    }
+    let best: Option<u64> = .None
+    for word in shelf.of[at] {
+        if shelf.holders[word].len() > MOST_HOLDERS || shelf.holders[word].len() < 2 { continue }
+        for other in shelf.holders[word] {
+            let part = shelf.of[other]
+            if other == at || part.len() < LEAST_PART_WORDS || part.len() >= shelf.of[at].len() || things[other].currency != things[at].currency { continue }
+            if best is .Some(known) && things[known].cents >= things[other].cents { continue }
+            // A name of plain words, such as "red wine", is a kind of thing. One with a number is a thing.
+            if !part.any({ word => has_digit(shelf.words[word]) }) || !part.all({ word => inside.contains(shelf.words[word]) }) { continue }
+            if product_of(things[other].id) != product_of(things[at].id) { best = .Some(other) }
+        }
+    }
+    best
+}
+
+/// Counts how many things are reduced this far by a measure, for a sale is no mistake.
+priv fn is_sale(falls: Vec<u64>, percent: u64) -> bool {
+    let far = falls.filter({ fall => fall + 5 >= percent && fall >= FAR }).len()
+    far > std.num.max(LEAST_SALE, falls.len() / SALE_PART)
+}
+
+priv fn less(score: u64, taken: u64) -> u64 { if score > taken { score - taken } else { 0 } }
+
+/// Every price that stands out, the oddest first. `book` has the prices of this look already.
+pub fn odd_things(things: Vec<Thing>, book: Book, now: u64) -> Vec<Odd> {
+    let shelf = shelf_of(things)
+    let usuals: Vec<u64> = []
+    for thing in things { usuals.push(if past_of(book, thing.id) is .Some(past) { usual_price(past, now) } else { 0 }) }
+    let falls = [under(things[at].cents, usuals[at]) for at in 0..things.len()]
+    let cuts = [under(thing.cents, thing.was) for thing in things]
+    let common: Vec<u64> = std.Vec.filled(things.len(), 0)
+    let found: Vec<Odd> = []
+    for at in 0..things.len() {
+        let thing = things[at]
+        if thing.sold_out { continue }
+        let usual = usuals[at]
+        // What always cost this is no mistake, whatever stands beside it.
+        if usual > 0 && falls[at] < 20 { continue }
+        let signs: Vec<(u64, str)> = []
+        let worth = usual
+        if usual > 0 {
+            let factor = slip(thing.cents, usual)
+            let score = less(score_in(UNDER_USUAL, falls[at]), if is_sale(falls, falls[at]) { SALE } else { 0 })
+            if factor > 0 { signs.push((SLIPPED, "its usual price here was ${price_text(usual)}, and this is ${slip_words(factor)}")) } else if score > 0 { signs.push((score, "${falls[at]} percent under its usual price here, ${price_text(usual)}")) }
+        }
+        if thing.was > 0 {
+            let factor = slip(thing.cents, thing.was)
+            let score = std.num.max(score_in(UNDER_WAS, cuts[at]), if factor > 0 { SLIPPED_WAS } else { 0 })
+            if is_sale(cuts, cuts[at]) { score = less(score, SALE) }
+            if score > 0 { signs.push((score, "the shop says it was ${price_text(thing.was)}, and this is ${if factor > 0 { slip_words(factor) } else { "${cuts[at]} percent less" }}")) }
+            worth = std.num.max(worth, thing.was)
+        }
+        let kin = alike(shelf, things, at, mut common)
+        if kin.len() >= LEAST_ALIKE && !is_lesser(shelf, at, kin) {
+            let prices = [things[other].cents for other in kin]
+            let (low, middle, high) = (middle_of(prices, 1), middle_of(prices, 2), middle_of(prices, 3))
+            let below = under(thing.cents, middle)
+            let shops: Vec<str> = []
+            for other in kin { if things[other].shop != thing.shop && !shops.contains(things[other].shop) { shops.push(things[other].shop.clone()) } }
+            // Like things that cost all sorts of prices say nothing about this one.
+            let score = if high > low * 2 { 0 } else if score_in(UNDER_LIKE, below) > 0 { score_in(UNDER_LIKE, below) } else if shops.len() >= LEAST_SHOPS && below >= UNDER_SHOPS && low * 100 >= middle * 85 { SHOPS_SCORE } else { 0 }
+            if score > 0 {
+                signs.push((score, "$below percent under ${kin.len()} things like it, which cost about ${price_text(middle)}"))
+                worth = std.num.max(worth, middle)
+            }
+        }
+        if part_of(shelf, things, at) is .Some(other) {
+            let score = score_in(BUNDLE_UNDER, under(thing.cents, things[other].cents))
+            if score > 0 {
+                signs.push((score, "cheaper than a part of it alone: ${things[other].name} costs ${price_text(things[other].cents)}"))
+                worth = std.num.max(worth, things[other].cents)
+            }
+        }
+        let words = std.text.ascii_lower_str("${thing.name} ${thing.text}")
+        if MISTAKE_WORDS.any({ one => words.contains(one) }) {
+            signs.push((SAID, "the page itself speaks of a price error"))
+            worth = std.num.max(worth, thing.cents + LEAST_SAVED)
+        }
+        if signs.is_empty() || worth < thing.cents + LEAST_SAVED { continue }
+        signs.sort_by({ one, other => other.0.cmp(one.0) })
+        let score = std.num.min(signs[0].0 + (signs.len() - 1) * AGREES, 100)
+        if score >= ODD_SCORE { found.push(Odd { thing: thing.clone(), score, usual: if usual > 0 { usual } else { worth }, reasons: [sign.1.clone() for sign in signs] }) }
+    }
+    found.sort_by({ one, other => (other.score, other.usual - other.thing.cents).cmp((one.score, one.usual - one.thing.cents)) })
+    found
+}
+
+/// Whether the name has a word of the lesser kind that most of the like things do not have.
+priv fn is_lesser(shelf: Shelf, at: u64, kin: Vec<u64>) -> bool {
+    shelf.of[at].any({ word => is_among(shelf.words[word], LESSER) && kin.filter({ other => shelf.of[other].contains(word) }).len() * 2 < kin.len() })
+}
+
+/// Those that nobody has followed up at this price.
+pub fn news_in(odd: Vec<Odd>, book: Book) -> Vec<Odd> {
+    odd.filter({ one =>
+        let judged = if past_of(book, one.thing.id) is .Some(past) { past.judged } else { 0 }
+        judged == 0 || one.thing.cents * 100 < judged * 90
+    })
+}
+
+/// They stay news until somebody follows them up.
+pub fn mark_waiting(mut book: Book, odd: Vec<Odd>) {
+    for one in odd {
+        if book.places.lookup_str(one.thing.id) is .Some(at) { book.pasts[at].waits = true }
+    }
+}
+
+/// They are no news again at this price.
+pub fn mark_judged(mut book: Book, odd: Vec<Odd>) {
+    for one in odd {
+        if book.places.lookup_str(one.thing.id) is .Some(at) {
+            book.pasts[at].judged = one.thing.cents
+            book.pasts[at].waits = false
+        }
+    }
+}
