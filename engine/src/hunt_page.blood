@@ -74,9 +74,12 @@ priv const READER: str = r#"
   const moneyOf = text => { const sign = text.match(/(AU?|US|NZ)?\$|\u00a3|\u20ac/) || ['']; return { '\u00a3': 'GBP', '\u20ac': 'EUR', 'US$': 'USD', 'NZ$': 'NZD', 'AU$': 'AUD', 'A$': 'AUD' }[sign[0]] || ''; };
   // What stands around an amount that is no price: a discount, the delivery, a rate, a limit.
   const before = /\b(delivery|shipping|postage|versand|lieferung|livraison|save|over|under|up to|spend|(payments?|instal?lments?) of|\d x|deposit|min(imum)?\W{0,2}(order|spend))\W{0,3}(from|to)?\W*$/i;
-  const after = /^\s*(off\b|\/|per\b|an?\s(day|week|month)|p\/?[wm]\b|x\s?\d|weekly|fortnightly|monthly|cash\s?back|voucher|gift card|credit\b)/i;
+  const after = /^\s*(off\b|\/|per\b|an?\s(day|week|month)|p\/?[wm]\b|x\s?\d|weekly|fortnightly|monthly|cash\s?back|voucher|gift card|credit\b|(min(imum)?\.? )?(order|spend)\b)/i;
+  // What a person pays on top: "$898 + $7 delivery", "$25 ($5 postage)".
+  const isExtra = ({ lead, rest }) => /\+\s*$/.test(lead) || /\(\W{0,2}$/.test(lead) && /^\s*(delivery|shipping|postage)\b/i.test(rest);
   // What the shop says it was before.
   const former = /\b(was|rrp|msrp|srp|reg(ular)?( price)?|list( price)?|before|originally|ticket|don't pay)\W{0,4}(AU?|US|NZ)?\W*$/i;
+  const isPrice = one => !before.test(one.lead) && !after.test(one.rest) && !isExtra(one);
   const amountsIn = text => [...text.matchAll(price)].map(one => ({ one, lead: text.slice(Math.max(0, one.index - 40), one.index + (one[4] ? 0 : 1)), rest: text.slice(one.index + one[0].length, one.index + one[0].length + 40) }));
   const textThings = (doc, live) => {
     const rating = /\s\d(\.\d)?\s?\(\d[\d,]*\).*$/;
@@ -148,7 +151,7 @@ priv const READER: str = r#"
       // Many amounts are a list of things, and the amount is of none of them.
       if (isFilter(text) || all.length > 20) continue;
       const struck = new Set(find(box, old).flatMap(one => amountsIn(clean(said(one))).map(({ one }) => centsOf(one))));
-      const right = all.filter(({ lead, rest }) => !before.test(lead) && !after.test(rest));
+      const right = all.filter(one => isPrice(one));
       const isOld = ({ one, lead }) => struck.has(centsOf(one)) || former.test(lead);
       const now = right.filter(one => !isOld(one)).map(({ one }) => centsOf(one)).filter(cents => cents > 0);
       const past = right.filter(isOld).map(({ one }) => centsOf(one));
@@ -299,7 +302,7 @@ priv const READER: str = r#"
     const meta = centsIn(metaOf(document, 'product:price:amount') || metaOf(document, 'og:price:amount'));
     if (meta) said.push(meta);
     const text = clean(document.body.innerText), title = document.querySelector('h1'), from = title ? Math.max(0, text.indexOf(clean(title.innerText))) : 0;
-    const shown = amountsIn(text.slice(from, from + 3000)).filter(({ lead, rest }) => !before.test(lead) && !after.test(rest) && !former.test(lead)).map(({ one }) => centsOf(one));
+    const shown = amountsIn(text.slice(from, from + 3000)).filter(one => isPrice(one) && !former.test(one.lead)).map(({ one }) => centsOf(one));
     return { data: [...new Set(said)].slice(0, 100), shown: [...new Set(shown)].slice(0, 100) };
   };
 "#
