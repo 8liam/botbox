@@ -31,7 +31,7 @@ pub fn errand_text(address: str, candidates: Vec<Candidate>, seen: str) -> str {
         let one = candidates[at]
         let thing = one.odd.thing
         let why = std.text.join(one.odd.reasons, "; ")
-        lines.push("[${at + 1},${quote(thing.name)},${quote(price_in(thing.cents, thing.currency))},${quote(price_text(one.odd.usual))},${quote(why)},${quote(second_text(one.second))},${quote(thing.shop)},${quote(thing.link)},${quote(thing.text)}]")
+        lines.push("[${at + 1},${quote(thing.name)},${quote(price_in(thing.cents, thing.currency))},${quote(price_text(one.odd.usual))},${quote(why)},${quote(second_text(one.second))},${quote(thing.shop)},${quote(plain_link(thing.link))},${quote(thing.text)}]")
     }
     """
     A program reads all prices of a shop or a search from time to time and compares them by plain rules.
@@ -98,7 +98,7 @@ pub fn named_in(said: str, count: u64) -> Vec<u64> {
 pub fn find_text(one: Candidate) -> str {
     let thing = one.odd.thing
     let lines = [
-        "${price_in(thing.cents, thing.currency)}, usually ${price_text(one.odd.usual)}: ${name_in_line(thing.name)}", "Why: ${std.text.join(one.odd.reasons, "; ")}. Second look: ${second_text(one.second)}.", thing.link.clone(),
+        "${price_in(thing.cents, thing.currency)}, usually ${price_text(one.odd.usual)}: ${name_in_line(thing.name)}", "Why: ${std.text.join(one.odd.reasons, "; ")}. Second look: ${second_text(one.second)}.", plain_link(thing.link),
     ]
     std.text.join(lines.to_vec(), "\n")
 }

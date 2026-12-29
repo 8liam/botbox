@@ -113,6 +113,9 @@ priv fn watch_over(parts: Vec<Part>, place: u64) -> Option<str> {
     .None
 }
 
+/// A longer first line of a find is no head.
+priv const MOST_FIND_HEAD_BYTES: u64 = 160
+
 /// What a watch says, each line as a line. The number in front is for the engine: it says which one of
 /// its list is meant.
 priv fn laid_out(text: str) -> str {
@@ -120,7 +123,7 @@ priv fn laid_out(text: str) -> str {
     for line in text.trim().split("\n") {
         let plain = without_number(line.trim())
         // Two spaces at the end of a line keep Markdown from joining it with the next one.
-        lines.push(if plain != line.trim() { "**${plain.replace("**", "")}**  " } else if plain == "" { "" } else { "$plain  " })
+        lines.push(if plain != line.trim() && plain.len() <= MOST_FIND_HEAD_BYTES { "**${plain.replace("**", "")}**  " } else if plain == "" { "" } else { "$plain  " })
     }
     std.text.join(lines, "\n").trim_end()
 }

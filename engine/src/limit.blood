@@ -124,12 +124,28 @@ pub fn price_within(thing: Thing, second: Second, limit: u64) -> Option<u64> {
 
 priv fn name_in_line(name: str) -> str { if name.len() <= MOST_NAME_IN_LINE { name.clone() } else { "${name[0..name.floor_char_boundary(MOST_NAME_IN_LINE)].trim()}..." } }
 
-/// One line: thing, price, limit, link.
+/// What a shop hangs on its links to follow a visitor is longer than any number of a product.
+priv const MOST_LINK_VALUE: u64 = 40
+
+/// The least of a path that names a thing by itself.
+priv const LEAST_NAMING_PATH: u64 = 12
+
+/// A link as a person can read it. It leads to the same page, so one stays whole whose path names no
+/// thing, or that carries another address.
+pub fn plain_link(link: str) -> str {
+    let parts = link.split("?")
+    let way = parts[0].split("/")
+    if parts.len() != 2 || way[way.len() - 1].len() < LEAST_NAMING_PATH || parts[1].contains("http") { return link.clone() }
+    let kept = parts[1].split("&").filter({ pair => pair.len() <= MOST_LINK_VALUE && !pair.starts_with("utm_") })
+    if kept.is_empty() { parts[0].clone() } else { "${parts[0]}?${std.text.join(kept, "&")}" }
+}
+
+/// One line: price, limit, thing, link. The price stands first, for a narrow list cuts the end off.
 pub fn limit_text(thing: Thing, cents: u64, limit: u64, second: Second) -> str {
     let unsure = if second is .Unread | .Refused { " Its own page could not be read, so look before you buy." } else { "" }
-    "${name_in_line(thing.name)}: ${price_in(cents, thing.currency)}, ${if cents == limit { "at" } else { "under" }} your limit of ${price_text(limit)}.$unsure ${thing.link}"
+    "${price_in(cents, thing.currency)}, ${if cents == limit { "at" } else { "under" }} your limit of ${price_text(limit)}: ${name_in_line(thing.name)}.$unsure ${plain_link(thing.link)}"
 }
 
 pub fn fall_text(own: Thing, usual: u64) -> str {
-    "${name_in_line(own.name)}: ${price_in(own.cents, own.currency)}, ${under(own.cents, usual)} percent less than the ${price_text(usual)} it cost before. ${own.link}"
+    "${price_in(own.cents, own.currency)}, ${under(own.cents, usual)} percent less than the ${price_text(usual)} before: ${name_in_line(own.name)}. ${plain_link(own.link)}"
 }

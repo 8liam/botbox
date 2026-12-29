@@ -48,6 +48,7 @@ fn App.open_watch(mut app: App, was: str, wish: botbox.bots.WatchWish) needs { b
     app.watched = was.clone()
     app.watch_name.set_text(wish.name)
     app.watch_page.set_text(wish.address)
+    app.watch_page.show_start()
     app.watch_limit.set_text(wish.limit)
     app.watch_words.set_text(wish.words)
     app.every = every_of(wish.minutes / 60)

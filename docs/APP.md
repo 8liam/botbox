@@ -52,7 +52,8 @@ An ID is the second in which the bot or the group was made, in six letters. It h
 letters for the name of a socket, and the engine keeps sockets in there.
 
 A bot can offer a watch or a scheduled message (`app/src/bots/offer.blood`). The offer stands in the talk with a
-button that opens the filled-in form. Only what the person saves there is set up. In a group no offers are shown.
+button that opens the filled-in form. Only what the person saves there is set up. An offer for
+a page that is watched already changes that watch. In a group no offers are shown.
 
 A bot can also offer a file, such as a table of prices (`app/src/bots/files.blood`). The engine checks it and keeps it
 in `files/` of the bot's folder. The talk shows its name, its size and a button that opens the panel of macOS for
@@ -263,8 +264,14 @@ goes on from the same line while the chat grows, and begins later only when a me
 The form of a new bot has the same choice and begins with a plan whose program is on this Mac. When
 nobody is signed in there, it says so and has the button for it.
 
+**Price watches** (`app/src/offers.blood`, `app/src/draw_more.blood`): a click on a watch at the right opens its form with
+what it does now. The form takes a limit as people write it, such as "$1,299.50". The row says what the page of a
+product costs, or how many prices a list has and how many of them fit the words, why the last look failed, and
+when it reads only a part of the list. Ending a watch asks first. While a watch looks, the chat does not say
+"Working": that is only for an answer that somebody waits for.
+
 **Finds** (`app/src/finds.blood`): under a price watch at the right stand up to 3 offers it led to, no older than 3 days.
-They are the lines with an `https` address in what the bot last said about that watch, in the open chat. No model
+They are the paragraphs with an `https` address in what the bot last said about that watch, in the open chat. No model
 is asked for them. A click opens the page.
 
 **Rest** (`run_loop` in `app/src/window.blood`): the window is drawn again only when something changed. What moves by

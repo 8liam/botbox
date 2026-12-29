@@ -95,10 +95,10 @@ test "the row of a watch says what it reads, what fits, and why it failed" {
     let watch = botbox.bots.Watch { name: "a", address: "https://shop.example/", next: 7_200, failures: 0, read: 38, currency: "AUD", limit: 18_000 }
     assert watch_notes(watch) == [NEEDS_WORDS].to_vec()
     watch.words = "philips 27"
-    assert watch_words(watch, 0, 0) == "None of 38 prices fit, looks at 2:00" && watch_notes(watch) == ["Tells you at 180.00 or less"].to_vec()
+    assert watch_words(watch, 0, 0) == "None of 38 fits, looks at 2:00" && watch_notes(watch) == ["Tells you at 180.00 or less"].to_vec()
     watch.fits = 2
     watch.least = 19_900
-    assert watch_words(watch, 0, 0) == "2 of 38 prices fit, from 199.00 AUD, looks at 2:00"
+    assert watch_words(watch, 0, 0) == "2 of 38 fit, from 199.00 AUD, looks at 2:00"
     watch.pages = 3
     watch.more = true
     assert watch_notes(watch)[1] == "Reads 3 pages, the list goes on"

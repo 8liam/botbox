@@ -457,16 +457,22 @@ There is no secret for a command in the shell. The command is the agent's own te
 
 ## Routines
 
-`botbox routine add NAME MINUTES ADDRESS` reads the prices of a shop again and again while `botbox up` runs, and looks for mistakes among them. The address can be a whole shop, a shelf or a shopping search.
+`botbox routine add NAME MINUTES ADDRESS` reads the prices of a shop again and again while `botbox up` runs, and looks for mistakes among them. The address can be a whole shop, a shelf, a shopping search or the page of one product.
+
+`botbox routine add NAME MINUTES ADDRESS LIMIT WORDS` also has a price limit, and for a list the words that say what is meant. `botbox routine change NAME NEW-NAME MINUTES ADDRESS LIMIT WORDS` gives one other values. It keeps the prices it knows, unless the page is one of another shop.
 
 1. The page opens through the same desk as an agent's, with the same waiting. A site that asks for a person or refuses counts as a failure, and nobody is asked.
-2. Plain code reads all prices, 5,000 in one look at most. When the address is the front page or a shelf of a Shopify shop, or a shelf of a WooCommerce shop, it takes the list of products that the shop gives to everyone. A list that is longer goes on in the next look. Elsewhere it reads the data that a page has for search engines and then its text, and goes on to 20 further pages: by the link to the next page, by a button such as "Load more" that stands in no form, or by going down the page.
+2. Plain code reads all prices, 5,000 in one look at most. When the address is the front page or a shelf of a Shopify shop, or a shelf of a WooCommerce shop, it takes the list of products that the shop gives to everyone. A list that is longer goes on in the next look. Elsewhere it reads the data that a page has for search engines and then its text. A price counts for a thing only when the smallest box around it names that thing alone, and on the page of a product nothing counts beside the product but what has a page of its own. It leaves out a price rather than give it to a neighbour. The look goes on to 20 further pages: by the link to the next page, by a button such as "Load more" that stands in no form, or by going down the page.
 3. The page that you name is opened as you asked. All else the program chooses by itself, so it opens the further pages, the list and the pages of the second look only in the same shop and where its `robots.txt` lets everyone. A shop without that file is open. One that cannot say now, or that sends a guard in its place, is not read beyond your page. The program rests two seconds before each page and list, takes 16 MB of one answer at most, and ends a look after two and a half minutes with what it has. A refusal (429, 403 and the like), a server error or a bot check ends all visits of this look at once.
 4. A thing is known by its address in the shop. When the address is new, a thing of the same name that is gone lends it its past. In a search over many shops it is known by its shop and name. Prices in other money are no past. Time in which a thing was away does not count. "From $49" is the least of several prices and is compared only with what it was itself. The price for members, a rent and a monthly rate do not count. Each has a history of up to 12 prices in `routines/NAME.prices`, 20,000 things in all. What was gone longest is forgotten first.
 5. Plain rules give each price a score and say why. The table below has them. From 50 of 100 on a price is odd. A thing that is sold out, that always cost this, or that saves less than 15 dollars is not. When much of the shop is reduced as far, that is a sale and takes 30 points off.
-6. The five oddest get a second look on their own page. The price stands when an offer there costs the same within 2 percent, in the same money, in stock, and in the same kind when the address names one. When that page shows a higher price or is sold out, the matter ends there. After a refusal the rest get no second look, and the agent is told so. An address that leads on to another shop is not opened, for it can be an advertisement.
+6. The five oddest get a second look on their own page. The price stands when an offer there costs the same within 2 percent, in the same money, in stock, and in the same kind when the address names one. When that page shows a higher price or is sold out, the matter ends there. After a refusal the rest get no second look, and the agent is told so. An address that leads on to another shop is not opened, for it can be an advertisement. For the product that the page of the routine is about, that page itself is read again.
 7. What still stands goes to the agent on the Mac, in a run of its own that has all tools of the bot and a browser of its own, and does not see the talk with the person. It compares with other shops. It may use a dollar of the plan at list prices and five minutes, it waits half an hour at most while the person's own message is worked on, a run that hangs is given up after ten minutes, and it does not begin once half of the bot's day is used. The files of the machine are the same, so a page that talks it into something can leave a note there. After `botbox routine with key` an agent in the machine does this with the API key. It has the browser and no shell, and may cost 25 cents. Without an odd price no model is called.
 8. A find goes to `routines/NAME.txt` with the thing, both prices, the reasons, what the second look said, the link and the time, and gives one notice on the Mac. `botbox routine show NAME` prints it.
+
+**The limit** is a plain rule, and no model is asked. On the page of a product its own price counts. In a list those things count whose names have all of the words, and no accessory such as a cable or a stand. At or under the limit a thing gets the second look, and then the person hears of it in one line, in the talk and with a notice. They hear of it again when it falls further, or when it was above the limit in between. A thing under the limit is not judged as a price error too.
+
+**A fall** of 20 percent or more of the product that a page is about is told in the same way, as news and not as a price error, unless there is a limit.
 
 | What is odd | Score |
 | --- | --- |
@@ -478,9 +484,13 @@ There is no secret for a command in the shell. The command is the agent's own te
 | A bundle for 15 or 40 percent less than one part of it | 55, 70 |
 | The page itself says "price error" | 60 |
 
-A price that was followed up is no news again until it falls further or was back to normal. When the agent cannot finish, for example because the day's share is used, the odd prices stay news and it rests for three hours, while the looks go on in time. Those with 80 points or more that their own page confirms are told at once, with the word that nobody compared them. A find of the agent is only what its answer names by the number in the list. Those of the 80 points that it does not name are told too, with that word. A price is news until the file has it.
+A price that was followed up is no news again until it falls further or was back to normal. When the agent cannot finish, for example because the day's share is used, the odd prices stay news and it rests for three hours, while the looks go on in time. Those with 80 points or more that their own page confirms are told at once, with the word that nobody compared them. A find of the agent is only what its answer names by the number in the list. Those of the 80 points that it does not name are told too, with that word, and so are those that fell 60 percent or more under their own usual price. A price is news until the file has it.
 
 All routines take turns, so no look meets another one. A Mac that slept looks once, and counts from then. Each failure in a row doubles the wait, up to a day, and the second one gives a notice, the only one of the streak. An errand counts as failed from its start until it is done, so a crash or a full disk cannot start it again and again.
+
+What a routine has to say stands in `talk.jsonl` under a line of the kind `routine`, which names it. That line is written when the agent begins, or between two runs, and never in the middle of an answer to the person. While only a routine looks at a page, the order `room` answers `:`, so whoever shows the bot can tell it from work on a message.
+
+The file of a routine also says why the last look failed, how many pages it read, whether the list went on, and whether `robots.txt` closed the rest.
 
 A bot cannot make a routine. With the tools `offer_watch` and `offer_message` it can offer one, or a message at a set time. They change nothing: the offer stands in `talk.jsonl` as a step, and whoever shows the talk lets the person set it up. A page that talks a bot into an offer still needs that yes.
 
@@ -490,6 +500,7 @@ Limits:
 - In the first look only the rules without a history work. A usual price is known from the second one on.
 - A new thing is no news by itself, so on a page of deals only a crossed out price or the word "price error" can stand out.
 - Some shops close their further pages to everyone, or have them only behind a button without words. There a look reads one page.
+- Words of a limit are compared as they are written. A shop that writes "screen" is not found with "monitor", and a limit on a list counts for nothing without words.
 - A find is the word of a model or of plain rules about pages that anybody can write. Look at the shop before you buy.
 
 ### Files for the person

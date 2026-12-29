@@ -138,10 +138,9 @@ fn watch_words(watch: botbox.bots.Watch, now: i64, ahead: i64) -> str {
     if watch.read == 0 { return "New, $next" }
     let currency = if watch.currency == "" { "" } else { " ${botbox.bots.plain(watch.currency)}" }
     if watch.own > 0 { return "${cents_words(watch.own)}$currency, $next" }
-    let read = "${watch.read} ${if watch.read == 1 { "price" } else { "prices" }}"
-    if watch.words == "" { return "$read read, $next" }
-    if watch.fits == 0 { return "None of $read ${if watch.read == 1 { "fits" } else { "fit" }}, $next" }
-    "${watch.fits} of $read ${if watch.fits == 1 { "fits" } else { "fit" }}, from ${cents_words(watch.least)}$currency, $next"
+    if watch.words == "" { return "${watch.read} ${if watch.read == 1 { "price" } else { "prices" }} read, $next" }
+    if watch.fits == 0 { return "None of ${watch.read} fits, $next" }
+    "${watch.fits} of ${watch.read} ${if watch.fits == 1 { "fits" } else { "fit" }}, from ${cents_words(watch.least)}$currency, $next"
 }
 
 priv fn as_sentence(words: str) -> str { if words == "" { "" } else { "${words[0..1].upper()}${words[1..]}" } }

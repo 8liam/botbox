@@ -61,9 +61,13 @@ test "the second look has the last word on a limit" {
 }
 
 test "the news of a limit is one line with the thing, its price, the limit and the link" {
-    assert limit_text(thing("Lamp", 5_000), 5_000, 6_000, .Stands) == "Lamp: 50.00 AUD, under your limit of 60.00. https://shop.example/x"
-    assert limit_text(thing("Lamp", 6_000), 6_000, 6_000, .Unread).contains("at your limit of 60.00. Its own page could not be read")
-    assert fall_text(thing("Lamp", 8_000), 10_000) == "Lamp: 80.00 AUD, 20 percent less than the 100.00 it cost before. https://shop.example/x"
+    assert limit_text(thing("Lamp", 5_000), 5_000, 6_000, .Stands) == "50.00 AUD, under your limit of 60.00: Lamp. https://shop.example/x"
+    assert limit_text(thing("Lamp", 6_000), 6_000, 6_000, .Unread).contains("at your limit of 60.00: Lamp. Its own page could not be read")
+    assert fall_text(thing("Lamp", 8_000), 10_000) == "80.00 AUD, 20 percent less than the 100.00 before: Lamp. https://shop.example/x"
+    let token = "token=${"a".repeat(MOST_LINK_VALUE)}"
+    assert plain_link("https://shop.example/p/arden-kettle-7?id=7&$token&utm_source=b") == "https://shop.example/p/arden-kettle-7?id=7" && plain_link("https://shop.example/p/arden-kettle-7?$token") == "https://shop.example/p/arden-kettle-7"
+    // Here the long part can be what names the thing.
+    for whole in ["https://shop.example/item?$token", "https://shop.example/redirect-to-shop?url=https%3A%2F%2Fother.example%2F${"a".repeat(40)}"] { assert plain_link(whole) == whole }
 }
 
 test "what the person was told survives the file, and an old line says nothing of it" {
