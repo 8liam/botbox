@@ -56,6 +56,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
             if app.group() is .Some(group) { draw_question("clear", about("Clear the chat of \"${botbox.bots.plain(group.name)}\"?", CLEAR_GROUP_HELP), CLEAR, .Clear, kit, mut v) }
             else if app.bot() is .Some(bot) { draw_question("clear", about("Clear the chat with \"${bot.name}\"?", CLEAR_HELP), CLEAR, .Clear, kit, mut v) }
         }
+        if app.unpairing != "" { draw_question("unpair", about("Unpair \"${botbox.bots.plain(app.mac_of(botbox.bots.name_here(app.unpairing, "x")))}\"?", UNPAIR_HELP), UNPAIR, .Unpair, kit, mut v) }
         if app.ending != "" { draw_question("end-watch", about("End the price watch \"${app.ending}\"?", END_WATCH_HELP), END_WATCH_GO, .Unwatch { name: app.ending.clone() }, kit, mut v) }
     }
     hear_keys(app, mut v)

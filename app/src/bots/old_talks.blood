@@ -72,7 +72,9 @@ priv fn date_words(at: i64) -> str {
 }
 
 /// A time on the clock of the wall, with its day when that is another one than today.
-pub fn when_words(at: i64, now: i64, ahead: i64) -> str {
+pub fn when_words(said: i64, now: i64, ahead: i64) -> str {
+    // It can come from a text.
+    let at = time_in(said)
     let shift = ahead * 1_000_000_000
     let day = std.i64.div_floor(at + shift, DAY_NS)
     let minutes = (at + shift - day * DAY_NS) / 60_000_000_000

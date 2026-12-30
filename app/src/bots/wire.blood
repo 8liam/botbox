@@ -1,20 +1,21 @@
 // What two Macs say to each other, and how it lies in the stream: four bytes with the length, one with
-// the kind, and then words as JSON, a picture, or a piece of a file. Tailscale has encrypted the stream
-// and knows who is at the other end.
+// the kind, and then words as JSON, a picture, or a piece of a file. As soon as both have shown that they
+// are paired, everything behind the kind is sealed.
 namespace botbox.bots
 
 /// Two Macs only talk when this is the same on both. It goes up with every change that the other side
 /// would not understand. `the words of the link stay as they are` in the tests notices one.
-pub const WIRE_VERSION: u64 = 1
+pub const WIRE_VERSION: u64 = 2
 /// The first bytes of every connection. A web page can make a browser connect, but not say this.
 priv const GREETING: str = "BOTBOX LINK\n"
 
 @derive(Eq, std.Json)
 enum Word {
     // Of the Mac that calls.
-    Hello { version: u64, session: str, key: str = "", ask: str = "", port: u16 = LINK_PORT }
-    /// Brings the key that this Mac wants to hear from the other one. `ask` is the word that it sent.
-    Key { key: str, ask: str, port: u16 = LINK_PORT }
+    /// `point` is new for each connection, so what was heard once is good for nothing later.
+    Hello { version: u64, session: str, point: str = "", port: u16 = LINK_PORT }
+    /// The person has typed the code of the other Mac. `point` is one half of what becomes the secret.
+    Pair { version: u64, point: str, port: u16 = LINK_PORT }
     Wish { wish: Wish }
     /// Orders have numbers that go up. One without a number is not repeated when the connection breaks.
     Order { number: u64, order: Order }
@@ -27,9 +28,8 @@ enum Word {
     /// `done` is the last order of this window that was carried out, whenever that was. `failed` are those
     /// up to there that went wrong: the window may not have heard of them.
     Welcome { done: u64, failed: Vec<Failure> = [] }
-    /// The key was not the right one. The right one is with the link of the other Mac now.
-    KeyCame
-    KeyKept
+    /// The other half.
+    PairPoint { point: str }
     Refuse { why: Refused }
     /// `done` is the last order that was carried out. The first `keep` parts of the talk are as before.
     Look { done: u64, keep: u64, seen: Seen }
@@ -37,6 +37,8 @@ enum Word {
     /// An order went wrong. Comes before the look that counts it as done.
     Failed { failure: Failure }
 
+    /// Of both: only one who knows the secret, or the code, can say it.
+    Proof { proof: str, point: str = "" }
     /// Of both, so that silence means that the other side is gone.
     Beat
 }
@@ -51,8 +53,11 @@ struct Failure {
 @derive(Copy, Eq, Show, std.Json)
 enum Refused {
     Version
-    /// The link of the Mac that calls does not answer, so it cannot get its key.
-    NoWayBack
+    /// This Mac shares no secret with the one that calls.
+    NotPaired
+    /// There is no code that could be used now.
+    NoCode
+    WrongCode
     /// An earlier connection of the same window is not over yet.
     Busy
 }
@@ -91,17 +96,15 @@ priv const WIRE_LOOK_NS: u64 = 500_000_000
 priv const HELLO_LIMIT_NS: u64 = 5_000_000_000
 
 priv fn frame_of(kind: u8, body: [u8]) -> std.bytes.Bytes {
-    let all = std.bytes.Bytes.new()
-    all.reserve(HEAD_BYTES + body.len)
-    all.push_u32_be(body.len.to_u32())
-    all.push_byte(kind)
+    let all = head_of(kind, body.len)
     all.push_bytes(body)
     all
 }
 
-fn frame_of_word(word: Word) -> std.bytes.Bytes {
+/// The kind and the body of the frame for a word.
+fn packed(word: Word) -> (u8, Vec<u8>) {
     let text = std.json.encode(word)
-    if text.len() < PACK_FROM { frame_of(WORDS_KIND, text) } else { frame_of(PACKED_KIND, std.compress.zstd.compress(text)) }
+    if text.len() < PACK_FROM { (WORDS_KIND, std.bytes.of_str(text)) } else { (PACKED_KIND, std.compress.zstd.compress(text)) }
 }
 
 /// How long an order is before it is pressed together. The number adds a little.
@@ -122,6 +125,51 @@ priv struct Incoming {
     heard: u64
     /// Until it is known who calls, all of it has to be here by then. 0 without such a limit.
     until: u64 = 0
+    /// What the other side seals its words with, once both have shown who they are.
+    seal: Option<Seal> = .None
+}
+
+/// Seals the words of one side of one connection. Each frame has its number, so none can be changed, left
+/// out, said twice or put elsewhere.
+struct Seal {
+    key: [u8; 32]
+    count: u64 = 0
+}
+
+priv const TAG_BYTES: u64 = 16
+
+/// A number is only used once with a key, and each connection has new keys.
+fn Seal.next_nonce(mut seal: Seal) -> [u8; 12] {
+    let nonce: [u8; 12] = [0; 12]
+    let rest = seal.count
+    for at in 0..8u64 {
+        nonce[11 - at] = (rest % 256).to_u8()
+        rest = rest / 256
+    }
+    seal.count += 1
+    nonce
+}
+
+priv fn head_of(kind: u8, length: u64) -> std.bytes.Bytes {
+    let head = std.bytes.Bytes.with_capacity(HEAD_BYTES + length)
+    head.push_u32_be(length.to_u32())
+    head.push_byte(kind)
+    head
+}
+
+/// A sealed frame. The head stays open, but it belongs to what is sealed.
+fn Seal.frame(mut seal: Seal, kind: u8, body: [u8]) -> Option<std.bytes.Bytes> {
+    let frame = head_of(kind, body.len + TAG_BYTES)
+    let head = frame.view_of().to_vec()
+    let sealed: Option<()> = try std.crypto.aes_gcm_seal(seal.key, seal.next_nonce(), head, body, mut frame)
+    if sealed is .Some(_) { .Some(frame) } else { .None }
+}
+
+/// What was in a sealed frame. None when anybody has touched it.
+fn Seal.open(mut seal: Seal, kind: u8, body: [u8]) -> Option<std.bytes.Bytes> {
+    let plain = std.bytes.Bytes.new()
+    let opened: Option<()> = try std.crypto.aes_gcm_open(seal.key, seal.next_nonce(), head_of(kind, body.len).view_of(), body, mut plain)
+    if opened is .Some(_) { .Some(plain) } else { .None }
 }
 
 priv fn new_incoming() -> Incoming needs { std.sys.Clock } { Incoming { held: std.bytes.Bytes.new(), heard: std.sys.Clock.now() } }
@@ -133,7 +181,8 @@ priv fn await_bytes(line: std.os.Fd, mut incoming: Incoming, count: u64, silence
         let got: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(line, mut incoming.held, CHUNK_BYTES)
         match got {
             .Ok(read) => {
-                if read == 0 { return false }
+                // One who sends a little all the time does not stay longer than others.
+                if read == 0 || is_over(over) { return false }
                 incoming.heard = std.sys.Clock.now()
             }
             .Err(error) => {
@@ -167,25 +216,37 @@ priv fn read_frame(line: std.os.Fd, mut incoming: Incoming, most: u64, silence_n
     let length: u64 = 0
     for at in 0..HEAD_BYTES - 1 { length = length * 256 + incoming.held.byte(at).to_u64() }
     let kind = incoming.held.byte(HEAD_BYTES - 1)
-    if length > most || !await_bytes(line, mut incoming, HEAD_BYTES + length, silence_ns, over) { return .None }
-    let frame: Option<Frame> = {
-        let body = incoming.held.view_range(HEAD_BYTES, HEAD_BYTES + length)
-        match kind {
-            WORDS_KIND | PACKED_KIND => if word_of(kind, body, most) is .Some(word) { .Some(.Words(word.clone())) } else { .None }
-            PICTURE_KIND => .Some(.Picture(body.to_vec()))
-            PIECE_KIND | LAST_PIECE_KIND | BAD_PIECE_KIND => .Some(.Piece { bytes: body.to_vec(), last: kind != PIECE_KIND, good: kind != BAD_PIECE_KIND })
-            _ => .None
-        }
-    }
+    if length > most + TAG_BYTES || !await_bytes(line, mut incoming, HEAD_BYTES + length, silence_ns, over) { return .None }
+    let frame: Option<Frame> = if incoming.seal.take() is .Some(sealed) {
+        let seal = sealed.clone()
+        let plain = seal.open(kind, incoming.held.view_range(HEAD_BYTES, HEAD_BYTES + length))
+        incoming.seal = .Some(seal)
+        if plain is .Some(body) { frame_in(kind, body.view_of(), most) } else { .None }
+    } else { frame_in(kind, incoming.held.view_range(HEAD_BYTES, HEAD_BYTES + length), most) }
     incoming.held.consume(HEAD_BYTES + length)
     frame
 }
+
+priv fn frame_in(kind: u8, body: [u8], most: u64) -> Option<Frame> {
+    match kind {
+        WORDS_KIND | PACKED_KIND => if word_of(kind, body, most) is .Some(word) { .Some(.Words(word.clone())) } else { .None }
+        PICTURE_KIND => .Some(.Picture(body.to_vec()))
+        PIECE_KIND | LAST_PIECE_KIND | BAD_PIECE_KIND => .Some(.Piece { bytes: body.to_vec(), last: kind != PIECE_KIND, good: kind != BAD_PIECE_KIND })
+        _ => .None
+    }
+}
+
+/// Of a line that is slower than 2,000 bytes in a second nobody has anything.
+priv const SLOWEST_BYTE_NS: u64 = 500_000
 
 /// Sends all of it, or fails when the other side takes nothing for too long.
 priv fn send_all(line: std.os.Fd, all: std.bytes.Bytes, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let gone: u64 = 0
     let moved = std.sys.Clock.now()
+    let most = SILENCE_NS + all.len() * SLOWEST_BYTE_NS
+    let began = moved
     while gone < all.len() {
+        if is_over(over) || std.sys.Clock.now() - began > most { return false }
         let sent: Result<u64, std.sys.IoError> = try std.sys.Net.send_from(line, all, gone)
         match sent {
             .Ok(count) => {
@@ -201,7 +262,20 @@ priv fn send_all(line: std.os.Fd, all: std.bytes.Bytes, over: std.sync.Mutex<boo
     true
 }
 
-priv fn send_word(line: std.os.Fd, word: Word, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } { send_all(line, frame_of_word(word), over) }
+/// In the open. Only for the words with which two Macs find out who they are.
+priv fn send_word(line: std.os.Fd, word: Word, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let (kind, body) = packed(word)
+    send_all(line, frame_of(kind, body.view_of()), over)
+}
+
+priv fn send_sealed(line: std.os.Fd, mut seal: Seal, kind: u8, body: [u8], over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    if seal.frame(kind, body) is .Some(frame) { send_all(line, frame, over) } else { false }
+}
+
+priv fn say_sealed(line: std.os.Fd, mut seal: Seal, word: Word, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let (kind, body) = packed(word)
+    send_sealed(line, mut seal, kind, body.view_of(), over)
+}
 
 /// Calls another Mac and says the greeting. None when nothing answers there.
 priv fn call_device(peer: Peer) -> Option<std.os.Fd> needs { std.sys.Net } {

@@ -1,0 +1,170 @@
+// Tests of pairing: what an attacker between two Macs, or on one of them, could try.
+namespace botbox.bots
+
+/// Keeps the secrets in files, so that a test leaves the Keychain alone.
+priv layer VaultInFiles: Vault needs { std.sys.Fs } {
+    fn keep(name: str, word: str) -> bool {
+        let kept: Option<()> = try {
+            std.sys.Fs.make_dir_all("/vault")?
+            std.sys.Fs.write_atomic("/vault/$name", word)?
+        }
+        kept is .Some(_)
+    }
+    fn read(name: str) -> str { word_in("/vault/$name") }
+    fn drop(name: str) -> bool {
+        // Like a Keychain that is locked.
+        if is_there("/locked") { return false }
+        let _: Option<()> = try std.sys.Fs.remove("/vault/$name")
+        true
+    }
+}
+
+priv const CODE: str = "K7QM3XPA9TRDW2HF"
+
+priv fn a_home() -> Home needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/app")?
+    Home { folder: "/app", engine: "", own: "" }
+}
+
+priv fn a_key(first: u8) -> [u8; 32] {
+    let key: [u8; 32] = [7; 32]
+    // The lowest bits of the first byte count for nothing.
+    key[1] = first
+    key
+}
+
+priv fn point_of(key: [u8; 32]) -> str { std.enc.hex_str(std.crypto.x25519_public(key)) }
+
+priv fn a_meeting() -> Meeting { Meeting { caller: "nMe1", owner: "nBook2", caller_point: point_of(a_key(1)), owner_point: point_of(a_key(2)) } }
+
+test "a code is read as people type it" {
+    assert spaced_code(CODE) == "K7QM-3XPA-9TRD-W2HF" && code_in(spaced_code(CODE)) == .Some(CODE)
+    assert code_in(" k7qm 3xpa 9trd w2hf ") == .Some(CODE)
+    // Too short, too long, and signs that no code has.
+    for typed in ["", "K7QM", "K7QM-3XPA-9TRD-W2H", "K7QM-3XPA-9TRD-W2HFF", "K7QM-3XPA-9TRD-W2H0", "K7QM-3XPA-9TRD-W2H\u{e9}"] { assert code_in(typed) is .None }
+}
+
+test "both sides get the same secret, and only with the same code" {
+    let meeting = a_meeting()
+    let .Some(one) = pact_of(meeting, CODE, a_key(1), meeting.owner_point) else { fail Trouble { text: "no pact" } }
+    assert pact_of(meeting, CODE, a_key(2), meeting.caller_point) == .Some(one.clone())
+    // No part gives another one away.
+    assert one.caller != one.owner && one.caller != one.secret && one.owner != one.secret && key_in(one.secret) is .Some(_)
+    let others = [
+        pact_of(meeting, "K7QM3XPA9TRDW2HG", a_key(2), meeting.caller_point)
+        // A program on a third Mac passes on what it hears.
+        pact_of(Meeting { owner: "nThird3", ..meeting.clone() }, CODE, a_key(2), meeting.caller_point)
+        // Somebody in between has put in a point of their own.
+        pact_of(Meeting { caller_point: point_of(a_key(3)), ..meeting.clone() }, CODE, a_key(2), point_of(a_key(3)))
+    ]
+    for other in others { assert other is .Some(pact) && pact.caller != one.caller && pact.owner != one.owner && pact.secret != one.secret }
+}
+
+test "a point that would make the result known is refused" {
+    let meeting = a_meeting()
+    for bad in ["", "00", "0".repeat(64), "01${"0".repeat(62)}", "x".repeat(64)] {
+        assert pact_of(meeting, CODE, a_key(1), bad) is .None
+        assert keys_for("ab".repeat(32), an_opening(), a_key(1), bad) is .None
+    }
+}
+
+priv fn an_opening() -> Opening { Opening { version: WIRE_VERSION, session: "ab", port: 5, caller: "nMe1", owner: "nBook2", caller_point: point_of(a_key(1)), owner_point: point_of(a_key(2)) } }
+
+test "each connection has keys of its own, and they need the secret" {
+    let (opening, secret) = (an_opening(), "ab".repeat(32))
+    let (.Some(one), .Some(two)) = (keys_for(secret, opening, a_key(1), opening.owner_point), keys_for(secret, opening, a_key(2), opening.caller_point)) else { fail Trouble { text: "no keys" } }
+    assert one.caller_proof == two.caller_proof && one.owner_proof == two.owner_proof && one.caller_seal == two.caller_seal && one.owner_seal == two.owner_seal
+    // What one side says is no answer of the other.
+    assert one.caller_proof != one.owner_proof && one.caller_seal != one.owner_seal
+    // Without the secret, with another version, or with a point of before. And when a program at the port of
+    // the other Mac sends this one its own words back: then it is the other one who calls.
+    let others = [
+        keys_for(secret, Opening { caller: "nBook2", owner: "nMe1", ..opening.clone() }, a_key(1), opening.owner_point)
+        keys_for("cd".repeat(32), opening, a_key(1), opening.owner_point), keys_for(secret, Opening { version: 1, ..opening.clone() }, a_key(1), opening.owner_point)
+        keys_for(secret, Opening { session: "ac", ..opening.clone() }, a_key(1), opening.owner_point), keys_for(secret, Opening { owner_point: point_of(a_key(4)), ..opening.clone() }, a_key(1), point_of(a_key(4)))
+    ]
+    for other in others { assert other is .Some(keys) && keys.owner_proof != one.owner_proof && keys.caller_proof != one.caller_proof && keys.caller_seal != one.caller_seal }
+    assert keys_for("", opening, a_key(1), opening.owner_point) is .None
+}
+
+test "nothing that is sealed can be read, changed, said twice or left out" {
+    let (from, to) = (Seal { key: a_key(1) }, Seal { key: a_key(1) })
+    let words = "a password in a message"
+    let (.Some(first), .Some(second)) = (from.frame(WORDS_KIND, words), from.frame(WORDS_KIND, words)) else { fail Trouble { text: "no frame" } }
+    assert !std.text.from_utf8_lossy(first).contains("password") && first.view_of().to_vec() != second.view_of().to_vec()
+    let body = first.view_range(HEAD_BYTES, first.len()).to_vec()
+    for at in 0..body.len() {
+        let changed = body.clone()
+        changed[at] = changed[at] ^ 1
+        assert Seal { key: a_key(1) }.opened(WORDS_KIND, changed) is .None
+    }
+    // Another kind, the next one first, another key, cut off, and nothing at all.
+    assert Seal { key: a_key(1) }.opened(PICTURE_KIND, body) is .None && Seal { key: a_key(1) }.opened(WORDS_KIND, second.view_range(HEAD_BYTES, second.len()).to_vec()) is .None
+    assert Seal { key: a_key(2) }.opened(WORDS_KIND, body) is .None && Seal { key: a_key(1) }.opened(WORDS_KIND, body[..body.len() - 1].to_vec()) is .None && Seal { key: a_key(1) }.opened(WORDS_KIND, []) is .None
+    assert to.open(WORDS_KIND, body) is .Some(plain) && plain.view_of().to_vec() == std.bytes.of_str(words).view_of().to_vec()
+    assert to.open(WORDS_KIND, body) is .None
+}
+
+priv fn Seal.opened(seal: Seal, kind: u8, body: Vec<u8>) -> Option<std.bytes.Bytes> {
+    let mine = seal.clone()
+    mine.open(kind, body)
+}
+
+test "the numbers of the frames never come twice" {
+    let seal = Seal { key: a_key(1), count: 255 }
+    let (one, two) = (seal.next_nonce(), seal.next_nonce())
+    assert one[11] == 255 && one[10] == 0 && two[11] == 0 && two[10] == 1
+}
+
+test "a code ends after one Mac, after five wrong tries, and after its time" {
+    provide { std.sys.MemFs, std.sys.Random.Live, std.sys.Clock.Live, Vault = VaultInFiles } {
+        let home = a_home()?
+        let desk = std.sync.Mutex.new(Desk {})
+        defer { let _ = std.sync.Mutex.into_inner(move desk) }
+        assert open_code(home) is .None
+        let .Some(first) = new_code(home) else { fail Trouble { text: "no code" } }
+        assert open_code(home) == .Some(first.clone())
+        // The file does not give it away, and neither does its sum.
+        assert !word_in(home.code_mark()).contains(first.code) && word_in(home.code_mark()) != mark_for(first.code)
+        assert take_try(home, first, desk) && settle_try(home, first, true, desk)
+        assert open_code(home) is .None && !take_try(home, first, desk) && !settle_try(home, first, true, desk)
+        let .Some(second) = new_code(home) else { fail Trouble { text: "no code" } }
+        assert second.code != first.code
+        // All at once, before any of them is settled.
+        for _ in 0..MOST_TRIES { assert take_try(home, second, desk) }
+        assert !take_try(home, second, desk)
+        assert !settle_try(home, second, false, desk) && open_code(home) is .None
+        let .Some(third) = new_code(home) else { fail Trouble { text: "no code" } }
+        assert take_try(home, third, desk) && !settle_try(home, third, false, desk) && is_code_open(third, home)
+        // Over, or from a clock that was set back.
+        for until in [std.sys.Clock.wall().ns, std.sys.Clock.wall().ns + 2 * CODE_NS] {
+            let kept = "$CODE${"ab".repeat(32)}$until"
+            assert Vault.keep(home.vault_name(CODE_NAME), kept)
+            std.sys.Fs.write_atomic(home.code_mark(), mark_for(kept))?
+            assert open_code(home) is .None && !is_there(home.code_mark()) && Vault.read(home.vault_name(CODE_NAME)) == ""
+        }
+        for kept in ["", CODE, "$CODE${"ab".repeat(32)}", "$CODE${"ab".repeat(32)}x"] { assert code_from(kept) is .None }
+    }
+}
+
+test "a secret counts only while the file and the Keychain agree" {
+    provide { std.sys.MemFs, Vault = VaultInFiles } {
+        let home = a_home()?
+        let secret = "ab".repeat(32)
+        assert secret_with(home, "nBook2") == "" && keep_secret(home, "nBook2", secret) && secret_with(home, "nBook2") == secret
+        assert !word_in(home.device_file("nBook2", PAIR_END)).contains(secret) && secret_with(home, "nOther") == ""
+        // Another folder with bots on the same Mac.
+        std.sys.Fs.make_dir_all("/two")?
+        let two = Home { folder: "/two", engine: "", own: "" }
+        assert secret_with(two, "nBook2") == ""
+        // Somebody has changed the file.
+        assert keep_word(home, "nBook2", PAIR_END, mark_for("cd".repeat(32))) && secret_with(home, "nBook2") == ""
+        // While the Keychain keeps the secret it is not forgotten, and nobody says so.
+        assert keep_secret(home, "nBook2", secret)
+        std.sys.Fs.write_atomic("/locked", "")?
+        assert !forget_device(home, "nBook2") && secret_with(home, "nBook2") == secret
+        std.sys.Fs.remove("/locked")?
+        assert forget_device(home, "nBook2")
+        assert secret_with(home, "nBook2") == "" && mark_of(home, "nBook2") == "" && Vault.read(home.vault_name_with("nBook2")) == ""
+    }
+}

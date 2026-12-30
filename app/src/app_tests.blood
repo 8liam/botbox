@@ -102,6 +102,8 @@ test "a model's name for people" {
     assert model_name("claude-opus-5-6") == "Claude Opus 5.6"
     assert model_name("") == OWN_MODEL
     assert model_name("gpt-6.2-sol") == "GPT-6.2 Sol"
+    // Another Mac can say anything.
+    assert model_name("gpt-5-\u{e9}") == "GPT-5 \u{e9}" && model_name("gpt--") == "GPT- " && capital("\u{e9}a") == "\u{e9}a"
 }
 
 test "names of price watches, money and the plan" {

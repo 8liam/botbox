@@ -163,6 +163,9 @@ fn model_name(model: str) -> str {
 
 fn capital(word: str) -> str {
     if word == "" { return "" }
+    let bytes: [u8] = word
+    // Another letter can be longer than one byte.
+    if !std.text.is_ascii_alnum(bytes[0]) { return word.clone() }
     let name = std.text.ascii_upper_str(word[..1].clone())
     name.push(word[1..])
     name

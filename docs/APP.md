@@ -41,7 +41,7 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/rooms/GROUP/talk.jsonl` | engine | the bot's side of a group: its turns, and what it did in them |
 | `bots/ID/routines/` | engine | the price watches, what they know and what they found |
 | `bots/ID/plan/` | engine | the bot's share of the plan for a day, and how much of it is used |
-| `devices/ID.key`, `.pass`, `.ask` | window and link | the keys between this Mac and another one |
+| `devices/ID.pair`, `code.mark` | window and link | marks of the secret shared with another Mac and of the code that is shown. The secret and the code are in the Keychain |
 | `devices/ID.json` | window | what the other Mac showed last, so its bots are in the list before it answers |
 | `devices/done.json` | link | the last order that was carried out for each window of another Mac |
 | `devices/unsent.json`, `fetched-N` | window | messages that did not go out before the window closed, and a file on its way here |
@@ -231,10 +231,9 @@ Two risks come with groups, and nothing stops them yet:
 
 ## Other Macs
 
-Macs that are signed in to Tailscale with the same account and run Botbox find each other. The window shows the bots
-and groups of all of them in one list, and everything works from everywhere: chats, the live browser and taking it
-over, passwords, watches, files, new bots. A bot stays on the Mac where it was made. SSH is not used, and there is
-nothing to pair. The settings have a switch, which is on from the start.
+Macs that are signed in to Tailscale with the same account and run Botbox find each other. Once two are paired, the window shows the bots
+and groups of both in one list, and everything works from everywhere: chats, the live browser and taking it
+over, passwords, watches, files, new bots. A bot stays on the Mac where it was made. SSH is not used. The settings have a switch, which is on from the start.
 
 **Finding.** The window reads `tailscale status` every ten seconds. Only Macs of the same account count, no phones or
 servers, and none that belong to a tag or were shared by somebody else. `app/src/bots/tailnet.blood` has the rules.
@@ -244,10 +243,29 @@ servers, and none that belong to a tag or were shared by somebody else. `app/src
 link ends, also when it was killed, and no other mapping is touched. If Tailscale wants the person to allow this once, the
 settings show the page for it.
 
-**Who is there.** Tailscale encrypts the line and knows the device at each address. Another program on this Mac could
-still claim any address on the last step. So a Mac that calls has to say a key, and that key is only ever handed out by
-calling the device back at its own address (`app/src/bots/keys.blood`). Orders from another Mac cannot
-name a file outside of the bots, set up a Mac, sign in, or change the settings.
+**Pairing** (`app/src/bots/pair.blood`). In the settings, press "Show code" on one Mac and type the code on the other. Both
+sides are paired then. The code has 16 letters and digits, which is 80 bits. It is good for one Mac, ten minutes and five
+tries, and it ends when the window closes. Both Macs make a new X25519 key, stretch the code with Argon2id (64 MiB, 3
+rounds), and work out a secret of 256 bits from the two and from who they are. The code never goes over the line. "Unpair"
+deletes the secret and ends the connection within about a second.
+
+The secret is in the login Keychain, not in the folder: a drive that ignores owners lets every account read the folder. The
+folder has only a hash of it, by which a change is noticed.
+
+**Who is there.** Tailscale encrypts the line and knows the device at each address. Botbox does not rely on that alone, for
+another program on one of the Macs could take the port. At the start of each connection both sides show that they know the
+secret, bound to new X25519 keys and to the names of both Macs. After that every frame is sealed with AES-256-GCM, with a
+key for each direction and a number for each frame. Nothing can be read, changed, repeated or left out on the way. When
+something answers that does not know the secret, it gets no message, name or file, and the settings say so.
+
+**What a paired Mac can do.** It uses the bots as you do. It cannot name a file outside of the bots, set up a Mac, sign in,
+pair, or change the settings. What it shows is looked through before the window uses it (`app/src/bots/bounds.blood`), and
+one Mac cannot take all the places or fill the disk.
+
+**Quantum computers.** The line is built so that a recording should be of no use to one, but it is no standard like ML-KEM,
+which Blood does not have. X25519 would fall. What is left is the shared secret of 256 bits, and for a recorded pairing the
+code of 80 bits behind Argon2id. So somebody would need the recording, a quantum computer, and the secret from the Keychain
+or the code. Without a quantum computer, the secret alone does not open old recordings.
 
 **Nothing lost, nothing twice.** Each order has a number. The link writes down when it begins one and when it is done with
 it, and after a break the window sends only what is missing (`note_begun` and `note_done` in `link.blood`, `Slot.begin` in
@@ -266,8 +284,9 @@ Things to know:
 
 - The other Mac has to be awake, and its keeper has to run. After a restart that needs "Go on after a restart", or Botbox opened once.
 - With access rules of your own, the tailnet has to allow port 26826 between your Macs in both directions.
-- Whoever can use your account on one Mac can use the bots of all of them. On a Mac of yours where the link does not run,
-  any program could take port 26826 and pose as Botbox there. Turn the switch off if you share a Mac that is on your tailnet.
+- Whoever can use your account on one Mac can use the bots of all that are paired with it. A program that runs as you can
+  read the secret from the Keychain, as it can read the files of the bots. Unpair a Mac that you lose or give away.
+- A program on your Mac can keep others from connecting or use up a code with wrong tries. It learns nothing that way.
 - A group has bots of one Mac. The first setup and signing in to Claude Code or Codex happen on the Mac itself.
 - At most eight other Macs are looked at.
 

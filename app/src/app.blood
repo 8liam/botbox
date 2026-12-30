@@ -31,6 +31,15 @@ enum Msg {
     AtLogin { on: bool }
     /// Whether this Mac and the person's others reach each other.
     Linked { on: bool }
+    ShowCode
+    HideCode
+    /// Opens the field for the code of another Mac, or closes it without an ID.
+    TypeCode { id: str }
+    Code { heard: botbox.input.Heard }
+    PairNow
+    /// Asks whether to forget another Mac.
+    AskUnpair { id: str }
+    Unpair
     /// The Mac that a new bot will be on.
     Host { id: str }
     Name { heard: botbox.input.Heard }
@@ -191,6 +200,11 @@ struct App {
     clearing: bool = false
     /// The name of the password that the person is asked about before it is deleted.
     dropping: Option<str> = .None
+    /// The Mac whose code the person types now, or empty.
+    pairing: str = ""
+    code: botbox.input.Field
+    /// The Mac that the person is asked about before it is forgotten, or empty.
+    unpairing: str = ""
     /// The price watch that the person is asked about before it ends, or empty.
     ending: str = ""
     /// The person wants the mouse of the browser on the screen.
@@ -258,7 +272,7 @@ struct Shown {
 fn App.new(kit: botbox.widgets.Kit, size: Room) -> App needs { botbox.input.Glyphs } {
     App {
         kit, size, text: botbox.input.Field.new("", box_shape(kit, 400.0)), name: botbox.widgets.one_line(""), job: botbox.widgets.many_lines("", FORM), sites: botbox.widgets.many_lines("", FORM)
-        share: botbox.widgets.one_line(""), watch_name: botbox.widgets.one_line(""), watch_page: botbox.widgets.one_line(""), watch_limit: botbox.widgets.one_line(""), watch_words: botbox.widgets.one_line("")
+        share: botbox.widgets.one_line(""), watch_name: botbox.widgets.one_line(""), watch_page: botbox.widgets.one_line(""), watch_limit: botbox.widgets.one_line(""), watch_words: botbox.widgets.one_line(""), code: botbox.widgets.one_line("")
         written: botbox.bots.Memory.new()
     }
 }
@@ -365,7 +379,7 @@ fn App.take_focus(mut app: App) -> Option<ui.Id> { if app.seen.reach is .Locked 
 fn App.tend(mut app: App, host: u64) -> botbox.input.Tended needs { ui.WindowHost } {
     let (now, front) = (app.now_ns, app.in_front && app.in_sight)
     let tended = app.text.tend(now, host, front).with(app.name.tend(now, host, front)).with(app.job.tend(now, host, front)).with(app.sites.tend(now, host, front))
-        .with(app.share.tend(now, host, front)).with(app.watch_name.tend(now, host, front)).with(app.watch_page.tend(now, host, front)).with(app.watch_limit.tend(now, host, front)).with(app.watch_words.tend(now, host, front))
+        .with(app.share.tend(now, host, front)).with(app.watch_name.tend(now, host, front)).with(app.watch_page.tend(now, host, front)).with(app.watch_limit.tend(now, host, front)).with(app.watch_words.tend(now, host, front)).with(app.code.tend(now, host, front))
     for card in 0..app.fillings.len() { for at in 0..app.fillings[card].fields.len() { tended = tended.with(app.fillings[card].fields[at].tend(now, host, front)) } }
     if !tended.focused { let _ = ui.WindowHost.set_ime_cursor(host, [ui.ImeCursor.inactive()]) }
     tended
@@ -422,6 +436,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
     if app.seen.fetched is .Some(file) { app.fetched.push(file.clone()) }
     app.seen.fetched = .None
     app.settle_host()
+    app.settle_pairing()
     app.give_back()
     app.give_form_back()
     app.open_first()
@@ -440,7 +455,7 @@ priv fn App.was_just_made(app: App) -> bool {
 }
 
 /// A question lies over the window and comes first.
-fn App.is_asked(app: App) -> bool { app.deleting || app.clearing || app.ending != "" || app.dropping is .Some(_) }
+fn App.is_asked(app: App) -> bool { app.deleting || app.clearing || app.ending != "" || app.unpairing != "" || app.dropping is .Some(_) }
 
 fn App.say(mut app: App, text: str) { app.toast = .Some((text.clone(), app.now_ns)) }
 
@@ -550,6 +565,16 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .SetUp => app.orders.push(.SetUp)
         .AtLogin(on) => app.orders.push(.AtLogin { on })
         .Linked(on) => app.orders.push(.Linked { on })
+        .ShowCode => app.orders.push(.ShowCode)
+        .HideCode => app.orders.push(.HideCode)
+        .TypeCode(id) => app.type_code(id)
+        .Code(heard) => if app.code.receive(heard) == .Submitted { app.pair_now() }
+        .PairNow => app.pair_now()
+        .AskUnpair(id) => app.unpairing = id.clone()
+        .Unpair => {
+            app.orders.push(.Unpair { device: app.unpairing.clone() })
+            app.unpairing = ""
+        }
         .Host(id) => {
             app.choose_host(id)
             app.has_chosen_host = true
@@ -656,6 +681,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .CloseDialog => {
             app.deleting = false
             app.clearing = false
+            app.unpairing = ""
             app.dropping = .None
             if app.old == "" && app.page == .Talk { app.focus = .Some(box_id()) }
             app.ending = ""

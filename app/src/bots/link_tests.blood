@@ -54,11 +54,11 @@ test "another Mac cannot name files outside of the bots, or do what only the per
     let good: Vec<Order> = [.Say { id: "abc", text: "../x" }, .Stop { id: "abc" }, look_at_once(), .Skip { id: "abc", browser: "b1" }]
     for order in good { assert order.is_fit() }
     let bad: Vec<Order> = [
-        .SetUp, .AtLogin { on: true }, .SignIn { service: .Claude }, .Linked { on: false }, .Say { id: "../abc", text: "" }, .Say { id: "", text: "" }, .Delete { id: "a/b" }, .Stop { id: "nMac:abc" }
+        .SetUp, .AtLogin { on: true }, .SignIn { service: .Claude }, .Linked { on: false }, .ShowCode, .HideCode, .Pair { device: "nBook2", code: "" }, .Unpair { device: "nBook2" }, .Say { id: "../abc", text: "" }, .Say { id: "", text: "" }, .Delete { id: "a/b" }, .Stop { id: "nMac:abc" }
         .Gather { id: "g", name: "", members: ["a", "../b"] }, .Unschedule { id: "a", name: "../../x" }, .Unschedule { id: "a", name: "" }, .Skip { id: "a", browser: "../b" }, .Skip { id: "a", browser: "" }
     ]
     for order in bad { assert !order.is_fit() }
-    for wish in [Wish { bot: "../a" }, Wish { viewed: "a/b" }, Wish { bot: "a", old: "../1" }, Wish { browser: "b/1" }] { assert !wish.is_fit() }
+    for wish in [Wish { bot: "../a" }, Wish { viewed: "a/b" }, Wish { bot: "a", old: "../1" }, Wish { browser: "b/1" }, Wish { bot: "a", earlier: 18_446_744_073_709_551_615 }] { assert !wish.is_fit() }
     for name in ["", ".", "..", "../a", "a/b", ".hidden"] { assert !is_file_name(name) }
     assert is_file_name("Offer 3.pdf")
 }
@@ -72,20 +72,18 @@ priv fn a_look() -> Seen {
 
 priv fn a_part(text: str) -> Part { Part { at: 1, by: "", name: "", piece: .Person { text: text.clone() } } }
 
-priv fn body_of(frame: std.bytes.Bytes) -> Vec<u8> { frame.view_range(HEAD_BYTES, frame.len()).to_vec() }
-
 test "words come out as they went in, short and long" {
     let words: Vec<Word> = [
-        .Hello { version: 1, session: "ab", key: "k", ask: "", port: 5 }, .Wish { wish: Wish { bot: "one" } }, .Order { number: 3, order: .Say { id: "one", text: "\"é\"\n" } }, .Beat
+        .Hello { version: 1, session: "ab", point: "k", port: 5 }, .Wish { wish: Wish { bot: "one" } }, .Order { number: 3, order: .Say { id: "one", text: "\"é\"\n" } }, .Beat
         .Look { done: 2, keep: 1, seen: a_look() }, .Order { number: 4, order: .Say { id: "one", text: "long ".repeat(9_000) } }
     ]
     for word in words {
-        let frame = frame_of_word(word)
-        assert word_of(frame.byte(HEAD_BYTES - 1), body_of(frame).view_of(), MOST_FRAME_BYTES) == .Some(word.clone())
+        let (kind, body) = packed(word)
+        assert word_of(kind, body.view_of(), MOST_FRAME_BYTES) == .Some(word.clone())
     }
     // Pressed together it is small, and what comes out of it is limited too.
-    let long = frame_of_word(words[5])
-    assert long.len() < 2_000 && word_of(PACKED_KIND, body_of(long).view_of(), MOST_HELLO_BYTES) is .None
+    let (_, long) = packed(words[5])
+    assert long.len() < 2_000 && word_of(PACKED_KIND, long.view_of(), MOST_HELLO_BYTES) is .None
     assert word_of(WORDS_KIND, "{\"Unknown\":{}}", MOST_FRAME_BYTES) is .None && word_of(PACKED_KIND, "junk", MOST_FRAME_BYTES) is .None
 }
 
@@ -114,11 +112,11 @@ test "the words of the link stay as they are" {
     // When this fails, Macs with the version before cannot read the words any more. Then WIRE_VERSION has
     // to go up together with this sum.
     let words: Vec<Word> = [
-        .Hello { version: WIRE_VERSION, session: "s", key: "k", ask: "a" }, .Wish { wish: Wish {} }, .Order { number: 1, order: .Say { id: "one", text: "t" } }, .Fetch { bot: "one", place: "p", from: 1 }
+        .Hello { version: WIRE_VERSION, session: "s", point: "p" }, .Pair { version: WIRE_VERSION, point: "p" }, .PairPoint { point: "p" }, .Proof { proof: "f", point: "p" }, .Wish { wish: Wish {} }, .Order { number: 1, order: .Say { id: "one", text: "t" } }, .Fetch { bot: "one", place: "p", from: 1 }
         .Welcome { done: 1, failed: [Failure { number: 1, why: "w" }] }, .Failed { failure: Failure { number: 0, why: "w" } }, .Refuse { why: .Busy }, .Look { done: 1, keep: 0, seen: a_full_look() }
     ]
     let all = std.text.join([std.json.encode(word) for word in words], "\n")
-    assert WIRE_VERSION == 1 && std.enc.hex_str(std.crypto.sha256(all)) == "103484efd2cf7bcfab9fd037bb3d1f9a893c6d86ab3dac6778aed7fd361a9d4a"
+    assert WIRE_VERSION == 2 && std.enc.hex_str(std.crypto.sha256(all)) == "122bfb07f820a837b8c0f3be40f51eb06308bc5fcdff5b72c918653ba9061733"
 }
 
 priv fn a_picture(shade: u8) -> Picture { Picture { bot: "one", browser: "b1", width: 4, height: 2, pixels: [if at == 5 { shade } else { 9 } for at in 0..32u64] } }
@@ -148,25 +146,6 @@ test "only what is new of a talk is sent" {
 test "the line of Tailscale names the caller" {
     assert caller_in("PROXY TCP4 100.64.0.2 100.64.0.1 5 26826\r\n") == .Some("100.64.0.2")
     for line in ["", "PROXY UNKNOWN\r\n", "PROXY TCP6 fd7a::2 fd7a::1 5 6\r\n", "GET / HTTP/1.1\r\n"] { assert caller_in(line) is .None }
-}
-
-// Keys.
-
-test "a key is only taken by the one who asked, and only the right one opens" {
-    provide { std.sys.MemFs, std.sys.Random.Live } {
-        let (one, two) = (Home { folder: "/one", engine: "", own: "" }, Home { folder: "/two", engine: "", own: "" })
-        for home in [one.folder.clone(), two.folder.clone()] { std.sys.Fs.make_dir_all(home)? }
-        assert !has_pass(two, "nOne", "")
-        let .Some(ask) = new_ask(one, "nTwo") else { fail Trouble { text: "no word" } }
-        assert new_ask(one, "nTwo") == .Some(ask.clone())
-        let .Some(key) = pass_for(two, "nOne") else { fail Trouble { text: "no key" } }
-        assert pass_for(two, "nOne") == .Some(key.clone())
-        // Nobody can hand this Mac a key that it has not asked for.
-        assert !take_key(one, "nTwo", key, "wrong") && !take_key(one, "nThree", key, ask) && !take_key(one, "nTwo", "short", ask)
-        assert take_key(one, "nTwo", key, ask) && !take_key(one, "nTwo", key, ask)
-        assert has_pass(two, "nOne", word_in(one.device_file("nTwo", KEY_END)))
-        assert !has_pass(two, "nThree", key) && !has_pass(two, "nOne", "") && !has_pass(two, "nOne", "$key ")
-    }
 }
 
 // Orders that must not be lost or done twice.
@@ -243,7 +222,7 @@ test "a message that waited too long goes back, and the person hears when it was
 
 test "what went wrong over there is said once, also when the connection broke before" {
     let slot = Slot { peer: .Some(a_mac()), due: [a_say(1), a_say(2), a_say(3)] }
-    assert slot.fail(Failure { number: 1, why: "full" }) is .Some(news) && news.trouble == "full" && news.unsaid is .Some(draft) && draft.text == "text 1"
+    assert slot.fail(Failure { number: 1, why: "full" }) is .Some(news) && news.trouble == "book: full" && news.unsaid is .Some(draft) && draft.text == "text 1"
     let (late, news) = slot.begin(2, [Failure { number: 1, why: "full" }, Failure { number: 2, why: "full" }])
     assert !late && news.len() == 1 && news[0].unsaid is .Some(draft) && draft.text == "text 2"
     assert [due.number for due in slot.due] == [3]
@@ -285,6 +264,22 @@ test "what the other side would not take is not sent" {
     assert why_too_long(.Say { id: "nBook2:one", text: "x".repeat(MOST_MESSAGE_BYTES) }) is .None
     assert why_too_long(.Say { id: "nBook2:one", text: "x".repeat(MOST_MESSAGE_BYTES + 1) }) is .Some(_)
     assert why_too_long(.Describe { id: "nBook2:one", name: "", job: "x".repeat(MOST_ORDER_BYTES), look: 0, model: "", sites: [], share: 1 }) is .Some(_)
+}
+
+test "an unpaired Mac stays in the settings, and its bots leave the list" {
+    let fleet = a_fleet(.Here)
+    fleet.slots[0].paired = true
+    fleet.slots[0].due = [a_say(1)]
+    let visit = fleet.slots[0].visit
+    fleet.unpair("nOther")
+    assert fleet.slots[0].paired && fleet.slots[0].visit == visit
+    fleet.unpair("nBook2")
+    // The connection of before has nothing to say here any more.
+    assert !fleet.is_there(0, visit)
+    let .Some(look) = fleet.whole(Wish {}) else { fail Trouble { text: "no look" } }
+    assert [bot.id.clone() for bot in look.bots] == ["own"] && look.groups.is_empty()
+    assert look.devices.len() == 1 && !look.devices[0].paired && look.devices[0].contact == .NotPaired
+    assert look.unsaid == [Draft { id: "nBook2:one", text: "text 1" }]
 }
 
 priv fn a_fleet(contact: Contact) -> Fleet { Fleet { own: .Some(Seen { bots: [Bot { id: "own", last_at: 3, ..a_look().bots[0].clone() }] }), slots: [Slot { peer: .Some(a_mac()), contact, look: .Some(a_look().here("nBook2")) }, Slot {}] } }

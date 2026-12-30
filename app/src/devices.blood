@@ -3,7 +3,19 @@
 namespace botbox
 
 const OTHER_MACS: str = "Your other Macs"
-const OTHER_MACS_HELP: str = "Macs on your tailnet that run Botbox find each other by themselves. Each one shows the bots of all of them, and you can use every bot from any Mac. Both Macs have to be on and signed in to Tailscale as you."
+const OTHER_MACS_HELP: str = "Macs on your tailnet that run Botbox find each other by themselves. Pair two of them once, and each shows the bots of both. Both have to be on and signed in to Tailscale as you."
+const PAIR: str = "Pair"
+const UNPAIR: str = "Unpair"
+const UNPAIR_HELP: str = "Its bots leave the list here, and this Mac can no longer be used from there. The bots themselves stay. To pair them again you need a new code."
+const SHOW_CODE: str = "Show code"
+const HIDE_CODE: str = "Hide"
+const COPY_CODE: str = "Copy"
+const CODE_OF_THIS: str = "Pair another Mac with this one"
+const CODE_OF_THIS_HELP: str = "Makes a code that you type on the other Mac."
+const CODE_FIELD: str = "Code of the other Mac"
+const CODE_HINT: str = "XXXX-XXXX-XXXX-XXXX"
+const CODE_FIELD_HELP: str = "On the other Mac, open the settings of Botbox and press \"Show code\". Then type that code here."
+const CODE_WRONG: str = "A code has 16 letters and digits. It never has 0, 1, I or O."
 const NO_OTHER_MACS: str = "No other Mac of yours is on this tailnet yet."
 const RUNS_ON: str = "Runs on"
 const RUNS_ON_HELP: str = "The bot stays on that Mac and works while it is on. You can use it from here."
@@ -97,7 +109,10 @@ fn contact_words(device: botbox.bots.Device) -> str {
         .Off => "Off or asleep"
         .Silent => "On, but Botbox does not answer there"
         .OtherVersion => "Has another version of Botbox. Update both."
-        .NoWayBack => "Cannot reach this Mac. Check the access rules of your tailnet."
+        .NotPaired => "Not paired"
+        .Pairing => "Pairing"
+        .Stranger => "Does not know this Mac any more. If you did not unpair them there, something else may answer in its place. Pair again to use it."
+        .NoSecret => "The Keychain of this Mac does not give out the key for it. Unlock it, or pair again."
     }
 }
 
@@ -116,6 +131,79 @@ fn draw_other_macs(app: App, mut v: ui.View<Msg>) {
                 if link is .Some(address) { botbox.widgets.button(mut v, kit, "allow", botbox.widgets.Button { label: ALLOW_LINK, kind: .Primary }, .Tap { tap: .Link { target: address.clone() } }) }
             }
         } else if app.seen.devices.is_empty() { botbox.widgets.group_note(mut v, kit, "none", NO_OTHER_MACS, false) }
-        for device in app.seen.devices { botbox.widgets.setting(mut v, kit, "mac-${device.id}", botbox.widgets.Setting { title: device.name.clone(), detail: contact_words(device) }) { mut v => v.spacer("none", .Fixed(0.0), .Fixed(0.0)) } }
+        for device in app.seen.devices { draw_mac(app, device, mut v) }
+        if !app.seen.devices.is_empty() && app.seen.link_trouble == "" { draw_code(app, mut v) }
     }
+}
+
+/// Whether a code can change anything: not for a Mac that is off or paired already.
+fn wants_code(device: botbox.bots.Device) -> bool { device.contact is .NotPaired | .Stranger | .NoSecret }
+
+priv fn draw_mac(app: App, device: botbox.bots.Device, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    botbox.widgets.setting(mut v, kit, "mac-${device.id}", botbox.widgets.Setting { title: botbox.bots.plain(device.name), detail: contact_words(device) }) { mut v =>
+        if device.paired { botbox.widgets.button(mut v, kit, "unpair", botbox.widgets.Button { label: UNPAIR }, .AskUnpair { id: device.id.clone() }) }
+        if wants_code(device) && app.pairing != device.id { botbox.widgets.button(mut v, kit, "pair", botbox.widgets.Button { label: PAIR, kind: .Primary }, .TypeCode { id: device.id.clone() }) }
+    }
+    if app.pairing != device.id { return }
+    v.col(CODE_PLACE, ui.Box { h: .Hug, gap: botbox.theme.GAP_3, pad: ui.Insets { left: CODE_PAD, top: 0.0, right: CODE_PAD, bottom: CODE_PAD } }) { mut v =>
+        let wrong = app.code.text().len() >= CODE_HINT.len() && botbox.bots.code_in(app.code.text().to_owned()) is .None
+        botbox.widgets.labelled_field(mut v, kit, "code", botbox.widgets.FieldWords { label: CODE_FIELD, placeholder: CODE_HINT, help: if wrong { CODE_WRONG } else { CODE_FIELD_HELP }, wrong }, app.code) { move heard => .Code { heard } }
+        v.row("answers", ui.Box { h: .Hug, gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+            botbox.widgets.button(mut v, kit, "go", botbox.widgets.Button { label: PAIR, kind: .Primary, disabled: !app.can_pair() }, .PairNow)
+            botbox.widgets.button(mut v, kit, "stop", botbox.widgets.Button { label: CANCEL }, .TypeCode { id: "" })
+        }
+    }
+}
+
+priv const CODE_PLACE: str = "code-place"
+priv const CODE_PAD: f32 = 16.0
+
+fn code_id() -> ui.Id { botbox.widgets.labelled_input(sheet_id().child("settings").child("macs").child(CODE_PLACE).child("code")) }
+
+/// The code of this Mac, or the button that makes one.
+priv fn draw_code(app: App, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let .Some(open) = app.seen.code else {
+        botbox.widgets.setting(mut v, kit, "own-code", botbox.widgets.Setting { title: CODE_OF_THIS, detail: CODE_OF_THIS_HELP }) { mut v => botbox.widgets.button(mut v, kit, "show", botbox.widgets.Button { label: SHOW_CODE }, .ShowCode) }
+        return
+    }
+    let code = botbox.bots.spaced_code(open.code)
+    // A picture can be sent to somebody.
+    let shown = if app.is_picture { CODE_HINT } else { code.clone() }
+    botbox.widgets.setting(mut v, kit, "open-code", botbox.widgets.Setting { title: shown, detail: "Type it on the other Mac. It works once, for ${minutes_left(open.until, app.wall_ns)}." }) { mut v =>
+        botbox.widgets.button(mut v, kit, "copy", botbox.widgets.Button { label: COPY_CODE }, .Copy { text: code.clone() })
+        botbox.widgets.button(mut v, kit, "hide", botbox.widgets.Button { label: HIDE_CODE }, .HideCode)
+    }
+}
+
+fn minutes_left(until: i64, now: i64) -> str {
+    let minutes = std.num.max<i64>((until - now + MINUTE_NS - 1) / MINUTE_NS, 1)
+    if minutes == 1 { "1 minute" } else { "$minutes minutes" }
+}
+
+priv const MINUTE_NS: i64 = 60_000_000_000
+
+// What the person does there.
+
+fn App.can_pair(app: App) -> bool { app.device(app.pairing) is .Some(device) && wants_code(device) && botbox.bots.code_in(app.code.text().to_owned()) is .Some(_) }
+
+/// Opens the field for the code of this Mac, or closes it.
+fn App.type_code(mut app: App, id: str) needs { botbox.input.Glyphs } {
+    app.pairing = id.clone()
+    app.code.set_text("")
+    if id != "" { app.focus = .Some(code_id()) }
+}
+
+fn App.pair_now(mut app: App) {
+    if !app.can_pair() { return }
+    if botbox.bots.code_in(app.code.text().to_owned()) is .Some(code) { app.orders.push(.Pair { device: app.pairing.clone(), code }) }
+}
+
+/// The field goes as soon as the two are paired. After a wrong code the person can look at it again.
+fn App.settle_pairing(mut app: App) needs { botbox.input.Glyphs } {
+    if app.pairing == "" { return }
+    let still = app.seen.linked == .Some(true) && app.device(app.pairing) is .Some(device) && (wants_code(device) || device.contact == .Pairing)
+    if !still { app.type_code("") }
+    if app.unpairing != "" && app.device(app.unpairing) is .None { app.unpairing = "" }
 }
