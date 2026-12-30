@@ -11,7 +11,14 @@ priv const NET_FRESH_NS: u64 = 5_000_000_000
 priv const CHECK_NS: u64 = 60_000_000_000
 /// An earlier connection of the same window gets this long to end.
 priv const TURN_LIMIT_NS: u64 = 15_000_000_000
+/// Of each Mac, so that none can push out those of another one.
 priv const MOST_LEDGERS: u64 = 32
+/// The windows of one Mac that are connected at once. Else one could hold all the places.
+priv const MOST_WINDOWS: u64 = 4
+/// The same with those that have not shown yet who they are.
+priv const MOST_CALLS: u64 = 6
+/// Orders that wait. When there are more, the next one is only read after some are done.
+priv const MOST_WAITING: u64 = 64
 priv const LEDGER_FILE: str = "done.json"
 
 /// Of the orders that went wrong, those that a window can still be told about.
@@ -23,10 +30,17 @@ const CUT_SHORT: str = "Botbox on that Mac was ended in the middle of this, and 
 /// when it is done. So one that comes again after a break is known, and nothing is done twice.
 @derive(Eq, std.Json)
 struct Ledger {
+    /// With the ID of the Mac before it, for a window tells its own to every Mac.
     session: str
     begun: u64 = 0
     done: u64 = 0
     failed: Vec<Failure> = []
+}
+
+/// How often a code was tried.
+priv struct Tried {
+    mark: str = ""
+    times: u64 = 0
 }
 
 /// What all connections share.
@@ -37,8 +51,14 @@ priv struct Desk {
     /// The windows that are connected, by their session, each with the number of its connection.
     open: Vec<(str, u64)> = []
     count: u64 = 0
+    /// The address behind each connection that is looked after now.
+    calls: Vec<str> = []
+    /// What Tailscale calls this Mac.
+    me: str = ""
     /// The process ends. What is begun is still brought to its end.
     ending: bool = false
+    /// The code that was tried last, and how often.
+    tried: Tried = Tried {}
 }
 
 /// What one connection still has to send.
@@ -51,6 +71,9 @@ struct Outbox {
     carried: u64 = 0
     /// What went wrong and was not said yet.
     failed: Vec<Failure> = []
+    /// The Mac does not belong here any more, so nothing that waits is carried out. When Tailscale only did
+    /// not answer, its window sends the orders again.
+    stopped: bool = false
     /// The last picture is on the screen over there.
     shown: bool = true
     file: Option<FileAsk> = .None
@@ -65,9 +88,13 @@ struct FileAsk {
 priv layer Waker(wake: std.sync.Channel<()>): Bell { fn ring() { let _ = wake.try_send(()) } }
 
 /// Writes down how far the orders of one connection are.
-priv layer Books(home: Home, session: str, outbox: std.sync.Mutex<Outbox>, desk: std.sync.Mutex<Desk>): Tally needs { std.sys.Fs } {
-    fn begins() { note_begun(home, session, outbox, desk) }
-    fn ends(why: str) { note_done(home, why, session, outbox, desk) }
+priv layer Books(home: Home, caller: Caller, outbox: std.sync.Mutex<Outbox>, desk: std.sync.Mutex<Desk>): Tally needs { std.sys.Fs } {
+    fn begins() -> bool {
+        if !may_begin(home, caller.id, caller.mark, outbox) { return false }
+        note_begun(home, caller.session, outbox, desk)
+        true
+    }
+    fn ends(why: str) { note_done(home, why, caller.session, outbox, desk) }
 }
 
 /// The person has turned the link off.
@@ -102,7 +129,7 @@ pub fn link_up(home: Home) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sy
         scope {
             let opening = fork { keep_open(home, link, port) }
             let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-            for _ in 0..LINK_WORKERS { tasks.push_linear(fork { serve_callers(home, link, waiting, desk) }) }
+            for _ in 0..LINK_WORKERS { tasks.push_linear(fork { provide { Vault = Keychain } { serve_callers(home, link, waiting, desk) } }) }
             while build_of(home) == build && !is_alone(home) { take_caller(listener, waiting) }
             std.sync.Mutex.with(desk) { mut now => now.ending = true }
             std.tasks.Task.cancel(move opening)
@@ -193,7 +220,7 @@ priv fn say_state(home: Home, words: str) needs { std.sys.Fs } {
 // One connection.
 
 priv fn serve_callers(home: Home, link: LinkPlace, waiting: std.sync.Channel<std.os.Fd>, desk: std.sync.Mutex<Desk>)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Random, std.tasks.Tasks, Vault } {
     loop {
         let next: Result<std.os.Fd, std.sync.ChannelClosed> = try waiting.recv()
         let line = match move next { .Ok(one) => one, .Err(_) => return }
@@ -234,6 +261,8 @@ priv fn device_now(link: LinkPlace, address: str, port: u16, desk: std.sync.Mute
         let found = look_at_tailnet(link)
         std.sync.Mutex.with(desk) { mut all =>
             all.net = if found is .Ok(net) { .Some(net.clone()) } else { .None }
+            // It stays the same while Tailscale does not answer.
+            if found is .Ok(net) { all.me = net.me.id.clone() }
             all.looked = now
         }
     }
@@ -246,62 +275,117 @@ priv fn device_now(link: LinkPlace, address: str, port: u16, desk: std.sync.Mute
 }
 
 priv fn serve_caller(home: Home, link: LinkPlace, line: std.os.Fd, desk: std.sync.Mutex<Desk>, over: std.sync.Mutex<bool>)
-    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Random, std.tasks.Tasks, Vault } {
     let incoming = new_incoming()
     // Without it, a program on this Mac could hold all the places with a letter now and then.
     incoming.until = std.sys.Clock.now() + HELLO_LIMIT_NS
     let .Some(address) = read_caller(line, mut incoming, over) else { return }
+    if !take_call(address, desk) { return }
+    defer end_call(address, desk)
     // A stranger does not even get to speak. In a trial the port has to be known first.
     if link.trial.is_empty() && device_now(link, address, link.port, desk) is .None { return }
     if !await_bytes(line, mut incoming, GREETING.len(), HELLO_LIMIT_NS, over) || std.text.from_utf8_lossy(incoming.held.view_range(0, GREETING.len())) != GREETING { return }
     incoming.held.consume(GREETING.len())
     let .Some(.Words(word)) = read_frame(line, mut incoming, MOST_HELLO_BYTES, HELLO_LIMIT_NS, over) else { return }
-    incoming.until = 0
     match word {
-        .Key { key, ask, port } => if device_now(link, address, port, desk) is .Some(device) && take_key(home, device.id, key, ask) { let _ = send_word(line, .KeyKept, over) }
-        .Hello { version, session, key, ask, port, .. } => {
+        .Pair { version, point, port } => {
             let .Some(device) = device_now(link, address, port, desk) else { return }
-            if version != WIRE_VERSION {
-                let _ = send_word(line, .Refuse { why: .Version }, over)
-                return
-            }
+            if version != WIRE_VERSION { return refuse_word(line, .Version, over) }
+            // Both work out something that is slow on purpose.
+            incoming.until = std.sys.Clock.now() + WELCOME_LIMIT_NS
+            answer_pair(line, home, mut incoming, own_id(desk), device, point, desk, over)
+        }
+        .Hello { version, session, point, port } => {
+            let .Some(device) = device_now(link, address, port, desk) else { return }
+            if version != WIRE_VERSION { return refuse_word(line, .Version, over) }
             if !is_device_id(session) { return }
-            if !has_pass(home, device.id, key) {
-                let _ = send_word(line, if bring_key(home, link, device, ask, over) { .KeyCame } else { .Refuse { why: .NoWayBack } }, over)
-                return
-            }
+            let secret = secret_with(home, device.id)
+            if secret == "" { return refuse_word(line, .NotPaired, over) }
+            let .Some((key, mine)) = new_point() else { return }
+            let .Some(keys) = keys_for(secret, Opening { version, session: session.clone(), port, caller: device.id.clone(), owner: own_id(desk), caller_point: point.clone(), owner_point: mine.clone() }, key, point) else { return }
+            // This says that it is this Mac, and the answer has to say as much of the other one.
+            if !send_word(line, .Proof { proof: keys.owner_proof.clone(), point: mine }, over) { return }
+            incoming.until = std.sys.Clock.now() + HELLO_LIMIT_NS
+            let .Some(.Words(.Proof { proof, .. })) = read_frame(line, mut incoming, MOST_HELLO_BYTES, HELLO_LIMIT_NS, over) else { return }
+            if !is_same_word(proof, keys.caller_proof) { return }
+            incoming.until = 0
+            incoming.seal = .Some(Seal { key: keys.caller_seal })
             // The same window can have a new connection before the old one has noticed its end.
-            let .Some(number) = take_turn(session, desk) else {
-                let _ = send_word(line, .Refuse { why: .Busy }, over)
+            let window = name_here(device.id, session)
+            let .Some(number) = take_turn(window, desk) else {
+                let _ = say_sealed(line, mut Seal { key: keys.owner_seal }, .Refuse { why: .Busy }, over)
                 return
             }
-            let ledger = open_ledger(home, session, desk)
-            if send_word(line, .Welcome { done: ledger.done, failed: ledger.failed.clone() }, over) { work_for(home, link, line, mut incoming, address, port, session, number, desk, over) }
+            let caller = Caller { address: address.clone(), port, session: window, number, id: device.id.clone(), mark: mark_for(secret), seal: keys.owner_seal }
+            work_for(home, link, line, mut incoming, caller, open_ledger(home, caller.session, desk), desk, over)
             std.sync.Mutex.with(desk) { mut all => all.open.retain({ one => one.1 != number }) }
         }
         _ => {}
     }
 }
 
-/// Calls the device at the address that Tailscale has for it and hands it its key.
-priv fn bring_key(home: Home, link: LinkPlace, device: Peer, ask: str, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
-    let .Some(key) = pass_for(home, device.id) else { return false }
-    let .Some(line) = call_device(device) else { return false }
-    defer std.sys.Net.close_quiet(move line)
-    if !send_word(line, .Key { key, ask: ask.clone(), port: link.port }, over) { return false }
-    let incoming = new_incoming()
-    read_frame(line, mut incoming, MOST_HELLO_BYTES, HELLO_LIMIT_NS, over) is .Some(.Words(.KeyKept))
+/// A window on another Mac that has shown who it is.
+priv struct Caller {
+    address: str
+    port: u16
+    session: str
+    /// Of its connection.
+    number: u64
+    id: str
+    /// Of the secret that the two Macs shared when it came.
+    mark: str
+    /// What this side seals its words with.
+    seal: [u8; 32]
 }
+
+priv fn Caller.is_paired(caller: Caller, home: Home) -> bool needs { std.sys.Fs } { mark_of(home, caller.id) == caller.mark }
+
+/// The Mac is on the tailnet, at the address from which it calls.
+priv fn Caller.is_at_home(caller: Caller, link: LinkPlace, desk: std.sync.Mutex<Desk>) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { device_now(link, caller.address, caller.port, desk) is .Some(device) && device.id == caller.id }
+
+/// Ends the connection of a Mac that the person has unpaired, that was taken off the tailnet, or whose
+/// window has a newer one. It is a task of its own, so neither silence nor a flood of words gets around it.
+priv fn watch_caller(home: Home, link: LinkPlace, caller: Caller, outbox: std.sync.Mutex<Outbox>, wake: std.sync.Channel<()>, desk: std.sync.Mutex<Desk>, over: std.sync.Mutex<bool>) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let looked = std.sys.Clock.now()
+    while !is_over(over) && !std.tasks.scope_cancelled() {
+        std.sys.Clock.sleep(std.time.nanos(WIRE_LOOK_NS))
+        let is_due = std.sys.Clock.now() - looked > CHECK_NS
+        let is_strange = !caller.is_paired(home) || is_due && !caller.is_at_home(link, desk)
+        if is_strange { stop_orders(outbox) }
+        if is_strange || has_to_go(caller.session, caller.number, desk) {
+            end_it(over)
+            let _ = wake.try_send(())
+            return
+        }
+        if is_due { looked = std.sys.Clock.now() }
+    }
+}
+
+priv fn own_id(desk: std.sync.Mutex<Desk>) -> str { std.sync.Mutex.with(desk) { mut all => all.me.clone() } }
+
+/// False when this address has enough connections already.
+priv fn take_call(address: str, desk: std.sync.Mutex<Desk>) -> bool {
+    std.sync.Mutex.with(desk) { mut all =>
+        if all.calls.count({ one => one == address }) >= MOST_CALLS { return false }
+        all.calls.push(address.clone())
+        true
+    }
+}
+
+priv fn end_call(address: str, desk: std.sync.Mutex<Desk>) { std.sync.Mutex.with(desk) { mut all => if all.calls.find_index({ one => one == address }) is .Some(at) { all.calls = [all.calls[other].clone() for other in 0..all.calls.len() if other != at] } } }
 
 /// Makes this the one connection of a window, and waits until an earlier one has ended.
 priv fn take_turn(session: str, desk: std.sync.Mutex<Desk>) -> Option<u64> needs { std.sys.Clock } {
-    let number = std.sync.Mutex.with(desk) { mut all =>
+    let place: Option<u64> = std.sync.Mutex.with(desk) { mut all =>
+        if all.open.count({ one => one.0 != session && device_of(one.0) == device_of(session) }) >= MOST_WINDOWS { return .None }
         all.count += 1
         all.open.push((session.clone(), all.count))
-        all.count
+        .Some(all.count)
     }
+    let .Some(number) = place else { return .None }
     let began = std.sys.Clock.now()
-    while std.sys.Clock.now() - began < TURN_LIMIT_NS && !std.tasks.scope_cancelled() {
+    // Only the newest one waits.
+    while std.sys.Clock.now() - began < TURN_LIMIT_NS && !std.tasks.scope_cancelled() && !has_to_go(session, number, desk) {
         let waits = std.sync.Mutex.with(desk) { mut all => all.open.any({ one => one.0 == session && one.1 < number }) }
         if !waits { return .Some(number) }
         std.sys.Clock.sleep(std.time.millis(20))
@@ -314,7 +398,7 @@ priv fn take_turn(session: str, desk: std.sync.Mutex<Desk>) -> Option<u64> needs
 priv fn has_to_go(session: str, number: u64, desk: std.sync.Mutex<Desk>) -> bool { std.sync.Mutex.with(desk) { mut all => all.ending || all.open.any({ one => one.0 == session && one.1 > number }) } }
 
 /// Looks, obeys and shows for a window on another Mac until the connection ends.
-priv fn work_for(home: Home, link: LinkPlace, line: std.os.Fd, mut incoming: Incoming, address: str, port: u16, session: str, number: u64, desk: std.sync.Mutex<Desk>, over: std.sync.Mutex<bool>)
+priv fn work_for(home: Home, link: LinkPlace, line: std.os.Fd, mut incoming: Incoming, caller: Caller, ledger: Ledger, desk: std.sync.Mutex<Desk>, over: std.sync.Mutex<bool>)
     needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let .Some(viewer) = random_word(VIEWER_BYTES) else { return }
     let wish = std.sync.Mutex.new(Wish {})
@@ -332,17 +416,20 @@ priv fn work_for(home: Home, link: LinkPlace, line: std.os.Fd, mut incoming: Inc
     scope {
         let holding = fork { hold_control(home, viewer, wish) }
         let streaming = fork { provide { Bell = Waker(wake) } { stream_pictures(home, viewer, wish, newest) } }
-        let looking = fork { look_and_note(home, viewer, wish, orders, seen, session, outbox, desk, wake) }
+        let looking = fork { look_and_note(home, viewer, wish, orders, seen, caller, outbox, desk, wake) }
         let telling = fork {
-            tell_window(line, seen, newest, outbox, wake, session, number, desk, over)
+            tell_window(line, caller, ledger, seen, newest, outbox, wake, over)
             end_it(over)
         }
-        hear_window(home, link, line, mut incoming, address, port, session, wish, orders, newest, outbox, wake, desk, over)
+        let watching = fork { watch_caller(home, link, caller, outbox, wake, desk, over) }
+        hear_window(home, line, mut incoming, caller, wish, orders, newest, outbox, wake, desk, over)
         end_it(over)
         let _ = wake.try_send(())
+        std.tasks.Task.cancel(move watching)
         std.tasks.Task.cancel(move streaming)
         std.tasks.Task.cancel(move holding)
         std.tasks.Task.join_ok(move telling)
+        if !caller.is_at_home(link, desk) { stop_orders(outbox) }
         // What was taken in is carried out, and written down as done.
         std.sync.Channel.close(orders)
         std.tasks.Task.join_ok(move looking)
@@ -351,25 +438,33 @@ priv fn work_for(home: Home, link: LinkPlace, line: std.os.Fd, mut incoming: Inc
 
 /// Looks and obeys, and writes down how far it is.
 priv fn look_and_note(
-    home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.sync.Channel<Order>, seen: std.sync.Channel<Seen>, session: str, outbox: std.sync.Mutex<Outbox>, desk: std.sync.Mutex<Desk>,
+    home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.sync.Channel<Order>, seen: std.sync.Channel<Seen>, caller: Caller, outbox: std.sync.Mutex<Outbox>, desk: std.sync.Mutex<Desk>,
     wake: std.sync.Channel<()>,
 ) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } {
-    provide { Bell = Waker(wake), Tally = Books(home, session, outbox, desk) } { attend(home, viewer, wish, orders, seen) }
+    provide { Bell = Waker(wake), Tally = Books(home, caller, outbox, desk) } { attend(home, viewer, wish, orders, seen) }
 }
+
+priv fn stop_orders(outbox: std.sync.Mutex<Outbox>) { std.sync.Mutex.with(outbox) { mut mine => mine.stopped = true } }
+
+/// Asked before each order. After the first one that is not carried out none is, for the books count them.
+priv fn may_begin(home: Home, id: str, mark: str, outbox: std.sync.Mutex<Outbox>) -> bool needs { std.sys.Fs } {
+    if is_alone(home) || mark_of(home, id) != mark { stop_orders(outbox) }
+    std.sync.Mutex.with(outbox) { mut mine => !mine.stopped }
+}
+
+priv fn is_full(outbox: std.sync.Mutex<Outbox>) -> bool { std.sync.Mutex.with(outbox) { mut mine => mine.numbers.len() >= MOST_WAITING || mine.failed.len() >= MOST_WAITING } }
 
 /// Takes in what the window wants, until it is gone.
 priv fn hear_window(
-    home: Home, link: LinkPlace, line: std.os.Fd, mut incoming: Incoming, address: str, port: u16, session: str, wish: std.sync.Mutex<Wish>, orders: std.sync.Channel<Order>,
+    home: Home, line: std.os.Fd, mut incoming: Incoming, caller: Caller, wish: std.sync.Mutex<Wish>, orders: std.sync.Channel<Order>,
     newest: std.sync.Mutex<Option<Picture>>, outbox: std.sync.Mutex<Outbox>, wake: std.sync.Channel<()>, desk: std.sync.Mutex<Desk>, over: std.sync.Mutex<bool>,
-) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Clock } {
-    let checked = std.sys.Clock.now()
+) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     while read_frame(line, mut incoming, MOST_ORDER_BYTES, SILENCE_NS, over) is .Some(frame) {
-        // A device that was taken off the tailnet, or went to somebody else, stays no longer.
-        if std.sys.Clock.now() - checked > CHECK_NS {
-            if device_now(link, address, port, desk) is .None { return }
-            checked = std.sys.Clock.now()
-        }
         let .Words(word) = frame else { return }
+        while is_full(outbox) {
+            if is_over(over) || std.tasks.scope_cancelled() { return }
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
         match word {
             .Beat => {}
             .Wish { wish: wanted } => {
@@ -383,7 +478,7 @@ priv fn hear_window(
                     let _ = wake.try_send(())
                     continue
                 }
-                let known = std.sync.Mutex.with(desk) { mut all => done_of(all.ledgers, session) }
+                let known = std.sync.Mutex.with(desk) { mut all => done_of(all.ledgers, caller.session) }
                 let is_new = std.sync.Mutex.with(outbox) { mut mine =>
                     let is_new = number == 0 || number > known && !mine.numbers.contains(number)
                     if is_new { mine.numbers.push(number) }
@@ -408,37 +503,40 @@ priv fn hear_window(
 
 /// Sends what is new, until the connection is over.
 priv fn tell_window(
-    line: std.os.Fd, seen: std.sync.Channel<Seen>, newest: std.sync.Mutex<Option<Picture>>, outbox: std.sync.Mutex<Outbox>, wake: std.sync.Channel<()>,
-    session: str, number: u64, desk: std.sync.Mutex<Desk>, over: std.sync.Mutex<bool>,
+    line: std.os.Fd, caller: Caller, ledger: Ledger, seen: std.sync.Channel<Seen>, newest: std.sync.Mutex<Option<Picture>>, outbox: std.sync.Mutex<Outbox>, wake: std.sync.Channel<()>,
+    over: std.sync.Mutex<bool>,
 ) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    // The only one who seals with this key, from the first word to the last.
+    let seal = Seal { key: caller.seal }
+    if !say_sealed(line, mut seal, .Welcome { done: ledger.done, failed: ledger.failed.clone() }, over) { return }
     let told: Option<Seen> = .None
     let before: Option<Picture> = .None
     let last = std.sys.Clock.now()
     loop {
         let _ = wake.recv_timeout(WIRE_LOOK_NS)
-        if is_over(over) || std.tasks.scope_cancelled() || has_to_go(session, number, desk) { return }
+        if is_over(over) || std.tasks.scope_cancelled() { return }
         while seen.try_recv() is .Ok(look) {
-            if !tell_failures(line, outbox, over) { return }
+            if !tell_failures(line, mut seal, outbox, over) { return }
             let done = std.sync.Mutex.with(outbox) { mut mine => mine.reached(look.done) }
             let keep = if told is .Some(known) { kept_parts(known, look) } else { 0 }
             // What went wrong was said with its number.
-            if !send_word(line, .Look { done, keep, seen: Seen { parts: look.parts[keep..].to_vec(), done: 0, trouble: "", unsaid: [], unmade: .None, ..look.clone() } }, over) { return }
+            if !say_sealed(line, mut seal, .Look { done, keep, seen: Seen { parts: look.parts[keep..].to_vec(), done: 0, trouble: "", unsaid: [], unmade: .None, ..look.clone() } }, over) { return }
             told = .Some(look)
             last = std.sys.Clock.now()
         }
-        if !tell_failures(line, outbox, over) { return }
+        if !tell_failures(line, mut seal, outbox, over) { return }
         let shown = std.sync.Mutex.with(outbox) { mut mine => mine.shown }
         let fresh: Option<Picture> = if shown { std.sync.Mutex.with(newest) { mut place => place.take() } } else { .None }
         if fresh is .Some(picture) {
             std.sync.Mutex.with(outbox) { mut mine => mine.shown = false }
-            if !send_all(line, frame_of(PICTURE_KIND, pack_picture(picture, before)), over) { return }
+            if !send_sealed(line, mut seal, PICTURE_KIND, pack_picture(picture, before), over) { return }
             before = .Some(picture)
             last = std.sys.Clock.now()
         }
         let asked = std.sync.Mutex.with(outbox) { mut mine => mine.file.take() }
         if asked is .Some(ask) {
-            let (piece, rest) = next_piece(ask)
-            if !send_all(line, piece, over) { return }
+            let (kind, piece, rest) = next_piece(ask)
+            if !send_sealed(line, mut seal, kind, piece.view_of(), over) { return }
             last = std.sys.Clock.now()
             if rest is .Some(more) {
                 std.sync.Mutex.with(outbox) { mut mine => if mine.file is .None { mine.file = .Some(more.clone()) } }
@@ -446,20 +544,20 @@ priv fn tell_window(
             }
         }
         if std.sys.Clock.now() - last >= BEAT_NS {
-            if !send_word(line, .Beat, over) { return }
+            if !say_sealed(line, mut seal, .Beat, over) { return }
             last = std.sys.Clock.now()
         }
     }
 }
 
-priv fn tell_failures(line: std.os.Fd, outbox: std.sync.Mutex<Outbox>, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
+priv fn tell_failures(line: std.os.Fd, mut seal: Seal, outbox: std.sync.Mutex<Outbox>, over: std.sync.Mutex<bool>) -> bool needs { std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let failed = std.sync.Mutex.with(outbox) { mut mine => std.mem.take(mut mine.failed) }
-    for failure in failed { if !send_word(line, .Failed { failure: failure.clone() }, over) { return false } }
+    for failure in failed { if !say_sealed(line, mut seal, .Failed { failure: failure.clone() }, over) { return false } }
     true
 }
 
-/// The next piece of a file as a frame, and what is asked for after it.
-priv fn next_piece(ask: FileAsk) -> (std.bytes.Bytes, Option<FileAsk>) needs { std.sys.Fs } {
+/// The next piece of a file with its kind, and what is asked for after it.
+priv fn next_piece(ask: FileAsk) -> (u8, std.bytes.Bytes, Option<FileAsk>) needs { std.sys.Fs } {
     let bytes = std.bytes.Bytes.new()
     let size: Option<u64> = try {
         let file = std.sys.Fs.open(ask.path, .Read)?
@@ -467,11 +565,11 @@ priv fn next_piece(ask: FileAsk) -> (std.bytes.Bytes, Option<FileAsk>) needs { s
         let _ = std.sys.Fs.read_at(file, ask.from, PIECE_BYTES, mut bytes)?
         std.sys.Fs.size(file)?
     }
-    let .Some(whole) = size else { return (frame_of(BAD_PIECE_KIND, ""), .None) }
+    let .Some(whole) = size else { return (BAD_PIECE_KIND, std.bytes.Bytes.new(), .None) }
     let next = ask.from + bytes.len()
     // A file does not get shorter. One that does ends here.
-    if next >= whole || bytes.len() == 0 { return (frame_of(if next >= whole { LAST_PIECE_KIND } else { BAD_PIECE_KIND }, bytes.view_of()), .None) }
-    (frame_of(PIECE_KIND, bytes.view_of()), .Some(FileAsk { path: ask.path.clone(), from: next }))
+    if next >= whole || bytes.len() == 0 { return (if next >= whole { LAST_PIECE_KIND } else { BAD_PIECE_KIND }, bytes, .None) }
+    (PIECE_KIND, bytes, .Some(FileAsk { path: ask.path.clone(), from: next }))
 }
 
 /// How many parts at the beginning of a talk are the same as before.
@@ -515,7 +613,10 @@ priv fn keep_ledger(home: Home, ledger: Ledger, desk: std.sync.Mutex<Desk>) need
     std.sync.Mutex.with(desk) { mut all =>
         all.ledgers.retain({ one => one.session != ledger.session })
         all.ledgers.push(ledger.clone())
-        if all.ledgers.len() > MOST_LEDGERS { all.ledgers = all.ledgers[all.ledgers.len() - MOST_LEDGERS..].to_vec() }
+        let mac = device_of(ledger.session)
+        if all.ledgers.count({ one => device_of(one.session) == mac }) > MOST_LEDGERS && all.ledgers.find_index({ one => device_of(one.session) == mac }) is .Some(oldest) {
+            all.ledgers = [all.ledgers[at].clone() for at in 0..all.ledgers.len() if at != oldest]
+        }
         let _: Option<()> = try std.sys.Fs.write_atomic("${home.folder}/$DEVICES_FOLDER/$LEDGER_FILE", std.json.encode(all.ledgers))
     }
 }

@@ -12,13 +12,14 @@ pub layer Silent: Bell { fn ring() {} }
 
 /// Hears of each order, before and after it is carried out.
 pub service Tally {
-    fn begins()
+    /// False when the one who wanted it may not any more. Then nothing is carried out.
+    fn begins() -> bool
     /// `why` it went wrong. Empty when all is well.
     fn ends(why: str)
 }
 
 pub layer Uncounted: Tally {
-    fn begins() {}
+    fn begins() -> bool { true }
     fn ends(_why: str) {}
 }
 
@@ -95,6 +96,13 @@ pub enum Order {
     Fetch { id: str, file: GivenFile }
     /// Whether this Mac and the person's others reach each other.
     Linked { on: bool }
+    /// Makes a code that the person types on another Mac.
+    ShowCode
+    HideCode
+    /// The person has typed the code that this device shows.
+    Pair { device: str, code: str }
+    /// Forgets a device.
+    Unpair { device: str }
 }
 
 /// What the engine says when it does not put a talk away.
@@ -129,8 +137,14 @@ pub enum Contact {
     Silent
     /// It has another version of Botbox.
     OtherVersion
-    /// It cannot call this Mac back, so it cannot be sure whom it talks to.
-    NoWayBack
+    /// Botbox is there, and the person has to pair the two first.
+    NotPaired
+    /// It is being paired now.
+    Pairing
+    /// This Mac is paired with it, but what answers there does not know the secret.
+    Stranger
+    /// The Keychain of this Mac does not give out the secret.
+    NoSecret
 }
 
 /// Another Mac of the person.
@@ -139,6 +153,7 @@ pub struct Device {
     pub id: str
     pub name: str
     pub contact: Contact
+    pub paired: bool = false
     /// What a new bot there can work with.
     pub setup: Setup = .Needed
     pub services: Vec<Service> = []
@@ -195,6 +210,8 @@ pub struct Seen {
     /// Why they do not, although they should. Empty when all is well.
     pub link_trouble: str = ""
     pub fetched: Option<Fetched> = .None
+    /// The code that this Mac shows for another one.
+    pub code: Option<PairCode> = .None
 }
 
 /// The files of a talk only grow, so they are read again when their length has changed.
@@ -220,6 +237,18 @@ priv struct Known {
 /// Names that sort by time.
 priv fn new_message_name() -> str needs { std.sys.Clock } { "${std.sys.Clock.wall().ns / 1_000_000}.txt" }
 
+/// Puts a message behind those that wait. After a break several come from another Mac at once, and two in
+/// the same moment would have one name.
+priv fn keep_message(outbox: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(outbox)?
+    let name = new_message_name()
+    while is_there("$outbox/$name") {
+        std.sys.Clock.sleep(std.time.millis(1))
+        name = new_message_name()
+    }
+    std.sys.Fs.write_atomic("$outbox/$name", text)?
+}
+
 /// Looks and obeys until the channel is closed.
 pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.sync.Channel<Order>, seen: std.sync.Channel<Seen>)
     needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock, Bell, Tally } {
@@ -239,7 +268,7 @@ pub fn attend(home: Home, viewer: str, wish: std.sync.Mutex<Wish>, orders: std.s
         let unmade: Option<Order> = .None
         match orders.recv_timeout(if away { AWAY_PAUSE_NS } else { LOOK_PAUSE_NS }) {
             .Ok(order) => {
-                Tally.begins()
+                if !Tally.begins() { continue }
                 let done: Result<(), Trouble> = try obey(home, viewer, order)
                 carried += 1
                 Tally.ends(if done is .Err(wrong) { wrong.text.clone() } else { "" })
@@ -308,6 +337,8 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
     for id in names_in("${home.folder}/$BOTS_FOLDER") {
         let folder = home.bot(id)
         if !is_there("$folder/$NAME_FILE") || is_there("$folder/$GONE_FILE") { continue }
+        // It moved in here while the others were listed.
+        seen.bots.retain({ bot => bot.id != id })
         let (parts, plan) = read_talk(folder, id, wish, mut known)
         let (last, last_by, last_at) = last_word(parts)
         let read_at: Option<i64> = try std.text.parse_i64(word_in("$folder/$READ_FILE"))
@@ -542,8 +573,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .Say { id, text } => {
                 if text.len() > MOST_MESSAGE_BYTES { fail Trouble { text: MESSAGE_TOO_LONG } }
                 let place = if is_there(home.making(id)) { home.making(id) } else { folder_of_talk(home, id) }
-                std.sys.Fs.make_dir_all("$place/$OUTBOX")?
-                std.sys.Fs.write_atomic("$place/$OUTBOX/${new_message_name()}", text)?
+                keep_message("$place/$OUTBOX", text)?
             }
             .Stop(id) => {
                 let folder = folder_of_talk(home, id)
@@ -610,6 +640,8 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .DropSecret { id, name } => ask_engine(home, id, ["secret", "remove", name.clone()])?
             // A file of a bot on this Mac is here already.
             .Fetch { .. } => {}
+            // The one who looks after the other Macs does these.
+            .ShowCode | .HideCode | .Pair { .. } | .Unpair { .. } => {}
             .Linked(on) => if on { if is_alone(home) { std.sys.Fs.remove("${home.folder}/$ALONE_FILE")? } } else { std.sys.Fs.write_atomic("${home.folder}/$ALONE_FILE", "")? }
         }
     } catch {

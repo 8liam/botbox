@@ -18,14 +18,14 @@ fn save_wanted(mut app: App, home: botbox.bots.Home) -> bool needs { native.Pane
     if !app.fetched.is_empty() {
         let botbox.bots.Fetched { path, name } = app.fetched[0].clone()
         app.fetched = app.fetched[1..].to_vec()
-        let saved = native.save_copy(path, name)
+        let saved = native.save_copy(path, botbox.bots.plain(name))
         let _: Option<()> = try std.sys.Fs.remove(path)
         if saved == .Failed { app.say(NOT_SAVED) }
         // There can be another one, and no news wakes the window for it.
         return true
     }
     let .Some((bot, file)) = app.saves.take() else { return false }
-    if native.save_copy(home.given(bot, file.place), file.name) != .Failed { return false }
+    if native.save_copy(home.given(bot, file.place), botbox.bots.plain(file.name)) != .Failed { return false }
     app.say(NOT_SAVED)
     true
 }

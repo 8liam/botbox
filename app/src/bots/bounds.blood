@@ -1,0 +1,91 @@
+// What another Mac shows is looked through before the window believes it. A Mac that is paired can still
+// be in the wrong hands, and then its names must not lead anywhere here, and its numbers must not end the
+// window.
+namespace botbox.bots
+
+/// Nobody has more bots or groups than this on one Mac.
+priv const MOST_LISTED: u64 = 500
+/// In the year 2096. Everything that is worked out from a time before it still fits.
+priv const FAREST_SECOND: i64 = 4_000_000_000
+/// Of anything that is counted: bytes, cents, billionths of a dollar.
+priv const MOST_COUNTED: u64 = 1_000_000_000_000_000
+
+/// The look with all numbers in their bounds, or None when it has a name that leads elsewhere.
+fn Seen.looked_through(move look: Seen) -> Option<Seen> {
+    if !look.names_fit() { return .None }
+    look.bots = [bounded_bot(bot) for bot in look.bots]
+    look.groups = [bounded_group(group) for group in look.groups]
+    look.parts = [bounded_part(part) for part in look.parts]
+    if look.setup is .Working { step, percent } { look.setup = .Working { step: step.clone(), percent: std.num.min(percent, 100) } }
+    look.more = bounded_more(look.more)
+    look.plans = [PlanLevel { percent: counted(level.percent), ..level.clone() } for level in look.plans]
+    .Some(look)
+}
+
+/// Names of bots and groups become paths, and the window tells by them which Mac one is on.
+priv fn Seen.names_fit(look: Seen) -> bool {
+    if look.bots.len() > MOST_LISTED || look.groups.len() > MOST_LISTED { return false }
+    let known: Vec<str> = []
+    for id in [bot.id.clone() for bot in look.bots] {
+        if !is_bot_id(id) || known.contains(id) { return false }
+        known.push(id.clone())
+    }
+    for group in look.groups {
+        if !is_bot_id(group.id) || known.contains(group.id) { return false }
+        known.push(group.id.clone())
+        for id in group.members { if !is_bot_id(id) { return false } }
+        for id in group.next { if !is_bot_id(id) { return false } }
+        for turn in group.turns { if !is_bot_id(turn.bot) { return false } }
+    }
+    for part in look.parts { if part.by != "" && !is_bot_id(part.by) { return false } }
+    (look.talk_of == "" || is_bot_id(look.talk_of)) && (look.old == "" || is_old_name(look.old))
+}
+
+priv fn counted(number: u64) -> u64 { std.num.min(number, MOST_COUNTED) }
+
+/// A time in seconds since 1970.
+priv fn second_in(at: i64) -> i64 { std.num.min<i64>(std.num.max<i64>(at, 0), FAREST_SECOND) }
+
+/// The same in nanoseconds.
+priv fn time_in(at: i64) -> i64 { std.num.min<i64>(std.num.max<i64>(at, 0), FAREST_SECOND * SECOND_NS) }
+
+priv fn bounded_bot(bot: Bot) -> Bot {
+    let next: Option<i64> = if bot.next is .Some(at) { .Some(second_in(at)) } else { .None }
+    let now = Now { since: time_in(bot.now.since), ahead: counted(bot.now.ahead), ..bot.now.clone() }
+    Bot { name: plain(bot.name), last_at: time_in(bot.last_at), read_at: time_in(bot.read_at), next, now, ..bot.clone() }
+}
+
+priv fn bounded_group(group: Group) -> Group { Group { name: plain(group.name), last_at: time_in(group.last_at), read_at: time_in(group.read_at), ..group.clone() } }
+
+priv fn bounded_part(part: Part) -> Part {
+    let piece = match part.piece {
+        .File(file) => Piece.File { file: GivenFile { bytes: counted(file.bytes), ..file.clone() } }
+        .Offers { id, offer: .Watch { name, page, hours, under, words } } => Piece.Offers { id: id.clone(), offer: .Watch { name: name.clone(), page: page.clone(), hours: std.num.min(hours, MOST_HOURS), under: counted(under), words: words.clone() } }
+        .Offers { id, offer: .Message(timed) } => Piece.Offers { id: id.clone(), offer: .Message { timed: bounded_timed(timed) } }
+        other => other.clone()
+    }
+    Part { at: time_in(part.at), name: plain(part.name), piece, ..part.clone() }
+}
+
+/// A year.
+priv const MOST_HOURS: u64 = 8_784
+
+priv fn bounded_timed(timed: Timed) -> Timed {
+    let days = if timed.days.len() == 7 && timed.days.contains(true) { timed.days.clone() } else { [true; 7].to_vec() }
+    Timed { minute: std.num.min(timed.minute, DAY_MINUTES - 1), days, next: time_in(timed.next), ..timed.clone() }
+}
+
+priv fn bounded_watch(watch: Watch) -> Watch {
+    Watch {
+        next: second_in(watch.next), began: second_in(watch.began), minutes: std.num.min(watch.minutes, MOST_HOURS * 60), failures: counted(watch.failures), own: counted(watch.own), read: counted(watch.read)
+        limit: counted(watch.limit), fits: counted(watch.fits), least: counted(watch.least), pages: counted(watch.pages), ..watch.clone()
+    }
+}
+
+priv fn bounded_more(more: More) -> More {
+    More {
+        watches: [bounded_watch(watch) for watch in more.watches], used: counted(more.used), share: counted(more.share), times: [bounded_timed(timed) for timed in more.times]
+        plan: [PlanUse { percent: counted(one.percent), until: time_in(one.until), ..one.clone() } for one in more.plan], old: [OldTalk { at: time_in(talk.at), ..talk.clone() } for talk in more.old]
+        secrets: [Secret { used: second_in(secret.used), ..secret.clone() } for secret in more.secrets], notes: more.notes.clone()
+    }
+}

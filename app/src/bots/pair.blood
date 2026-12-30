@@ -1,0 +1,412 @@
+// Pairing. Tailscale knows at which Mac a connection ends, but not which program there takes it. So the
+// person reads a code on one Mac and types it on the other, and from that the two make a secret that
+// nobody else has. Each later connection begins with both sides showing that they know it, and all that
+// follows is sealed with keys that come from it: a program in between can neither read nor change a word.
+namespace botbox.bots
+
+priv const SECRET_BYTES: u64 = 32
+priv const SESSION_BYTES: u64 = 16
+/// Only for this user.
+priv const OWN_FOLDER_MODE: u32 = 0o700
+/// By which the secret that this Mac shares with that device is known. The secret itself is in the Keychain.
+priv const PAIR_END: str = ".pair"
+/// What the window last saw of that device.
+priv const LOOK_END: str = ".json"
+/// The first version of the link had keys that no person had looked at.
+priv const OLD_ENDS: [str; 3] = [".key", ".pass", ".ask"]
+
+/// Digits and letters that nobody can guess.
+pub fn random_word(bytes: u64) -> Option<str> needs { std.sys.Random } {
+    let drawn: Option<Vec<u8>> = try std.sys.Random.bytes(bytes)
+    if drawn is .Some(all) { .Some(std.enc.hex_str(all)) } else { .None }
+}
+
+fn Home.device_file(home: Home, id: str, end: str) -> str { "${home.folder}/$DEVICES_FOLDER/$id$end" }
+
+/// Makes the folder for what is known of the other Macs.
+priv fn make_devices(home: Home) -> bool needs { std.sys.Fs } {
+    let folder = "${home.folder}/$DEVICES_FOLDER"
+    if is_there(folder) { return true }
+    let made: Option<()> = try std.sys.Fs.create_dir_mode(folder, OWN_FOLDER_MODE)
+    // The window and the link can do it at the same time.
+    made is .Some(_) || is_there(folder)
+}
+
+priv fn keep_word(home: Home, id: str, end: str, word: str) -> bool needs { std.sys.Fs } {
+    if !make_devices(home) { return false }
+    let kept: Option<()> = try std.sys.Fs.write_atomic(home.device_file(id, end), "$word\n")
+    kept is .Some(_)
+}
+
+/// Where secrets are kept. Not in the folder: that can be on a drive where macOS does not ask whose a file
+/// is, or that somebody takes with them.
+priv shareable service Vault {
+    /// Letters and digits only. False when it was not kept.
+    fn keep(name: str, word: str) -> bool
+    /// Empty when there is none, or when nobody gives it out.
+    fn read(name: str) -> str
+    /// False when it may still be there.
+    fn drop(name: str) -> bool
+}
+
+/// The login Keychain of the person.
+priv layer Keychain: Vault needs { std.sys.Process } {
+    fn keep(name: str, word: str) -> bool {
+        let command = std.sys.argv_command([KEYCHAIN_PROGRAM, "-i"])
+        command.stdout = .Null
+        command.stderr = .Null
+        std.sys.timeout(mut command, KEYCHAIN_WAIT_NS)
+        // Through a pipe, because any program can read the arguments of another one.
+        let done: Option<()> = try {
+            let shell = std.sys.spawn_stdin(command)?
+            let written: Result<(), std.sys.IoError> = try std.sys.PipeChild.write_all(mut shell, "add-generic-password -U -s $BUNDLE -a $name -w $word\n")
+            let _ = std.sys.PipeChild.close(move shell)?
+            if written is .Err(error) { fail error }
+        }
+        done is .Some(_) && in_keychain(name) == word
+    }
+    fn read(name: str) -> str { in_keychain(name) }
+    fn drop(name: str) -> bool {
+        let command = std.sys.argv_command([KEYCHAIN_PROGRAM, "delete-generic-password", "-s", BUNDLE, "-a", name.clone()])
+        command.stdout = .Null
+        command.stderr = .Null
+        std.sys.timeout(mut command, KEYCHAIN_WAIT_NS)
+        let ran: Option<std.sys.Output> = try std.sys.Process.run_status(command)
+        ran is .Some(output) && (output.status == .Code(0) || output.status == .Code(KEYCHAIN_HAS_NONE))
+    }
+}
+
+priv const KEYCHAIN_PROGRAM: str = "/usr/bin/security"
+/// How the program ends when there is no such entry.
+priv const KEYCHAIN_HAS_NONE: u8 = 44
+/// A locked Keychain asks the person, and nobody may be there.
+priv const KEYCHAIN_WAIT_NS: u64 = 5_000_000_000
+
+priv fn in_keychain(name: str) -> str needs { std.sys.Process } {
+    let command = std.sys.argv_command([KEYCHAIN_PROGRAM, "find-generic-password", "-s", BUNDLE, "-a", name.clone(), "-w"])
+    command.stdout = .Capture
+    command.stderr = .Null
+    std.sys.timeout(mut command, KEYCHAIN_WAIT_NS)
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(command)
+    if ran is .Some(output) { output.stdout.trim().clone() } else { "" }
+}
+
+/// The name of a secret. Two folders with bots on one Mac do not get in each other's way.
+fn Home.vault_name(home: Home, of: str) -> str { "$of-${std.enc.hex_str(std.crypto.sha256(home.folder)[..8])}" }
+
+fn Home.vault_name_with(home: Home, id: str) -> str { home.vault_name("pair-$id") }
+
+/// The secret that this Mac shares with a device. Empty when the two are not paired. The file only has a
+/// mark, by which a new secret is noticed without asking the Keychain all the time.
+fn secret_with(home: Home, id: str) -> str needs { std.sys.Fs, Vault } {
+    let mark = mark_of(home, id)
+    if mark == "" { return "" }
+    let secret = Vault.read(home.vault_name_with(id))
+    if key_in(secret) is .Some(_) && is_same_word(mark, mark_for(secret)) { secret } else { "" }
+}
+
+/// Another one for each secret, and it does not give the secret away.
+priv fn mark_for(secret: str) -> str { std.enc.hex_str(std.crypto.sha256("botbox mark $secret")) }
+
+/// Empty when this Mac is not paired with the device.
+priv fn mark_of(home: Home, id: str) -> str needs { std.sys.Fs } { word_in(home.device_file(id, PAIR_END)) }
+
+priv fn keep_secret(home: Home, id: str, secret: str) -> bool needs { std.sys.Fs, Vault } { Vault.keep(home.vault_name_with(id), secret) && keep_word(home, id, PAIR_END, mark_for(secret)) }
+
+/// Forgets a device, and what it showed. False when it is still paired, because the Keychain or the disk
+/// does not let go of it. Without the secret, the mark is good for nothing, so the secret goes first.
+priv fn forget_device(home: Home, id: str) -> bool needs { std.sys.Fs, Vault } {
+    if !Vault.drop(home.vault_name_with(id)) { return false }
+    let _: Option<()> = try std.sys.Fs.remove(home.device_file(id, LOOK_END))
+    let _: Option<()> = try std.sys.Fs.remove(home.device_file(id, PAIR_END))
+    !is_there(home.device_file(id, PAIR_END))
+}
+
+/// A key or a point, from its letters.
+priv fn key_in(word: str) -> Option<[u8; 32]> {
+    if word.len() != SECRET_BYTES * 2 { return .None }
+    let key: [u8; 32] = [0; 32]
+    let read: Option<u64> = try std.enc.hex_decode(word, mut key)
+    if read is .Some(_) { .Some(key) } else { .None }
+}
+
+// The code.
+
+/// Letters and digits that are not mistaken for each other. There are 32, so a byte finds each equally often.
+priv const PAIR_SIGNS: str = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+/// 80 bits. So long because somebody who wrote down all that the two Macs said could guess for years, and
+/// one day with a quantum computer, which gets past the points on the curve but not past this.
+priv const CODE_LENGTH: u64 = 16
+priv const CODE_GROUP: u64 = 4
+priv const CODE_FILE: str = "code.mark"
+priv const CODE_NAME: str = "code"
+priv const CODE_NS: i64 = 600_000_000_000
+/// After this many wrong ones the code is worth nothing.
+priv const MOST_TRIES: u64 = 5
+
+/// A code for another Mac that this one shows now.
+@derive(Eq, std.Json)
+pub struct PairCode {
+    pub code: str
+    /// The time on the wall when it ends.
+    pub until: i64
+}
+
+/// The same with what only this Mac needs of it.
+@derive(Eq)
+priv struct OpenCode {
+    code: str
+    until: i64
+    /// What the file says of it. The code itself is in the Keychain.
+    mark: str
+}
+
+/// The code stands in the Keychain with chance letters and the time of its end behind it. So the file with
+/// the mark helps nobody to guess the code, and whoever changes the file cannot make it live longer.
+priv fn code_from(kept: str) -> Option<OpenCode> {
+    if kept.len() <= CODE_LENGTH + 2 * SECRET_BYTES { return .None }
+    let end: Option<i64> = try std.num.parse_i64(kept[CODE_LENGTH + 2 * SECRET_BYTES..])
+    let .Some(until) = end else { return .None }
+    let code = kept[..CODE_LENGTH].clone()
+    if code_in(code) == .Some(code.clone()) { .Some(OpenCode { code, until, mark: mark_for(kept) }) } else { .None }
+}
+
+/// In groups, which are easier to read.
+pub fn spaced_code(code: str) -> str { std.text.join([code[at * CODE_GROUP..std.num.min((at + 1) * CODE_GROUP, code.len())].clone() for at in 0..(code.len() + CODE_GROUP - 1) / CODE_GROUP], "-") }
+
+priv fn is_pair_sign(letter: std.text.Char) -> bool {
+    for sign in PAIR_SIGNS.chars() { if sign == letter { return true } }
+    false
+}
+
+/// The code in what the person typed. None while it cannot be one.
+pub fn code_in(typed: str) -> Option<str> {
+    let code = ""
+    for letter in std.text.ascii_upper_str(typed).chars() {
+        if letter == ' ' || letter == '-' { continue }
+        if !is_pair_sign(letter) { return .None }
+        code.push_char(letter)
+    }
+    if code.len() == CODE_LENGTH { .Some(code) } else { .None }
+}
+
+fn Home.code_mark(home: Home) -> str { "${home.folder}/$DEVICES_FOLDER/$CODE_FILE" }
+
+/// Makes a new code. The one before is worth nothing from now on.
+priv fn new_code(home: Home) -> Option<OpenCode> needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Vault } {
+    let drawn: Option<Vec<u8>> = try std.sys.Random.bytes(CODE_LENGTH)
+    let (.Some(all), .Some(chance)) = (drawn, random_word(SECRET_BYTES)) else { return .None }
+    let code = ""
+    for byte in all {
+        let at = byte.to_u64() % PAIR_SIGNS.len()
+        code.push(PAIR_SIGNS[at..at + 1])
+    }
+    let kept = "$code$chance${std.sys.Clock.wall().ns + CODE_NS}"
+    if !make_devices(home) || !Vault.keep(home.vault_name(CODE_NAME), kept) { return .None }
+    let marked: Option<()> = try std.sys.Fs.write_atomic(home.code_mark(), "${mark_for(kept)}\n")
+    if marked is .Some(_) { code_from(kept) } else { .None }
+}
+
+/// Whether this code can be used now. A clock that was set back does not make it live longer.
+priv fn is_code_open(open: OpenCode, home: Home) -> bool needs { std.sys.Fs, std.sys.Clock } { is_same_word(word_in(home.code_mark()), open.mark) && !open.is_over() }
+
+priv fn OpenCode.is_over(open: OpenCode) -> bool needs { std.sys.Clock } {
+    let left = open.until - std.sys.Clock.wall().ns
+    left <= 0 || left > CODE_NS
+}
+
+/// The code that can be used now.
+priv fn open_code(home: Home) -> Option<OpenCode> needs { std.sys.Fs, std.sys.Clock, Vault } {
+    // Mostly there is none, and then nobody has to ask the Keychain.
+    if !is_there(home.code_mark()) { return .None }
+    let .Some(open) = code_from(Vault.read(home.vault_name(CODE_NAME))) else { return .None }
+    if open.is_over() { drop_code(home) }
+    if is_code_open(open, home) { .Some(open) } else { .None }
+}
+
+priv fn drop_code(home: Home) needs { std.sys.Fs, Vault } {
+    let _: Option<()> = try std.sys.Fs.remove(home.code_mark())
+    let _ = Vault.drop(home.vault_name(CODE_NAME))
+}
+
+/// Counts a try of this code before anybody looks whether it is right. So many at once are no way around.
+priv fn take_try(home: Home, open: OpenCode, desk: std.sync.Mutex<Desk>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    std.sync.Mutex.with(desk) { mut all =>
+        if !is_code_open(open, home) { return false }
+        if all.tried.mark != open.mark { all.tried = Tried { mark: open.mark.clone() } }
+        all.tried.times += 1
+        all.tried.times <= MOST_TRIES
+    }
+}
+
+/// Ends a try. The code is gone after the right one and after too many wrong ones. True for the first
+/// right one: it is good for one Mac.
+priv fn settle_try(home: Home, open: OpenCode, right: bool, desk: std.sync.Mutex<Desk>) -> bool needs { std.sys.Fs, std.sys.Clock, Vault } {
+    std.sync.Mutex.with(desk) { mut all =>
+        if !is_code_open(open, home) { return false }
+        if right || all.tried.times >= MOST_TRIES { drop_code(home) }
+        right
+    }
+}
+
+// What both sides work out.
+
+/// The names of the parts are in it, so that nothing made for one purpose is good for another.
+priv fn made_for(root: [u8; 32], purpose: str) -> [u8; 32] { std.crypto.hmac_sha256(root, purpose) }
+
+/// Takes as long for a wrong word as for the right one.
+priv fn is_same_word(one: str, other: str) -> bool { one != "" && one.len() == other.len() && std.crypto.ct_eq(one, other) }
+
+/// Memory and time that one guess of a code costs.
+priv const GUESS_KIB: u32 = 65_536
+priv const GUESS_ROUNDS: u32 = 3
+
+/// What the two sides of a pairing have in common when the code was the right one.
+@derive(Eq)
+struct Pact {
+    /// What the one who calls shows, and what the other one shows then.
+    caller: str
+    owner: str
+    /// For all connections from now on.
+    secret: str
+}
+
+/// What the two have told each other in the open. Each has its own idea of who they are, so a program that
+/// passes the words on to a third Mac gets nowhere.
+@derive(Eq)
+struct Meeting {
+    caller: str
+    owner: str
+    caller_point: str
+    owner_point: str
+}
+
+priv fn Meeting.sum(meeting: Meeting) -> [u8; 32] {
+    std.crypto.sha256(std.text.join(["botbox pair", "$WIRE_VERSION", meeting.caller.clone(), meeting.owner.clone(), meeting.caller_point.clone(), meeting.owner_point.clone()], "\n"))
+}
+
+/// `key` belongs to the own point. None when the point of the other side is none.
+priv fn pact_of(meeting: Meeting, code: str, key: [u8; 32], other: str) -> Option<Pact> {
+    let .Some(point) = key_in(other) else { return .None }
+    let sum = meeting.sum()
+    let shared: Option<[u8; 32]> = try std.crypto.x25519_shared(key, point)
+    let slow: Option<Vec<u8>> = try std.crypto.argon2id(code, sum[..16], GUESS_KIB, GUESS_ROUNDS, 1, SECRET_BYTES)
+    let (.Some(common), .Some(stretched)) = (shared, slow) else { return .None }
+    let all = std.bytes.Bytes.new()
+    all.push_bytes(common)
+    all.push_bytes(sum)
+    let root = std.crypto.hkdf_sha256_extract(stretched, all.view_of())
+    .Some(Pact { caller: std.enc.hex_str(made_for(root, "caller")), owner: std.enc.hex_str(made_for(root, "owner")), secret: std.enc.hex_str(made_for(root, "secret")) })
+}
+
+/// A key for one pairing and its point.
+priv fn new_point() -> Option<([u8; 32], str)> needs { std.sys.Random } {
+    let .Some(word) = random_word(SECRET_BYTES) else { return .None }
+    let .Some(key) = key_in(word) else { return .None }
+    .Some((key, std.enc.hex_str(std.crypto.x25519_public(key))))
+}
+
+/// The keys of one connection. Both sides bring a new point, so no two connections have the same, and who
+/// gets hold of the secret later cannot read what was said before.
+struct LineKeys {
+    /// What each side shows to prove that it knows the secret.
+    caller_proof: str
+    owner_proof: str
+    /// What each side seals its words with.
+    caller_seal: [u8; 32]
+    owner_seal: [u8; 32]
+}
+
+/// How a connection begins, as both sides have heard it.
+@derive(Eq)
+struct Opening {
+    version: u64
+    session: str
+    port: u16
+    /// Which Mac calls, and which one is called. Else a program at the port of the other Mac could send this
+    /// one its own words back, and it would take itself for the other.
+    caller: str
+    owner: str
+    caller_point: str
+    owner_point: str
+}
+
+/// `key` belongs to the own point and `other` is the point of the other side.
+priv fn keys_for(secret: str, opening: Opening, key: [u8; 32], other: str) -> Option<LineKeys> {
+    let (.Some(known), .Some(point)) = (key_in(secret), key_in(other)) else { return .None }
+    let shared: Option<[u8; 32]> = try std.crypto.x25519_shared(key, point)
+    let .Some(common) = shared else { return .None }
+    let words = std.text.join(["botbox line", "${opening.version}", opening.session.clone(), "${opening.port}", opening.caller.clone(), opening.owner.clone(), opening.caller_point.clone(), opening.owner_point.clone()], "\n")
+    let all = std.bytes.Bytes.new()
+    all.push_bytes(common)
+    all.push_bytes(std.crypto.sha256(words))
+    let root = std.crypto.hkdf_sha256_extract(known, all.view_of())
+    .Some(LineKeys {
+        caller_proof: std.enc.hex_str(made_for(root, "caller proof")), owner_proof: std.enc.hex_str(made_for(root, "owner proof"))
+        caller_seal: made_for(root, "caller seal"), owner_seal: made_for(root, "owner seal")
+    })
+}
+
+// The pairing itself.
+
+/// What came of it, for the one who typed the code.
+@derive(Copy, Eq, Show)
+enum Paired {
+    Yes
+    /// The other Mac shows no code now, or there were too many wrong ones.
+    NoCode
+    WrongCode
+    Silent
+    OtherVersion
+    NotKept
+}
+
+/// Pairs with a device whose code the person has typed. `me` is what Tailscale calls this Mac.
+priv fn pair_with(home: Home, link: LinkPlace, me: str, peer: Peer, code: str) -> Paired needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, Vault } {
+    let .Some(line) = call_device(peer) else { return .Silent }
+    let over = std.sync.Mutex.new(false)
+    let came = pair_on(line, home, link, me, peer, code, over)
+    let _ = std.sync.Mutex.into_inner(move over)
+    std.sys.Net.close_quiet(move line)
+    came
+}
+
+priv fn pair_on(line: std.os.Fd, home: Home, link: LinkPlace, me: str, peer: Peer, code: str, over: std.sync.Mutex<bool>) -> Paired needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, Vault } {
+    let .Some((key, point)) = new_point() else { return .NotKept }
+    let incoming = new_incoming()
+    if !send_word(line, .Pair { version: WIRE_VERSION, point: point.clone(), port: link.port }, over) { return .Silent }
+    let theirs = match read_frame(line, mut incoming, MOST_HELLO_BYTES, WELCOME_LIMIT_NS, over) {
+        .Some(.Words(.PairPoint(other))) => other.clone()
+        .Some(.Words(.Refuse(why))) => return why.of_pairing()
+        _ => return .Silent
+    }
+    let meeting = Meeting { caller: me.clone(), owner: peer.id.clone(), caller_point: point, owner_point: theirs.clone() }
+    let .Some(pact) = pact_of(meeting, code, key, theirs) else { return .Silent }
+    if !send_word(line, .Proof { proof: pact.caller.clone() }, over) { return .Silent }
+    match read_frame(line, mut incoming, MOST_HELLO_BYTES, WELCOME_LIMIT_NS, over) {
+        // Without the right answer it is somebody who only acts as if.
+        .Some(.Words(.Proof { proof, .. })) => if !is_same_word(proof, pact.owner) { .WrongCode } else if keep_secret(home, peer.id, pact.secret) { .Yes } else { .NotKept }
+        .Some(.Words(.Refuse(why))) => why.of_pairing()
+        _ => .Silent
+    }
+}
+
+priv fn Refused.of_pairing(why: Refused) -> Paired { match why { .Version => .OtherVersion, .WrongCode => .WrongCode, .NoCode | .NotPaired => .NoCode, .Busy => .Silent } }
+
+/// Answers a device that wants to be paired. Nothing that depends on the code goes out before the other
+/// side has shown that it knows it.
+priv fn answer_pair(line: std.os.Fd, home: Home, mut incoming: Incoming, me: str, device: Peer, point: str, desk: std.sync.Mutex<Desk>, over: std.sync.Mutex<bool>)
+    needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, Vault } {
+    let .Some(open) = open_code(home) else { return refuse_word(line, .NoCode, over) }
+    let .Some((key, mine)) = new_point() else { return }
+    if !send_word(line, .PairPoint { point: mine.clone() }, over) { return }
+    let .Some(.Words(.Proof { proof, .. })) = read_frame(line, mut incoming, MOST_HELLO_BYTES, WELCOME_LIMIT_NS, over) else { return }
+    if !take_try(home, open, desk) { return refuse_word(line, .NoCode, over) }
+    let meeting = Meeting { caller: device.id.clone(), owner: me.clone(), caller_point: point.clone(), owner_point: mine }
+    let .Some(pact) = pact_of(meeting, open.code, key, point) else { return }
+    let right = is_same_word(proof, pact.caller)
+    if !settle_try(home, open, right, desk) { return refuse_word(line, if right { .NoCode } else { .WrongCode }, over) }
+    if keep_secret(home, device.id, pact.secret) { let _ = send_word(line, .Proof { proof: pact.owner.clone() }, over) }
+}
+
+priv fn refuse_word(line: std.os.Fd, why: Refused, over: std.sync.Mutex<bool>) needs { std.sys.Net, std.sys.Poll, std.sys.Clock } { let _ = send_word(line, .Refuse { why }, over) }

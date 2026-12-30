@@ -34,8 +34,11 @@ priv fn is_browser(name: str) -> bool {
     true
 }
 
+/// More of a talk than this is not read at once: so many times a megabyte.
+priv const MOST_EARLIER: u64 = 1_000
+
 /// Whether a wish from another Mac can be looked after.
-fn Wish.is_fit(wish: Wish) -> bool { (wish.bot == "" || is_bot_id(wish.bot)) && (wish.viewed == "" || is_bot_id(wish.viewed)) && is_browser(wish.browser) && (wish.old == "" || is_old_name(wish.old)) }
+fn Wish.is_fit(wish: Wish) -> bool { (wish.bot == "" || is_bot_id(wish.bot)) && (wish.viewed == "" || is_bot_id(wish.viewed)) && is_browser(wish.browser) && (wish.old == "" || is_old_name(wish.old)) && wish.earlier <= MOST_EARLIER }
 
 /// What the window wishes of this one Mac.
 fn Wish.at(wish: Wish, device: str) -> Wish {
@@ -50,7 +53,7 @@ fn Wish.at(wish: Wish, device: str) -> Wish {
 /// The bot or the group that an order is about. Empty when it is about none, and so about this Mac.
 fn Order.whose(order: Order) -> str {
     match order {
-        .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) => ""
+        .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) | .ShowCode | .HideCode | .Pair { .. } | .Unpair(_) => ""
         .Create { id, .. } | .Say { id, .. } | .Stop(id) | .Clear(id) | .DropTalk { id, .. } | .Read { id, .. } | .Delete(id) | .Gather { id, .. } | .Rest(id) | .Describe { id, .. } | .UseModel { id, .. }
             | .Schedule { id, .. } | .Unschedule { id, .. } | .Watch { id, .. } | .LookNow { id, .. } | .Unwatch { id, .. } | .ForgetNotes(id) | .Answer { id, .. } | .Skip { id, .. } | .Hands { id, .. }
             | .Give { id, .. } | .SaveSecret { id, .. } | .NoSecret { id, .. } | .DropSecret { id, .. } | .Fetch { id, .. } => id.clone()
@@ -60,7 +63,7 @@ fn Order.whose(order: Order) -> str {
 /// The same order with other names for the bots and groups in it.
 priv fn Order.named(order: Order, name: |str| -> str) -> Order {
     match order {
-        .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) => order.clone()
+        .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) | .ShowCode | .HideCode | .Pair { .. } | .Unpair(_) => order.clone()
         .Create { id, name: called, job, look, model, first } => .Create { id: name(id), name: called.clone(), job: job.clone(), look, model: model.clone(), first: first.clone() }
         .Say { id, text } => .Say { id: name(id), text: text.clone() }
         .Stop(id) => .Stop { id: name(id) }
@@ -99,7 +102,7 @@ fn Order.here(order: Order, device: str) -> Order { order.named({ id => name_her
 /// for the person at this Mac is not taken from anywhere else.
 fn Order.is_fit(order: Order) -> bool {
     match order {
-        .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) | .Fetch { .. } => return false
+        .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) | .ShowCode | .HideCode | .Pair { .. } | .Unpair(_) | .Fetch { .. } => return false
         // Only wakes the one who looks.
         .DropTalk { id: "", name: "" } => return true
         .Gather { members, .. } => for member in members { if !is_bot_id(member) { return false } }
@@ -124,5 +127,19 @@ fn Seen.here(move seen: Seen, device: str) -> Seen {
     for at in 0..seen.parts.len() { seen.parts[at].by = name_here(device, seen.parts[at].by) }
     for at in 0..seen.unsaid.len() { seen.unsaid[at].id = name_here(device, seen.unsaid[at].id) }
     if seen.unmade is .Some(order) { seen.unmade = .Some(order.here(device)) }
+    seen
+}
+
+/// With the names that they have on their own Mac.
+fn Seen.there(move seen: Seen) -> Seen {
+    for at in 0..seen.bots.len() { seen.bots[at].id = name_there(seen.bots[at].id) }
+    for at in 0..seen.groups.len() {
+        seen.groups[at].id = name_there(seen.groups[at].id)
+        seen.groups[at].members = [name_there(id) for id in seen.groups[at].members]
+        seen.groups[at].next = [name_there(id) for id in seen.groups[at].next]
+        for turn in 0..seen.groups[at].turns.len() { seen.groups[at].turns[turn].bot = name_there(seen.groups[at].turns[turn].bot) }
+    }
+    seen.talk_of = name_there(seen.talk_of)
+    for at in 0..seen.parts.len() { seen.parts[at].by = name_there(seen.parts[at].by) }
     seen
 }

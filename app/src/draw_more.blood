@@ -155,7 +155,7 @@ fn is_looking(watch: botbox.bots.Watch, now: i64) -> bool { watch.began > 0 && n
 fn watch_words(watch: botbox.bots.Watch, now: i64, ahead: i64) -> str {
     if is_looking(watch, now) { return LOOKS_NOW }
     let next = if watch.next <= now { LOOKS_NOW.lower() } else { "looks ${back_words(.Some(watch.next), now, ahead)}" }
-    if watch.failures > 0 { return "${if watch.why == "" { "${watch.failures} failed" } else { as_sentence(botbox.bots.plain(watch.why)) }}, $next" }
+    if watch.failures > 0 { return "${if watch.why == "" { "${watch.failures} failed" } else { capital(botbox.bots.plain(watch.why)) }}, $next" }
     if watch.read == 0 { return "New, $next" }
     let currency = if watch.currency == "" { "" } else { " ${botbox.bots.plain(watch.currency)}" }
     if watch.own > 0 { return "${cents_words(watch.own)}$currency, $next" }
@@ -163,8 +163,6 @@ fn watch_words(watch: botbox.bots.Watch, now: i64, ahead: i64) -> str {
     if watch.fits == 0 { return "None of ${watch.read} fits, $next" }
     "${watch.fits} of ${watch.read} ${if watch.fits == 1 { "fits" } else { "fit" }}, from ${cents_words(watch.least)}$currency, $next"
 }
-
-priv fn as_sentence(words: str) -> str { if words == "" { "" } else { "${words[0..1].upper()}${words[1..]}" } }
 
 /// More lines under a price watch: its limit, and how much of a long list it reads.
 fn watch_notes(watch: botbox.bots.Watch) -> Vec<str> {

@@ -16,7 +16,7 @@ A bot runs on your own Claude or ChatGPT plan. Its browser, shell and files are 
 - Chats stay until you clear them. An old chat can still be read and deleted at the right.
 - Scheduled messages go out at a set time while this Mac is awake. Price watches look at a page every few hours. Ask a bot for either, and it fills in the form for you.
 - Drop a file with text on the window, or press Cmd+O, to give it to a bot. A bot can hand you a table or a text to save.
-- Your Macs find each other over Tailscale. Each one shows the bots of all of them, and you can chat, watch the browser and take it over from any Mac. The one with the bot has to be awake.
+- Your Macs find each other over Tailscale. Pair two of them once, with a code that one shows and you type on the other. Then each one shows the bots of all of them, and you can chat, watch the browser and take it over from any Mac. The one with the bot has to be awake.
 - Closing the window leaves the app in the Dock, and it tells you when a bot is done or needs you. The bots go on after you quit too.
 - Bots leave 30 percent of your plan to you and never go on into paid use.
 
