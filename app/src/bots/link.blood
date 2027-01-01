@@ -162,26 +162,40 @@ priv const OPEN_WORD: str = "Available within your tailnet"
 priv const OPEN_AGAIN_NS: u64 = 2_000_000_000
 priv const LONGEST_OPEN_AGAIN_NS: u64 = 60_000_000_000
 priv const MOST_OPEN_WORDS: u64 = 4_096
+/// Two programs changed what Tailscale serves at the same time, and the other one was first.
+priv const CLASH_WORD: str = "etag mismatch"
+priv const AFTER_CLASH_NS: u64 = 300_000_000
+/// So often in a row is no chance any more, and the person hears of it.
+priv const MOST_CLASHES: u64 = 5
 const NOT_ALLOWED: str = "Tailscale asks you to allow this once. Open"
 
 /// Keeps the way in open, whatever happens to Tailscale.
 priv fn keep_open(home: Home, link: LinkPlace, port: u16) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let pause = OPEN_AGAIN_NS
+    let clashes: u64 = 0
     while !std.tasks.scope_cancelled() {
         let began = std.sys.Clock.now()
-        if tailscale_program() is .Some(program) { open_way(home, program, link.port, port) } else { say_state(home, NO_TAILSCALE) }
+        let why = if tailscale_program() is .Some(program) { open_way(home, program, link.port, port) } else { NO_TAILSCALE }
+        if std.tasks.scope_cancelled() { return }
+        clashes = if why.contains(CLASH_WORD) { clashes + 1 } else { 0 }
+        if clashes > 0 && clashes < MOST_CLASHES {
+            std.sys.Clock.sleep(std.time.nanos(AFTER_CLASH_NS))
+            continue
+        }
+        say_state(home, why)
         // One that was open for a while has a new reason to end.
         pause = if std.sys.Clock.now() - began > LONGEST_OPEN_AGAIN_NS { OPEN_AGAIN_NS } else { std.num.min(pause * 2, LONGEST_OPEN_AGAIN_NS) }
         std.sys.Clock.sleep(std.time.nanos(pause))
     }
 }
 
-priv fn open_way(home: Home, program: str, outside: u16, inside: u16) needs { std.sys.Fs, std.sys.Process } {
+/// Holds the way in open for as long as Tailscale does. Gives why it ended.
+priv fn open_way(home: Home, program: str, outside: u16, inside: u16) -> str needs { std.sys.Fs, std.sys.Process } {
     let started: Result<std.sys.IoChild, std.sys.IoError> = try std.sys.spawn_io(
         std.sys.argv_command([SHELL, "-c", OPEN_SCRIPT, program.clone(), "$outside", "$inside"])
         std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true },
     )
-    let child = match move started { .Ok(one) => one, .Err(_) => return say_state(home, NO_TAILSCALE) }
+    let child = match move started { .Ok(one) => one, .Err(_) => return NO_TAILSCALE }
     let heard = std.bytes.Bytes.new()
     let open = false
     while !std.tasks.scope_cancelled() {
@@ -198,12 +212,15 @@ priv fn open_way(home: Home, program: str, outside: u16, inside: u16) needs { st
         if !open && address_in(words) is .Some(address) { say_state(home, "$NOT_ALLOWED $address") }
         if heard.len() > MOST_OPEN_WORDS { heard.consume(heard.len() - MOST_OPEN_WORDS) }
     }
-    if !std.tasks.scope_cancelled() {
-        let last = ""
-        for line in std.text.from_utf8_lossy(heard).lines() { if line.trim() != "" { last = line.trim().clone() } }
-        say_state(home, if open || last == "" { TAILSCALE_OFF } else { "Tailscale says: $last" })
-    }
     std.sys.IoChild.abort(move child)
+    if open { TAILSCALE_OFF } else { why_closed(std.text.from_utf8_lossy(heard)) }
+}
+
+/// The last words of a Tailscale that did not open the way in.
+priv fn why_closed(words: str) -> str {
+    let last = ""
+    for line in words.lines() { if line.trim() != "" { last = line.trim().clone() } }
+    if last == "" { TAILSCALE_OFF } else { "Tailscale says: $last" }
 }
 
 /// The page on which the person allows it, when Tailscale names one.

@@ -128,3 +128,24 @@ test "signing in is only offered on the Mac where the bot is" {
         assert app.in_own_time(part).piece is .Ended { why, .. } && signed_out(why) == .Some(.Claude)
     }
 }
+
+test "why a code was refused stands under the field until the person changes it" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_afar(.NotPaired, .Needed)
+        let refused = afar(.NotPaired, .Needed)
+        refused.devices[0].refused = "no"
+        app.see(refused.clone())
+        app.type_code("nBook2")
+        app.code.set_text("ABCDEFGHJKLMNPQR")
+        // It was about another code.
+        assert app.code_trouble(app.seen.devices[0]) == ""
+        app.pair_now()
+        assert app.orders.len() == 1 && app.code_trouble(app.seen.devices[0]) == "no"
+        app.code.set_text("ABCDEFGHJKLMNPQS")
+        assert app.code_trouble(app.seen.devices[0]) == ""
+        app.code.set_text("ABCD-EFGH-JKLM-NPQ0")
+        assert app.code_trouble(app.seen.devices[0]) == CODE_WRONG
+        app.type_code("nBook2")
+        assert app.code_trouble(app.seen.devices[0]) == ""
+    }
+}

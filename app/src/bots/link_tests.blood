@@ -326,3 +326,8 @@ test "Macs come, go to sleep, and leave" {
     let _ = fleet.take_in(.Ok(net.clone()), false)
     assert fleet.take_in(.Err(""), true).is_empty() && !fleet.linked && fleet.slots[0].peer is .None
 }
+
+test "why Tailscale did not open the way in" {
+    assert why_closed("") == TAILSCALE_OFF && why_closed("one\n two \n\n") == "Tailscale says: two"
+    assert why_closed("2026/12/31 09:09:16 sending serve config: Preconditions failed: etag mismatch\n").contains(CLASH_WORD)
+}

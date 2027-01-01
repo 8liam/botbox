@@ -154,6 +154,8 @@ pub struct Device {
     pub name: str
     pub contact: Contact
     pub paired: bool = false
+    /// Why the last code that was typed for it did not pair the two.
+    pub refused: str = ""
     /// What a new bot there can work with.
     pub setup: Setup = .Needed
     pub services: Vec<Service> = []
