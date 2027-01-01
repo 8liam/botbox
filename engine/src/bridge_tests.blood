@@ -36,9 +36,11 @@ test "a program and its rehearsal both get the list, and a hidden tool is refuse
         let line = Line { heard: std.bytes.Bytes.new(), seen: 0, asked: 0 }
         let vault = std.sync.Mutex.new(Vault { folder: "/bot" })
         defer { let _ = std.sync.Mutex.into_inner(move vault) }
+        let talk = std.sync.Mutex.new(Talk { waiting: [], stop: false, busy: false })
+        defer { let _ = std.sync.Mutex.into_inner(move talk) }
         let heard: Result<Vec<str>, std.sys.IoError> = scope {
             let programs = fork { play_two(far, port)? }
-            let _: Result<(), std.sys.IoError> = try serve_program(near, listener, false, bot, mut desk, mut line, vault)
+            let _: Result<(), std.sys.IoError> = try serve_program(near, listener, false, bot, mut desk, mut line, talk, vault)
             std.tasks.Task.join(move programs)
         }
         let said = heard?

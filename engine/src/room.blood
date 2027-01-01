@@ -1,8 +1,9 @@
-// The talks of a bot: the direct one with the person, and one for each group that it is in. A room is
-// the bot's side of a group. Whoever runs the group hands over what was said, one turn after the other.
+// The talks of a bot: the direct one with the person, side chats beside it, and one for each group that
+// it is in. A room is the bot's side of a group, or a side chat, which is called `threads/NAME`. Whoever
+// runs the group hands over what was said, one turn after the other.
 namespace botbox
 
-/// Where a turn belongs. Without an `id` it is the direct talk.
+/// Where a turn belongs. Without an `id` it is the direct talk. A side chat has only an `id`.
 pub struct Room {
     id: str = ""
     turn: str = ""
@@ -18,8 +19,24 @@ pub fn is_room_name(text: str) -> bool {
     bytes.len() > 0 && bytes.len() <= MAX_NAME_BYTES
 }
 
+/// The room of a side chat, or of the direct talk when the name is empty. None when it is no name: it goes
+/// into a path. The name of a group has no `/`, so none can reach a side chat.
+pub fn thread_room(name: str) -> Option<str> {
+    if name == "" { return .Some("") }
+    if name.len() > MOST_THREAD_NAME_BYTES || !is_plain_name(name) { return .None }
+    .Some("$THREADS_FOLDER/$name")
+}
+
+/// Small letters and digits only.
+priv fn is_plain_name(text: str) -> bool { is_room_name(text) && !text.contains("-") }
+
+priv fn is_thread(room: str) -> bool { room.starts_with("$THREADS_FOLDER/") }
+
+/// Whether only the person and this bot talk there.
+priv fn is_own_talk(room: str) -> bool { room == "" || is_thread(room) }
+
 /// The folder with the file of a talk and the names of its sessions.
-pub fn talk_folder_of(bot: Bot, room: str) -> str { if room == "" { bot.folder.clone() } else { "${bot.folder}/$ROOMS_FOLDER/$room" } }
+pub fn talk_folder_of(bot: Bot, room: str) -> str { if room == "" { bot.folder.clone() } else if is_thread(room) { "${bot.folder}/$room" } else { "${bot.folder}/$ROOMS_FOLDER/$room" } }
 
 /// How a line of the person begins, as the engine writes it.
 priv const PERSON_LINE: str = "{\"by\":\"person\""
@@ -36,10 +53,15 @@ pub fn said_text(said: std.json.Value) -> Option<str> {
         let .Some(name) = from.as_str() else { return .None }
         let words = text_at(one, "text")
         if words.trim() == "" { continue }
-        let who = if name == "" { "\"by\":\"person\"" } else { "\"by\":\"bot\",\"name\":${quote(name)}" }
-        text.push("{$who,\"text\":${quote(words)}}\n")
+        text.push(said_line(name, words))
     }
     if text == "" { .None } else { .Some(text) }
+}
+
+/// The words of a bot, or of the person when there is no name.
+priv fn said_line(name: str, words: str) -> str {
+    let who = if name == "" { "\"by\":\"person\"" } else { "\"by\":\"bot\",\"name\":${quote(name)}" }
+    "{$who,\"text\":${quote(words)}}\n"
 }
 
 /// Who is in the group. None when a name is missing or too long.
@@ -59,9 +81,13 @@ pub fn room_of(order: std.json.Value) -> Option<Room> {
 
 priv fn is_member_name(name: str) -> bool { name.trim() != "" && name.len() <= MOST_MEMBER_NAME_BYTES }
 
-/// What the agent is told about a group in each of its turns there. Empty for the direct talk.
+/// What the agent is told in a side chat.
+priv const THREAD_TEXT: str = "\nThis talk is a side chat of the person with you, apart from your main one. You do not see here what was\nsaid there or in other side chats. Your notes and your machine are the same in all of them.\n"
+
+/// What the agent is told about a group or a side chat in each of its turns there. Empty for the direct talk.
 pub fn room_text(room: Room) -> str {
     if room.id == "" { return "" }
+    if is_thread(room.id) { return THREAD_TEXT }
     let others = if room.others.is_empty() { "Nobody else is in it now." } else { "The other bots in it: ${std.text.join([quote(name) for name in room.others], ", ")}." }
     """
 

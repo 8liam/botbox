@@ -30,6 +30,7 @@ priv fn Seen.names_fit(look: Seen) -> bool {
         if !is_bot_id(id) || known.contains(id) { return false }
         known.push(id.clone())
     }
+    for bot in look.bots { if !threads_fit(bot) { return false } }
     for group in look.groups {
         if !is_bot_id(group.id) || known.contains(group.id) { return false }
         known.push(group.id.clone())
@@ -37,8 +38,22 @@ priv fn Seen.names_fit(look: Seen) -> bool {
         for id in group.next { if !is_bot_id(id) { return false } }
         for turn in group.turns { if !is_bot_id(turn.bot) { return false } }
     }
-    for part in look.parts { if part.by != "" && !is_bot_id(part.by) { return false } }
-    (look.talk_of == "" || is_bot_id(look.talk_of)) && (look.old == "" || is_old_name(look.old))
+    for part in look.parts {
+        if part.by != "" && !is_bot_id(part.by) { return false }
+        if part.piece is .Asks { id, bot, .. } && !(is_bot_id(bot) && is_thread_name(id)) { return false }
+    }
+    (look.thread == "" || is_thread_name(look.thread)) && (look.talk_of == "" || is_bot_id(look.talk_of)) && (look.old == "" || is_old_name(look.old))
+}
+
+/// Its side chats are its own, and each is there once.
+priv fn threads_fit(bot: Bot) -> bool {
+    if bot.threads.len() > MOST_LISTED { return false }
+    for at in 0..bot.threads.len() {
+        let thread = bot.threads[at]
+        if thread.id == bot.id || bot_of(thread.id) != bot.id || !is_talk_id(thread.id) || thread.from != "" && !is_talk_id(thread.from) { return false }
+        if bot.threads[..at].any({ one => one.id == thread.id }) { return false }
+    }
+    true
 }
 
 priv fn counted(number: u64) -> u64 { std.num.min(number, MOST_COUNTED) }
@@ -52,8 +67,10 @@ priv fn time_in(at: i64) -> i64 { std.num.min<i64>(std.num.max<i64>(at, 0), FARE
 priv fn bounded_bot(bot: Bot) -> Bot {
     let next: Option<i64> = if bot.next is .Some(at) { .Some(second_in(at)) } else { .None }
     let now = Now { since: time_in(bot.now.since), ahead: counted(bot.now.ahead), ..bot.now.clone() }
-    Bot { name: plain(bot.name), last_at: time_in(bot.last_at), read_at: time_in(bot.read_at), next, now, ..bot.clone() }
+    Bot { name: plain(bot.name), last_at: time_in(bot.last_at), read_at: time_in(bot.read_at), next, now, threads: [bounded_thread(thread) for thread in bot.threads], ..bot.clone() }
 }
+
+priv fn bounded_thread(thread: Thread) -> Thread { Thread { title: plain(thread.title), from_name: plain(thread.from_name), last_at: time_in(thread.last_at), read_at: time_in(thread.read_at), ..thread.clone() } }
 
 priv fn bounded_group(group: Group) -> Group { Group { name: plain(group.name), last_at: time_in(group.last_at), read_at: time_in(group.read_at), ..group.clone() } }
 

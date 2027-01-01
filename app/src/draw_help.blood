@@ -1,0 +1,83 @@
+// The card of a task that the bot gave to another one, and what that one makes of it.
+namespace botbox
+
+struct Help {
+    /// The side chat of the helper with this task.
+    talk: str
+    bot: str
+    name: str
+    why: str
+    is_over: bool
+    /// One that was stopped has none.
+    has_answer: bool = false
+    /// Of the part in the talk.
+    index: u64
+}
+
+/// How the task stands, and whether the person has to look at it.
+fn App.help_words(app: App, help: Help) -> (str, bool) {
+    if help.is_over {
+        return match help.why {
+            other if other == botbox.bots.WHY_DONE => (HELP_DONE, false)
+            other if other == botbox.bots.WHY_STOPPED => (HELP_STOPPED, false)
+            _ => (FAILED, true)
+        }
+    }
+    let .Some(bot) = app.bot_named(help.bot) else { return (HELP_GONE, false) }
+    if app.works_in(bot, botbox.bots.thread_of(help.talk)) { return if bot.asks() { (HELP_ASKS, true) } else { (WORKING, false) } }
+    match bot.now.phase {
+        .Working => (HELP_LATER, false)
+        .Making | .Starting => (STARTING, false)
+        .Waiting => (WAITING, false)
+        .Failed => (FAILED, true)
+        .Resting | .Ready => (HELP_WAITS, false)
+    }
+}
+
+/// What the main chat says while the bot is in another one, and the other way round.
+fn App.elsewhere_words(app: App) -> str {
+    let .Some(bot) = app.bot() else { return WORKING }
+    if app.side_chat_at_work(bot) is .Some(side) { if side.from == "" { "At work in \"${title_words(side)}\"" } else { "Helping ${botbox.bots.plain(side.from_name)}" } } else { "At work in its main chat" }
+}
+
+fn draw_help(app: App, help: Help, laid: Laid, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let inner = laid.width - 2.0 * (botbox.theme.HAIRLINE + DEEDS_PAD)
+    let (words, calls) = app.help_words(help)
+    let can_open = app.exists(help.talk)
+    let style = v.style(ui.Style { radius: botbox.theme.RADIUS_CARD, border_w: botbox.theme.HAIRLINE, border: .Some(colors.edge), clip_children: true })
+    v.col("help", ui.Box { style, h: .Fixed(laid.height - PART_GAP), pad: ui.Insets { left: DEEDS_PAD, top: 0.0, right: DEEDS_PAD, bottom: DEEDS_PAD_Y } }) { mut v =>
+        let hot = can_open && v.hover_within(v.scope_id().child("head"))
+        let ring = botbox.widgets.ring(mut v, v.scope_id().child("head"))
+        v.row("head", ui.Box { style: ring, h: .Fixed(DEEDS_HEAD), gap: botbox.theme.GAP_2, align: .Center }) { mut v =>
+            if can_open { v.on_click(.Open { id: help.talk.clone() }) }
+            let known = app.bot_named(help.bot)
+            if known is .Some(one) { botbox.icons.character(mut v, "sign", kit.cast, app.look_of(one.id), one.now.phase.is_awake() || one.asks(), HELP_FACE) }
+            botbox.widgets.line(mut v, kit, "name", botbox.bots.plain(help.name), botbox.widgets.Line { weight: .Semibold, color: if known is .Some(_) { app.hue_of(help.bot) } else { colors.dim }, max_w: inner / 2.0 })
+            v.spacer("space", .Fill, .Fixed(0.0))
+            if !help.is_over && words == WORKING { botbox.icons.spinning_icon(mut v, "icon", .Loader, botbox.theme.ICON_SMALL, colors.info) }
+            botbox.widgets.line(mut v, kit, "state", words, botbox.widgets.Line { text: .Small, color: if !calls { colors.dim } else if words == FAILED { colors.danger } else { colors.info } })
+            if can_open { botbox.icons.icon(mut v, "open", .ChevronRight, botbox.theme.ICON_SMALL, if hot { colors.ink } else { colors.dim }) }
+        }
+        v.describe(0, "${help.name}, $words")
+        botbox.prose.draw(mut v, kit, "task", laid.pages[0], inner, botbox.prose.Seen {}) { move tap => .Tap { tap } }
+        if help.has_answer {
+            let ink = if v.hover_within(v.scope_id().child("answer")) { colors.ink } else { colors.dim }
+            let ring = botbox.widgets.ring(mut v, v.scope_id().child("answer"))
+            v.row("answer", ui.Box { style: ring, w: .Hug, h: .Fixed(DEED), gap: botbox.theme.GAP_1, align: .Center }) { mut v =>
+                v.on_click(.Unfold { key: deeds_key(help.index) })
+                botbox.widgets.line(mut v, kit, "words", if laid.unfolded.is_empty() { SHOW_ANSWER } else { HIDE_ANSWER }, botbox.widgets.Line { text: .Small, color: ink })
+                botbox.icons.icon(mut v, "arrow", if laid.unfolded.is_empty() { .ChevronRight } else { .ChevronDown }, botbox.theme.ICON_SMALL, ink)
+            }
+            if laid.pages.len() > 1 {
+                let ground = v.style(ui.Style { radius: botbox.theme.RADIUS, bg: .Some(colors.code), pad: ui.Insets.all(ANSWER_PAD), clip_children: true })
+                v.col("text", ui.Box { style: ground, h: .Fixed(answer_height(laid.pages[1])) }) { mut v =>
+                    v.scroll("scroll", ui.Box { h: .Fill }) { mut v =>
+                        botbox.prose.draw(mut v, kit, "words", laid.pages[1], inner - 2.0 * ANSWER_PAD, botbox.prose.Seen {}) { move tap => .Tap { tap } }
+                    }
+                }
+            }
+        }
+    }
+}

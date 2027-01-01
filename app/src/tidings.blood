@@ -67,8 +67,16 @@ priv fn stands_in(app: App) -> Vec<Stand> {
         let place = place_of_bot(bot, app.read_at(bot))
         stands.push(Stand {
             id: bot.id.clone(), title: in_brief(bot.name), body: in_brief(app.words_about_bot(bot)), asks: asks_of(bot), awake: bot.now.phase.is_awake()
-            rests: place is .News | .Away, news: place == .News && bot.last_by == .Bot, last_at: bot.last_at
+            rests: place is .News | .Away && bot.helpers.is_empty(), news: place == .News && bot.last_by == .Bot, last_at: bot.last_at
         })
+        // What the bot asks for in one of them is told in its own name.
+        for thread in bot.threads {
+            if thread.from != "" { continue }
+            stands.push(Stand {
+                id: thread.id.clone(), title: in_brief("${bot.name}: ${title_words(thread)}"), body: in_brief(brief(botbox.bots.plain(thread.last))), asks: [], awake: true
+                rests: !app.is_busy(bot, thread), news: app.is_new(thread), last_at: thread.last_at
+            })
+        }
     }
     // What a member asks for is told in its own name.
     for group in app.seen.groups {
@@ -136,9 +144,9 @@ fn tell(mut app: App, mut tidings: Tidings) -> bool needs { ui.desktop.Host } {
         let sent: Option<()> = try ui.desktop.notify(ui.desktop.Notification { title: tiding.title.clone(), body: tiding.body.clone(), identifier: .Some(tiding.id.clone()) })
         if sent is .Some(_) && !tidings.shown.contains(tiding.id) { tidings.shown.push(tiding.id.clone()) }
     }
-    if app.in_front && app.page == .Talk && tidings.shown.contains(app.open) {
-        tidings.shown.retain({ id => id != app.open })
-        let _: Option<()> = try ui.desktop.dismiss_notification(app.open)
+    if app.in_front && app.page == .Talk && tidings.shown.contains(app.talk()) {
+        tidings.shown.retain({ id => id != app.talk() })
+        let _: Option<()> = try ui.desktop.dismiss_notification(app.talk())
     }
     let click: Option<Option<str>> = try ui.desktop.poll_notification_click()
     if click is .Some(.Some(id)) { tidings.clicked = id.clone() }

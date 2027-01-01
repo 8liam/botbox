@@ -20,7 +20,7 @@ fn App.words_again(app: App, index: u64) -> str {
     }
     let .Some(bot) = app.bot() else { return "" }
     // While it works, a message that waits in line stands before this end too.
-    if !later.is_empty() || !bot.unsent.is_empty() || bot.now.phase is .Working | .Waiting { return "" }
+    if !later.is_empty() || !app.unsent_here().is_empty() || bot.now.phase is .Working | .Waiting { return "" }
     // The bot may never have got the message, so all of it goes out again.
     let at = index
     while at > 0 {
@@ -28,7 +28,7 @@ fn App.words_again(app: App, index: u64) -> str {
         match app.seen.parts[at].piece {
             // Two in a row: nobody can say which of them broke off.
             .Person(text) => return if at + 1 == index && at > 0 && app.seen.parts[at - 1].piece is .Person(_) { "" } else { text.clone() }
-            .Watch { .. } | .Fresh => return ""
+            .Watch { .. } | .Asked { .. } | .Fresh => return ""
             _ => {}
         }
     }
@@ -39,6 +39,6 @@ fn App.words_again(app: App, index: u64) -> str {
 fn App.ask_again(mut app: App, at: i64, words: str) {
     if app.asked_again == at { return }
     app.asked_again = at
-    app.orders.push(.Say { id: app.open.clone(), text: words.clone() })
+    app.orders.push(.Say { id: app.talk(), text: words.clone() })
     app.lane.follows = true
 }

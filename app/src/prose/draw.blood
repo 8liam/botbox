@@ -82,5 +82,6 @@ priv fn ink_color(ink: Ink, kit: botbox.widgets.Kit) -> ui.Color {
         .Added => colors.added
         .Removed => colors.removed
         .Tone(tone) => tone_color(tone, kit)
+        .Name(look) => botbox.icons.hue(look, kit.theme.is_dark())
     }
 }

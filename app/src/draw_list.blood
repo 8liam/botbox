@@ -27,14 +27,15 @@ fn draw_list(app: App, mut v: ui.View<Msg>) {
 
 fn App.bots_at(app: App, place: Place) -> Vec<botbox.bots.Bot> { [bot.clone() for bot in app.seen.bots if app.place_of(bot) == place] }
 
-priv fn App.is_open(app: App, id: str) -> bool { id == app.open && !(app.page is .New | .NewGroup | .Settings) }
+fn App.is_open(app: App, id: str) -> bool { id == app.open && !(app.page is .New | .NewGroup | .Settings) }
 
 fn App.hue_of(app: App, id: str) -> ui.Color { botbox.icons.hue(app.look_of(id), app.kit.theme.is_dark()) }
 
 priv fn draw_bot(app: App, bot: botbox.bots.Bot, mut v: ui.View<Msg>) {
     let place = app.place_of(bot)
     let sign = if place != .Calls { "" } else if bot.asks() { NEEDS_INPUT } else { FAILED }
-    draw_line(app, ListLine { id: bot.id.clone(), name: bot.name.clone(), hue: app.hue_of(bot.id), faces: [bot.clone()], mac: app.mac_of(bot.id), words: app.words_about_bot(bot), time: app.time_of(bot), sign, bright: place is .Calls | .News }, mut v)
+    draw_line(app, ListLine { id: bot.id.clone(), name: bot.name.clone(), hue: app.hue_of(bot.id), mac: app.mac_of(bot.id), words: app.words_about_bot(bot), time: app.time_of(bot), sign, bright: place is .Calls | .News }, mut v)
+    draw_side_chats(app, bot, mut v)
 }
 
 /// What the list says about a bot or a group.
@@ -42,8 +43,6 @@ struct ListLine {
     id: str
     name: str
     hue: ui.Color
-    /// The bot itself, or the members of a group.
-    faces: Vec<botbox.bots.Bot>
     /// Where it is. Empty for this Mac.
     mac: str
     words: str
@@ -56,17 +55,16 @@ struct ListLine {
 fn draw_line(app: App, line: ListLine, mut v: ui.View<Msg>) {
     let kit = app.kit
     let colors = kit.colors()
-    let open = app.is_open(line.id)
+    let open = app.is_open(line.id) && app.thread == ""
     let key = "bot-${line.id}"
     let style = v.style(ui.Style {
         radius: LINE_ROUND, bg: .Some(if open { colors.row_open } else { ui.Color.clear() }), hover_bg: .Some(if open { colors.row_open } else { colors.row_hover }), pressed_bg: .Some(colors.row_open)
         focus_for: v.scope_id().child(key)
     })
-    let width = SIDEBAR - 2.0 * EDGE_PAD - LINE_PAD_LEFT - LINE_FACE - LINE_GAP - LINE_PAD_RIGHT
+    let width = SIDEBAR - 2.0 * EDGE_PAD - LINE_PAD_LEFT - LINE_PAD_RIGHT
     let place = if line.mac == "" { "" } else { "on ${line.mac}" }
-    v.row(key, ui.Box { style, h: .Hug, gap: LINE_GAP, pad: ui.Insets { left: LINE_PAD_LEFT, top: LINE_PAD, right: LINE_PAD_RIGHT, bottom: LINE_PAD } }) { mut v =>
+    v.row(key, ui.Box { style, h: .Hug, pad: ui.Insets { left: LINE_PAD_LEFT, top: LINE_PAD, right: LINE_PAD_RIGHT, bottom: LINE_PAD } }) { mut v =>
         v.on_click(.Open { id: line.id.clone() })
-        draw_line_faces(app, line.faces, mut v)
         v.col("words", ui.Box { w: .Fixed(width), h: .Hug, gap: LINE_WORDS_GAP }) { mut v =>
             v.row("head", ui.Box { h: .Fixed(kit.theme.line_height(.Body)), align: .Center }) { mut v =>
                 let sign_w = if line.sign == "" { v.measure_text(line.time, kit.theme.font(.Small)) } else { DOT + botbox.theme.GAP_1 + v.measure_text(line.sign, kit.theme.font(.Small, .Medium)) }
@@ -87,20 +85,6 @@ fn draw_line(app: App, line: ListLine, mut v: ui.View<Msg>) {
     v.on_right_click(.MenuOf { id: line.id.clone() })
     let where = if place == "" { "" } else { " $place" }
     v.describe(if open { ui.SELECTED } else { 0 }, if line.sign == "" { "${line.name}$where${if line.time == "" { "" } else { ", ${line.time}" }}. ${line.words}" } else { "${line.sign}: ${line.name}$where. ${line.words}" })
-}
-
-/// The character of a bot, or two of the members of a group.
-priv fn draw_line_faces(app: App, bots: Vec<botbox.bots.Bot>, mut v: ui.View<Msg>) {
-    let line = app.kit.theme.line_height(.Body)
-    v.stack("faces", ui.Box { w: .Fixed(LINE_FACE), h: .Fixed(line) }) { mut v =>
-        let size = if bots.len() == 1 { LINE_FACE } else { LINE_FACES }
-        for at in 0..std.num.min(bots.len(), 2) {
-            let bot = bots[at]
-            botbox.widgets.at(mut v, "face-$at", at.to_f32() * LINE_FACES_STEP - if bots.len() == 1 { 0.0 } else { (LINE_FACES + LINE_FACES_STEP - LINE_FACE) / 2.0 }, (line - size) / 2.0, size, size) { mut v =>
-                botbox.icons.character(mut v, "sign", app.kit.cast, app.look_of(bot.id), bot.now.phase.is_awake() || bot.asks(), size)
-            }
-        }
-    }
 }
 
 /// A dot, and what the person has to know at once.

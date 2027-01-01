@@ -20,6 +20,13 @@ test "a look with a name that leads elsewhere is not believed" {
         assert Seen { parts: [Part { at: 1, piece: .Fresh, by: id.clone() }], ..good.clone() }.looked_through() is .None
     }
     assert Seen { old: "../1", ..good.clone() }.looked_through() is .None
+    let chat = Thread { id: "one.t1", title: "", from: "two.t2" }
+    assert Seen { bots: [Bot { threads: [chat.clone()], ..a_bot("one") }], thread: "t1" }.looked_through() is .Some(_)
+    for wrong in [chat.clone(), Thread { id: "one", ..chat.clone() }, Thread { id: "two.t1", ..chat.clone() }, Thread { id: "one.../x", ..chat.clone() }, Thread { id: "one.t3", from: "nBook2:two", ..chat.clone() }] {
+        assert Seen { bots: [Bot { threads: [chat.clone(), wrong.clone()], ..a_bot("one") }] }.looked_through() is .None
+    }
+    assert Seen { thread: "../1", ..good.clone() }.looked_through() is .None
+    for (bot, id) in [("../x", "1"), ("two", "../1")] { assert Seen { parts: [Part { at: 1, piece: .Asks { id: id.clone(), bot: bot.clone(), name: "", task: "", why: "", answer: .None } }], ..good.clone() }.looked_through() is .None }
     // Two with one name.
     assert Seen { bots: [a_bot("one"), a_bot("one")] }.looked_through() is .None && Seen { groups: [Group { id: "one", name: "", members: [] }], ..good.clone() }.looked_through() is .None
     assert Seen { bots: [a_bot(new_id_of(at)) for at in 0..MOST_LISTED + 1] }.looked_through() is .None
@@ -31,7 +38,7 @@ test "numbers of another Mac cannot end the window" {
     let odd = Timed { text: "", minute: MOST_OF_ALL, days: [], next: MOST }
     for at in [LEAST, MOST] {
         let look = Seen {
-            bots: [Bot { last_at: at, read_at: at, next: .Some(at), now: Now { since: at, ahead: MOST_OF_ALL }, name: "a\u{202e}b", ..a_bot("one") }], groups: [Group { id: "two", name: "\u{202e}", members: [], last_at: at, read_at: at }]
+            bots: [Bot { last_at: at, read_at: at, next: .Some(at), now: Now { since: at, ahead: MOST_OF_ALL }, threads: [Thread { id: "one.t1", title: "\u{202e}", last_at: at, read_at: at }], name: "a\u{202e}b", ..a_bot("one") }], groups: [Group { id: "two", name: "\u{202e}", members: [], last_at: at, read_at: at }]
             parts: [Part { at, piece: .File { file: GivenFile { name: "x", place: "x", bytes: MOST_OF_ALL } } }, Part { at, piece: .Offers { id: "", offer: .Message { timed: odd.clone() } } }]
             more: More {
                 watches: [Watch { name: "", address: "", next: at, failures: MOST_OF_ALL, began: at, minutes: MOST_OF_ALL, own: MOST_OF_ALL }], used: MOST_OF_ALL, share: MOST_OF_ALL, times: [odd.clone(), Timed { days: [false; 7].to_vec(), ..odd.clone() }]
@@ -41,7 +48,7 @@ test "numbers of another Mac cannot end the window" {
         let .Some(seen) = look.looked_through() else { fail Trouble { text: "not believed" } }
         let farthest = FAREST_SECOND * SECOND_NS
         let bot = seen.bots[0].clone()
-        for time in [bot.last_at, bot.read_at, bot.now.since, seen.groups[0].last_at, seen.groups[0].read_at, seen.parts[0].at, seen.more.plan[0].until, seen.more.old[0].at, seen.more.times[0].next] { assert time >= 0 && time <= farthest }
+        for time in [bot.last_at, bot.read_at, bot.threads[0].last_at, bot.threads[0].read_at, bot.now.since, seen.groups[0].last_at, seen.groups[0].read_at, seen.parts[0].at, seen.more.plan[0].until, seen.more.old[0].at, seen.more.times[0].next] { assert time >= 0 && time <= farthest }
         for second in [bot.next ?? LEAST, seen.more.watches[0].next, seen.more.watches[0].began, seen.more.secrets[0].used] { assert second >= 0 && second <= FAREST_SECOND }
         for count in [bot.now.ahead, seen.more.used, seen.more.share, seen.more.watches[0].own, seen.more.watches[0].failures, seen.more.plan[0].percent] { assert count <= MOST_COUNTED }
         for timed in seen.more.times { assert timed.days.len() == 7 && timed.days.contains(true) && timed.minute < DAY_MINUTES }
@@ -59,9 +66,9 @@ test "what lies in the folder is looked through as well" {
         let peer = Peer { id: "nBook2", name: "book", address: "100.64.0.2", user: "7", system: MAC_SYSTEM, online: true }
         let place = home.device_file(peer.id, LOOK_END)
         std.sys.Fs.write_atomic(home.device_file(peer.id, PAIR_END), "mark\n")?
-        keep_look(home, peer, Seen { bots: [a_bot("one")] }.here(peer.id))
+        keep_look(home, peer, Seen { bots: [Bot { threads: [Thread { id: "one.t1", title: "T", from: "two" }], ..a_bot("one") }], thread: "t1" }.here(peer.id))
         let slots = known_devices(home)
-        assert slots[0].look is .Some(look) && look.bots[0].id == "nBook2:one"
+        assert slots[0].look is .Some(look) && look.bots[0].id == "nBook2:one" && look.bots[0].threads[0].id == "nBook2:one.t1" && look.bots[0].threads[0].from == "nBook2:two" && look.thread == ""
         std.sys.Fs.write_atomic(place, word_in(place).replace("nBook2:one", "nBook2:x:/../.."))?
         let after = known_devices(home)
         assert after[0].look is .None && after[0].peer is .None

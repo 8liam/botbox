@@ -20,7 +20,7 @@ fn help(
 
 /// The person waits for something that the last look did not go through.
 priv fn is_urgent(before: botbox.bots.Wish, now: botbox.bots.Wish) -> bool {
-    before.bot != now.bot || before.old != now.old || before.earlier != now.earlier || before.plans != now.plans || before.away && !now.away
+    before.bot != now.bot || before.old != now.old || before.thread != now.thread || before.earlier != now.earlier || before.plans != now.plans || before.away && !now.away
 }
 
 /// Takes in what the helpers found, does what the person did, and tells the helpers. True when

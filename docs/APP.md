@@ -36,6 +36,8 @@ Everything is in `~/.botbox-app`, or in the folder that `BOTBOX_APP_HOME` names.
 | `bots/ID/handing.txt` | keeper | the message that goes to the bot now, and how long `talk.jsonl` was before |
 | `bots/ID/talk.jsonl` | engine | the conversation |
 | `bots/ID/talks/` | engine | earlier conversations, one file for each time the chat was cleared, named after that time |
+| `bots/ID/threads/NAME/` | window, keeper and engine | a side chat, with its own `talk.jsonl`, `outbox/`, `read.txt` and `gone`. `title.txt` is what it began with, and `from.txt` names the talk of the bot that asked for help there |
+| `bots/ID/stop` | window | the person ends the help that the main chat waits for. A side chat has the same file |
 | `bots/ID/secrets.jsonl` | engine | which passwords and codes the bot has: site, kind, when given and used. Never a value |
 | `bots/ID/notes.txt` | engine | what the bot wrote down for itself, copied out of its machine after each run |
 | `bots/ID/rooms/GROUP/talk.jsonl` | engine | the bot's side of a group: its turns, and what it did in them |
@@ -125,6 +127,47 @@ While an app lies over the bot's browser, the title of the picture at the right 
 browser. While one is being installed, the title says "Installing LibreOffice Calc". The steps in it show in
 the chat, such as "Opened LibreOffice Calc".
 
+### Side chats
+
+A bot has its main chat and beside it any number of side chats, each for one thing (`app/src/side_chats.blood`,
+`app/src/bots/threads.blood`). "New chat" under the open bot, Cmd+T or the plus over the chat begins one. It is made
+with its first message, and its title is the first line of that. All chats of a bot share its computer,
+files, notes, sites, passwords and share of the plan. None knows what was said in another one.
+
+A bot works in one chat at a time and takes the messages of all of them in the order in which they were
+written. While it is in another chat, the open one says where. A side chat cannot be cleared, only deleted. The record of
+Claude Code or Codex stays until the bot is deleted. Price watches and scheduled messages belong to the main chat.
+
+### Names behind an `@`
+
+An `@` in the message box opens a menu with the bots that it can mean: in a group its members, in a chat with a
+bot the others on the same Mac. Return, Tab or a click takes a name, and Escape puts the menu away. It shows 8
+at once, and the arrows go on to the next ones. In the message box and in the chat such a name stands in the
+colour of its bot. `mentions_in` in `app/src/bots/group_turns.blood` finds the names, for the colours and for who
+gets the message, so a name without colour reaches nobody. Names in code and links have no colour.
+
+### Help from another bot
+
+`@Name` in a chat with a bot brings that other bot in (`app/src/bots/helpers.blood`). The bot that was written to
+stays in charge: it decides what to hand over, and only to the ones that were named.
+
+- The task becomes a side chat of the helper, with its own computer, sites and passwords. The helper reads
+  the task and the message of the person that it was given for, without the passwords and codes that the first
+  bot holds, and nothing else of the first chat.
+- The first bot ends its turn meanwhile, so it holds no computer that the helper needs. When all answers are
+  there they go to it as one message, and it answers the person.
+- A card in the chat shows each task, how it stands and what came back. A click opens the helper's side chat. What the
+  helper asks the person for stands there.
+- Stop ends the help too. The first bot hears nothing of that until the person writes again.
+- After one message of the person a bot can hand over at most 6 tasks. A helper cannot ask others for help.
+- The keeper finds all of this in the files of the two talks, so help goes on after a restart. A helper that is
+  deleted, does not start or loses its machine counts as an answer that says so.
+- The newest 20 side chats that other bots began are kept. One in which the person wrote stays.
+- Only bots of the same Mac can help each other.
+
+The two risks of groups below hold here too: words of a hostile page can go from one bot to the other, and
+a bot with few sites can tell something to one with the rule `*`.
+
 ## Messages at a set time
 
 A bot or a group can get a message by itself, on chosen days of the week at a time of the clock on the
@@ -152,12 +195,17 @@ From the top to the bottom:
 5. All the others. First those that will do something by themselves, the soonest at the top: each shows
    when, such as "tomorrow", and says "Asleep until then". Bots of a Mac that does not answer come last.
 
+Under the open bot stand its side chats, five at first, and under the others only those that go on or have
+something new. A chat that a bot began to get help shows only while it is open or asks for the person. The first bot says
+"Waiting for Ferry." meanwhile, and the other one "Helping Ada."
+
 A bot moves down to the others when the person goes on from it to another one. At the foot stands how
 full each plan is, as the bots last heard. The list has no field to type in: answers belong in the
 chat.
 
 Each bot is a ghost in one of eight colours, picked from its ID, and its name has the same colour. With
-more than eight bots some share one. The eyes are closed while its computer is off.
+more than eight bots some share one. The eyes are closed while its computer is off. The list shows only the
+name in its colour, without the ghost.
 
 ## The chat and the column beside it
 
@@ -295,7 +343,7 @@ To try it on one Mac, start two copies with a `BOTBOX_APP_HOME` each and `BOTBOX
 
 ## A window like others on the Mac
 
-**Typed texts** (`app/src/drafts.blood`, `app/src/bots/memory.blood`). Each bot and each group keeps the text that
+**Typed texts** (`app/src/drafts.blood`, `app/src/bots/memory.blood`). Each bot, side chat and group keeps the text that
 was typed for it and not sent. These texts and the open bot or group come back at the next start. The
 file is written when something changed, at most once a second, and once more when the window closes. A
 sent message takes its text out, and so does deleting the bot. Nothing is written before the file was

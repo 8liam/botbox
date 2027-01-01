@@ -3,7 +3,7 @@
 namespace botbox
 
 @derive(Eq, Show)
-enum Command { Settings, NewBot, NewGroup, GiveFile, Find, FindNext, FindPrevious, Next, Previous, Edit, Stop }
+enum Command { Settings, NewBot, NewChat, NewGroup, GiveFile, Find, FindNext, FindPrevious, Next, Previous, Edit, Stop }
 
 struct Keyed { command: Command, title: str, key: u32, shift: bool = false }
 
@@ -14,7 +14,7 @@ priv struct MenuPart { menu: str, new_at: Option<u64> = .None, at: u64, begins_w
 priv fn menu_parts() -> Vec<MenuPart> {
     [
         MenuPart { menu: TITLE, at: 0, ends_with_line: true, items: [Keyed { command: .Settings, title: SETTINGS, key: ',' }] }
-        MenuPart { menu: FILE_MENU, new_at: .Some(1), at: 0, items: [Keyed { command: .NewBot, title: NEW_BOT, key: 'n' }, Keyed { command: .NewGroup, title: NEW_GROUP, key: 'n', shift: true }, Keyed { command: .GiveFile, title: GIVE_FILE, key: 'o' }] }
+        MenuPart { menu: FILE_MENU, new_at: .Some(1), at: 0, items: [Keyed { command: .NewBot, title: NEW_BOT, key: 'n' }, Keyed { command: .NewChat, title: NEW_CHAT, key: 't' }, Keyed { command: .NewGroup, title: NEW_GROUP, key: 'n', shift: true }, Keyed { command: .GiveFile, title: GIVE_FILE, key: 'o' }] }
         MenuPart {
             menu: EDIT_MENU, at: EDIT_MENU_ITEMS, begins_with_line: true
             items: [Keyed { command: .Find, title: FIND_ITEM, key: 'f' }, Keyed { command: .FindNext, title: FIND_NEXT, key: 'g' }, Keyed { command: .FindPrevious, title: FIND_PREVIOUS, key: 'g', shift: true }]
@@ -45,6 +45,7 @@ fn App.message_of(app: App, command: Command) -> Option<Msg> {
         .Settings => if app.page != .Settings { .Some(.Settings) } else { .None }
         // In the form itself it would wipe out what was typed.
         .NewBot => if app.page != .New { .Some(.New) } else { .None }
+        .NewChat => if talks && app.bot() is .Some(bot) && bot.now.phase != .Making { .Some(.NewChat { bot: bot.id.clone() }) } else { .None }
         .NewGroup => if app.page != .NewGroup { .Some(.NewGroup) } else { .None }
         .GiveFile => if app.can_take_file() { .Some(.AskFile) } else { .None }
         .Find => if app.can_find() { .Some(.OpenFind) } else { .None }

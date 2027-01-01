@@ -39,6 +39,12 @@ fn App.refresh(mut app: App) needs { botbox.input.Glyphs, botbox.prose.Letters }
     let layout = app.layout()
     app.text.set_shape(box_shape(app.kit, layout.box_w - 2.0 * (BOX_PAD_X + botbox.theme.HAIRLINE)))
     let wanted = app.wanted_rows()
+    let callable = app.callable_here()
+    // Another name or colour can show in any of them.
+    if callable != app.callable {
+        app.callable = callable
+        app.rows = []
+    }
     let before = std.mem.take(mut app.rows)
     // In most frames nothing is new, and a long talk would take long to go through piece by piece.
     let anew = !app.are_laid(before, wanted, layout.chat_w)
@@ -70,7 +76,7 @@ priv fn App.lay_again(app: App, before: Vec<Laid>, wanted: Vec<Row>, width: f32)
         let unfolded = app.unfolded_in(wanted[at])
         let same = at < before.len() && before[at].fits(wanted[at], unfolded, width)
         let place: Option<u64> = if same { .Some(at) } else { before.find_index({ one => one.fits(wanted[at], unfolded, width) }) }
-        rows.push(if place is .Some(known) { before[known].clone() } else { lay(wanted[at], unfolded, app.kit.theme, width) })
+        rows.push(if place is .Some(known) { before[known].clone() } else { lay(wanted[at], unfolded, app.callable, app.kit.theme, width) })
     }
     rows
 }
@@ -137,35 +143,39 @@ fn in_own_time(text: str, now: i64, ahead: i64) -> str {
 }
 
 /// The parts are those of the talk on the screen.
-fn App.is_read(app: App) -> bool { app.seen.talk_of == app.open && app.seen.old == app.old }
+fn App.is_read(app: App) -> bool { app.is_of_talk(app.seen) }
 
 priv fn App.wanted_rows(app: App) -> Vec<Row> {
     if app.group() is .Some(group) { return app.group_rows(group) }
     let rows: Vec<Row> = []
     let .Some(bot) = app.bot() else { return rows }
     if app.seen.from > 0 { rows.push(.Earlier) }
-    let is_on = bot.now.phase == .Working && !bot.asks() && app.old == "" && app.group_at_work(bot.id) is .None
+    let is_here = app.works_in(bot, app.thread)
+    let is_on = is_here && !bot.asks() && app.old == ""
     let live = false
     if app.is_read() { for index in 0..app.seen.parts.len() {
         live = is_on && index + 1 == app.seen.parts.len() && app.seen.parts[index].piece is .Deeds(_)
         rows.push(.Said { part: app.in_own_time(app.seen.parts[index]), index, again: app.words_again(index), live })
     } }
     if app.old != "" { return rows }
-    for text in bot.unsent { rows.push(.Unsent { text: text.clone() }) }
+    let unsent = app.unsent_here()
+    for text in unsent { rows.push(.Unsent { text: text.clone() }) }
+    // The main chat shows them all, wherever the bot is.
     for browser in bot.now.browsers {
+        if app.thread != "" && (!is_here || browser.watch) { continue }
         if browser.step is .Some(step) { rows.push(.Step { bot: bot.id.clone(), browser: browser.name.clone(), step: step.clone() }) }
         if browser.secret is .Some(card) { rows.push(.Secret { bot: bot.id.clone(), browser: browser.name.clone(), card: card.clone() }) }
     }
     // While the person is asked, the bot does nothing. The steps that it is at say themselves that it works.
     let doing = bot.now.phase is .Making | .Starting | .Waiting | .Failed || bot.now.phase == .Working && !bot.asks() && !live
-    if doing { rows.push(.Doing { phase: bot.now.phase, note: bot.now.note.clone(), since: if bot.now.phase == .Waiting { bot.now.since } else { app.since(bot) }, ahead: bot.now.ahead, name: "" }) }
+    if doing && (app.thread == "" || is_here || !unsent.is_empty()) { rows.push(.Doing { phase: bot.now.phase, note: bot.now.note.clone(), since: if bot.now.phase == .Waiting { bot.now.since } else { app.since(bot) }, ahead: bot.now.ahead, name: "" }) }
     rows
 }
 
 /// Since when the person waits for what the bot does now: another message in line does not change that.
 fn App.since(app: App, bot: botbox.bots.Bot) -> i64 {
-    if bot.now.phase is .Working && app.group_at_work(bot.id) is .None {
-        if app.seen.parts.find({ part => !part.over && part.piece is .Person { .. } | .Watch { .. } }) is .Some(part) { return part.at }
+    if app.works_in(bot, app.thread) {
+        if app.seen.parts.find({ part => !part.over && part.piece is .Person { .. } | .Asked { .. } | .Watch { .. } }) is .Some(part) { return part.at }
     }
     0
 }
@@ -184,14 +194,14 @@ priv fn App.unfolded_in(app: App, row: Row) -> Vec<str> {
     app.unfolded.filter({ key => key == own || key.starts_with("$own:") })
 }
 
-priv fn lay(row: Row, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32) -> Laid needs { botbox.prose.Letters } {
+priv fn lay(row: Row, unfolded: Vec<str>, callable: Vec<Callable>, theme: botbox.theme.Theme, width: f32) -> Laid needs { botbox.prose.Letters } {
     let (pages, height) = match row {
         .Said { part, index, again, live } => {
-            let (pages, height) = lay_part(part, index, live, unfolded, theme, width)
+            let (pages, height) = lay_part(part, index, live, unfolded, callable, theme, width)
             (pages, height + if again != "" && !has_sign_in(part) { botbox.theme.CONTROL + SIGN_IN_ROOM } else { 0.0 })
         }
         .Earlier => (Vec.new<botbox.prose.Page>(), botbox.theme.CONTROL + PART_GAP)
-        .Unsent(text) => lay_person(text, theme, std.num.min(std.f32.floor(width * BUBBLE_SHARE), width - WAITS_ROOM))
+        .Unsent(text) => lay_person(text, callable, theme, std.num.min(std.f32.floor(width * BUBBLE_SHARE), width - WAITS_ROOM))
         .Step { step, .. } => lay_step(step, theme, width)
         .Secret { card, .. } => lay_card(card, theme, width, !unfolded.is_empty())
         .Doing { phase, note, .. } => {
@@ -220,8 +230,8 @@ fn folded(text: str) -> Option<str> {
     .Some(if std.text.char_count(first) > FOLDED_LETTERS { "${short(first, FOLDED_LETTERS)}..." } else { first })
 }
 
-priv fn lay_person(text: str, theme: botbox.theme.Theme, bubble: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
-    let page = botbox.prose.typed_page(text, theme, bubble - 2.0 * BUBBLE_PAD)
+priv fn lay_person(text: str, callable: Vec<Callable>, theme: botbox.theme.Theme, bubble: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
+    let page = botbox.prose.typed_page(text, theme, bubble - 2.0 * BUBBLE_PAD, { words => tags_in(words, callable) })
     let height = page.height + 2.0 * BUBBLE_PAD_Y + PART_GAP
     ([page], height)
 }
@@ -240,15 +250,15 @@ fn watch_heading(name: str, count: str, why: str) -> str {
 /// Its button is in one row with the other one.
 priv fn has_sign_in(part: botbox.bots.Part) -> bool { part.piece is .Ended { why, .. } && signed_out(why) is .Some(_) }
 
-priv fn lay_part(part: botbox.bots.Part, index: u64, live: bool, unfolded: Vec<str>, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
+priv fn lay_part(part: botbox.bots.Part, index: u64, live: bool, unfolded: Vec<str>, callable: Vec<Callable>, theme: botbox.theme.Theme, width: f32) -> (Vec<botbox.prose.Page>, f32) needs { botbox.prose.Letters } {
     match part.piece {
         .Person(text) => {
             let brief = folded(text)
-            let (pages, height) = lay_person(if unfolded.is_empty() { brief ?? text } else { text }, theme, std.f32.floor(width * BUBBLE_SHARE))
+            let (pages, height) = lay_person(if unfolded.is_empty() { brief ?? text } else { text }, callable, theme, std.f32.floor(width * BUBBLE_SHARE))
             (pages, height + if brief is .Some(_) { DEED } else { 0.0 })
         }
         .Bot(text) => {
-            let page = botbox.prose.typed_page(botbox.bots.plain(text), theme, width - 2.0 * INSET)
+            let page = botbox.prose.typed_page(botbox.bots.plain(text), theme, width - 2.0 * INSET, { words => tags_in(words, callable) })
             let height = page.height + PART_GAP
             ([page], height)
         }
@@ -292,6 +302,25 @@ priv fn lay_part(part: botbox.bots.Part, index: u64, live: bool, unfolded: Vec<s
             let page = botbox.prose.plain_page(watch_heading(name, count, why), theme, .Body, width - 2.0 * INSET - 24.0, .Dim)
             let height = page.height + PART_GAP
             ([page], height)
+        }
+        .Asks { task, answer, .. } => {
+            let inner = width - 2.0 * (botbox.theme.HAIRLINE + DEEDS_PAD)
+            let brief = short(botbox.bots.plain(task), TASK_LETTERS)
+            let pages: Vec<botbox.prose.Page> = [botbox.prose.plain_page(if brief.len() < task.len() { "$brief..." } else { brief }, theme, .Body, inner, .Dim)]
+            let height = 2.0 * botbox.theme.HAIRLINE + DEEDS_HEAD + pages[0].height + DEEDS_PAD_Y
+            if answer is .Some(text) && text != "" {
+                height += DEED
+                if !unfolded.is_empty() {
+                    let page = botbox.prose.typed_page(botbox.bots.plain(text), theme, inner - 2.0 * ANSWER_PAD, { words => tags_in(words, callable) })
+                    height += answer_height(page) + ANSWER_BELOW
+                    pages.push(page)
+                }
+            }
+            (pages, height + DEEDS_PAD_Y + PART_GAP)
+        }
+        .Asked { text, .. } => {
+            let (pages, height) = lay_person(text, callable, theme, std.f32.floor(width * BUBBLE_SHARE))
+            (pages, height + DEED)
         }
         .Fresh => ([], FORGOT_ROW + PART_GAP)
     }

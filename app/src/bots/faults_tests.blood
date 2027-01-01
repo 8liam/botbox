@@ -7,9 +7,13 @@ namespace botbox.bots
 /// A message or a turn that an engine works on.
 priv struct Job {
     id: str
-    /// Empty for the direct talk.
+    /// Empty for the main talk, and the folder for a side chat.
     room: str
     text: str
+    /// Bots that it can ask for help.
+    helpers: Vec<str> = []
+    /// It goes on with the answers of helpers.
+    is_helped: bool = false
 }
 
 /// A stand-in for the engine of one bot. What it keeps in memory is gone when it ends.
@@ -306,6 +310,39 @@ priv fn turn_off(at: u64) needs { World } {
 
 priv fn folder_of_bot(id: str) -> str { "/a/$BOTS_FOLDER/$id" }
 
+priv fn folder_of_room(id: str, room: str) -> str { if room == "" { folder_of_bot(id) } else if room.starts_with("$THREADS_FOLDER/") { "${folder_of_bot(id)}/$room" } else { "${folder_of_bot(id)}/$ROOMS_FOLDER/$room" } }
+
+/// Whether the file of a talk has a line of this kind with this ID.
+priv fn has_line(folder: str, kind: str, id: str) -> bool needs { std.sys.Fs } { all_lines(folder).contains("\"kind\":\"$kind\",\"id\":${quote(id)}") }
+
+/// A message in one talk of a bot: from the person, from another bot, or with the answers of others.
+priv fn say_in(at: u64, value: std.json.Value) -> str needs { std.sys.Fs, World } {
+    let city = World.city()
+    let bot = city.engines[at].id.clone()
+    let room = room_of(text_at(value, "thread"))
+    let folder = folder_of_room(bot, room)
+    let id = text_at(value, "id")
+    let job = Job { id: id.clone(), room, text: text_at(value, "text") }
+    if value.get_view("helpers") is .Some(all) { for one in 0..all.len() { if all.at_view(one) is .Some(helper) { job.helpers.push(text_at(helper, "bot")) } } }
+    let _: Option<()> = try std.sys.Fs.make_dir_all(folder)
+    if value.get_view("asked") is .Some(asked) {
+        if has_line(folder, "asked", id) { return "taken" }
+        write_line("$folder/$TALK_FILE", "{\"kind\":\"asked\",\"id\":${quote(id)},\"name\":${quote(text_at(asked, "name"))},\"text\":${quote(text_at(asked, "task"))}}")
+    } else if value.get_view("helped") is .Some(all) {
+        let fresh: Vec<std.json.Value> = []
+        for one in 0..all.len() { if all.at_view(one) is .Some(helper) && !has_line(folder, "helper", text_at(helper, "id")) { fresh.push(helper.to_owned()) } }
+        if fresh.is_empty() { return "taken" }
+        for one in fresh { write_line("$folder/$TALK_FILE", "{\"kind\":\"helper\",\"id\":${quote(text_at(one, "id"))},\"in\":${quote(id)},\"why\":${quote(text_at(one, "why"))},\"text\":${quote(text_at(one, "text"))}}") }
+        job.is_helped = true
+    } else {
+        if has_line(folder, "person", id) { return "taken" }
+        write_line("$folder/$TALK_FILE", "{\"kind\":\"person\",\"id\":${quote(id)},\"text\":${quote(job.text)}}")
+    }
+    city.engines[at].waiting.push(job)
+    World.keep(city)
+    "taken"
+}
+
 /// As the engine does it: a message by its name in memory, a turn also by the file.
 priv fn take_order(id: str, order: str) -> str needs { std.sys.Fs, World } {
     let parsed: Option<std.json.Value> = try std.json.Value.parse(order)
@@ -322,7 +359,7 @@ priv fn take_order(id: str, order: str) -> str needs { std.sys.Fs, World } {
             let job = Job { id: text_at(value, "id"), room: room.clone(), text: text_at(value, "text") }
             let folder = if room == "" { folder_of_bot(id) } else { "${folder_of_bot(id)}/$ROOMS_FOLDER/$room" }
             if engine.known.contains(job.id) || room != "" && word_in("$folder/$TALK_FILE").contains("\"kind\":\"turn\",\"id\":${quote(job.id)}") { return "taken" }
-            if room == "" { write_line("$folder/$TALK_FILE", "{\"kind\":\"person\",\"text\":${quote(job.text)}}") } else {
+            if room == "" { write_line("$folder/$TALK_FILE", "{\"kind\":\"person\",\"id\":\"\",\"text\":${quote(job.text)}}") } else {
                 let _: Option<()> = try std.sys.Fs.make_dir_all(folder)
                 write_line("$folder/$TALK_FILE", "{\"kind\":\"turn\",\"id\":${quote(job.id)}}")
                 World.add_given(Given { id: job.id.clone(), bot: id.clone(), said: order.clone() })
@@ -332,12 +369,14 @@ priv fn take_order(id: str, order: str) -> str needs { std.sys.Fs, World } {
             World.keep(city)
             "taken"
         }
+        "say-in" => say_in(at, value)
         "stop" | "stop-own" => {
             let all = text_at(value, "do") == "stop" && room == ""
             let own = text_at(value, "do") == "stop-own"
             // The oldest direct message ends, and the next one gets its answer.
             if own {
-                let direct = engine.waiting.filter({ job => job.room == "" })
+                let own_room = room_of(text_at(value, "thread"))
+                let direct = engine.waiting.filter({ job => job.room == own_room })
                 if !direct.is_empty() {
                     end_job(id, direct[0], WHY_STOPPED, "", direct.len() - 1)
                     city.engines[at].waiting.retain({ job => job.id != direct[0].id })
@@ -354,9 +393,9 @@ priv fn take_order(id: str, order: str) -> str needs { std.sys.Fs, World } {
 }
 
 priv fn end_job(id: str, job: Job, why: str, answer: str, waiting: u64) needs { std.sys.Fs, World } {
-    let folder = if job.room == "" { folder_of_bot(id) } else { "${folder_of_bot(id)}/$ROOMS_FOLDER/${job.room}" }
+    let folder = folder_of_room(id, job.room)
     if answer != "" { write_line("$folder/$TALK_FILE", "{\"kind\":\"bot\",\"text\":${quote(answer)}}") }
-    write_line("$folder/$TALK_FILE", "{\"kind\":\"end\",\"why\":\"$why\",\"text\":\"\",\"worth\":\"0\",\"waiting\":\"$waiting\",\"id\":${quote(job.id)}}")
+    write_line("$folder/$TALK_FILE", "{\"kind\":\"end\",\"why\":\"$why\",\"text\":\"\",\"worth\":\"0\",\"waiting\":\"$waiting\",\"id\":${quote(job.id)}${if job.is_helped { ",\"of\":\"$OF_HELPER\"" } else { "" }}}")
     if job.room != "" { World.end_given(job.id, why, answer) }
 }
 
@@ -368,6 +407,10 @@ priv fn engines_work() needs { std.sys.Fs, std.sys.Clock, World } {
         let job = engine.waiting[0].clone()
         let others = World.city().engines
         let answer = if job.room != "" && roll(6) == 0 { PASS } else { "answer to ${job.id}${if roll(4) == 0 { " @${others[roll(others.len())].id}" } else { "" }}" }
+        for helper in job.helpers {
+            if roll(2) > 0 { continue }
+            write_line("${folder_of_room(engine.id, job.room)}/$TALK_FILE", "{\"kind\":\"ask\",\"id\":\"${100_000 + roll(1_000_000_000)}\",\"for\":${quote(job.id)},\"words\":${quote(job.text)},\"bot\":${quote(helper)},\"name\":${quote(helper)},\"text\":\"a task\"}")
+        }
         end_job(engine.id, job, WHY_DONE, answer, 0)
         let city = World.city()
         city.engines[at].waiting = engine.waiting[1..].to_vec()
@@ -399,11 +442,14 @@ priv fn person_acts() needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Pro
     city.messages += 1
     World.keep(city)
     let bot = city.engines[roll(city.engines.len())].id.clone()
-    let to = if roll(3) > 0 { "g" } else { bot.clone() }
+    let to = if roll(3) > 0 { "g" } else { talk_id(bot, ["", "t1", "t2"][roll(3)]) }
     // The window does not show it any more.
-    if is_there("${home.bot(bot)}/$GONE_FILE") || to == "b3" && !is_there("${home.bot(to)}/$NAME_FILE") { return }
-    let text = "<${city.messages}>${if roll(3) == 0 { " @$bot" } else { "" }}"
-    let done: Result<(), Trouble> = match roll(if city.stops { 15 } else { 10 }) {
+    if is_there("${home.bot(bot)}/$GONE_FILE") || bot_of(to) == "b3" && !is_there("${home.bot("b3")}/$NAME_FILE") { return }
+    if thread_of(to) != "" && !is_there("${home.bot(bot)}/$NAME_FILE") { return }
+    // To a bot it names another one, which can help then.
+    let named = if to == "g" { bot.clone() } else { city.engines[roll(city.engines.len())].id.clone() }
+    let text = "<${city.messages}>${if roll(3) == 0 { " @$named" } else { "" }}"
+    let done: Result<(), Trouble> = match roll(if city.stops { 16 } else { 10 }) {
         0 => {
             if city.made == 2 { return }
             city.made += 1
@@ -420,7 +466,7 @@ priv fn person_acts() needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Pro
         }
         2 => {
             let minute = (std.sys.Clock.wall().ns / MINUTE_NS + 1).to_u64() % DAY_MINUTES
-            if !is_there("${folder_of_talk(home, to)}/$NAME_FILE") { return }
+            if thread_of(to) != "" || !is_there("${folder_of_talk(home, to)}/$NAME_FILE") { return }
             World.add_sent(Sent { text: text.clone(), to: to.clone(), timed: true })
             try obey(home, "v", .Schedule { id: to, timed: Timed { text, minute, days: [true, true, true, true, true, true, true] } })
         }
@@ -435,8 +481,13 @@ priv fn person_acts() needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Pro
         }
         13 => {
             if roll(4) > 0 || !is_there("${home.bot("b3")}/$NAME_FILE") { return }
-            World.take_back("b3")
+            for talk in ["b3", "b3.t1", "b3.t2"] { World.take_back(talk) }
             try obey(home, "v", .Delete { id: "b3" })
+        }
+        14 => {
+            if thread_of(to) == "" || !is_there("${home.talk(to)}/$TITLE_FILE") { return }
+            World.take_back(to)
+            try obey(home, "v", .Delete { id: to })
         }
         _ => {
             World.add_sent(Sent { text: text.clone(), to: to.clone() })
@@ -505,9 +556,14 @@ priv fn stuck_in(home: Home) -> Vec<str> needs { std.sys.Fs, World } {
     let stuck: Vec<str> = []
     for id in names_in("/a/$MAKING_FOLDER") { stuck.push("$id is still being made: ${std.text.join(names_in("/a/$MAKING_FOLDER/$id"), " ")}") }
     for one in World.city().engines {
-        for name in names_in("${home.bot(one.id)}/$OUTBOX") { stuck.push("${one.id} has not got $name") }
         if !one.waiting.is_empty() { stuck.push("${one.id} is at work") }
-        if is_unanswered(word_in("${home.bot(one.id)}/$TALK_FILE")) { stuck.push("${one.id} did not answer and nobody says so") }
+        for talk in talks_of(home, one.id) {
+            for name in names_in("${home.talk(talk)}/$OUTBOX") { stuck.push("$talk has not got $name") }
+            let said = word_in("${home.talk(talk)}/$TALK_FILE")
+            if is_unanswered(said) { stuck.push("$talk did not answer and nobody says so") }
+            for ask in helping_in(said).open { stuck.push("$talk still waits for ${ask.bot}, ${ask.id}") }
+        }
+        for name in threads_in(home.bot(one.id)) { if is_there("${home.talk(talk_id(one.id, name))}/$GONE_FILE") { stuck.push("the side chat $name of ${one.id} is not deleted") } }
     }
     for name in names_in("${home.group("g")}/$OUTBOX") { stuck.push("the group has not got $name") }
     if is_there("${home.bot("b3")}/$GONE_FILE") { stuck.push("b3 is not deleted") }
@@ -538,7 +594,7 @@ priv fn wrong_in(home: Home) -> Vec<str> needs { std.sys.Fs, World } {
             continue
         }
         let count = if sent.to == "g" { of_group.filter({ line => line.by == .Person && line.text == sent.text }).len() } else {
-            all_lines(home.bot(sent.to)).split("\"kind\":\"person\",\"text\":${quote(sent.text)}}").len() - 1
+            all_lines(home.talk(sent.to)).lines().filter({ line => line.contains("\"kind\":\"person\"") && line.contains("\"text\":${quote(sent.text)}}") }).len()
         }
         if count > 1 || count == 0 && !sent.free { wrong.push("${sent.text} to ${sent.to} is there $count times") }
         if sent.to != "g" || sent.free { continue }
@@ -552,6 +608,18 @@ priv fn wrong_in(home: Home) -> Vec<str> needs { std.sys.Fs, World } {
             let is_told = of_group[at..].to_vec().any({ line => line.why == WHY_TURNS || line.why == WHY_NO_START && line.bot == bot })
             if turns.is_empty() && !is_told && is_there(home.bot(bot)) && (named.is_empty() || named.contains(bot)) { wrong.push("$bot was never given ${sent.text}") }
             if !was_stopped && turns.filter({ one => one.why == WHY_DONE }).len() > 1 { wrong.push("$bot has done ${sent.text} twice") }
+        }
+    }
+    for one in World.city().engines {
+        for talk in talks_of(home, one.id) {
+            let said = all_lines(home.talk(talk))
+            for line in said.lines() {
+                let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+                let .Some(value) = parsed else { continue }
+                if text_at(value, "kind") != "ask" { continue }
+                let answers = said.split("\"kind\":\"helper\",\"id\":${quote(text_at(value, "id"))}").len() - 1
+                if answers != 1 { wrong.push("$talk has $answers answers to ${text_at(value, "id")}") }
+            }
         }
     }
     for at in 0..given.len() {
@@ -588,7 +656,7 @@ test "a keeper that is ended at any point loses nothing, doubles nothing and get
     for life in seed * LIVES..(seed + 1) * LIVES {
         provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Net.Live, std.sys.Process.Test, FakeWorld(life) } {
             found_city()?
-            provide { FakeUnix, FakeNet, FakeProcess } { assert live(life, 60) == [] }
+            provide { FakeUnix, FakeNet, FakeProcess } { assert std.text.join(live(life, 60), " | ") == "" }
         }
     }
 }

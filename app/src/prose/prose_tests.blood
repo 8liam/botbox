@@ -166,9 +166,9 @@ test "a new line that a person typed stays one, and code stays as it is" {
     assert with_breaks("see\n```\na\n```\nb") == "see  \n```\na\n```\nb  "
     assert with_breaks("````md\n```\na\nb\n````\nc") == "````md\n```\na\nb\n````\nc  " && with_breaks("~~~\na\n```\n~~~\nb") == "~~~\na\n```\n~~~\nb  "
     provide { Letters.Columns(8.0) } {
-        assert typed_page("milk\neggs\ntea", dark(), 400.0).all_text() == "milk\neggs\ntea"
-        assert typed_page("| a | b |\n| --- | --- |\n| 1 | 2 |", dark(), 400.0).all_text() == page_of("| a | b |\n| --- | --- |\n| 1 | 2 |", dark(), 400.0).all_text()
-        assert typed_page("- a\n- b", dark(), 400.0).height == page_of("- a\n- b", dark(), 400.0).height
+        assert typed_page("milk\neggs\ntea", dark(), 400.0, { _ => [] }).all_text() == "milk\neggs\ntea"
+        assert typed_page("| a | b |\n| --- | --- |\n| 1 | 2 |", dark(), 400.0, { _ => [] }).all_text() == page_of("| a | b |\n| --- | --- |\n| 1 | 2 |", dark(), 400.0).all_text()
+        assert typed_page("- a\n- b", dark(), 400.0, { _ => [] }).height == page_of("- a\n- b", dark(), 400.0).height
     }
 }
 
@@ -191,5 +191,22 @@ test "a line in bold is a heading" {
     provide { Letters.Columns(LETTER) } {
         let page = page_of("**How it works**\n\nIt runs.", dark(), 600.0)
         assert page.texts[0].font == dark().font(.Heading3, .Semibold) && page.texts[1].at.y == dark().line_height(.Heading3) + HEADING_AFTER
+    }
+}
+
+priv fn bo_in(text: str) -> Vec<Tag> {
+    let found: Option<u64> = try text.find("@Bo")
+    if found is .Some(at) { [Tag { start: at, end: at + 3, look: 4 }] } else { [] }
+}
+
+priv fn named_on(source: str) -> Vec<str> needs { Letters } { [text.text.clone() for text in typed_page(source, dark(), 600.0, { text => bo_in(text) }).texts if text.ink == .Name(4)] }
+
+test "the name of a bot stands in its colour, but not in code or a link" {
+    provide { Letters.Columns(LETTER) } {
+        for source in ["Ask @Bo now", "- ask **@Bo**", "# For @Bo", "| a |\n|---|\n| @Bo |", "**Who:** @Bo\n**When:** now"] { assert named_on(source) == ["@Bo"] }
+        for source in ["Run `x @Bo`", "[see @Bo](https://a.dev)", "Ask Bo"] { assert named_on(source) == [] }
+        // A line in bold stays a heading, and all of the words stay.
+        let page = typed_page("**Ask @Bo today**", dark(), 600.0, { text => bo_in(text) })
+        assert page.height == typed_page("**Ask Bo today**", dark(), 600.0, { text => bo_in(text) }).height && page.all_text() == "Ask @Bo today"
     }
 }

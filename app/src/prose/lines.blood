@@ -13,6 +13,8 @@ pub enum Ink {
     Added
     Removed
     Tone(syntax.Tone)
+    /// The name of a bot, in the colour of its character.
+    Name(u64)
 }
 
 @derive(Eq)
@@ -131,7 +133,7 @@ priv fn way_of(letter: u32) -> Option<bool> {
     if letter >= 'A' && letter <= 'Z' || letter >= 'a' && letter <= 'z' || letter >= 0xC0 && letter < 0x2000 || letter >= 0x2C00 && letter < 0xFE00 { .Some(false) } else { .None }
 }
 
-priv fn has_leftward(text: str) -> bool {
+pub fn has_leftward(text: str) -> bool {
     let at: u64 = 0
     while at < text.len() {
         let (letter, size) = ui.utf8_scalar(text, at, text.len())

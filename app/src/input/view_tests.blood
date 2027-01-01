@@ -141,3 +141,11 @@ test "there is no caret behind other windows, and it stands still after a while"
         assert field.tick(5 + BLINKING_NS, true).quiet_ns == 530_000_000
     }
 }
+
+test "a name in the text has its own colour, also over two rows" {
+    let (plain, blue) = (ui.Color.from_rgb(0xffffff, 1.0), ui.Color.from_rgb(0x0000ff, 1.0))
+    let look = Look { font: ui.Font.sized(14.0, 0), text: plain, placeholder: plain, selection: plain, caret: plain, tints: [Tint { start: 4, end: 11, color: blue }] }
+    assert pieces_in(Row { start: 0, end: 8, width: 0.0, wraps: true }, look) == [(0, 4, plain), (4, 8, blue)]
+    assert pieces_in(Row { start: 8, end: 14, width: 0.0, wraps: false }, look) == [(8, 11, blue), (11, 14, plain)]
+    assert pieces_in(Row { start: 15, end: 20, width: 0.0, wraps: false }, look) == [(15, 20, plain)]
+}

@@ -107,7 +107,7 @@ priv const ALL_ELSE_DONE: str = "The others are done and their words are above. 
 priv const PASS: str = "PASS"
 
 // Why a turn ended. The first two are words of the engine.
-priv const WHY_DONE: str = "done"
+pub const WHY_DONE: str = "done"
 pub const WHY_STOPPED: str = "stopped"
 /// Not an end: the line of a group with a file of a bot.
 priv const WHY_FILE: str = "file"
@@ -153,6 +153,23 @@ priv const ROOMS_FOLDER: str = "rooms"
 priv const OWN_ROOM: str = "."
 /// Between the ID of a group and the time of its last clear. No ID has it.
 priv const ROOM_SIGN: str = "-"
+/// Its side chats, and the files that only they have: what one is called, and the talk of the bot that began
+/// it to get help.
+priv const THREADS_FOLDER: str = "threads"
+priv const TITLE_FILE: str = "title.txt"
+priv const FROM_FILE: str = "from.txt"
+/// How the name of a message ends that is a task from another bot.
+priv const TASK_END: str = ".ask"
+/// Tasks that a bot can give after one message of the person.
+priv const MOST_ASKS: u64 = 6
+/// Of an answer that goes from one bot to the other. Four of them fit into one order.
+priv const MOST_HELP_BYTES: u64 = 60_000
+/// Side chats of a bot that others began. The oldest are deleted.
+priv const MOST_HELP_THREADS: u64 = 20
+priv const HELPER_GONE: str = "This bot was deleted."
+priv const HELP_STOPPED: str = "The person stopped it."
+priv const SAID_NOTHING: str = "It is done and said nothing."
+priv const BEFORE_THAT: str = "Before that it said:"
 /// Talks that were put away, and how the names of their files end.
 priv const OLD_TALKS_FOLDER: str = "talks"
 /// Files that the bot offers.

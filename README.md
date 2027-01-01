@@ -13,6 +13,8 @@ A bot runs on your own Claude or ChatGPT plan. Its browser, shell and files are 
 - A step in the browser or in an app that sends, buys, deletes or signs in waits until you have seen its exact content and allowed it. A bot with a shell can go around this, so it is a brake and no wall.
 - When a page wants a sign-in, the bot asks for your password on a card. Its model does not get it, and the bot can then open only a short list of sites.
 - A group is a chat with several bots, on Claude and GPT mixed as you like. They answer one after the other and read each other. `@Name` asks only one.
+- A bot has a main chat and side chats for things you do once. They share its computer, files and notes.
+- `@Name` in a chat with one bot brings in another. It gets a task, works on it in its own computer and hands the answer back.
 - Chats stay until you clear them. An old chat can still be read and deleted at the right.
 - Scheduled messages go out at a set time while this Mac is awake. Price watches look at a page every few hours. Ask a bot for either, and it fills in the form for you.
 - Drop a file with text on the window, or press Cmd+O, to give it to a bot. A bot can hand you a table or a text to save.

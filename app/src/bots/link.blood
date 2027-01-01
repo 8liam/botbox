@@ -591,7 +591,7 @@ priv fn next_piece(ask: FileAsk) -> (u8, std.bytes.Bytes, Option<FileAsk>) needs
 
 /// How many parts at the beginning of a talk are the same as before.
 fn kept_parts(before: Seen, now: Seen) -> u64 {
-    if before.talk_of != now.talk_of || before.old != now.old || before.from != now.from { return 0 }
+    if before.talk_of != now.talk_of || before.old != now.old || before.thread != now.thread || before.from != now.from { return 0 }
     let same: u64 = 0
     while same < before.parts.len() && same < now.parts.len() && before.parts[same] == now.parts[same] { same += 1 }
     same

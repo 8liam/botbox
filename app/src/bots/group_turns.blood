@@ -76,11 +76,26 @@ pub struct TurnEnd {
     pub answer: str = ""
 }
 
-/// The members that a text names with an `@`, in its order. Of two names that fit, the longer one is
-/// meant. Capital letters do not matter. The first word of a name is enough when no other has it.
+/// A name behind an `@`: whose it is, and where it stands in the text, with the sign.
+@derive(Eq, Show)
+pub struct Mentioned {
+    pub id: str
+    pub start: u64
+    pub end: u64
+}
+
+/// The members that a text names with an `@`, in its order.
 pub fn named_in(text: str, members: Vec<Member>) -> Vec<str> {
-    let low = text.lower()
     let named: Vec<str> = []
+    for one in mentions_in(text, members) { if !named.contains(one.id) { named.push(one.id.clone()) } }
+    named
+}
+
+/// Every place where a text names a member. Of two names that fit, the longer one is meant. Capital
+/// letters do not matter. The first word of a name is enough when no other has it.
+pub fn mentions_in(text: str, members: Vec<Member>) -> Vec<Mentioned> {
+    let low = text.lower()
+    let named: Vec<Mentioned> = []
     let from: u64 = 0
     loop {
         let found: Option<u64> = try low.find_from("@", from)
@@ -96,9 +111,22 @@ pub fn named_in(text: str, members: Vec<Member>) -> Vec<str> {
                 longest = name.len()
             }
         }
-        if longest == 0 { best = first_name_at(low, from, members) }
-        if best != "" && !named.contains(best) { named.push(best) }
+        if longest == 0 {
+            best = first_name_at(low, from, members)
+            longest = first_word(low[from..].clone()).len()
+        }
+        if best != "" { named.push(Mentioned { id: best, start: same_place(low, sign, text), end: same_place(low, from + longest, text) }) }
     }
+}
+
+/// The place in a text that lies at `at` in its small letters. Some letters are longer than their small one.
+priv fn same_place(low: str, at: u64, text: str) -> u64 {
+    let before = std.text.char_count(low[..at])
+    for (place, _) in text.char_indices() {
+        if before == 0 { return place }
+        before -= 1
+    }
+    text.len()
 }
 
 /// The one member whose name begins with the word at this place, or empty. Both are in small letters.

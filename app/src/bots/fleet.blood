@@ -201,15 +201,16 @@ fn Fleet.whole(mut fleet: Fleet, wish: Wish) -> Option<Seen> {
             }
         }
         for plan in there.plans { if !look.plans.any({ one => one.service == plan.service }) { look.plans.push(plan.clone()) } }
-        if open == peer.id && there.talk_of == wish.bot && there.old == wish.old {
+        if open == peer.id && there.talk_of == wish.bot && there.old == wish.old && there.thread == wish.thread {
             look.talk_of = there.talk_of.clone()
             look.old = there.old.clone()
+            look.thread = there.thread.clone()
             look.parts = there.parts.clone()
             look.from = there.from
             look.more = there.more.clone()
         }
     }
-    look.bots.sort_by_key({ one => -one.last_at })
+    look.bots.sort_by_key({ one => -one.busy_at() })
     look.groups.sort_by_key({ one => -one.last_at })
     for one in std.mem.take(mut fleet.news) {
         // One of each kind fits. The others come with the next look.
@@ -229,7 +230,12 @@ fn Fleet.whole(mut fleet: Fleet, wish: Wish) -> Option<Seen> {
 priv fn Slot.bot_now(slot: Slot, bot: Bot) -> Bot {
     let now = bot.clone()
     if slot.contact != .Here { now.now = Now {} }
-    for due in slot.due { if due.order is .Say { id, text } && id == bot.id { now.unsent.push(text.clone()) } }
+    for due in slot.due {
+        let .Say { id, text } = due.order else { continue }
+        if id == bot.id { now.unsent.push(text.clone()) }
+        if bot_of(id) != bot.id || id == bot.id { continue }
+        if now.threads.find_index({ one => one.id == id }) is .Some(at) { now.threads[at].unsent.push(text.clone()) } else { now.threads.push(Thread { id: id.clone(), title: title_of(text), unsent: [text.clone()], last_at: time_of(thread_of(id)) }) }
+    }
     now
 }
 
@@ -429,7 +435,7 @@ priv fn known_devices(home: Home) -> Vec<Slot> needs { std.sys.Fs } {
 
 /// Writes down what a Mac shows, without the talks and without what holds only now.
 priv fn keep_look(home: Home, peer: Peer, look: Seen) needs { std.sys.Fs } {
-    let slim = Seen { parts: [], more: More {}, talk_of: "", old: "", from: 0, trouble: "", unsaid: [], unmade: .None, ..look.clone() }
+    let slim = Seen { parts: [], more: More {}, talk_of: "", old: "", thread: "", from: 0, trouble: "", unsaid: [], unmade: .None, ..look.clone() }
     for at in 0..slim.bots.len() { slim.bots[at].now = Now {} }
     let _ = keep_word(home, peer.id, LOOK_END, std.json.encode(KeptLook { peer: peer.clone(), seen: slim }))
 }

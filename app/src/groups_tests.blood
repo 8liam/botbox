@@ -277,3 +277,51 @@ test "a bot in line says how many come before it" {
     assert line_words(0, 0, 9) == ", next in line"
     assert line_words(1_000_000_000, 2, 41_000_000_000) == " for 40s, 2 before it"
 }
+
+test "a member that is named stands in its colour, and a new colour shows at once" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        assert tags_in("ask @two Lee and @nobody", app.callable) == [botbox.prose.Tag { start: 4, end: 12, look: app.look_of("two") }]
+        app.text.set_text("@One go")
+        assert [(tint.start, tint.end) for tint in app.tints()] == [(0, 4)]
+        app.text.set_text("\u{5e9}\u{5dc} @One")
+        assert app.tints().is_empty()
+        let seen = seen_group()
+        seen.bots[1].look = .Some((app.look_of("two") + 1) % botbox.icons.LOOKS)
+        app.see(seen.clone())
+        app.turn(2 * TICK, 0)
+        assert app.callable.any({ one => one.bot.id == "two" && one.look == (seen.bots[1].look ?? 99) })
+    }
+}
+
+test "a long menu of names goes on with the next ones" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        let seen = seen_group()
+        for at in 0..10 { seen.bots.push(botbox.bots.Bot { id: "b$at", name: "Bot $at", ..seen.bots[1].clone() }) }
+        app.see(seen)
+        app.inbox.push(.Open { id: "one" })
+        for event in [botbox.input.Event.Focus, .Typed { text: "@bot" }] { app.inbox.push(heard(event.clone())) }
+        app.turn(TICK, 0)
+        let .Some(mention) = app.mention() else { assert false }
+        let (bots, first) = app.mention_page(mention)
+        assert bots.len() == MENTIONS_SHOWN && first == 0
+        for _ in 0..MENTIONS_SHOWN { app.inbox.push(heard(.Do { action: .Move { motion: .Down, extend: false } })) }
+        app.turn(2 * TICK, 0)
+        let (bots, first) = app.mention_page(mention)
+        assert bots.len() == 2 && first == MENTIONS_SHOWN
+        press(mut app, .Tab, ui.Mods {})
+        assert app.text.text() == "@Bot 8 " && app.mention() is .None
+    }
+}
+
+test "a click in the menu of names takes the name" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = open_group()
+        let layout = app.layout()
+        // In the middle of the lower one of two rows.
+        let (x, y) = (layout.main_x + layout.box_x + 60.0, TOPBAR + layout.chat_h - botbox.theme.GAP_2 - botbox.widgets.MENU_PAD - 18.0)
+        do_in_window(mut app, [.Focus(box_id()), .Commit { text: "@" }, .Move { x, y }, .Down { x, y }, .Up { x, y }])
+        assert app.text.text() == "@One " && app.focus == .Some(box_id()) && app.mention() is .None
+    }
+}

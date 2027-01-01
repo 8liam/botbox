@@ -25,6 +25,9 @@ fn is_bot_id(id: str) -> bool {
     id != "" && id.len() <= LONGEST_ID
 }
 
+/// Of the main talk of a bot or of a side chat.
+fn is_talk_id(id: str) -> bool { is_bot_id(bot_of(id)) && (id == bot_of(id) || is_thread_name(thread_of(id))) }
+
 /// It names a file in a folder and leads nowhere else.
 fn is_file_name(name: str) -> bool { name != "" && !name.starts_with(".") && !name.contains("/") && !name.contains("\0") }
 
@@ -38,19 +41,19 @@ priv fn is_browser(name: str) -> bool {
 priv const MOST_EARLIER: u64 = 1_000
 
 /// Whether a wish from another Mac can be looked after.
-fn Wish.is_fit(wish: Wish) -> bool { (wish.bot == "" || is_bot_id(wish.bot)) && (wish.viewed == "" || is_bot_id(wish.viewed)) && is_browser(wish.browser) && (wish.old == "" || is_old_name(wish.old)) && wish.earlier <= MOST_EARLIER }
+fn Wish.is_fit(wish: Wish) -> bool { (wish.bot == "" || is_bot_id(wish.bot)) && (wish.viewed == "" || is_bot_id(wish.viewed)) && is_browser(wish.browser) && (wish.old == "" || is_old_name(wish.old)) && (wish.thread == "" || is_thread_name(wish.thread)) && wish.earlier <= MOST_EARLIER }
 
 /// What the window wishes of this one Mac.
 fn Wish.at(wish: Wish, device: str) -> Wish {
     let (open, viewed) = (device_of(wish.bot) == device, device_of(wish.viewed) == device && wish.viewed != "")
     Wish {
-        bot: if open { name_there(wish.bot) } else { "" }, old: if open { wish.old.clone() } else { "" }, earlier: if open { wish.earlier } else { 0 }
+        bot: if open { name_there(wish.bot) } else { "" }, old: if open { wish.old.clone() } else { "" }, thread: if open { wish.thread.clone() } else { "" }, earlier: if open { wish.earlier } else { 0 }
         viewed: if viewed { name_there(wish.viewed) } else { "" }, browser: if viewed { wish.browser.clone() } else { "" }, control: viewed && wish.control
         plans: wish.plans && wish.plans_on == device, away: wish.away
     }
 }
 
-/// The bot or the group that an order is about. Empty when it is about none, and so about this Mac.
+/// The bot, the side chat or the group that an order is about. Empty when it is about none, and so about this Mac.
 fn Order.whose(order: Order) -> str {
     match order {
         .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) | .ShowCode | .HideCode | .Pair { .. } | .Unpair(_) => ""
@@ -105,6 +108,8 @@ fn Order.is_fit(order: Order) -> bool {
         .SetUp | .AtLogin(_) | .SignIn(_) | .Linked(_) | .ShowCode | .HideCode | .Pair { .. } | .Unpair(_) | .Fetch { .. } => return false
         // Only wakes the one who looks.
         .DropTalk { id: "", name: "" } => return true
+        // Only these can be for a side chat.
+        .Say { id, .. } | .Stop(id) | .Read { id, .. } | .Delete(id) => return is_talk_id(id)
         .Gather { members, .. } => for member in members { if !is_bot_id(member) { return false } }
         .Schedule { timed, .. } => if timed.name != "" && !is_file_name(timed.name) { return false }
         .Unschedule { name, .. } => if !is_file_name(name) { return false }
@@ -116,7 +121,13 @@ fn Order.is_fit(order: Order) -> bool {
 
 /// All that a look says, with the names that the window has for the bots of this Mac.
 fn Seen.here(move seen: Seen, device: str) -> Seen {
-    for at in 0..seen.bots.len() { seen.bots[at].id = name_here(device, seen.bots[at].id) }
+    for at in 0..seen.bots.len() {
+        seen.bots[at].id = name_here(device, seen.bots[at].id)
+        for thread in 0..seen.bots[at].threads.len() {
+            seen.bots[at].threads[thread].id = name_here(device, seen.bots[at].threads[thread].id)
+            seen.bots[at].threads[thread].from = name_here(device, seen.bots[at].threads[thread].from)
+        }
+    }
     for at in 0..seen.groups.len() {
         seen.groups[at].id = name_here(device, seen.groups[at].id)
         seen.groups[at].members = [name_here(device, id) for id in seen.groups[at].members]
@@ -124,7 +135,10 @@ fn Seen.here(move seen: Seen, device: str) -> Seen {
         for turn in 0..seen.groups[at].turns.len() { seen.groups[at].turns[turn].bot = name_here(device, seen.groups[at].turns[turn].bot) }
     }
     seen.talk_of = name_here(device, seen.talk_of)
-    for at in 0..seen.parts.len() { seen.parts[at].by = name_here(device, seen.parts[at].by) }
+    for at in 0..seen.parts.len() {
+        seen.parts[at].by = name_here(device, seen.parts[at].by)
+        if seen.parts[at].piece is .Asks { id, bot, name, task, why, answer } { seen.parts[at].piece = .Asks { id: id.clone(), bot: name_here(device, bot), name: name.clone(), task: task.clone(), why: why.clone(), answer: answer.clone() } }
+    }
     for at in 0..seen.unsaid.len() { seen.unsaid[at].id = name_here(device, seen.unsaid[at].id) }
     if seen.unmade is .Some(order) { seen.unmade = .Some(order.here(device)) }
     seen
@@ -132,7 +146,13 @@ fn Seen.here(move seen: Seen, device: str) -> Seen {
 
 /// With the names that they have on their own Mac.
 fn Seen.there(move seen: Seen) -> Seen {
-    for at in 0..seen.bots.len() { seen.bots[at].id = name_there(seen.bots[at].id) }
+    for at in 0..seen.bots.len() {
+        seen.bots[at].id = name_there(seen.bots[at].id)
+        for thread in 0..seen.bots[at].threads.len() {
+            seen.bots[at].threads[thread].id = name_there(seen.bots[at].threads[thread].id)
+            seen.bots[at].threads[thread].from = name_there(seen.bots[at].threads[thread].from)
+        }
+    }
     for at in 0..seen.groups.len() {
         seen.groups[at].id = name_there(seen.groups[at].id)
         seen.groups[at].members = [name_there(id) for id in seen.groups[at].members]
@@ -140,6 +160,9 @@ fn Seen.there(move seen: Seen) -> Seen {
         for turn in 0..seen.groups[at].turns.len() { seen.groups[at].turns[turn].bot = name_there(seen.groups[at].turns[turn].bot) }
     }
     seen.talk_of = name_there(seen.talk_of)
-    for at in 0..seen.parts.len() { seen.parts[at].by = name_there(seen.parts[at].by) }
+    for at in 0..seen.parts.len() {
+        seen.parts[at].by = name_there(seen.parts[at].by)
+        if seen.parts[at].piece is .Asks { id, bot, name, task, why, answer } { seen.parts[at].piece = .Asks { id: id.clone(), bot: name_there(bot), name: name.clone(), task: task.clone(), why: why.clone(), answer: answer.clone() } }
+    }
     seen
 }

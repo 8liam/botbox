@@ -24,7 +24,7 @@ fn App.can_stop(app: App) -> bool {
     // Under an earlier chat there is no button for it either.
     if app.old != "" { return false }
     if app.group() is .Some(group) { return !group.turns.is_empty() || !group.unsent.is_empty() }
-    app.bot() is .Some(bot) && (bot.now.phase == .Working && app.group_at_work(bot.id) is .None || !bot.unsent.is_empty() && bot.now.phase != .Making)
+    app.bot() is .Some(bot) && (app.is_working() || !app.helpers_here().is_empty() || !app.unsent_here().is_empty() && bot.now.phase != .Making)
 }
 
 fn App.can_edit(app: App) -> bool { app.group() is .Some(_) || app.bot() is .Some(bot) && bot.now.phase != .Making }
@@ -34,6 +34,7 @@ fn hear_keys(app: App, mut v: ui.View<Msg>) {
     // A question comes first: nothing else may open while it is there.
     if app.is_asked() { return }
     if app.finding is .Some(_) { v.key(.Escape, none, .Find { event: .Close }) } else if app.mention() is .Some(_) { v.key(.Escape, none, .Menu { event: .Close }) } else if app.old != "" && app.page == .Talk { v.key(.Escape, none, .CloseOld) } else if app.page == .Settings || app.page != .Talk && app.open != "" { v.key(.Escape, none, .ClosePage) }
+    if app.mention() is .Some(mention) { v.key(.Tab, none, .Menu { event: .Choose { row: std.num.min(app.marked, mention.names.len() - 1) } }) }
     let command = ui.Mods { cmd: true }
     for keyed in commands() { if app.message_of(keyed.command) is .Some(msg) { v.key(.Char { ch: keyed.key }, ui.Mods { cmd: true, shift: keyed.shift }, msg) } }
     let ids = app.in_line()

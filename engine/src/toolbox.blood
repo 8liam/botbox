@@ -68,6 +68,7 @@ priv fn toolbox() -> Vec<Tool> {
         tool(WATCH_TOOL, "Offers the person a price watch: a page with prices is read every few hours. You hear of new offers, and with under the person is told by itself when a price is that low.", [needs_field("name", .Text, "A short name for it"), needs_field("page", .Text, "The address of the list, such as a search in a shop, or of one product"), may_field("hours", .Number, "How often: 1, 3, 6, 12 or 24"), may_field("under", .Number, "The price from which on to tell the person, such as 180. Always give it when they name one"), may_field("words", .Text, "With under on a list: only the words that the name of every thing meant has, such as philips 27 4k monitor")])
         tool(MESSAGE_TOOL, "Offers the person a message to you that goes out by itself at a set time.", [needs_field("text", .Text, "The message, as the person would say it"), needs_field("time", .Text, "Such as 08:30"), may_field("days", .Texts, "Such as Monday. Every day if left out")])
         tool(FILE_TOOL, "Gives the person a file from your machine: an office document, .pdf, .png, .jpg, .csv, .txt, .md or .json.", [needs_field("path", .Text, "In your work folder, unless it begins with /")])
+        tool(ASK_TOOL, "Hands a task to another bot. Only when the person brought one in. Its answer comes as your next message.", [needs_field("name", .Text, "Its name"), needs_field("task", .Text, "All that it needs, for it has not seen this chat")])
     ]
 }
 

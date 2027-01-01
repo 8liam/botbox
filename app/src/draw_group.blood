@@ -4,7 +4,7 @@ namespace botbox
 /// In the list: the name in the colour of all words, because it belongs to no single bot.
 fn draw_group_line(app: App, group: botbox.bots.Group, mut v: ui.View<Msg>) {
     let sign = if app.asking_in(group) is .Some(_) { NEEDS_INPUT } else { "" }
-    let line = ListLine { id: group.id.clone(), name: botbox.bots.plain(group.name), hue: app.kit.colors().ink, faces: app.bots_of(group), mac: app.mac_of(group.id), words: app.words_about_group(group), time: if !app.can_reach(group.id) { "" } else if !app.turns_on(group).is_empty() { NOW } else { age(group.last_at, app.wall_ns) }, bright: sign != "" || app.has_news(group), sign }
+    let line = ListLine { id: group.id.clone(), name: botbox.bots.plain(group.name), hue: app.kit.colors().ink, mac: app.mac_of(group.id), words: app.words_about_group(group), time: if !app.can_reach(group.id) { "" } else if !app.turns_on(group).is_empty() { NOW } else { age(group.last_at, app.wall_ns) }, bright: sign != "" || app.has_news(group), sign }
     draw_line(app, line, mut v)
 }
 
@@ -123,15 +123,26 @@ priv fn state_in(app: App, group: botbox.bots.Group, bot: botbox.bots.Bot) -> (s
     state_of(bot.now.phase)
 }
 
-/// The names over the message box, behind an `@`.
+/// The bots that an `@` can mean, over the message box and as wide as it.
 fn draw_mentions(app: App, layout: Layout, mut v: ui.View<Msg>) {
     let .Some(mention) = app.mention() else { return }
-    let rows = mention_rows(mention)
-    let place = botbox.widgets.MenuPlace { max_h: MENTIONS_MAX }
-    let height = std.num.min(botbox.widgets.menu_height(rows), MENTIONS_MAX)
-    botbox.widgets.at(mut v, "mentions-place", layout.box_x, TOPBAR + layout.chat_h - height - botbox.theme.GAP_2, place.width, height) { mut v =>
-        v.scope("mentions", |move event: botbox.widgets.MenuEvent| -> Msg { .Menu { event } }) { mut v =>
-            botbox.widgets.menu_panel(mut v, app.kit, "panel", rows, .Some(std.num.min(app.marked, rows.len() - 1)), place)
+    let kit = app.kit
+    let (bots, first) = app.mention_page(mention)
+    let rows = [app.mention_row(bot) for bot in bots]
+    let count = mention.names.len()
+    let height = MENTIONS_HEAD + botbox.widgets.menu_height(rows)
+    let inner = layout.box_w - 2.0 * botbox.widgets.MENU_PAD
+    botbox.widgets.at(mut v, "mentions-place", layout.box_x, TOPBAR + layout.chat_h - height - botbox.theme.GAP_2, layout.box_w, height) { mut v =>
+        v.scope("mentions", |move event: botbox.widgets.MenuEvent| -> Msg { .Menu { event: match event { .Mark(row) => .Mark(first + row), .Choose(row) => .Choose(first + row), .Close => .Close } } }) { mut v =>
+            let style = v.style(botbox.widgets.panel_style(kit, botbox.theme.RADIUS, botbox.widgets.MENU_PAD))
+            v.col("panel", ui.Box { style, w: .Fixed(layout.box_w), h: .Hug }) { mut v =>
+                v.row("head", ui.Box { h: .Fixed(MENTIONS_HEAD), align: .Center, pad: ui.Insets.xy(botbox.theme.GAP_2, 0.0) }) { mut v =>
+                    botbox.widgets.line(mut v, kit, "title", if app.group() is .Some(_) { MEMBERS } else { BOTS }, botbox.widgets.Line { text: .Small, weight: .Medium, color: kit.colors().dim })
+                    v.spacer("space", .Fill, .Fixed(0.0))
+                    if count > MENTIONS_SHOWN { botbox.widgets.line(mut v, kit, "count", "${first + 1} to ${first + bots.len()} of $count", botbox.widgets.Line { text: .Small, color: kit.colors().dim }) }
+                }
+                botbox.widgets.menu_rows(mut v, kit, "rows", rows, .Some(std.num.min(app.marked, count - 1) - first), inner, botbox.widgets.menu_height(rows), true)
+            }
         }
     }
 }

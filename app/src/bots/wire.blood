@@ -5,7 +5,7 @@ namespace botbox.bots
 
 /// Two Macs only talk when this is the same on both. It goes up with every change that the other side
 /// would not understand. `the words of the link stay as they are` in the tests notices one.
-pub const WIRE_VERSION: u64 = 2
+pub const WIRE_VERSION: u64 = 3
 /// The first bytes of every connection. A web page can make a browser connect, but not say this.
 priv const GREETING: str = "BOTBOX LINK\n"
 

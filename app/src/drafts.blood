@@ -5,8 +5,9 @@ namespace botbox
 /// The text in the message box waits for its bot or group to be opened again.
 fn App.put_draft_away(mut app: App) {
     if app.open == "" { return }
-    app.drafts.retain({ draft => draft.0 != app.open })
-    if app.text.text() != "" { app.drafts.push((app.open.clone(), app.text.text().to_owned())) }
+    let talk = app.talk()
+    app.drafts.retain({ draft => draft.0 != talk })
+    if app.text.text() != "" { app.drafts.push((talk, app.text.text().to_owned())) }
 }
 
 fn App.draft_for(app: App, id: str) -> str {
@@ -26,9 +27,9 @@ fn App.recall(mut app: App, kept: botbox.bots.Memory) needs { botbox.input.Glyph
 fn App.give_back(mut app: App) needs { botbox.input.Glyphs } {
     for one in std.mem.take(mut app.seen.unsaid) {
         let botbox.bots.Draft { id, text } = one
-        let since = if id == app.open { app.text.text().to_owned() } else { app.draft_for(id) }
+        let since = if id == app.talk() { app.text.text().to_owned() } else { app.draft_for(id) }
         let whole = if since == "" { text.clone() } else { "$text\n\n$since" }
-        if id == app.open { app.text.set_text(whole) } else {
+        if id == app.talk() { app.text.set_text(whole) } else {
             app.drafts.retain({ draft => draft.0 != id })
             app.drafts.push((id.clone(), whole))
         }
@@ -65,6 +66,7 @@ fn App.give_form_back(mut app: App) needs { botbox.input.Glyphs } {
 fn App.open_first(mut app: App) needs { botbox.input.Glyphs } {
     if !app.recalled || app.seen.reach != .Open || app.open != "" || app.page != .Talk { return }
     if app.exists(app.last_open) { app.show(app.last_open.clone()) }
+    else if app.exists(botbox.bots.bot_of(app.last_open)) { app.show(botbox.bots.bot_of(app.last_open)) }
     else if !app.seen.bots.is_empty() { app.show(app.seen.bots[0].id.clone()) }
     else if !app.seen.groups.is_empty() { app.show(app.seen.groups[0].id.clone()) }
     else {
@@ -77,15 +79,15 @@ fn App.open_first(mut app: App) needs { botbox.input.Glyphs } {
     }
 }
 
-/// Whether there is a bot or a group with this ID.
-fn App.exists(app: App, id: str) -> bool { app.seen.bots.any({ bot => bot.id == id }) || app.seen.groups.any({ group => group.id == id }) }
+/// Whether there is a bot, a side chat or a group with this ID.
+fn App.exists(app: App, id: str) -> bool { app.side_chat_named(id) is .Some(_) || app.seen.bots.any({ bot => bot.id == id }) || app.seen.groups.any({ group => group.id == id }) }
 
 /// What the next start has to know. A deleted bot takes its text along, but one on a Mac that is off is
 /// not deleted.
 fn App.kept(app: App) -> botbox.bots.Memory {
-    let kept = botbox.bots.Memory { open: if app.open == "" { app.last_open.clone() } else { app.open.clone() }, drafts: [] }
-    for (id, text) in app.drafts { if id != app.open && (app.seen.reach != .Open || app.exists(id) || !app.can_reach(id)) { kept.drafts.push(botbox.bots.Draft { id: id.clone(), text: text.clone() }) } }
-    if app.open != "" && app.text.text() != "" { kept.drafts.push(botbox.bots.Draft { id: app.open.clone(), text: app.text.text().to_owned() }) }
+    let kept = botbox.bots.Memory { open: if app.open == "" { app.last_open.clone() } else { app.talk() }, drafts: [] }
+    for (id, text) in app.drafts { if id != app.talk() && (app.seen.reach != .Open || app.exists(botbox.bots.bot_of(id)) || !app.can_reach(id)) { kept.drafts.push(botbox.bots.Draft { id: id.clone(), text: text.clone() }) } }
+    if app.open != "" && app.text.text() != "" { kept.drafts.push(botbox.bots.Draft { id: app.talk(), text: app.text.text().to_owned() }) }
     kept
 }
 

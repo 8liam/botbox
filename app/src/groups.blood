@@ -15,7 +15,7 @@ fn App.bot_named(app: App, id: str) -> Option<botbox.bots.Bot> {
 /// Whether the bot of the open talk, or one in the open group, is at work.
 fn App.is_working(app: App) -> bool {
     if app.group() is .Some(group) { return !app.turns_on(group).is_empty() }
-    app.bot() is .Some(bot) && bot.now.phase == .Working && app.group_at_work(bot.id) is .None
+    app.bot() is .Some(bot) && app.works_in(bot, app.thread)
 }
 
 /// The group that a bot works for now, instead of its own talk.
@@ -38,7 +38,9 @@ priv fn asking(bot: botbox.bots.Bot, turn: botbox.bots.Turn) -> Vec<botbox.bots.
 /// What the list says about a bot. Its last message has nothing to do with its work for a group.
 fn App.words_about_bot(app: App, bot: botbox.bots.Bot) -> str {
     if bot.now.phase == .Working && !bot.asks() && app.group_at_work(bot.id) is .Some(group) { return "At work in \"${botbox.bots.plain(group.name)}\"." }
+    if !bot.asks() && app.side_chat_at_work(bot) is .Some(side) { return if side.from == "" { "At work in \"${title_words(side)}\"." } else { "Helping ${botbox.bots.plain(side.from_name)}." } }
     if !app.can_reach(bot.id) { return CUT_OFF }
+    if !bot.asks() && bot.now.phase != .Working && !bot.helpers.is_empty() { return "Waiting for ${std.text.join([botbox.bots.plain(name) for name in bot.helpers], " and ")}." }
     if app.sleeps(bot) { ASLEEP } else { words_about(bot) }
 }
 
@@ -119,16 +121,64 @@ fn mention_in(line: str, start: u64, names: Vec<str>) -> Option<Mention> {
     .Some(Mention { start: start + sign + 1, end: start + line.len(), names: fitting })
 }
 
-/// The menu over the message box. The person can have put it away for this `@`.
-fn App.mention(app: App) -> Option<Mention> {
-    let .Some(group) = app.group() else { return .None }
-    if app.page != .Talk || app.is_asked() || !app.text.is_focused() { return .None }
+/// Whom an `@` can mean here: the members of the group, or the other bots on the Mac of this one, which
+/// can help it.
+fn App.others_here(app: App) -> Vec<botbox.bots.Bot> {
+    if app.group() is .Some(group) { return app.bots_of(group) }
+    [bot.clone() for bot in app.seen.bots if bot.id != app.open && botbox.bots.device_of(bot.id) == botbox.bots.device_of(app.open)]
+}
+
+/// A bot that an `@` can mean, and its character.
+@derive(Eq)
+struct Callable {
+    bot: botbox.bots.Member
+    look: u64
+}
+
+fn App.callable_here(app: App) -> Vec<Callable> { [Callable { bot: botbox.bots.Member { id: bot.id.clone(), name: bot.name.clone() }, look: app.look_of(bot.id) } for bot in app.others_here()] }
+
+/// Where a text names one of them, by the rule that also decides who gets the message.
+fn tags_in(text: str, callable: Vec<Callable>) -> Vec<botbox.prose.Tag> {
+    if !text.contains("@") { return [] }
+    let tags: Vec<botbox.prose.Tag> = []
+    for one in botbox.bots.mentions_in(text, [other.bot.clone() for other in callable]) {
+        if callable.find({ other => other.bot.id == one.id }) is .Some(known) { tags.push(botbox.prose.Tag { start: one.start, end: one.end, look: known.look }) }
+    }
+    tags
+}
+
+/// The same names in the message box. Not in words written to the left, which the box draws in one go.
+fn App.tints(app: App) -> Vec<botbox.input.Tint> {
+    let text = app.text.text()
+    if botbox.prose.has_leftward(text) { return [] }
+    [botbox.input.Tint { start: tag.start, end: tag.end, color: botbox.icons.hue(tag.look, app.kit.theme.is_dark()) } for tag in tags_in(text, app.callable)]
+}
+
+/// The menu over the message box, while that has the keyboard.
+fn App.mention(app: App) -> Option<Mention> { if app.text.is_focused() { app.mention_at_caret() } else { .None } }
+
+/// What the menu is about. The person can have put it away for this `@`. A press on a row takes the
+/// keyboard from the box before the row is heard.
+priv fn App.mention_at_caret(app: App) -> Option<Mention> {
+    let names = [one.name.clone() for one in app.others_here()]
+    if names.is_empty() || app.old != "" || app.page != .Talk || app.is_asked() { return .None }
     let .Some(line) = app.text.line_to_caret() else { return .None }
-    let mention = mention_in(line.text, line.start, [bot.name.clone() for bot in app.bots_of(group)])
+    let mention = mention_in(line.text, line.start, names)
     if mention is .Some(one) && app.hushed != .Some(one.start) { .Some(one.clone()) } else { .None }
 }
 
-fn mention_rows(mention: Mention) -> Vec<botbox.widgets.MenuRow> { [botbox.widgets.MenuRow.Item(botbox.widgets.MenuItem { label: botbox.bots.plain(name) }) for name in mention.names] }
+/// The bots that the menu shows now, and which place in all of them the first one has. Further down the
+/// next ones take their places.
+fn App.mention_page(app: App, mention: Mention) -> (Vec<botbox.bots.Bot>, u64) {
+    let bots = [bot.clone() for bot in app.others_here() if mention.names.contains(bot.name)]
+    let first = std.num.min(app.marked, bots.len() - 1) / MENTIONS_SHOWN * MENTIONS_SHOWN
+    (bots[first..std.num.min(first + MENTIONS_SHOWN, bots.len())].to_vec(), first)
+}
+
+fn App.mention_row(app: App, bot: botbox.bots.Bot) -> botbox.widgets.MenuRow {
+    let (state, _) = if app.group() is .Some(group) { state_in(app, group, bot) } else if bot.asks() { (NEEDS_INPUT, botbox.widgets.Tone.Info) } else if bot.now.phase == .Working { (WORKING, botbox.widgets.Tone.Quiet) } else { state_of(bot.now.phase) }
+    .Item(botbox.widgets.MenuItem { label: botbox.bots.plain(bot.name), face: .Some(botbox.widgets.Face { look: app.look_of(bot.id), awake: bot.now.phase.is_awake() || bot.asks() }), hint: state })
+}
 
 /// What the person wrote last in the open chat.
 fn App.last_written(app: App) -> Option<str> {
@@ -167,7 +217,7 @@ fn App.hear_text(mut app: App, heard: botbox.input.Heard) needs { botbox.input.G
 
 fn App.hear_menu(mut app: App, event: botbox.widgets.MenuEvent) needs { botbox.input.Glyphs } {
     if app.choosing { return app.hear_models(event) }
-    let .Some(mention) = app.mention() else { return }
+    let .Some(mention) = app.mention_at_caret() else { return }
     match event {
         .Mark(row) => app.marked = row
         .Choose(row) => if row < mention.names.len() {
@@ -185,7 +235,7 @@ fn App.group_rows(app: App, group: botbox.bots.Group) -> Vec<Row> {
     let rows: Vec<Row> = []
     let speaker = ""
     if app.seen.from > 0 { rows.push(.Earlier) }
-    if app.seen.talk_of == app.open && app.seen.old == app.old {
+    if app.is_read() {
         for index in 0..app.seen.parts.len() {
             let part = app.seen.parts[index]
             if part.by != "" && part.by != speaker { rows.push(.Head { bot: part.by.clone(), name: part.name.clone() }) }

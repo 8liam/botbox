@@ -1,0 +1,161 @@
+// Side chats in the window: a bot has its main chat, and beside it one for each thing that is done once.
+// Another bot that was asked for help works in a side chat of its own. `App.open` is the bot, and
+// `App.thread` the side chat of it that is open.
+namespace botbox
+
+/// The ID of the open talk: that of the bot or the group, or of the side chat.
+fn App.talk(app: App) -> str { botbox.bots.talk_id(app.open, app.thread) }
+
+/// Whether these parts are those of the open talk.
+fn App.is_of_talk(app: App, seen: botbox.bots.Seen) -> bool { seen.talk_of == app.open && seen.old == app.old && seen.thread == app.thread }
+
+/// The open side chat. None in the main chat, and in a new one that nothing was written to.
+fn App.side_chat(app: App) -> Option<botbox.bots.Thread> { if app.thread == "" { .None } else { app.side_chat_named(app.talk()) } }
+
+fn App.side_chat_named(app: App, id: str) -> Option<botbox.bots.Thread> {
+    let .Some(bot) = app.bot_named(botbox.bots.bot_of(id)) else { return .None }
+    for thread in bot.threads { if thread.id == id { return .Some(thread.clone()) } }
+    .None
+}
+
+fn title_words(thread: botbox.bots.Thread) -> str { on_one_line(botbox.bots.plain(thread.title)) }
+
+/// Messages of the open chat with a bot that the bot has not been given yet.
+fn App.unsent_here(app: App) -> Vec<str> { if app.thread != "" { if app.side_chat() is .Some(side) { side.unsent.clone() } else { [] } } else if app.bot() is .Some(bot) { bot.unsent.clone() } else { [] } }
+
+/// The bots that the open chat waits for.
+fn App.helpers_here(app: App) -> Vec<str> { if app.thread != "" { if app.side_chat() is .Some(side) { side.helpers.clone() } else { [] } } else if app.bot() is .Some(bot) { bot.helpers.clone() } else { [] } }
+
+/// Whether the bot works in this chat now, and not in another one or for a group. Without a word from the
+/// engine it is the main one.
+fn App.works_in(app: App, bot: botbox.bots.Bot, thread: str) -> bool { bot.now.phase == .Working && app.group_at_work(bot.id) is .None && thread_at_work(bot) == thread }
+
+/// The side chat that the bot is in. Empty for the main one.
+priv fn thread_at_work(bot: botbox.bots.Bot) -> str {
+    for thread in bot.threads { if bot.now.room == botbox.bots.room_of(botbox.bots.thread_of(thread.id)) { return botbox.bots.thread_of(thread.id) } }
+    ""
+}
+
+/// The side chat that a bot works in.
+fn App.side_chat_at_work(app: App, bot: botbox.bots.Bot) -> Option<botbox.bots.Thread> {
+    let thread = thread_at_work(bot)
+    if thread == "" || !app.works_in(bot, thread) { .None } else { app.side_chat_named(botbox.bots.talk_id(bot.id, thread)) }
+}
+
+/// Something was said there that the person has not had on the screen. What one bot did for another is told
+/// by the one that asked.
+fn App.is_new(app: App, thread: botbox.bots.Thread) -> bool { thread.from == "" && thread.last_by == .Bot && thread.last_at > app.seen_until(thread.id, thread.read_at) }
+
+/// Whether anything goes on in a side chat, or will in a moment.
+fn App.is_busy(app: App, bot: botbox.bots.Bot, thread: botbox.bots.Thread) -> bool { app.works_in(bot, botbox.bots.thread_of(thread.id)) || !thread.unsent.is_empty() || !thread.helpers.is_empty() }
+
+/// The bot asks the person for something in this side chat.
+fn App.asks_in(app: App, bot: botbox.bots.Bot, thread: botbox.bots.Thread) -> bool { bot.asks() && app.works_in(bot, botbox.bots.thread_of(thread.id)) }
+
+/// The side chats that stand under a bot in the list, and how many more there are. Under a bot that is not
+/// open these are only the ones that go on or have news.
+fn App.side_chats_of(app: App, bot: botbox.bots.Bot) -> (Vec<botbox.bots.Thread>, u64) {
+    let is_open = app.is_open(bot.id)
+    let shown: Vec<botbox.bots.Thread> = []
+    let more: u64 = 0
+    for thread in bot.threads {
+        let on_screen = is_open && thread.id == app.talk()
+        let wanted = on_screen || app.asks_in(bot, thread) || thread.from == "" && (app.is_busy(bot, thread) || app.is_new(thread))
+        if wanted || is_open && thread.from == "" && (app.shows_all || shown.len() < SIDE_CHATS_SHOWN) { shown.push(thread.clone()) } else if is_open && thread.from == "" { more += 1 }
+    }
+    (shown, more)
+}
+
+/// Opens an empty side chat of a bot. It is made with its first message. What was typed for one that was
+/// never made comes along.
+fn App.begin_side_chat(mut app: App, bot: str) needs { botbox.input.Glyphs } {
+    if !app.seen.bots.any({ one => one.id == bot }) { return }
+    if app.open == bot && app.is_fresh {
+        app.page = .Talk
+        app.focus = .Some(box_id())
+        return
+    }
+    let texts: Vec<str> = []
+    let unmade: Vec<str> = []
+    for (id, typed) in app.drafts {
+        if botbox.bots.bot_of(id) != bot || app.exists(id) { continue }
+        texts.push(typed.clone())
+        unmade.push(id.clone())
+    }
+    app.drafts.retain({ draft => !unmade.contains(draft.0) })
+    app.show(botbox.bots.talk_id(bot, botbox.bots.id_for(app.wall_ns)))
+    app.text.set_text(std.text.join(texts, "\n\n"))
+    app.is_fresh = true
+}
+
+/// Goes back to the main chat when the open side chat was deleted.
+fn App.settle_side_chat(mut app: App) needs { botbox.input.Glyphs } {
+    if app.thread == "" || app.bot() is .None { return }
+    if app.side_chat() is .Some(_) { app.is_fresh = false } else if !app.is_fresh {
+        app.deleting = false
+        app.show(app.open.clone())
+    }
+}
+
+/// Deletes the open side chat. The main chat comes in its place.
+fn App.drop_side_chat(mut app: App) needs { botbox.input.Glyphs } {
+    let id = app.talk()
+    let is_made = app.side_chat() is .Some(_)
+    app.text.set_text("")
+    app.show(app.open.clone())
+    if is_made { app.orders.push(.Delete { id }) }
+}
+
+/// A line in the list that is not a bot: a side chat, or what can be done with them.
+priv struct SideLine { key: str, icon: Option<botbox.icons.Icon> = .None, words: str, time: str = "", sign: Option<ui.Color> = .None, open: bool = false, bright: bool = false }
+
+/// The side chats under a bot, and the way to a new one.
+fn draw_side_chats(app: App, bot: botbox.bots.Bot, mut v: ui.View<Msg>) {
+    let colors = app.kit.colors()
+    let is_open = app.is_open(bot.id)
+    if is_open && app.is_fresh { draw_side_line(app, SideLine { key: "fresh", words: NEW_CHAT, open: true, bright: true }, .Open { id: app.talk() }, mut v) }
+    let (shown, more) = app.side_chats_of(bot)
+    for thread in shown {
+        let asks = app.asks_in(bot, thread)
+        let busy = app.is_busy(bot, thread)
+        let on_screen = is_open && thread.id == app.talk()
+        let fresh = app.is_new(thread) && !on_screen
+        let line = SideLine {
+            key: "chat-${thread.id}", words: title_words(thread), open: on_screen, bright: asks || fresh
+            time: if asks { NEEDS_INPUT } else if busy { NOW } else { age(thread.last_at, app.wall_ns) }, sign: if asks || fresh { .Some(colors.info) } else { .None }
+        }
+        draw_side_line(app, line, .Open { id: thread.id.clone() }, mut v)
+        v.on_right_click(.MenuOf { id: thread.id.clone() })
+    }
+    if !is_open { return }
+    if more > 0 { draw_side_line(app, SideLine { key: "more", words: "$more more" }, .AllSideChats, mut v) }
+    if !app.is_fresh && bot.now.phase != .Making { draw_side_line(app, SideLine { key: "new", icon: .Some(.Plus), words: NEW_CHAT }, .NewChat { bot: bot.id.clone() }, mut v) }
+}
+
+priv fn draw_side_line(app: App, line: SideLine, move msg: Msg, mut v: ui.View<Msg>) {
+    let kit = app.kit
+    let colors = kit.colors()
+    let style = v.style(ui.Style {
+        radius: SIDE_LINE_ROUND, bg: .Some(if line.open { colors.row_open } else { ui.Color.clear() }), hover_bg: .Some(if line.open { colors.row_open } else { colors.row_hover }), pressed_bg: .Some(colors.row_open)
+        focus_for: v.scope_id().child(line.key)
+    })
+    v.row(line.key, ui.Box { style, h: .Fixed(SIDE_LINE), gap: botbox.theme.GAP_1, align: .Center, pad: ui.Insets { left: SIDE_LINE_LEFT, top: 0.0, right: LINE_PAD_RIGHT, bottom: 0.0 } }) { mut v =>
+        v.on_click(move msg)
+        let ink = if line.open || line.bright { colors.ink } else { colors.dim }
+        let room = SIDEBAR - 2.0 * EDGE_PAD - SIDE_LINE_LEFT - LINE_PAD_RIGHT
+        if line.icon is .Some(sign) {
+            botbox.icons.icon(mut v, "icon", sign, botbox.theme.ICON_SMALL, colors.dim)
+            room -= botbox.theme.ICON_SMALL + botbox.theme.GAP_1
+        }
+        if line.time != "" { room -= v.measure_text(line.time, kit.theme.font(.Small)) + botbox.theme.GAP_2 }
+        if line.sign is .Some(_) { room -= DOT + botbox.theme.GAP_1 }
+        botbox.widgets.line(mut v, kit, "words", line.words, botbox.widgets.Line { text: .Small, color: ink, max_w: std.num.max<f32>(room, LINE_NAME_MIN) })
+        v.spacer("space", .Fill, .Fixed(0.0))
+        if line.sign is .Some(color) {
+            let dot = v.style(ui.Style { corners: .Circle, bg: .Some(color) })
+            v.rect("dot", ui.Box { style: dot, w: .Fixed(DOT), h: .Fixed(DOT) })
+        }
+        if line.time != "" { botbox.widgets.line(mut v, kit, "time", line.time, botbox.widgets.Line { text: .Small, color: if line.sign is .Some(color) { color } else { colors.dim } }) }
+    }
+    v.describe(if line.open { ui.SELECTED } else { 0 }, if line.time == "" { line.words.clone() } else { "${line.words}, ${line.time}" })
+}
