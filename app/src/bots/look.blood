@@ -30,6 +30,8 @@ pub struct Wish {
     pub bot: str = ""
     /// The name of a talk that was put away and that the person reads now. Empty for the talk of today.
     pub old: str = ""
+    /// The side chat of the bot that is open, or empty for its main talk.
+    pub thread: str = ""
     /// How many times the person asked for what was before in the open talk.
     pub earlier: u64 = 0
     /// The browser on the screen, and its bot. Empty when none is.
@@ -51,7 +53,8 @@ pub enum Order {
     /// Makes the machine that new bots are copies of, or tries that again.
     SetUp
     Create { id: str, name: str, job: str, look: u64, model: str, first: str }
-    /// To a bot or to a group, as the three after it.
+    /// To a bot or to a group, as the three after it. This one, `Stop`, `Read` and `Delete` can also be for a
+    /// side chat, and the first message of one makes it.
     Say { id: str, text: str }
     /// Ends the run and drops the messages that wait.
     Stop { id: str }
@@ -110,6 +113,7 @@ priv const ENGINE_BUSY: str = "busy"
 priv const ENGINE_IS_OLD: str = "unknown"
 priv const CLEAR_GROUP_LATER: str = "Somebody still answers. Stop them first, or wait until they are done."
 priv const CLEAR_LATER: str = "The bot is in the middle of something. Stop it first, or wait until it is done."
+priv const CLEAR_AFTER_HELP: str = "Another bot still helps here. Stop it first, or wait until it is done."
 priv const CLEAR_AFTER_REST: str = "This bot still runs with an older version. Turn its computer off once, then clear the chat."
 
 priv const NOT_TAKEN: str = "It was not saved. The bot does not ask any more, or the value is too short or has signs that no field takes."
@@ -181,6 +185,8 @@ pub struct Seen {
     pub talk_of: str = ""
     /// The one that was put away, when the person reads such a one.
     pub old: str = ""
+    /// The side chat, when that is open.
+    pub thread: str = ""
     pub parts: Vec<Part> = []
     /// Where they begin in the file of the talk. Above zero there is more before them.
     pub from: u64 = 0
@@ -324,7 +330,7 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
     let listed = try std.sys.Fs.list("${home.folder}/$BOTS_FOLDER")
     if listed is .Err(error) { return Seen { bots: [], reach: .Locked { why: trouble_of("The folder of the bots", error).text } } }
     let has_keeper = is_locked("${home.folder}/$KEEPER_LOCK")
-    let seen = Seen { bots: [], talk_of: wish.bot.clone(), old: wish.old.clone(), setup: setup_of(home), services: services_on(home) }
+    let seen = Seen { bots: [], talk_of: wish.bot.clone(), old: wish.old.clone(), thread: wish.thread.clone(), setup: setup_of(home), services: services_on(home) }
     for id in names_in("${home.folder}/$MAKING_FOLDER") {
         let place = home.making(id)
         if !is_there("$place/$NAME_FILE") || is_there("$place/$GONE_FILE") { continue }
@@ -341,7 +347,7 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
         if !is_there("$folder/$NAME_FILE") || is_there("$folder/$GONE_FILE") { continue }
         // It moved in here while the others were listed.
         seen.bots.retain({ bot => bot.id != id })
-        let (parts, plan) = read_talk(folder, id, wish, mut known)
+        let (parts, plan) = read_talk(folder, id, if wish.bot == id && wish.old == "" && wish.thread == "" { wish.earlier } else { 0 }, mut known)
         let (last, last_by, last_at) = last_word(parts)
         let read_at: Option<i64> = try std.text.parse_i64(word_in("$folder/$READ_FILE"))
         let model = word_in("$folder/$MODEL_FILE")
@@ -353,15 +359,37 @@ priv fn look_around(home: Home, viewer: str, wish: Wish, mut known: Vec<Known>) 
             seen.more = more_of(folder, plan)
             read_old(folder, id, wish, mut known)
             show_talk(id, wish.old, parts, known, mut seen)
+            if wish.thread != "" {
+                seen.parts = []
+                seen.from = 0
+            }
         }
+        let threads: Vec<Thread> = []
+        for talk in talks_of(home, id)[1..] {
+            let place = home.talk(talk)
+            let is_open = id == wish.bot && wish.thread == thread_of(talk)
+            let (said, used) = read_talk(place, talk, if is_open { wish.earlier } else { 0 }, mut known)
+            let (word, word_by, word_at) = last_word(said)
+            let seen_at: Option<i64> = try std.text.parse_i64(word_in("$place/$READ_FILE"))
+            let (from, from_name) = lead_of(place)
+            plans.push((service_of(model), word_at, used))
+            if is_open { show_talk(talk, "", said, known, mut seen) }
+            threads.push(Thread {
+                id: talk.clone(), title: word_in("$place/$TITLE_FILE"), from, from_name, unsent: unsent_in(place), last: word, last_by: word_by, read_at: seen_at ?? 0, helpers: helpers_of(said)
+                last_at: if word_at > 0 { word_at } else { time_of(thread_of(talk)) }
+            })
+        }
+        threads.sort_by_key({ one => -one.last_at })
         seen.bots.push(Bot {
             id: id.clone(), name: word_in("$folder/$NAME_FILE"), job: word_in("$folder/$JOB_FILE"), look: look_in(folder), model, sites: sites_in(folder), now, unsent: unsent_in(folder), last, last_by
             read_at: read_at ?? 0, next: sooner(next_look(folder, id, mut known), times_in(folder))
-            last_at: if last_at > 0 { last_at } else { time_of(id) }
+            last_at: if last_at > 0 { last_at } else { time_of(id) }, threads, helpers: helpers_of(parts)
         })
     }
-    seen.bots.sort_by_key({ one => -one.last_at })
+    seen.bots.sort_by_key({ one => -one.busy_at() })
     look_at_groups(home, wish, has_keeper, mut seen, mut known)
+    // A talk that is gone needs no memory.
+    known.retain({ one => seen.groups.any({ group => group.id == one.id }) || seen.bots.any({ bot => bot.id == one.id || bot.threads.any({ thread => thread.id == one.id }) }) })
     plans.sort_by_key({ one => -one.1 })
     let now = std.sys.Clock.wall().ns
     for service in [Service.Claude, Service.ChatGpt] {
@@ -389,7 +417,7 @@ priv fn look_at_groups(home: Home, wish: Wish, has_keeper: bool, mut seen: Seen,
         let folder = home.group(id)
         if !is_there("$folder/$NAME_FILE") || is_there("$folder/$GONE_FILE") { continue }
         let state: Option<Round> = if has_keeper { round_in(word_in("$folder/$STATE_FILE")) } else { .None }
-        let (parts, _) = read_talk(folder, id, wish, mut known)
+        let (parts, _) = read_talk(folder, id, if wish.bot == id && wish.old == "" { wish.earlier } else { 0 }, mut known)
         let group = Group { id: id.clone(), name: word_in("$folder/$NAME_FILE"), members: [bot.clone() for bot in members_in(folder) if seen.bots.any({ one => one.id == bot })], unsent: unsent_in(folder), last_at: time_of(id) }
         if state is .Some(round) {
             for bot in group.members { if round.turns.find({ turn => turn.bot == bot }) is .Some(turn) { group.turns.push(turn.clone()) } }
@@ -472,13 +500,13 @@ pub fn sites_of(text: str) -> Result<Vec<str>, str> {
 
 priv fn look_in(folder: str) -> Option<u64> needs { std.sys.Fs } { try std.text.parse_u64(word_in("$folder/$LOOK_FILE")) }
 
-priv fn unsent_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [word_in("$folder/$OUTBOX/$name") for name in names_in("$folder/$OUTBOX")] }
+priv fn unsent_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [word_in("$folder/$OUTBOX/$name") for name in names_in("$folder/$OUTBOX") if !name.ends_with(TASK_END)] }
 
-priv fn read_talk(folder: str, id: str, wish: Wish, mut known: Vec<Known>) -> (Vec<Part>, Vec<PlanUse>) needs { std.sys.Fs } {
+/// `earlier` is how many times the person asked for what was before.
+priv fn read_talk(folder: str, id: str, earlier: u64, mut known: Vec<Known>) -> (Vec<Part>, Vec<PlanUse>) needs { std.sys.Fs } {
     let path = "$folder/$TALK_FILE"
     let stat: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
     let size = if stat is .Some(found) { found.len } else { 0 }
-    let earlier = if wish.bot == id && wish.old == "" { wish.earlier } else { 0 }
     let place = known.find_index({ one => one.id == id })
     if place is .Some(at) && known[at].size == size && known[at].earlier == earlier { return (known[at].parts.clone(), known[at].plan.clone()) }
     let (before, asked): (u64, u64) = if place is .Some(at) { (known[at].from, known[at].earlier) } else { (0, 0) }
@@ -553,8 +581,11 @@ priv fn next_look(folder: str, id: str, mut known: Vec<Known>) -> Option<i64> ne
     .None
 }
 
-/// Of a group, or else of a bot. The two never have the same ID.
-priv fn folder_of_talk(home: Home, id: str) -> str needs { std.sys.Fs } { if is_group(home, id) { home.group(id) } else { home.bot(id) } }
+/// Of a group, or else of a bot or a side chat. A group and a bot never have the same ID.
+priv fn folder_of_talk(home: Home, id: str) -> str needs { std.sys.Fs } { if is_group(home, id) { home.group(id) } else { home.talk(id) } }
+
+/// Whether a talk waits for other bots.
+priv fn has_open_asks(folder: str) -> bool needs { std.sys.Fs } { !helping_in(tail_of("$folder/$TALK_FILE", MOST_TALK_BYTES)).open.is_empty() }
 
 pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { Trouble } {
     try {
@@ -575,13 +606,20 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
             .Say { id, text } => {
                 if text.len() > MOST_MESSAGE_BYTES { fail Trouble { text: MESSAGE_TOO_LONG } }
                 let place = if is_there(home.making(id)) { home.making(id) } else { folder_of_talk(home, id) }
+                if thread_of(id) != "" && !is_there(home.bot(bot_of(id))) { fail Trouble { text: HELPER_GONE } }
                 keep_message("$place/$OUTBOX", text)?
+                if thread_of(id) != "" { begin_thread(place, text)? }
             }
             .Stop(id) => {
                 let folder = folder_of_talk(home, id)
                 let unsent = names_in("$folder/$OUTBOX")
                 // A bot that does not run has the oldest message here. The next one stays, as in the engine.
-                if !is_group(home, id) && stop_own(folder) { return }
+                if !is_group(home, id) {
+                    // The keeper ends what its helpers do.
+                    if has_open_asks(folder) { std.sys.Fs.write_atomic("$folder/$STOP_FILE", "")? }
+                    if stop_own(home, id) { return }
+                    if !unsent.is_empty() && unsent[0].ends_with(TASK_END) { return end_task(folder, WHY_STOPPED, "")? }
+                }
                 // The keeper can be faster and take one away.
                 for name in unsent[..if is_group(home, id) { unsent.len() } else { std.num.min(unsent.len(), 1) }] { let _: Option<()> = try std.sys.Fs.remove("$folder/$OUTBOX/$name") }
                 // After the messages, so that a group forgets one that the keeper has just taken.
@@ -601,6 +639,7 @@ pub fn obey(home: Home, viewer: str, order: Order) needs { std.sys.Fs, std.sys.N
                 if busy || !names_in("$folder/$OUTBOX").is_empty() { fail Trouble { text: CLEAR_GROUP_LATER } }
                 std.sys.Fs.write_atomic("$folder/$CLEAR_FILE", "")?
             } else {
+                if has_open_asks(home.bot(id)) { fail Trouble { text: CLEAR_AFTER_HELP } }
                 let cleared: Result<(), Trouble> = try ask_engine(home, id, ["clear"])
                 if cleared is .Err(wrong) { fail Trouble { text: if wrong.text == ENGINE_BUSY { CLEAR_LATER } else if wrong.text == ENGINE_IS_OLD { CLEAR_AFTER_REST } else { wrong.text.clone() } } }
             }

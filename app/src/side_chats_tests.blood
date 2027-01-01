@@ -1,0 +1,177 @@
+// Tests of side chats and of bots that help another one, in the window.
+namespace botbox
+
+priv fn a_bot(id: str, name: str) -> botbox.bots.Bot { botbox.bots.Bot { id: id.clone(), name: name.clone(), job: "", model: "", sites: [], now: botbox.bots.Now {}, unsent: [], last: "Hello.", last_by: .Bot, last_at: 5, read_at: 5 } }
+
+priv fn a_chat(id: str) -> botbox.bots.Thread { botbox.bots.Thread { id: id.clone(), title: "About $id", last: "Done.", last_by: .Bot, last_at: 5, read_at: 5 } }
+
+/// Two bots. The first one has two side chats.
+priv fn two_bots() -> botbox.bots.Seen {
+    let one = a_bot("one", "One")
+    one.threads = [a_chat("one.a"), a_chat("one.b")]
+    botbox.bots.Seen { bots: [one, a_bot("two", "Two Lee")], talk_of: "one" }
+}
+
+/// The same look, as if the open talk had been read.
+priv fn look_again(mut app: App, change: |mut botbox.bots.Seen| -> ()) needs { botbox.input.Glyphs } {
+    let seen = two_bots()
+    seen.talk_of = app.open.clone()
+    seen.thread = app.thread.clone()
+    change(mut seen)
+    app.see(seen)
+}
+
+test "a side chat has its own words, its own box and its own orders" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(two_bots())
+        app.text.set_text("for the main chat")
+        app.inbox.push(.Open { id: "one.a" })
+        app.turn(1, 0)
+        assert app.open == "one" && app.thread == "a" && app.text.text() == "" && !app.is_read()
+        assert app.wish().bot == "one" && app.wish().thread == "a"
+        look_again(mut app, |mut seen: botbox.bots.Seen| { seen.bots[0].unsent = ["for the main one"] })
+        app.turn(2, 0)
+        assert app.is_read() && app.rows.is_empty() && !app.can_stop()
+        app.text.set_text("more")
+        app.inbox.push(.Send)
+        app.inbox.push(.Open { id: "one" })
+        app.turn(3, 0)
+        assert app.orders == [botbox.bots.Order.Say { id: "one.a", text: "more" }]
+        assert app.thread == "" && app.text.text() == "for the main chat"
+        assert app.can_stop()
+    }
+}
+
+test "a new side chat is made with its first message, and what was typed for it waits" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(two_bots())
+        app.inbox.push(.NewChat { bot: "one" })
+        app.turn(1, 1_798_509_600_000_000_000)
+        let name = app.thread.clone()
+        assert name != "" && app.is_fresh && app.orders.is_empty()
+        look_again(mut app, |mut _seen: botbox.bots.Seen| {})
+        assert app.thread == name
+        app.text.set_text("half a thought")
+        app.inbox.push(.Open { id: "two" })
+        app.turn(2, 1_798_509_700_000_000_000)
+        assert app.kept().drafts.len() == 1
+        app.inbox.push(.NewChat { bot: "one" })
+        app.turn(3, 1_798_509_800_000_000_000)
+        assert app.text.text() == "half a thought" && app.thread != name
+        app.inbox.push(.Send)
+        app.turn(4, 1_798_509_800_000_000_000)
+        let id = app.talk()
+        assert app.orders == [botbox.bots.Order.Say { id: id.clone(), text: "half a thought" }]
+        // It is there, and then it is gone.
+        look_again(mut app, |mut seen: botbox.bots.Seen| { seen.bots[0].threads.push(a_chat(id)) })
+        assert app.talk() == id && !app.is_fresh
+        look_again(mut app, |mut _seen: botbox.bots.Seen| {})
+        assert app.talk() == "one"
+    }
+}
+
+test "an empty side chat goes without a question, and any other one after one" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(two_bots())
+        for msg in [Msg.NewChat { bot: "one" }, .AskDelete] { app.inbox.push(msg.clone()) }
+        app.turn(1, 1_798_509_600_000_000_000)
+        assert app.talk() == "one" && !app.deleting && app.orders.is_empty()
+        for msg in [Msg.Open { id: "one.a" }, .AskDelete] { app.inbox.push(msg.clone()) }
+        app.turn(2, 0)
+        assert app.deleting && app.orders.is_empty()
+        app.inbox.push(.Delete)
+        app.turn(3, 0)
+        assert app.orders == [botbox.bots.Order.Delete { id: "one.a" }] && app.talk() == "one"
+    }
+}
+
+test "the list says where a bot is at work and whom it waits for" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(two_bots())
+        assert app.place_of(app.seen.bots[0]) == .Away
+        look_again(mut app, |mut seen: botbox.bots.Seen| { seen.bots[0].threads[1].last_at = 9 })
+        assert app.place_of(app.seen.bots[0]) == .News && app.is_new(app.seen.bots[0].threads[1])
+        look_again(mut app, |mut seen: botbox.bots.Seen| { seen.bots[0].now = botbox.bots.Now { phase: .Working, room: "threads/a" } })
+        let bot = app.seen.bots[0].clone()
+        assert app.words_about_bot(bot) == "At work in \"About one.a\"." && app.place_of(bot) == .Busy && !app.is_working()
+        look_again(mut app, |mut seen: botbox.bots.Seen| { seen.bots[0].helpers = ["Two Lee"] })
+        assert app.words_about_bot(app.seen.bots[0]) == "Waiting for Two Lee." && app.place_of(app.seen.bots[0]) == .Busy && app.can_stop()
+        look_again(mut app, |mut seen: botbox.bots.Seen| {
+            seen.bots[1].now = botbox.bots.Now { phase: .Working, room: "threads/5one" }
+            seen.bots[1].threads = [botbox.bots.Thread { from: "one", from_name: "One", last_at: 9, ..a_chat("two.5one") }]
+        })
+        assert app.words_about_bot(app.seen.bots[1]) == "Helping One."
+        // What one bot does for another is no news for the person.
+        assert !app.is_new(app.seen.bots[1].threads[0]) && app.side_chats_of(app.seen.bots[1]).0.is_empty()
+    }
+}
+
+test "the open bot shows its side chats, and the others only those that matter now" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        let seen = two_bots()
+        seen.bots[0].threads = [a_chat("one.t$at") for at in 0..8u64]
+        seen.bots[1].threads = [a_chat("two.a"), botbox.bots.Thread { last_at: 9, ..a_chat("two.b") }]
+        app.see(seen)
+        let (shown, more) = app.side_chats_of(app.seen.bots[0])
+        assert shown.len() == SIDE_CHATS_SHOWN && more == 8 - SIDE_CHATS_SHOWN
+        assert [thread.id.clone() for thread in app.side_chats_of(app.seen.bots[1]).0] == ["two.b"]
+        app.inbox.push(.AllSideChats)
+        app.turn(1, 0)
+        assert app.side_chats_of(app.seen.bots[0]).0.len() == 8
+    }
+}
+
+test "an @ in the chat with a bot finds the other bots" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(two_bots())
+        for event in [botbox.input.Event.Focus, .Typed { text: "Ask @" }] { app.inbox.push(.Text { heard: botbox.input.Heard { event: event.clone(), rect: ui.Rect.new(0.0, 0.0, 400.0, 20.0) } }) }
+        app.turn(1, 0)
+        assert app.mention() is .Some(mention) && mention.names == ["Two Lee"]
+        app.inbox.push(.Menu { event: .Choose { row: 0 } })
+        app.turn(2, 0)
+        assert app.text.text() == "Ask @Two Lee "
+        // A word that is no bot can still be sent.
+        app.text.set_text("Write to me@home and @nobody")
+        app.inbox.push(.Send)
+        app.turn(3, 0)
+        assert app.orders.len() == 1
+    }
+}
+
+test "the card of a task says how it stands and what came back" {
+    provide { botbox.input.Glyphs.Columns(8.0), botbox.input.Clipboard.Memory, botbox.prose.Letters.Columns(8.0) } {
+        let app = test_app()
+        app.see(two_bots())
+        let help = Help { talk: "two.5one", bot: "two", name: "Two Lee", why: "", is_over: false, index: 0 }
+        assert app.help_words(help) == (HELP_WAITS, false)
+        app.seen.bots[1].now = botbox.bots.Now { phase: .Working, room: "threads/5one" }
+        app.seen.bots[1].threads = [a_chat("two.5one")]
+        assert app.help_words(help) == (WORKING, false)
+        app.seen.bots[1].now.room = "."
+        assert app.help_words(help) == (HELP_LATER, false)
+        help.is_over = true
+        help.why = "done"
+        assert app.help_words(help) == (HELP_DONE, false)
+        help.why = "broken"
+        assert app.help_words(help) == (FAILED, true)
+        let part = botbox.bots.Part { at: 1, piece: .Asks { id: "5", bot: "two", name: "Two Lee", task: "Look.", why: "done", answer: .Some("It is good.") } }
+        look_again(mut app, |mut seen: botbox.bots.Seen| { seen.parts = [part.clone()] })
+        app.turn(1, 0)
+        let before = app.rows[0].height
+        assert app.rows[0].pages.len() == 1
+        app.inbox.push(.Unfold { key: "0" })
+        app.turn(2, 0)
+        assert app.rows[0].pages.len() == 2 && app.rows[0].height > before
+        // One that was stopped has no answer to show.
+        let stopped = botbox.bots.Part { at: 1, piece: .Asks { id: "5", bot: "two", name: "Two Lee", task: "Look.", why: "stopped", answer: .Some("") } }
+        look_again(mut app, |mut seen: botbox.bots.Seen| { seen.parts = [stopped.clone()] })
+        app.turn(3, 0)
+        assert app.rows[0].pages.len() == 1 && app.rows[0].height < before
+    }
+}

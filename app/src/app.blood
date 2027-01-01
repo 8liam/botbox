@@ -18,6 +18,10 @@ enum Msg {
     Open { id: str }
     New
     NewGroup
+    /// An empty side chat of this bot.
+    NewChat { bot: str }
+    /// All side chats of the open bot show in the list.
+    AllSideChats
     /// The open bot or group.
     Edit
     /// A tick beside a bot, in the form of a group.
@@ -144,6 +148,11 @@ struct App {
     wall_ns: i64 = 0
     seen: botbox.bots.Seen = botbox.bots.Seen { bots: [], reach: .Unknown }
     open: str = ""
+    /// The side chat of the open bot that is on the screen, or empty for its main chat.
+    thread: str = ""
+    /// Nothing was written to that side chat yet, or its files are not there yet.
+    is_fresh: bool = false
+    shows_all: bool = false
     page: Page = .Talk
     /// The name of a talk that was put away and is on the screen now, or nothing.
     old: str = ""
@@ -193,6 +202,8 @@ struct App {
     lane: botbox.widgets.Lane = botbox.widgets.Lane { follows: true }
     grabbed: f32 = 0.0
     rows: Vec<Laid> = []
+    /// Whom an `@` in those rows can name.
+    callable: Vec<Callable> = []
     selecting: Option<Selecting> = .None
     finding: Option<Finding> = .None
     unfolded: Vec<str> = []
@@ -332,7 +343,7 @@ priv fn shown_of(browsers: Vec<botbox.bots.Browser>) -> Option<botbox.bots.Brows
 /// What the tasks beside the window have to look after.
 fn App.wish(app: App) -> botbox.bots.Wish {
     let (viewed, browser) = if app.in_sight && app.live() is .Some((bot, found)) { (bot.id.clone(), found.name.clone()) } else { ("", "") }
-    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, plans_on: app.form_host(), away: !app.in_front || app.is_left_alone() }
+    botbox.bots.Wish { bot: app.open.clone(), viewed, old: app.old.clone(), thread: app.thread.clone(), earlier: app.earlier, control: app.control && browser != "", browser, plans: app.page == .New || app.page == .Edit, plans_on: app.form_host(), away: !app.in_front || app.is_left_alone() }
 }
 
 /// Two bots can have steps with the same name.
@@ -403,12 +414,12 @@ fn App.hear_inbox(mut app: App, now_ns: u64, wall_ns: i64) needs { botbox.input.
 
 fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyphs } {
     if seen.trouble != "" { app.say(seen.trouble) }
-    let ours = seen.talk_of == app.open && seen.old == app.old
+    let ours = app.is_of_talk(seen)
     let parts = std.mem.take(mut app.seen.parts)
     let more = app.seen.more.clone()
     let from = app.seen.from
     // The numbers of the parts are other ones now.
-    if ours && app.seen.talk_of == app.open && app.seen.old == app.old && seen.from != from {
+    if ours && app.is_read() && seen.from != from {
         app.grows_up = true
         app.unfolded = []
         app.selecting = .None
@@ -419,7 +430,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
     app.looks = looks_of(app.seen.bots)
     // The look began before another bot was opened.
     if !ours {
-        let known = app.seen.talk_of == app.open && app.seen.old == app.old
+        let known = app.is_read()
         app.seen.parts = if known { parts } else { [] }
         app.seen.from = if known { from } else { 0 }
         app.seen.more = if known { more } else { botbox.bots.More {} }
@@ -427,8 +438,10 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
     if app.open != "" && !app.exists(app.open) && !app.was_just_made() {
         app.put_draft_away()
         app.text.set_text("")
-        app.last_open = app.open.clone()
+        app.last_open = app.talk()
         app.open = ""
+        app.thread = ""
+        app.is_fresh = false
         // A question was about the one that is gone.
         app.deleting = false
         app.clearing = false
@@ -439,6 +452,7 @@ fn App.see(mut app: App, move seen: botbox.bots.Seen) needs { botbox.input.Glyph
     app.seen.fetched = .None
     app.settle_host()
     app.settle_pairing()
+    app.settle_side_chat()
     app.give_back()
     app.give_form_back()
     app.open_first()
@@ -462,7 +476,7 @@ fn App.is_asked(app: App) -> bool { app.deleting || app.clearing || app.ending !
 fn App.say(mut app: App, text: str) { app.toast = .Some((text.clone(), app.now_ns)) }
 
 fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
-    if id == app.open {
+    if id == app.talk() {
         app.page = .Talk
         app.read_talk("")
         return
@@ -471,7 +485,11 @@ fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
     app.choosing = false
     app.put_draft_away()
     app.text.set_text(app.draft_for(id))
-    app.open = id.clone()
+    let bot = botbox.bots.bot_of(id)
+    if bot != app.open { app.shows_all = false }
+    app.open = bot
+    app.thread = botbox.bots.thread_of(id)
+    app.is_fresh = false
     app.page = .Talk
     app.control = false
     app.old = ""
@@ -494,8 +512,10 @@ fn App.show(mut app: App, id: str) needs { botbox.input.Glyphs } {
 
 /// Puts another talk of the open bot on the screen: one that was put away, or without a name the one of
 /// today.
-priv fn App.read_talk(mut app: App, name: str) {
+priv fn App.read_talk(mut app: App, name: str) needs { botbox.input.Glyphs } {
     if name == app.old { return }
+    // Only the main chat has earlier ones.
+    if app.thread != "" { app.show(app.open.clone()) }
     app.old = name.clone()
     app.earlier = 0
     app.control = false
@@ -537,6 +557,8 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.picked = []
             app.focus = .Some(name_id())
         }
+        .NewChat(bot) => app.begin_side_chat(bot)
+        .AllSideChats => app.shows_all = true
         .Pick(id) => app.pick(id)
         .Menu(event) => app.hear_menu(event)
         .WriteOn => app.focus = .Some(box_id())
@@ -614,7 +636,7 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
         .SaveForm => app.save_form()
         .Text(heard) => app.hear_text(heard)
         .Send => app.send()
-        .Stop => app.orders.push(.Stop { id: app.open.clone() })
+        .Stop => app.orders.push(.Stop { id: app.talk() })
         .Wheel(down) => app.scroll(down)
         .Point(pointing) => app.point(pointing)
         .CopySelected => {
@@ -675,10 +697,11 @@ priv fn App.hear(mut app: App, msg: Msg) needs { botbox.input.Glyphs, botbox.inp
             app.orders.push(.DropTalk { id: app.open.clone(), name: app.old.clone() })
             app.read_talk("")
         }
-        .AskDelete => app.deleting = true
+        // Nothing is lost with an empty one.
+        .AskDelete => if app.is_fresh { app.drop_side_chat() } else { app.deleting = true }
         .Delete => {
             app.deleting = false
-            app.orders.push(.Delete { id: app.open.clone() })
+            if app.thread != "" { app.drop_side_chat() } else { app.orders.push(.Delete { id: app.open.clone() }) }
         }
         .CloseDialog => {
             app.deleting = false
@@ -709,7 +732,7 @@ fn App.send(mut app: App) needs { botbox.input.Glyphs } {
         app.say("${out_of_reach(app.mac_of(app.open))} Your message stays in its box.")
         return
     }
-    app.orders.push(.Say { id: app.open.clone(), text })
+    app.orders.push(.Say { id: app.talk(), text })
     app.text.set_text("")
     app.lane.follows = true
 }

@@ -4,6 +4,7 @@ Package {
     name: "botbox.prose"
     deps: [
         Dep { name: "md", source: .Blood }
+        Dep { name: "botbox.icons", allow_ffi: true }
         Dep { name: "botbox.input", allow_ffi: true }
         Dep { name: "botbox.theme", allow_ffi: true }
         Dep { name: "botbox.widgets", allow_ffi: true }

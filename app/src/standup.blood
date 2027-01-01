@@ -26,7 +26,10 @@ fn App.place_of(app: App, bot: botbox.bots.Bot) -> Place {
     if !app.can_reach(bot.id) { return .Away }
     let place = place_of_bot(bot, app.read_at(bot))
     let silent = bot.last_by == .Nobody && bot.unsent.is_empty() && bot.now.phase is .Resting | .Ready
-    if place == .Busy && silent && app.seen.groups.any({ group => group.last_by != .Nobody && group.members.contains(bot.id) }) { .Away } else { place }
+    let talked = bot.threads.any({ thread => thread.last_by != .Nobody }) || app.seen.groups.any({ group => group.last_by != .Nobody && group.members.contains(bot.id) })
+    if place is .Calls || place == .Busy && !(silent && talked) { return place }
+    if !bot.helpers.is_empty() || bot.threads.any({ thread => app.is_busy(bot, thread) }) { return .Busy }
+    if place == .News || bot.threads.any({ thread => app.is_new(thread) }) { .News } else { .Away }
 }
 
 /// What the list says of a bot under its name.
@@ -174,9 +177,10 @@ fn App.seen_until(app: App, id: str, read_at: i64) -> i64 {
 fn App.leave_bot(mut app: App) {
     if app.page != .Talk { return }
     let news: Option<i64> = if app.group() is .Some(group) { if app.has_news(group) { .Some(group.last_at) } else { .None } }
+        else if app.thread != "" { if app.side_chat() is .Some(side) && app.is_new(side) { .Some(side.last_at) } else { .None } }
         else if app.bot() is .Some(bot) && bot.last_by == .Bot && bot.last_at > app.read_at(bot) { .Some(bot.last_at) } else { .None }
     let .Some(at) = news else { return }
-    let id = app.open.clone()
+    let id = app.talk()
     app.read.retain({ one => one.0 != id })
     app.read.push((id.clone(), at))
     app.orders.push(.Read { id, at })

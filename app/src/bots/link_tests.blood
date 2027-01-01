@@ -92,11 +92,14 @@ priv fn a_full_look() -> Seen {
     let look = a_look()
     let step = Step { id: "7", site: "a.example", to: "b.example", act: "Buy", fields: [PageField { name: "n", value: "v" }], hidden: 1 }
     look.bots[0].now.browsers = [Browser { name: "b1", asked: .Some("a.example"), step: .Some(step), busy: true, mine: false, secret: .Some(a_card()) }]
+    look.bots[0].helpers = ["Two"]
+    look.bots[0].threads = [Thread { id: "one.t1", title: "T", from: "two", from_name: "Two", unsent: ["u"], last: "l", last_by: .Bot, last_at: 2, read_at: 1, helpers: ["Two"] }]
     look.groups[0].turns = [Turn { bot: "one", name: "One", id: "1", room: "g", upto: 1, handed: true }]
     let timed = Timed { text: "t", minute: 1, days: [true] }
     let file = GivenFile { name: "a.txt", place: "1-a.txt", bytes: 2 }
     let deed = Deed { id: "a", tool: "shell", about: "ls", answer: .None, wrong: false }
-    let pieces: Vec<Piece> = [.Bot { text: "b" }, .Deeds { deeds: [deed] }, .Offers { id: "o", offer: .Message { timed: timed.clone() } }, .File { file }, .Waits { text: "w" }, .Ended { why: "done", text: "" }, .Watch { name: "w", count: "1", why: "" }, .Fresh]
+    let pieces: Vec<Piece> = [.Bot { text: "b" }, .Deeds { deeds: [deed] }, .Offers { id: "o", offer: .Message { timed: timed.clone() } }, .File { file }, .Waits { text: "w" }, .Ended { why: "done", text: "" }, .Watch { name: "w", count: "1", why: "" }, .Fresh
+        .Asks { id: "5", bot: "two", name: "Two", task: "t", why: "done", answer: .Some("a") }, .Asked { name: "Two", text: "t" }]
     for piece in pieces { look.parts.push(Part { at: 1, by: "", name: "", piece: piece.clone() }) }
     look.more.watches = [Watch { name: "w", address: "https://a.example/", next: 1, failures: 0 }]
     look.more.times = [timed]
@@ -116,7 +119,7 @@ test "the words of the link stay as they are" {
         .Welcome { done: 1, failed: [Failure { number: 1, why: "w" }] }, .Failed { failure: Failure { number: 0, why: "w" } }, .Refuse { why: .Busy }, .Look { done: 1, keep: 0, seen: a_full_look() }
     ]
     let all = std.text.join([std.json.encode(word) for word in words], "\n")
-    assert WIRE_VERSION == 2 && std.enc.hex_str(std.crypto.sha256(all)) == "122bfb07f820a837b8c0f3be40f51eb06308bc5fcdff5b72c918653ba9061733"
+    assert WIRE_VERSION == 3 && std.enc.hex_str(std.crypto.sha256(all)) == "569e6142926db001e4442c6525f29c8e5518ac432a5965187f334cec71dc987c"
 }
 
 priv fn a_picture(shade: u8) -> Picture { Picture { bot: "one", browser: "b1", width: 4, height: 2, pixels: [if at == 5 { shade } else { 9 } for at in 0..32u64] } }

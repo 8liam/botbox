@@ -49,15 +49,14 @@ const LINE_PAD: f32 = 12.0
 const LINE_ROUND: f32 = 10.0
 const LINE_PAD_LEFT: f32 = 11.0
 const LINE_PAD_RIGHT: f32 = 10.0
-/// The character of a bot in the list, and two of a group.
-const LINE_FACE: f32 = 22.0
-const LINE_FACES: f32 = 17.0
-const LINE_FACES_STEP: f32 = 9.0
-/// Between the character and the words.
-const LINE_GAP: f32 = 11.0
 const LINE_WORDS_GAP: f32 = 2.0
 /// Between two bots.
 const LINE_SPACE: f32 = 4.0
+/// A side chat under its bot, how far from the edge its words begin, and how many show at first.
+const SIDE_LINE: f32 = 28.0
+const SIDE_LINE_ROUND: f32 = 8.0
+const SIDE_LINE_LEFT: f32 = 23.0
+const SIDE_CHATS_SHOWN: u64 = 5
 /// The least of a name that shows beside the time.
 const LINE_NAME_MIN: f32 = 40.0
 const DOT: f32 = 6.0
@@ -80,7 +79,7 @@ const WEEKDAYS: [str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 const INSET: f32 = 0.0
 const CHARACTER: f32 = 24.0
 /// The buttons beside the name of a bot, all of them.
-const BAR_BUTTONS: f32 = 220.0
+const BAR_BUTTONS: f32 = 264.0
 /// The least of a name that shows, and of the members beside the name of a group.
 const NAME_MIN: f32 = 80.0
 const PART_GAP: f32 = 16.0
@@ -103,7 +102,9 @@ const MEMBER_ROW: f32 = 36.0
 const MEMBER_NAME_SHARE: f32 = 0.6
 /// Lists that are higher than this scroll. The half row says that there is more.
 const CANDIDATES_MAX: f32 = 7.5 * MEMBER_ROW
-const MENTIONS_MAX: f32 = 240.0
+/// The names behind an `@` that show at once, and the line over them.
+const MENTIONS_SHOWN: u64 = 8
+const MENTIONS_HEAD: f32 = 28.0
 
 const CHAT_TOP: f32 = 24.0
 const CHAT_BOTTOM: f32 = 24.0
@@ -131,6 +132,9 @@ const ANSWER_BELOW: f32 = 8.0
 const ANSWER_MAX: f32 = 220.0
 const SIGN_IN_ROOM: f32 = 10.0
 const FORGOT_ROW: f32 = 20.0
+/// Of a task for another bot, this many letters show.
+const TASK_LETTERS: u64 = 600
+const HELP_FACE: f32 = 20.0
 const STEP_PAD: f32 = 16.0
 const STEP_GAP: f32 = 12.0
 const STEP_FOOTER: f32 = 36.0
@@ -244,8 +248,8 @@ const NEXT_CHAT: str = "Next in the list"
 const PREVIOUS_CHAT: str = "Previous in the list"
 const EDIT_CHAT: str = "Edit bot or group"
 const STOP_CHAT: str = "Stop"
-const KEY_WORDS: [(str, str); 15] = [
-    ("\u{2318}N", "New bot"), ("\u{21e7}\u{2318}N", "New group"), ("\u{2318}1 to \u{2318}9", "Open a bot or group of the list"), ("\u{21e7}\u{2318}]", "Next in the list")
+const KEY_WORDS: [(str, str); 16] = [
+    ("\u{2318}T", "New chat with the open bot"), ("\u{2318}N", "New bot"), ("\u{21e7}\u{2318}N", "New group"), ("\u{2318}1 to \u{2318}9", "Open a bot or group of the list"), ("\u{21e7}\u{2318}]", "Next in the list")
     ("\u{21e7}\u{2318}[", "Previous in the list"), ("Return", "Send"), ("\u{21e7}Return", "New line"), ("\u{2191}", "Your last message, in an empty box"), ("\u{2318}.", "Stop")
     ("\u{2318}C", "Copy the marked text"), ("\u{2318}F", "Find in the chat"), ("\u{2318}O", "Give the bot a file with text")
     ("\u{2318}E", "Edit the open bot or group"), ("\u{2318},", "Settings"), ("Esc", "Close")
@@ -258,6 +262,23 @@ const FIND_ROOM: f32 = 24.0
 /// What a screen reader says before a message of the person.
 const YOU: str = "You"
 const NEW_BOT: str = "New bot"
+/// A side chat of a bot, for one thing.
+const NEW_CHAT: str = "New chat"
+const MAIN_CHAT: str = "Main chat"
+const DELETE_CHAT: str = "Delete this chat"
+const DELETE_CHAT_HELP: str = "This removes it from Botbox for good. The bot, its files and its other chats stay. Claude Code or Codex keeps its own record of it until you delete the bot."
+const SIDE_EMPTY_DETAIL: str = "For one thing beside the main chat. The bot keeps its computer, files and notes, and does not see what was said in its other chats."
+/// Behind the name of a bot, in the empty box.
+const OR_ANOTHER: str = "or @ another bot"
+/// On the card of a task that another bot has.
+const SHOW_ANSWER: str = "Show the answer"
+const HIDE_ANSWER: str = "Hide the answer"
+const HELP_DONE: str = "Done"
+const HELP_STOPPED: str = "Stopped"
+const HELP_GONE: str = "Deleted"
+const HELP_WAITS: str = "Next"
+const HELP_LATER: str = "Finishes something else first"
+const HELP_ASKS: str = "Needs you"
 const BOTS: str = "Bots"
 /// In the list, of one that comes back by itself.
 const ASLEEP: str = "Asleep until then"

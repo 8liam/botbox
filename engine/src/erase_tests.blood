@@ -12,3 +12,13 @@ test "the records of a bot are its own" {
         assert place.contains(hex(digest_of("/bots/one"))[0..WORK_NAME_LETTERS])
     }
 }
+
+test "the side chats go with the other talks" {
+    provide { std.sys.MemFs, std.sys.SystemProcess } {
+        std.sys.Fs.make_dir_all("/bots/one/$THREADS_FOLDER/t1")?
+        std.sys.Fs.write_atomic("/bots/one/$THREADS_FOLDER/t1/$TALK_FILE", "{}\n")?
+        std.sys.Fs.write_atomic("/bots/one/$JOB_FILE", "a\n")?
+        erase_talks(made_up("/bots/one"))?
+        assert !std.sys.Fs.exists("/bots/one/$THREADS_FOLDER")? && std.sys.Fs.exists("/bots/one/$JOB_FILE")?
+    }
+}

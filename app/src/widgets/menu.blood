@@ -15,6 +15,7 @@ pub struct MenuItem {
     pub label: str
     pub icon: Option<botbox.icons.Icon> = .None
     pub mark: Option<botbox.icons.Mark> = .None
+    pub face: Option<Face> = .None
     /// At the right, such as a key.
     pub hint: str = ""
     /// Under the label.
@@ -24,6 +25,13 @@ pub struct MenuItem {
     pub disabled: bool = false
     /// Opens more rows, so an arrow stands at its end.
     pub leads: bool = false
+}
+
+/// The character of a bot in front of its name, which stands in its colour.
+@derive(Copy, Eq)
+pub struct Face {
+    pub look: u64
+    pub awake: bool
 }
 
 @derive(Copy, Eq, Show)
@@ -101,8 +109,9 @@ pub fn menu_panel(
 }
 
 /// The rows of a menu, for a surface that has more on it. They scroll when they are higher than
-/// `max_h`.
-pub fn menu_rows(mut v: ui.View<MenuEvent>, kit: Kit, key: str, rows: Vec<MenuRow>, marked: Option<u64>, width: f32, max_h: f32) {
+/// `max_h`. `at_press` takes a row as soon as the button is down, for a menu that goes when the press
+/// takes the keyboard from a text.
+pub fn menu_rows(mut v: ui.View<MenuEvent>, kit: Kit, key: str, rows: Vec<MenuRow>, marked: Option<u64>, width: f32, max_h: f32, at_press: bool = false) {
     v.scroll(key, ui.Box { h: .Fixed(std.num.min(rows_height(rows), max_h)) }) { mut v =>
         for at in 0..rows.len() {
             match rows[at] {
@@ -110,8 +119,13 @@ pub fn menu_rows(mut v: ui.View<MenuEvent>, kit: Kit, key: str, rows: Vec<MenuRo
                     menu_item(mut v, kit, at, item, marked == .Some(at), width)
                     if !item.disabled {
                         v.on_click(.Choose(at))
-                        if marked != .Some(at) {
-                            v.on_input({ move event => if event.kind is .Move { .Send(.Mark(at)) } else { .Pass } })
+                        let is_marked = marked == .Some(at)
+                        if at_press || !is_marked {
+                            v.on_input({ move event => match event.kind {
+                                .Move if !is_marked => .Send(.Mark(at))
+                                .Down { button: .Left, .. } if at_press => .Send(.Choose(at))
+                                _ => .Pass
+                            } })
                         }
                     }
                 }
@@ -133,13 +147,15 @@ priv fn rows_height(rows: Vec<MenuRow>) -> f32 {
     let height: f32 = 0.0
     for row in rows {
         height += match row {
-            .Item(item) => if item.detail.is_empty() { MENU_ROW } else { MENU_DETAIL_ROW }
+            .Item(item) => item_height(item)
             .Heading(_) => MENU_ROW
             .Line => MENU_LINE
         }
     }
     height
 }
+
+priv fn item_height(item: MenuItem) -> f32 { if item.face.is_some() { MENU_FACE_ROW } else if item.detail.is_empty() { MENU_ROW } else { MENU_DETAIL_ROW } }
 
 /// A floating surface: menus, pickers and dialogs.
 pub fn panel_style(kit: Kit, radius: f32, pad: f32) -> ui.Style {
@@ -153,28 +169,28 @@ pub fn panel_style(kit: Kit, radius: f32, pad: f32) -> ui.Style {
 
 priv fn menu_item<Msg>(mut v: ui.View<Msg>, kit: Kit, at: u64, item: MenuItem, marked: bool, width: f32) {
     let colors = kit.colors()
-    let ink = if item.danger { colors.danger } else { colors.ink }
+    let ink = if item.face is .Some(face) { botbox.icons.hue(face.look, kit.theme.is_dark()) } else if item.danger { colors.danger } else { colors.ink }
     let fill = if !marked { ui.Color.clear() } else if item.danger { colors.danger_wash } else { colors.raised_hover }
     let style = v.style(ui.Style {
         radius: botbox.theme.RADIUS_SMALL, pad: ui.Insets.xy(MENU_ROW_PAD, 0.0)
         bg: .Some(fill), hover_bg: .Some(fill), pressed_bg: .Some(colors.raised_pressed)
         opacity: if item.disabled { DISABLED_OPACITY } else { 1.0 }
     })
-    let height = if item.detail.is_empty() { MENU_ROW } else { MENU_DETAIL_ROW }
     let hint_w = if item.hint.is_empty() { 0.0 } else {
         v.measure_text(item.hint, kit.theme.font(.Small)) + MENU_GAP
     }
     let has_icon = item.icon.is_some() || item.mark.is_some()
     let ends = item.chosen || item.leads
-    let taken = 2.0 * MENU_ROW_PAD + hint_w + if has_icon { botbox.theme.ICON + MENU_GAP } else { 0.0 }
+    let taken = 2.0 * MENU_ROW_PAD + hint_w + if has_icon { botbox.theme.ICON + MENU_GAP } else { 0.0 } + if item.face.is_some() { MENU_FACE + MENU_GAP } else { 0.0 }
         + if ends { botbox.theme.ICON + MENU_GAP } else { 0.0 }
-    v.row_ix(at, ui.Box { style, h: .Fixed(height), gap: MENU_GAP, align: .Center }) { mut v =>
+    v.row_ix(at, ui.Box { style, h: .Fixed(item_height(item)), gap: MENU_GAP, align: .Center }) { mut v =>
         if item.icon is .Some(icon) {
             botbox.icons.icon(mut v, "icon", icon, botbox.theme.ICON, if item.danger { ink } else { colors.icon })
         }
         if item.mark is .Some(mark) { botbox.icons.mark(mut v, "mark", kit.marks, mark, botbox.theme.ICON) }
+        if item.face is .Some(face) { botbox.icons.character(mut v, "face", kit.cast, face.look, face.awake, MENU_FACE) }
         v.col("words", ui.Box { w: .Fill }) { mut v =>
-            line(mut v, kit, "label", item.label, Line { color: ink, max_w: width - taken })
+            line(mut v, kit, "label", item.label, Line { weight: if item.face.is_some() { .Semibold } else { .Regular }, color: ink, max_w: width - taken })
             if !item.detail.is_empty() {
                 line(mut v, kit, "detail", item.detail, Line { text: .Small, color: colors.dim, max_w: width - taken })
             }

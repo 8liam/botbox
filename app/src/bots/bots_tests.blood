@@ -431,3 +431,91 @@ test "a card in the talk says what it asked for" {
     assert about_deed("browser_ask_secret", "{\"what\":\"login\"}") == "a user name and a password"
     assert about_deed("browser_ask_secret", "{}") == "a password or a code"
 }
+
+test "a side chat has the name of its bot in front" {
+    assert bot_of("one.t1") == "one" && thread_of("one.t1") == "t1" && talk_id("one", "t1") == "one.t1"
+    assert bot_of("one") == "one" && thread_of("one") == "" && talk_id("one", "") == "one"
+    assert room_of("t1") == "threads/t1" && room_of("") == ""
+    assert is_talk_id("one.t1") && is_talk_id("one")
+    for wrong in ["one.", "one..t1", "one.t1.t2", "../one", "one.T", "one.t/1", ".t1", ""] { assert !is_talk_id(wrong) }
+    assert (Order.Say { id: "one.t1", text: "a" }).is_fit() && (Order.Delete { id: "one.t1" }).is_fit() && !(Order.Clear { id: "one.t1" }).is_fit()
+    assert name_there("book:one.t1") == "one.t1" && bot_of("book:one.t1") == "book:one"
+}
+
+test "a side chat is called what it began with" {
+    assert title_of("\n Find a lamp \nunder $$50") == "Find a lamp"
+    let long = title_of("ä".repeat(100))
+    assert long == "${"ä".repeat(60)}..."
+}
+
+priv const HELP_TALK: str = """
+    {"at":"2026-12-29T08:00:00Z","kind":"person","id":"m1","text":"Ask @Two and @Three, my code is 77"}
+    {"at":"2026-12-29T08:00:01Z","kind":"ask","id":"11","for":"m1","words":"Ask @Two and @Three, my code is [hidden]","bot":"two","name":"Two","text":"Look at A."}
+    {"at":"2026-12-29T08:00:02Z","kind":"ask","id":"12","for":"m1","words":"Ask @Two and @Three, my code is [hidden]","bot":"three","name":"Three","text":"Look at B."}
+    {"at":"2026-12-29T08:00:04Z","kind":"end","why":"done","text":"","id":"m1"}
+    {"at":"2026-12-29T08:00:05Z","kind":"helper","id":"11","bot":"two","name":"Two","why":"done","text":"A is good."}
+    """
+
+test "a talk says which help it waits for" {
+    let helping = helping_in(HELP_TALK)
+    assert helping.roots == ["m1", "m1"] && helping.open[0].message.ends_with("77") && helping.open[0].words.ends_with("[hidden]")
+    assert [ask.id.clone() for ask in helping.open] == ["12"] && helping.open[0].bot == "three" && helping.open[0].task == "Look at B."
+    // Its name would become a path.
+    assert helping_in("{\"kind\":\"ask\",\"id\":\"../x\",\"bot\":\"two\",\"name\":\"Two\",\"text\":\"t\"}").open.is_empty()
+    let parts = parts_of(HELP_TALK)
+    assert parts[1].piece == .Asks { id: "11", bot: "two", name: "Two", task: "Look at A.", why: "done", answer: .Some("A is good.") }
+    assert parts[2].piece == .Asks { id: "12", bot: "three", name: "Three", task: "Look at B.", why: "", answer: .None }
+    assert helpers_of(parts) == ["Three"]
+}
+
+test "a task belongs to the message that it was given for" {
+    // The person wrote another message while the bot was still at the first one.
+    let talk = """
+        {"kind":"person","id":"m1","text":"Ask @Two"}
+        {"kind":"person","id":"m2","text":"What is my balance?"}
+        {"kind":"ask","id":"11","for":"m1","words":"Ask @Two","bot":"two","name":"Two","text":"Look at A."}
+        {"kind":"helper","id":"11","in":"helped-11","bot":"two","name":"Two","why":"done","text":"A is good."}
+        {"kind":"ask","id":"12","for":"helped-11","words":"","bot":"two","name":"Two","text":"Look at B."}
+        """
+    let helping = helping_in(talk)
+    let ask = helping.open[0]
+    assert helping.open.len() == 1 && ask.id == "12" && ask.root == "m1" && ask.message == "Ask @Two" && ask.words == "Ask @Two"
+    assert helping.roots == ["m1", "m1"]
+}
+
+test "a task ends with its own end, or with the machine of the helper" {
+    let begun = "{\"kind\":\"asked\",\"id\":\"11\",\"name\":\"One\",\"text\":\"Look.\"}\n{\"kind\":\"bot\",\"text\":\"A is good.\"}\n"
+    assert end_of_ask(begun, "11") is .None
+    assert end_of_ask("$begun{\"kind\":\"end\",\"id\":\"99\",\"why\":\"done\",\"text\":\"\"}", "11") is .None
+    let done = end_of_ask("$begun{\"kind\":\"end\",\"id\":\"11\",\"why\":\"done\",\"text\":\"\"}", "11")
+    assert done is .Some(end) && answer_text_of(end) == "A is good."
+    assert end_of_ask("$begun{\"kind\":\"end\",\"why\":\"broken\",\"text\":\"${LOST_ANSWER}\"}", "11") is .Some(lost) && answer_text_of(lost).contains(BEFORE_THAT)
+    assert answer_text_of(TurnEnd { why: "done" }) == SAID_NOTHING
+    assert talk_for("two", "11", "one.t1") == "two.11one" && talk_for("book:two", "11", "book:one") == "book:two.11one"
+}
+
+test "a message about help counts as answered with the end that says so" {
+    let asked = "{\"kind\":\"asked\",\"id\":\"11\",\"name\":\"One\",\"text\":\"Look.\"}\n"
+    assert is_unanswered(asked) && !is_unanswered("$asked{\"kind\":\"end\",\"id\":\"11\",\"why\":\"done\"}")
+    let helped = "{\"kind\":\"helper\",\"id\":\"11\",\"in\":\"h1\",\"why\":\"done\",\"text\":\"a\"}\n{\"kind\":\"helper\",\"id\":\"12\",\"in\":\"h1\",\"why\":\"done\",\"text\":\"b\"}\n"
+    assert is_unanswered(helped) && !is_unanswered("$helped{\"kind\":\"end\",\"why\":\"done\",\"of\":\"helper\"}")
+    // More answers came while the bot was at the first ones.
+    let more = "$helped{\"kind\":\"helper\",\"id\":\"13\",\"in\":\"h2\",\"why\":\"done\",\"text\":\"c\"}\n{\"kind\":\"end\",\"why\":\"done\",\"of\":\"helper\"}\n"
+    assert is_unanswered(more) && !is_unanswered("$more{\"kind\":\"end\",\"why\":\"done\",\"of\":\"helper\"}")
+    assert !is_unanswered("{\"kind\":\"helper\",\"id\":\"11\",\"why\":\"stopped\",\"text\":\"\",\"told\":\"no\"}")
+}
+
+test "a message brings in no more bots than the engine takes" {
+    provide { std.sys.MemFs } {
+        let home = Home { folder: "/a", engine: "/engine", own: "/own" }
+        let text = ""
+        for at in 0..MOST_MEMBERS + 2 {
+            let id = "bot${100 + at}"
+            std.sys.Fs.make_dir_all(home.bot(id))?
+            std.sys.Fs.write_atomic("${home.bot(id)}/$NAME_FILE", "$id\n")?
+            text.push("@$id ")
+        }
+        let helpers = helpers_in(home, "bot100.t1", text)
+        assert helpers.len() == MOST_MEMBERS && !helpers.any({ one => one.bot == "bot100" })
+    }
+}

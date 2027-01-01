@@ -9,6 +9,9 @@ priv struct Talk {
     busy: bool
     /// The room of the message that is worked on.
     room: str = ""
+    /// The work of now, and how many tasks it has handed to other bots.
+    work: Work = Work { message: "" }
+    handed: u64 = 0
     /// The names of the last messages.
     known: Vec<str> = []
     /// Marks of the agent programs whose signature was good.
@@ -58,22 +61,35 @@ priv struct Work {
     /// The line of the talk that says which routine it is.
     heading: Vec<(str, str)> = []
     room: Room = Room {}
+    /// Its name when it came by `say-in`. The end of the run has it too.
+    id: str = ""
+    source: Source = .Person
+    /// What the person wrote, without what the app adds. Empty when it is not from them.
+    words: str = ""
+    /// The bots that it may hand a task to.
+    helpers: Vec<Helper> = []
 }
 
 /// The folder of the talk that this work belongs to.
 priv fn folder_of(bot: Bot, work: Work) -> str { talk_folder_of(bot, work.room.id) }
 
 /// One line for the file of the talk. Everything in it is data for whoever shows it.
-pub fn record(folder: str, kind: str, fields: Vec<(str, str)>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
-    let line = "{\"at\":\"${std.time.format_rfc3339(std.sys.Clock.wall())}\",\"kind\":\"$kind\""
-    for (name, text) in fields { line.push(",${quote(name)}:${quote(text)}") }
-    line.push("}\n")
+pub fn record(folder: str, kind: str, fields: Vec<(str, str)>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } { record_all(folder, kind, [fields.clone()])? }
+
+/// Several lines of one kind. They go into the file at once, so a crash does not leave half of them.
+priv fn record_all(folder: str, kind: str, all: Vec<Vec<(str, str)>>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let lines = ""
+    for fields in all {
+        lines.push("{\"at\":\"${std.time.format_rfc3339(std.sys.Clock.wall())}\",\"kind\":\"$kind\"")
+        for (name, text) in fields { lines.push(",${quote(name)}:${quote(text)}") }
+        lines.push("}\n")
+    }
     let place = "$folder/$TALK_FILE"
     // A line that was cut short by a crash must not take this one with it.
     let start = if is_cut_short(place)? { "\n" } else { "" }
     let file = std.sys.Fs.open(place, .Append)?
     defer std.sys.Fs.close_quiet(move file)
-    std.sys.Fs.write_all(file, "$start$line")?
+    std.sys.Fs.write_all(file, "$start$lines")?
 }
 
 /// Whether the last line of a file has no end.
@@ -618,6 +634,8 @@ priv fn next_work(talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) ->
         let first: Option<Work> = try now.waiting.remove(0)
         now.busy = first is .Some(_)
         now.room = if first is .Some(work) { work.room.id.clone() } else { "" }
+        now.work = if first is .Some(work) { work.clone() } else { Work { message: "" } }
+        now.handed = 0
         now.stop = false
         first
     }
@@ -631,19 +649,24 @@ priv fn next_work(talk: std.sync.Mutex<Talk>, errand: std.sync.Mutex<Errand>) ->
 
 /// In the end of a routine, so that nobody takes it for the end of an answer to the person.
 priv const OF_ROUTINE: (str, str) = ("of", "routine")
+/// In the end of a run that began with the answers of other bots.
+priv const OF_HELPER: (str, str) = ("of", "helper")
 
 /// The turn of a room is over when its name stands in such a line.
 priv fn record_end(bot: Bot, work: Work, end: Ending, waiting: u64) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let fields: Vec<(str, str)> = [("why", end.why.clone()), ("text", end.text.clone()), ("worth", dollars(end.worth))]
-    if work.room.id != "" { fields.push(("id", work.room.turn.clone())) }
+    let id = if work.room.turn != "" { work.room.turn.clone() } else { work.id.clone() }
+    if id != "" { fields.push(("id", id)) }
+    if work.source == .Helped { fields.push(OF_HELPER.clone()) }
     if work.routine != "" { fields.push(OF_ROUTINE.clone()) }
     // The messages behind this one get their answers, so they are not stopped with it.
-    if end.why == "stopped" && work.room.id == "" { fields.push(("waiting", "$waiting")) }
+    if end.why == "stopped" && is_own_talk(work.room.id) { fields.push(("waiting", "$waiting")) }
     record(folder_of(bot, work), "end", fields)?
 }
 
-/// Whether the person wrote something in it. In a group the words of other bots can come alone.
-priv fn is_from_person(work: Work) -> bool { work.routine == "" && (work.room.id == "" || work.message.lines().any({ line => line.starts_with(PERSON_LINE) })) }
+/// Whether the person wrote something in it. In a group the words of other bots can come alone. A task or
+/// an answer of another bot is no message of the person, so it does not undo a no of theirs.
+priv fn is_from_person(work: Work) -> bool { work.routine == "" && work.source == .Person && (is_own_talk(work.room.id) || work.message.lines().any({ line => line.starts_with(PERSON_LINE) })) }
 
 /// Writes down what routines have to say, with the line that says which one it is.
 priv fn write_news(bot: Bot, errand: std.sync.Mutex<Errand>) needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
@@ -678,7 +701,7 @@ priv fn serve_talk(desk: Desk, codex: Codex, bot: Bot, talk: std.sync.Mutex<Talk
             .Ok(known) => known.clone()
             .Err(problem) => ending("broken", problem.text, 0)
         }
-        let kept: Result<(), std.sys.IoError> = try record_end(bot, work, end, direct_waiting(talk))
+        let kept: Result<(), std.sys.IoError> = try record_end(bot, work, end, waiting_in(talk, work.room.id))
         if kept is .Err(_) { std.sys.Stdio.eprintln("botbox: the talk cannot be written down") }
         copy_notes(bot, vault)
         if work.routine != "" {
@@ -731,22 +754,22 @@ priv fn take_message(bot: Bot, id: str, work: Work, talk: std.sync.Mutex<Talk>) 
     "taken"
 }
 
-/// How many messages of the direct talk are in line.
-priv fn direct_waiting(talk: std.sync.Mutex<Talk>) -> u64 { std.sync.Mutex.with(talk) { mut now => now.waiting.filter({ work => work.room.id == "" }).len() } }
+/// How many messages of one talk are in line.
+priv fn waiting_in(talk: std.sync.Mutex<Talk>, room: str) -> u64 { std.sync.Mutex.with(talk) { mut now => now.waiting.filter({ work => work.room.id == room }).len() } }
 
-/// Ends the oldest message of the direct talk that has no answer yet, also when nobody has begun with it.
+/// Ends the oldest message of the direct talk or a side chat that has no answer yet, also when nobody has begun with it.
 /// The next one stays: who writes a second message and then presses stop wants that one done.
-priv fn stop_own(bot: Bot, talk: std.sync.Mutex<Talk>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+priv fn stop_own(bot: Bot, room: str, talk: std.sync.Mutex<Talk>) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
     let dropped: Option<Work> = std.sync.Mutex.with(talk) { mut now =>
-        let first = now.waiting.find_index({ work => work.room.id == "" })
-        if now.busy && now.room == "" || first is .None {
+        let first = now.waiting.find_index({ work => work.room.id == room })
+        if now.busy && now.room == room || first is .None {
             // Without a room, for a routine too: that is not busy with a message.
-            if now.room == "" { now.stop = true }
+            if now.room == room { now.stop = true }
             return .None
         }
         if first is .Some(at) { try now.waiting.remove(at) } else { .None }
     }
-    if dropped is .Some(work) { record_end(bot, work, ending("stopped", "", 0), direct_waiting(talk))? }
+    if dropped is .Some(work) { record_end(bot, work, ending("stopped", "", 0), waiting_in(talk, room))? }
 }
 
 /// Ends the run and drops what waits: all of it, or only what belongs to one room. The direct talk is
@@ -759,9 +782,9 @@ priv fn stop_talk(bot: Bot, only: Option<str>, talk: std.sync.Mutex<Talk>) needs
         if is_meant(now.room, only) { now.stop = true }
         gone
     }
-    for work in dropped { if work.room.id != "" { record_end(bot, work, ending("stopped", "", 0), 0)? } }
-    // One end is enough for all messages of the direct talk.
-    if dropped.find({ work => work.room.id == "" }) is .Some(work) { record_end(bot, work, ending("stopped", "", 0), 0)? }
+    for work in dropped { if work.room.id != "" || work.id != "" { record_end(bot, work, ending("stopped", "", 0), 0)? } }
+    // One end is enough for all messages of the direct talk that have no name.
+    if dropped.find({ work => work.room.id == "" && work.id == "" }) is .Some(work) { record_end(bot, work, ending("stopped", "", 0), 0)? }
 }
 
 priv fn is_meant(room: str, only: Option<str>) -> bool { if only is .Some(one) { room == one } else { true } }
@@ -777,6 +800,7 @@ priv fn obey_person(order: std.json.Value, bot: Bot, talk: std.sync.Mutex<Talk>,
             } else { Work { message: text_at(order, "text") } }
             take_message(bot, text_at(order, "id"), work, talk)?
         }
+        "say-in" => take_in(bot, order, talk)?
         "stop" => {
             let room = text_at(order, "room")
             stop_talk(bot, if room == "" { .None } else { .Some(room) }, talk)?
@@ -784,7 +808,8 @@ priv fn obey_person(order: std.json.Value, bot: Bot, talk: std.sync.Mutex<Talk>,
         }
         // The rooms go on.
         "stop-own" => {
-            stop_own(bot, talk)?
+            let .Some(room) = thread_in(order) else { return "unknown" }
+            stop_own(bot, room, talk)?
             "stopping"
         }
         "clear" => {
@@ -873,7 +898,7 @@ pub fn serve_agent_on_mac(bot: Bot, person: str, stand_in: Option<u16>, errand: 
     let served: Result<(), std.sys.IoError> = scope {
         let way = fork { let _: Result<(), std.sys.IoError> = try serve_proxy(gate_listener, gate, vault) }
         let codex_way = fork { let _: Result<(), std.sys.IoError> = try serve_proxy(codex_listener, codex_gate, vault) }
-        let tools = fork { let _: Result<(), std.sys.IoError> = try serve_tools(tools_listener, bot, errand, vault) }
+        let tools = fork { let _: Result<(), std.sys.IoError> = try serve_tools(tools_listener, bot, talk, errand, vault) }
         let talker = fork { serve_talk(desk, codex, bot, talk, errand, vault) }
         let result: Result<(), std.sys.IoError> = try hear_people(order_listener, bot, talk, errand)
         std.tasks.Task.cancel(move talker)

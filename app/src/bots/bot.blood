@@ -76,7 +76,8 @@ pub struct Now {
     /// Why it failed, or why there is no machine for it now, as a sentence for the person.
     pub note: str = ""
     pub browsers: Vec<Browser> = []
-    /// The room of a group that it works in, or a dot for its own talk. Empty when nobody knows.
+    /// The room of a group or the side chat that it works in, or a dot for its main talk. Empty when nobody
+    /// knows.
     pub room: str = ""
     /// Since when it waits for a machine, in nanoseconds since 1970. 0 when it does not wait.
     pub since: i64 = 0
@@ -111,6 +112,10 @@ pub struct Bot {
     pub read_at: i64 = 0
     /// When its next price watch looks, in seconds since 1970. None without a watch.
     pub next: Option<i64> = .None
+    /// Its side chats, the last one first.
+    pub threads: Vec<Thread> = []
+    /// Bots that help it in its main talk now.
+    pub helpers: Vec<str> = []
 }
 
 /// The browsers of the bot that belong to its turn in a group: none while it is still at something else,

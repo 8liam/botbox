@@ -11,16 +11,21 @@ priv fn full_list() -> botbox.bots.Seen {
 }
 
 /// What a key does in the window as it is. All of it is drawn: what lies on top takes the keys.
-priv fn press(mut app: App, key: ui.KeyIn, mods: ui.Mods) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
+fn press(mut app: App, key: ui.KeyIn, mods: ui.Mods) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } { do_in_window(mut app, [.Key { key, mods }]) }
+
+fn do_in_window(mut app: App, inputs: Vec<ui.Input>) needs { botbox.input.Glyphs, botbox.input.Clipboard, botbox.prose.Letters } {
     let scene = ui.Scene.open_in<Msg>(WINDOW_ID, NODES, WIDTH, HEIGHT)
     defer scene.close()
     let screen = ui.FakeShell {}
-    let _ = scene.step_with(app, mut screen, ui.OutlineText {}, draw)
-    scene.input_with(mut app, .Key { key, mods }, draw, { mut app, move msg, move cmds =>
-        app.inbox.push(msg)
-        cmds
-    })
-    app.turn(app.now_ns + 1, 0)
+    for input in inputs {
+        let _ = scene.step_with(app, mut screen, ui.OutlineText {}, draw)
+        scene.input_with(mut app, input, draw, { mut app, move msg, move cmds =>
+            app.inbox.push(msg)
+            cmds
+        })
+        app.turn(app.now_ns + 1, 0)
+        scene.invalidate()
+    }
 }
 
 test "the keys go by the order of the list" {
@@ -126,8 +131,8 @@ test "the right button on the list opens the bot and asks before anything is gon
         app.see(full_list())
         app.inbox.push(.MenuOf { id: "busy" })
         app.turn(app.now_ns + 1, 0)
-        assert [choice.title.clone() for choice in app.choices] == [EDIT, CLEAR, "", DELETE] && app.open != "busy"
-        for msg in app.choices[3].does { app.inbox.push(msg.clone()) }
+        assert [choice.title.clone() for choice in app.choices] == [NEW_CHAT, EDIT, CLEAR, "", DELETE] && app.open != "busy"
+        for msg in app.choices[4].does { app.inbox.push(msg.clone()) }
         app.turn(app.now_ns + 1, 0)
         assert app.open == "busy" && app.deleting && app.orders.is_empty()
         assert app.choices_for("nobody").is_empty()

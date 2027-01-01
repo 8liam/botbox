@@ -85,17 +85,20 @@ priv struct Quote {
     top: f32
 }
 
-pub fn page_of(markdown: str, theme: botbox.theme.Theme, width: f32, ink: Ink = .Plain) -> Page needs { Letters } {
+pub fn page_of(markdown: str, theme: botbox.theme.Theme, width: f32, ink: Ink = .Plain) -> Page needs { Letters } { tagged_page(markdown, theme, width, ink, { _ => [] }) }
+
+priv fn tagged_page(markdown: str, theme: botbox.theme.Theme, width: f32, ink: Ink, tags: |str| -> Vec<Tag>) -> Page needs { Letters } {
     let page = Page {}
     let pen = Pen { theme, ink, right: width }
-    for block in with_names(blocks_of(markdown)) { page.add(mut pen, block) }
+    for block in with_names(blocks_of(markdown)) { page.add(mut pen, with_tags(block, tags)) }
     page.height = pen.y
     page.spoken = page.all_text()
     page
 }
 
 /// What a person or a bot wrote in a chat. A new line stays a new line there, which markdown alone would not do.
-pub fn typed_page(text: str, theme: botbox.theme.Theme, width: f32) -> Page needs { Letters } { page_of(with_breaks(text), theme, width) }
+/// `tags` finds the bots that a text names, which stand in their colours.
+pub fn typed_page(text: str, theme: botbox.theme.Theme, width: f32, tags: |str| -> Vec<Tag>) -> Page needs { Letters } { tagged_page(with_breaks(text), theme, width, .Plain, tags) }
 
 /// Two spaces at the end of a line are a break in markdown. In a block of code they would be part of it.
 fn with_breaks(text: str) -> str {
@@ -168,9 +171,9 @@ priv fn Page.add(mut page: Page, mut pen: Pen, block: Block) needs { Letters } {
             pen.under_heading = true
         }
         // A line that is bold from end to end is what a bot writes for a heading.
-        .Paragraph { words, tight: false } if words.len() == 1 && words[0].strong && !words[0].code && words[0].link.is_none() && pen.marker.is_none() => {
+        .Paragraph { words, tight: false } if is_bold_line(words) && pen.marker.is_none() => {
             page.begin(mut pen, HEADING_BEFORE)
-            page.add_text(mut pen, [Words { strong: false, ..words[0].clone() }], .Heading3, .Semibold)
+            page.add_text(mut pen, [Words { strong: false, ..word.clone() } for word in words], .Heading3, .Semibold)
             pen.after = HEADING_AFTER
             pen.under_heading = true
         }
@@ -312,7 +315,7 @@ priv fn run_of(words: Words, theme: botbox.theme.Theme, look: botbox.theme.Text,
     let font = if words.code { ui.Font.sized(plain.effective_pt() * CODE_SCALE, ui.FACE_MONO) }
         else if words.slanted && !words.strong { ui.Font.sized(plain.effective_pt(), FACE_SLANTED) }
         else { plain }
-    let color: Ink = if words.link.is_some() { .Link } else if words.code { .Code } else if words.strong { .Strong } else { ink }
+    let color: Ink = if words.named is .Some(character) { .Name(character) } else if words.link.is_some() { .Link } else if words.code { .Code } else if words.strong { .Strong } else { ink }
     Run { text: words.text.clone(), font, ink: color, boxed: words.code, struck: words.struck, link: words.link.clone() }
 }
 

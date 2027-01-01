@@ -31,6 +31,11 @@ pub enum Piece {
     /// A price watch saw something new, and what comes next is about it. `why` is `limit` or `fall`, or
     /// nothing when prices stood out and the bot looks into them.
     Watch { name: str, count: str, why: str }
+    /// The bot gave a task to another one. `answer` is none while that one is at it, and `why` says how it
+    /// ended.
+    Asks { id: str, bot: str, name: str, task: str, why: str, answer: Option<str> }
+    /// Another bot asks for help here.
+    Asked { name: str, text: str }
     /// From here on the bot does not remember what was before.
     Fresh
 }
@@ -73,7 +78,11 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
             parts.push(Part { at, by, name, watch: watch.clone(), piece: .Bot { text: if watch == "" { text } else if is_no_find(text) { NOTHING_FOUND } else { laid_out(text) } } })
         }
         "routine" => parts.push(Part { at, piece: .Watch { name: text_at(value, "name"), count: text_at(value, "count"), why: text_at(value, "why") } })
-        "step" => if is_offer(text_at(value, "tool")) {
+        "ask" => parts.push(Part { at, piece: .Asks { id: text_at(value, "id"), bot: by, name, task: text, why: "", answer: .None } })
+        "helper" => take_help(mut parts, text_at(value, "id"), text_at(value, "why"), text)
+        "asked" => parts.push(Part { at, piece: .Asked { name: text_at(value, "name"), text } })
+        // The line above says the same.
+        "step" => if text_at(value, "tool") == ASK_TOOL { } else if is_offer(text_at(value, "tool")) {
             if offer_in(text_at(value, "tool"), text_at(value, "about"), text_at(value, "id")) is .Some(offer) { parts.push(Part { at, piece: .Offers { id: text_at(value, "id"), offer: offer.clone() } }) }
         } else {
             let deed = Deed { id: text_at(value, "id"), tool: deed_tool(text_at(value, "tool"), text_at(value, "about")), about: about_deed(text_at(value, "tool"), text_at(value, "about")), answer: .None, wrong: false }
@@ -105,10 +114,30 @@ priv fn add_line(mut parts: Vec<Part>, value: std.json.Value) {
 /// Marks what is done with this end: a price watch, or the first message that waits.
 priv fn settle(mut parts: Vec<Part>, end: std.json.Value) {
     for at in 0..parts.len() { if parts[at].piece is .Watch { .. } { parts[at].over = true } }
-    if text_at(end, "of") == OF_ROUTINE { return }
-    let open = [at for at in 0..parts.len() if parts[at].piece is .Person { .. } && !parts[at].over]
-    let done = if text_at(end, "why") == WHY_STOPPED { open.len() - std.num.min(open.len(), waiting_in(end)) } else if text_at(end, "text") == LOST_ANSWER { open.len() } else { std.num.min(open.len(), 1) }
+    if text_at(end, "of") == OF_ROUTINE || text_at(end, "of") == OF_HELPER { return }
+    let open = [at for at in 0..parts.len() if parts[at].piece is .Person { .. } | .Asked { .. } && !parts[at].over]
+    let done = if text_at(end, "why") == WHY_STOPPED { open.len() - std.num.min(open.len(), waiting_in(end)) } else if is_lost(end) { open.len() } else { std.num.min(open.len(), 1) }
     for at in open[0..done] { parts[at].over = true }
+}
+
+/// The machine went off, and with it all that waited.
+priv fn is_lost(end: std.json.Value) -> bool { text_at(end, "why") == WHY_BROKEN && text_at(end, "text") == LOST_ANSWER }
+
+/// The engine's name of the tool that gives a task to another bot.
+priv const ASK_TOOL: str = "ask_bot"
+
+/// The answer of a helper belongs to the task that it got.
+priv fn take_help(mut parts: Vec<Part>, ask: str, how: str, text: str) {
+    for at in 0..parts.len() {
+        if parts[at].piece is .Asks { id, bot, name, task, answer: .None, .. } && id == ask { parts[at].piece = .Asks { id: id.clone(), bot: bot.clone(), name: name.clone(), task: task.clone(), why: how.clone(), answer: .Some(text.clone()) } }
+    }
+}
+
+/// The names of the bots whose answers are not here yet.
+pub fn helpers_of(parts: Vec<Part>) -> Vec<str> {
+    let names: Vec<str> = []
+    for part in parts { if part.piece is .Asks { name, answer: .None, .. } && !names.contains(name) { names.push(name.clone()) } }
+    names
 }
 
 /// How many messages still wait after a stop. An older engine drops them all and says nothing of it.

@@ -45,6 +45,7 @@ fn draw(app: App, mut v: ui.View<Msg>) {
         }
         if app.deleting {
             if app.group() is .Some(group) { draw_question("delete", about("Delete \"${botbox.bots.plain(group.name)}\"?", DELETE_GROUP_HELP), DELETE_GROUP, .Delete, kit, mut v) }
+            else if app.side_chat() is .Some(side) { draw_question("delete", about("Delete \"${title_words(side)}\"?", DELETE_CHAT_HELP), DELETE_CHAT, .Delete, kit, mut v) }
             else if app.bot() is .Some(bot) { draw_question("delete", about("Delete \"${bot.name}\"?", DELETE_HELP), DELETE, .Delete, kit, mut v) }
         }
         if app.dropping is .Some(name) {

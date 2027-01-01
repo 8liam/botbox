@@ -1,0 +1,298 @@
+// A bot that helps another one. The person names it with an `@` in the talk with the first one, and that
+// one gives it a task. The task becomes a side chat of the helper, and its answer goes back as a message.
+// So nobody holds a machine while it waits. All that has happened is in the files of the two talks: a line
+// `ask` where the task was given, the end of the side chat, and a line `helper` where the answer came in.
+namespace botbox.bots
+
+/// A task that a bot has given to another one.
+@derive(Eq, Show)
+struct Ask {
+    id: str
+    /// The helper, and what it was called.
+    bot: str
+    name: str
+    task: str
+    /// Milliseconds since 1970.
+    at: i64
+    /// The message of the person that it is about, and all of its text.
+    root: str = ""
+    message: str = ""
+    /// What the helper gets to read of it: the engine has taken out what the person keeps secret.
+    words: str = ""
+}
+
+/// What a talk says about help.
+@derive(Eq, Show)
+struct Helping {
+    /// Tasks without an answer.
+    open: Vec<Ask> = []
+    /// For each task ever given, the message that it was about.
+    roots: Vec<str> = []
+}
+
+/// What the keeper remembers of a talk that may wait for help.
+priv struct KnownTalk {
+    talk: str
+    size: u64
+    helping: Helping
+}
+
+/// The answers to all tasks that were given for one message.
+priv struct Helped {
+    talk: str
+    answers: Vec<(Ask, TurnEnd)>
+    /// How many tasks that message has led to.
+    given: u64
+}
+
+/// A bot that the person has brought in.
+@derive(Eq, Show)
+struct Helper {
+    bot: str
+    name: str
+    job: str
+}
+
+/// The longest ID of a task, so that it fits into the name of a side chat.
+priv const LONGEST_ASK: u64 = 20
+
+/// How the message with the answers is called: this, and the ID of the first task.
+priv const HELPED_START: str = "helped-"
+
+fn helping_in(talk: str) -> Helping {
+    let helping = Helping {}
+    let said: Vec<(str, str)> = []
+    let asked: Vec<Ask> = []
+    for line in talk.lines() {
+        if !(line.contains("\"kind\":\"person\"") || line.contains("\"kind\":\"ask\"") || line.contains("\"kind\":\"helper\"")) { continue }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+        let .Some(value) = parsed else { continue }
+        let id = text_at(value, "id")
+        match text_at(value, "kind") {
+            "person" => said.push((id, text_at(value, "text")))
+            "ask" => if is_thread_name(id) && id.len() <= LONGEST_ASK && is_bot_id(text_at(value, "bot")) {
+                let time: Option<std.time.Timestamp> = try std.time.parse_rfc3339(text_at(value, "at"))
+                let ask = Ask { id, bot: text_at(value, "bot"), name: text_at(value, "name"), task: text_at(value, "text"), at: if time is .Some(known) { known.ns / 1_000_000 } else { 0 }, root: text_at(value, "for"), words: text_at(value, "words") }
+                // One that was given after the answers of others is about the same message as theirs.
+                let earlier = asked.find({ one => ask.root == "$HELPED_START${one.id}" })
+                if earlier is .Some(one) { ask = Ask { root: one.root.clone(), message: one.message.clone(), words: one.words.clone(), ..ask } }
+                else if said.find({ one => one.0 == ask.root }) is .Some(one) { ask.message = one.1.clone() }
+                asked.push(ask.clone())
+                helping.roots.push(ask.root.clone())
+                helping.open.push(ask)
+            }
+            "helper" => helping.open.retain({ ask => ask.id != id })
+            _ => {}
+        }
+    }
+    helping
+}
+
+/// The side chat in which `helper` does the task that `lead` gave it.
+pub fn talk_for(helper: str, ask: str, lead: str) -> str { talk_id(helper, "$ask${name_there(bot_of(lead))}") }
+
+/// How the helper says that the task is over: with its ID, or that its machine went off. None before that.
+fn end_of_ask(talk: str, ask: str) -> Option<TurnEnd> {
+    let answer = ""
+    for line in talk.lines() {
+        if !(line.contains("\"kind\":\"bot\"") || line.contains("\"kind\":\"end\"")) { continue }
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(line)
+        let .Some(value) = parsed else { continue }
+        match text_at(value, "kind") {
+            "bot" => if text_at(value, "text").trim() != "" { answer = text_at(value, "text") }
+            "end" => if text_at(value, "id") == ask || is_lost(value) { return .Some(TurnEnd { why: text_at(value, "why"), text: text_at(value, "text"), answer }) }
+            _ => {}
+        }
+    }
+    .None
+}
+
+/// What the bot that asked gets to read.
+fn answer_text_of(end: TurnEnd) -> str {
+    let answer = if end.answer.len() <= MOST_HELP_BYTES { end.answer.clone() } else { "${end.answer[..char_start(end.answer, MOST_HELP_BYTES)]}$NEWS_CUT" }
+    if end.why == WHY_DONE { return if answer == "" { SAID_NOTHING } else { answer } }
+    if answer == "" { end.text.clone() } else { "${end.text}\n\n$BEFORE_THAT $answer".trim().clone() }
+}
+
+/// The bots of this Mac that a message of the person names, except the one that it is for. No more than the
+/// engine takes.
+priv fn helpers_in(home: Home, lead: str, text: str) -> Vec<Helper> needs { std.sys.Fs } {
+    if !text.contains("@") { return [] }
+    let others: Vec<Member> = []
+    for id in names_in("${home.folder}/$BOTS_FOLDER") {
+        let name = word_in("${home.bot(id)}/$NAME_FILE")
+        if id != bot_of(lead) && is_bot_id(id) && name != "" && !is_there("${home.bot(id)}/$GONE_FILE") { others.push(Member { id: id.clone(), name }) }
+    }
+    let helpers: Vec<Helper> = []
+    for id in named_in(text, others) { for one in others { if one.id == id && helpers.len() < MOST_MEMBERS { helpers.push(Helper { bot: id.clone(), name: one.name.clone(), job: title_of(word_in("${home.bot(id)}/$JOB_FILE")) }) } } }
+    helpers
+}
+
+priv fn helpers_text(helpers: Vec<Helper>) -> str {
+    if helpers.is_empty() { return "" }
+    ",\"helpers\":[${std.text.join([("{\"bot\":${quote(one.bot)},\"name\":${quote(one.name)},\"job\":${quote(one.job)}}") for one in helpers], ",")}]"
+}
+
+/// An order for a message in one talk of a bot. `rest` is what the message is, with a comma in front.
+priv fn order_in(talk: str, id: str, rest: str) -> str { "{\"do\":\"say-in\",\"id\":${quote(id)},\"thread\":${quote(thread_of(talk))}$rest}" }
+
+/// The answers as a message to the bot that asked. It may ask the same ones again, but not for ever.
+priv fn helped_order(home: Home, helped: Helped) -> str needs { std.sys.Fs } {
+    let answers = [("{\"id\":${quote(ask.id)},\"bot\":${quote(ask.bot)},\"name\":${quote(ask.name)},\"why\":${quote(end.why)},\"text\":${quote(answer_text_of(end))}}") for (ask, end) in helped.answers]
+    let first = helped.answers[0].0
+    let helpers = if helped.given < MOST_ASKS { helpers_in(home, helped.talk, first.message) } else { [] }
+    order_in(helped.talk, "$HELPED_START${first.id}", ",\"helped\":[${std.text.join(answers, ",")}]${helpers_text(helpers)}")
+}
+
+/// Makes the side chat for a task. Done twice it is the same one.
+priv fn give_task(home: Home, lead: str, ask: Ask) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = home.talk(talk_for(ask.bot, ask.id, lead))
+    let name = word_in("${home.bot(bot_of(lead))}/$NAME_FILE")
+    std.sys.Fs.make_dir_all("$folder/$OUTBOX")?
+    std.sys.Fs.write_atomic("$folder/$FROM_FILE", "$lead\n$name\n")?
+    let said = if ask.words.len() <= MOST_HELP_BYTES { ask.words.clone() } else { "${ask.words[..char_start(ask.words, MOST_HELP_BYTES)]}$NEWS_CUT" }
+    std.sys.Fs.write_atomic("$folder/$OUTBOX/${ask.at}-${ask.id}$TASK_END", "{\"id\":${quote(ask.id)},\"name\":${quote(name)},\"task\":${quote(ask.task)},\"words\":${quote(said)}}\n")?
+    begin_thread(folder, ask.task)?
+}
+
+/// Deletes the oldest side chats that other bots began. One in which the person wrote stays.
+priv fn drop_old_help(home: Home, bot: str, needed: Vec<str>) needs { std.sys.Fs } {
+    let ended = [name.clone() for name in threads_in(home.bot(bot)) if is_there("${home.talk(talk_id(bot, name))}/$FROM_FILE") && !needed.contains(talk_id(bot, name))]
+    for name in ended[..ended.len().saturating_sub(MOST_HELP_THREADS)] {
+        let folder = home.talk(talk_id(bot, name))
+        if names_in("$folder/$OUTBOX").is_empty() && !word_in("$folder/$TALK_FILE").contains("\"kind\":\"person\"") { let _: Option<()> = try std.sys.Fs.write_atomic("$folder/$GONE_FILE", "") }
+    }
+}
+
+/// A task that was not taken yet ends here. The end is written first, so that it is never given again.
+priv fn end_task(folder: str, why: str, text: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    for name in names_in("$folder/$OUTBOX") {
+        if !name.ends_with(TASK_END) { continue }
+        let place = "$folder/$OUTBOX/$name"
+        let parsed: Option<std.json.Value> = try std.json.Value.parse(word_in(place))
+        let id = if parsed is .Some(task) { text_at(task, "id") } else { "" }
+        if end_of_ask(word_in("$folder/$TALK_FILE"), id) is .None { add_line_to("$folder/$TALK_FILE", "\"kind\":\"end\",\"id\":${quote(id)},\"why\":${quote(why)},\"text\":${quote(text)}")? }
+        if is_there(place) { std.sys.Fs.remove(place)? }
+    }
+}
+
+/// Writes a line to the end of a talk. The last one there can have been cut short.
+priv fn add_line_to(place: str, fields: str) needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(place, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, "\n{\"at\":${quote(std.time.format_rfc3339(std.sys.Clock.wall()))},$fields}\n")?
+}
+
+/// Reads the talks of a bot again that have grown.
+priv fn look_for_help(home: Home, mut one: Kept) needs { std.sys.Fs } {
+    let talks: Vec<KnownTalk> = []
+    for talk in talks_of(home, one.id) {
+        let place = "${home.talk(talk)}/$TALK_FILE"
+        let stat: Option<std.sys.Stat> = try std.sys.Fs.stat(place)
+        let size = if stat is .Some(found) { found.len } else { 0 }
+        let before = one.talks.find({ known => known.talk == talk && known.size == size })
+        talks.push(if before is .Some(known) { known.clone() } else { KnownTalk { talk: talk.clone(), size, helping: helping_in(tail_of(place, MOST_TALK_BYTES)) } })
+    }
+    one.talks = talks
+}
+
+/// Goes on with all help. Returns the side chats that somebody waits for.
+priv fn tend_help(home: Home, mut kept: Vec<Kept>, mut facts: Vec<Facts>, now: u64) -> Vec<str> needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+    let needed: Vec<str> = []
+    for at in 0..kept.len() {
+        kept[at].helped = []
+        if is_there("${home.bot(kept[at].id)}/$GONE_FILE") { continue }
+        look_for_help(home, mut kept[at])
+        for known in kept[at].talks.clone() {
+            // One whose files cannot be written waits for the next look.
+            let tended: Result<(), std.sys.IoError> = try tend_talk(home, at, known, mut kept, mut facts, mut needed, now)
+            if tended.is_err() { continue }
+        }
+    }
+    for at in 0..kept.len() { stop_orphan(home, kept[at]) }
+    needed
+}
+
+priv fn tend_talk(home: Home, at: u64, known: KnownTalk, mut kept: Vec<Kept>, mut facts: Vec<Facts>, mut needed: Vec<str>, now: u64) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } fails { std.sys.IoError } {
+    let folder = home.talk(known.talk)
+    let open = known.helping.open.clone()
+    if is_there("$folder/$STOP_FILE") {
+        for ask in open { stop_help(home, known.talk, ask)? }
+        std.sys.Fs.remove("$folder/$STOP_FILE")?
+        return
+    }
+    if open.is_empty() { return }
+    let answers: Vec<(Ask, TurnEnd)> = []
+    for ask in open {
+        let talk = talk_for(ask.bot, ask.id, known.talk)
+        needed.push(talk.clone())
+        let place = kept.find_index({ one => one.id == ask.bot && !is_there("${home.bot(one.id)}/$GONE_FILE") })
+        let .Some(helper) = place else {
+            answers.push((ask.clone(), TurnEnd { why: WHY_LEFT, text: HELPER_GONE }))
+            continue
+        }
+        let side = home.talk(talk)
+        if !is_there("$side/$TITLE_FILE") {
+            give_task(home, known.talk, ask)?
+            drop_old_help(home, ask.bot, needed)
+        }
+        if is_there("$side/$GONE_FILE") { answers.push((ask.clone(), TurnEnd { why: WHY_STOPPED, text: HELP_STOPPED })) }
+        else if end_of_ask(tail_of("$side/$TALK_FILE", MOST_TALK_BYTES), ask.id) is .Some(end) {
+            end_task(side, end.why, end.text)?
+            answers.push((ask.clone(), if end.why == WHY_STOPPED && end.text == "" { TurnEnd { text: HELP_STOPPED, ..end } } else { end.clone() }))
+        } else if !facts[helper].awake && facts[helper].held_back {
+            end_task(side, WHY_NO_START, if kept[helper].note == "" { NO_START } else { kept[helper].note.clone() })?
+        } else if !names_in("$side/$OUTBOX").is_empty() {
+            facts[helper].due = true
+            kept[helper].quiet_since = now
+        }
+    }
+    // Each message hears of its tasks when the last one is done, and does not wait for those of another.
+    let roots: Vec<str> = []
+    for ask in open { if !roots.contains(ask.root) { roots.push(ask.root.clone()) } }
+    for root in roots {
+        let mine = [one.clone() for one in answers if one.0.root == root]
+        if mine.len() < open.filter({ ask => ask.root == root }).len() { continue }
+        kept[at].helped.push(Helped { talk: known.talk.clone(), answers: mine, given: known.helping.roots.filter({ one => one == root }).len() })
+    }
+    if !kept[at].helped.is_empty() {
+        kept[at].quiet_since = now
+        facts[at].due = true
+    } else {
+        // It only waits, so it makes room at once when the other one needs a machine.
+        facts[at].idle_ns = std.num.max(facts[at].idle_ns, YIELD_AFTER_NS)
+    }
+}
+
+/// The person does not want this help any more. The bot that asked hears nothing of it.
+priv fn stop_help(home: Home, lead: str, ask: Ask) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } fails { std.sys.IoError } {
+    let talk = talk_for(ask.bot, ask.id, lead)
+    if is_there(home.talk(talk)) {
+        end_task(home.talk(talk), WHY_STOPPED, "")?
+        // Without an answer the bot is not there, and then nothing runs.
+        let _ = give_order(home.bot(ask.bot), "{\"do\":\"stop\",\"room\":${quote(room_of(thread_of(talk)))}}")
+    }
+    add_line_to("${home.talk(lead)}/$TALK_FILE", "\"kind\":\"helper\",\"id\":${quote(ask.id)},\"bot\":${quote(ask.bot)},\"name\":${quote(ask.name)},\"why\":\"$WHY_STOPPED\",\"text\":\"\",\"told\":\"no\"")?
+}
+
+/// Ends a task whose talk was deleted. Nobody waits for the answer.
+priv fn stop_orphan(home: Home, one: Kept) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+    for known in one.talks {
+        let folder = home.talk(known.talk)
+        let waits = names_in("$folder/$OUTBOX").any({ name => name.ends_with(TASK_END) })
+        if !waits && (one.room == "" || one.room != room_of(thread_of(known.talk))) { continue }
+        let lead = lead_of(folder).0
+        if lead == "" || is_there(home.talk(lead)) && !is_there("${home.talk(lead)}/$GONE_FILE") && !is_there("${home.bot(bot_of(lead))}/$GONE_FILE") { continue }
+        let _: Option<()> = try end_task(folder, WHY_STOPPED, "")
+        // The person can go on in it.
+        if !word_in("$folder/$TALK_FILE").contains("\"kind\":\"end\"") { let _ = give_order(home.bot(one.id), "{\"do\":\"stop\",\"room\":${quote(one.room)}}") }
+    }
+}
+
+/// The talk that asked for this side chat, and what its bot was called then. Empty when it was the person.
+priv fn lead_of(folder: str) -> (str, str) needs { std.sys.Fs } {
+    let lines = word_in("$folder/$FROM_FILE").split("\n")
+    let lead = lines[0].trim().clone()
+    if !is_talk_id(lead) { return ("", "") }
+    (lead, if lines.len() > 1 { lines[1].trim().clone() } else { "" })
+}

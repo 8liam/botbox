@@ -36,6 +36,12 @@ test "an @ names a member, and the longest name wins" {
     assert named_in("@Wick\u{2019}s lamp", crew()) == ["w"]
     for none in ["Wick", "@Wicket", "mail me@wick.example", "@ Wick", "@", ""] { assert named_in(none, crew()) == [] }
     assert named_in("@", [Member { id: "x", name: "" }]) == []
+    // The sign and the name, in the text as it was written, where a small letter can be shorter.
+    for (text, name) in [("ask @WICK Lee, now", "@WICK Lee"), ("\u{130} @Wick", "@Wick"), ("a@b.c @F\u{e4}hrmann!", "@F\u{e4}hrmann")] {
+        let found = mentions_in(text, crew())
+        assert found.len() == 1 && text[found[0].start..found[0].end] == name
+    }
+    assert mentions_in("@Wick and @wick", crew()) == [Mentioned { id: "w", start: 0, end: 5 }, Mentioned { id: "w", start: 10, end: 15 }]
     // The first word is enough, unless two begin with it.
     let long = [Member { id: "k", name: "Karl \"K\" \u{1f600}" }, Member { id: "a", name: "Old Ferry" }, Member { id: "b", name: "Old Pier" }]
     assert named_in("@karl takes one, @Old the other, @Old Pier both", long.to_vec()) == ["k", "b"]

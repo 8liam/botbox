@@ -1,0 +1,97 @@
+// Side chats of a bot: beside its main talk it can have others, each for one thing. They share its machine
+// and its notes, and none of them knows what is said in another one. Each is a folder with the same files
+// as the folder of the bot has for the main talk.
+namespace botbox.bots
+
+/// What the window knows about a side chat.
+@derive(Eq, Show, std.Json)
+pub struct Thread {
+    /// The ID of the bot, a dot and the name of the folder.
+    pub id: str
+    /// The first line of what it began with.
+    pub title: str
+    /// The talk of the bot that asked for help here, and what that one was called. Empty when the person
+    /// began it.
+    pub from: str = ""
+    pub from_name: str = ""
+    pub unsent: Vec<str> = []
+    /// As those of a bot.
+    pub last: str = ""
+    pub last_by: Speaker = .Nobody
+    pub last_at: i64 = 0
+    pub read_at: i64 = 0
+    /// Bots that help here now.
+    pub helpers: Vec<str> = []
+}
+
+/// Between the ID of a bot and the name of a side chat. Neither has it.
+priv const THREAD_SIGN: str = "."
+priv const LONGEST_THREAD: u64 = 32
+priv const MOST_TITLE_BYTES: u64 = 120
+
+/// The bot that a talk is with.
+pub fn bot_of(talk: str) -> str { talk.split(THREAD_SIGN)[0].clone() }
+
+/// The name of the side chat. Empty for the main talk.
+pub fn thread_of(talk: str) -> str {
+    let parts = talk.split(THREAD_SIGN)
+    if parts.len() == 2 { parts[1].clone() } else { "" }
+}
+
+pub fn talk_id(bot: str, thread: str) -> str { if thread == "" { bot.clone() } else { "$bot$THREAD_SIGN$thread" } }
+
+/// The name becomes a path.
+fn is_thread_name(name: str) -> bool {
+    for letter in name.chars() { if !(letter >= 'a' && letter <= 'z' || letter >= '0' && letter <= '9') { return false } }
+    name != "" && name.len() <= LONGEST_THREAD
+}
+
+/// What the engine calls a side chat while it works in it. Empty for the main talk.
+pub fn room_of(thread: str) -> str { if thread == "" { "" } else { "$THREADS_FOLDER/$thread" } }
+
+/// The folder with the files of a talk of a bot.
+fn Home.talk(home: Home, talk: str) -> str { if thread_of(talk) == "" { home.bot(talk) } else { "${home.bot(bot_of(talk))}/${room_of(thread_of(talk))}" } }
+
+/// The names of the side chats in the folder of a bot. The title is written last, so one without it is
+/// not whole yet.
+priv fn threads_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [name.clone() for name in names_in("$folder/$THREADS_FOLDER") if is_thread_name(name) && is_there("$folder/$THREADS_FOLDER/$name/$TITLE_FILE")] }
+
+/// All talks of a bot, the main one first. Without those that the person deletes.
+priv fn talks_of(home: Home, bot: str) -> Vec<str> needs { std.sys.Fs } {
+    let talks = [bot.clone()].to_vec()
+    for name in threads_in(home.bot(bot)) { if !is_there("${home.talk(talk_id(bot, name))}/$GONE_FILE") { talks.push(talk_id(bot, name)) } }
+    talks
+}
+
+/// The first line of a text, not too long.
+pub fn title_of(text: str) -> str {
+    let line = first_line(text)
+    if line.len() > MOST_TITLE_BYTES { "${line[..char_start(line, MOST_TITLE_BYTES)].trim_end()}..." } else { line }
+}
+
+/// Writes the title of a new side chat, which makes it one.
+priv fn begin_thread(folder: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_there("$folder/$TITLE_FILE") { std.sys.Fs.write_atomic("$folder/$TITLE_FILE", "${title_of(text)}\n")? }
+}
+
+/// Deletes a side chat that the person does not want any more, unless the bot is still in the middle of it.
+priv fn drop_threads(home: Home, bot: str, at_work: str, facts: Facts, needed: Vec<str>) needs { std.sys.Fs, std.sys.Net, std.sys.Unix, std.sys.Clock } {
+    for name in threads_in(home.bot(bot)) {
+        let talk = talk_id(bot, name)
+        if !is_there("${home.talk(talk)}/$GONE_FILE") || facts.awake && !facts.ready { continue }
+        if facts.awake {
+            let _ = give_order(home.bot(bot), "{\"do\":\"stop\",\"room\":${quote(room_of(name))}}")
+            if at_work == room_of(name) { continue }
+        }
+        // The bot that asked for it hears of that first.
+        if needed.contains(talk) { continue }
+        let _: Option<()> = try discard("${home.bot(bot)}/$THREADS_FOLDER", name)
+    }
+}
+
+/// When something was last said to the bot or by it, also in a side chat of the person.
+pub fn Bot.busy_at(bot: Bot) -> i64 {
+    let last = bot.last_at
+    for thread in bot.threads { if thread.from == "" { last = std.num.max(last, thread.last_at) } }
+    last
+}

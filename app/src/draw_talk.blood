@@ -20,7 +20,7 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
                 v.spacer("unread", .Fixed(wide), .Fill)
             } else if app.rows.is_empty() {
                 v.col("empty", ui.Box { w: .Fixed(wide), h: .Fill, pad: ui.Insets { left: layout.chat_x, top: 0.0, right: layout.paper_w - layout.chat_x - layout.chat_w, bottom: 0.0 } }) { mut v =>
-                    botbox.widgets.empty_state(mut v, kit, "words", .Bot, EMPTY_TITLE, if group is .Some(_) { GROUP_EMPTY_DETAIL } else { EMPTY_DETAIL }, { mut v => v.spacer("none", .Fixed(0.0), .Fixed(0.0)) })
+                    botbox.widgets.empty_state(mut v, kit, "words", .Bot, if app.thread == "" { EMPTY_TITLE } else { NEW_CHAT }, if group is .Some(_) { GROUP_EMPTY_DETAIL } else if app.thread != "" { SIDE_EMPTY_DETAIL } else { EMPTY_DETAIL }, { mut v => v.spacer("none", .Fixed(0.0), .Fixed(0.0)) })
                 }
             } else {
                 botbox.widgets.lane(mut v, "rows", app.lane) { at, mut v =>
@@ -51,8 +51,8 @@ fn draw_talk(app: App, layout: Layout, mut v: ui.View<Msg>) {
         else if bot is .Some(one) { draw_box(app, one.name, app.can_stop(), .Some(one.model.clone()), layout, mut v) }
     }
     draw_find(app, layout, mut v)
+    draw_mentions(app, layout, mut v)
     if group is .Some(one) {
-        if app.old == "" { draw_mentions(app, layout, mut v) }
         if layout.side_w > 0.0 { draw_members(app, one, layout, mut v) }
     } else if bot is .Some(one) {
         if layout.side_w > 0.0 { draw_side(app, one, layout, mut v) }
@@ -81,12 +81,27 @@ priv fn draw_bar(app: App, bot: botbox.bots.Bot, layout: Layout, mut v: ui.View<
     draw_top(layout, mut v) { mut v =>
         botbox.icons.character(mut v, "sign", kit.cast, app.look_of(bot.id), bot.now.phase.is_awake() || bot.asks(), CHARACTER)
         let room = layout.paper_w - BAR_PAD - CHARACTER - BAR_GAP - if app.finding is .Some(_) { botbox.widgets.find_room(layout.paper_w) } else { BAR_BUTTONS }
-        botbox.widgets.line(mut v, kit, "name", bot.name, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, NAME_MIN) })
+        let title = if app.side_chat() is .Some(side) { title_words(side) } else if app.thread != "" { NEW_CHAT } else { "" }
+        let named = v.measure_text(bot.name, kit.theme.font(.Body, .Semibold))
+        if title == "" { botbox.widgets.line(mut v, kit, "name", bot.name, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(room, NAME_MIN) }) } else {
+            // The name leads back to the main chat.
+            let ink = if v.hover_within(v.scope_id().child("main-chat")) { kit.colors().ink } else { kit.colors().dim }
+            let ring = botbox.widgets.ring(mut v, v.scope_id().child("main-chat"))
+            v.row("main-chat", ui.Box { style: ring, w: .Hug, h: .Hug, align: .Center }) { mut v =>
+                v.on_click(.Open { id: bot.id.clone() })
+                botbox.widgets.line(mut v, kit, "name", bot.name, botbox.widgets.Line { weight: .Semibold, color: ink, max_w: std.num.max<f32>(room / 2.0, NAME_MIN) })
+            }
+            v.describe(0, "${bot.name}, $MAIN_CHAT")
+            botbox.icons.icon(mut v, "in", .ChevronRight, botbox.theme.ICON_SMALL, kit.colors().dim)
+            let left = room - std.num.min(named, std.num.max<f32>(room / 2.0, NAME_MIN)) - botbox.theme.ICON_SMALL - 2.0 * BAR_GAP
+            botbox.widgets.line(mut v, kit, "title", title, botbox.widgets.Line { weight: .Semibold, color: kit.colors().ink, max_w: std.num.max<f32>(left, NAME_MIN) })
+        }
         v.spacer("space", .Fill, .Fixed(0.0))
-        if app.old == "" && !app.seen.parts.is_empty() { botbox.widgets.icon_button(mut v, kit, "clear", botbox.widgets.IconButton { icon: .RotateCcw, tip: .BelowEnd }, CLEAR, .AskClear) }
+        if bot.now.phase != .Making && !app.is_fresh { botbox.widgets.icon_button(mut v, kit, "new-chat", botbox.widgets.IconButton { icon: .Plus, tip: .BelowEnd }, NEW_CHAT, .NewChat { bot: bot.id.clone() }) }
+        if app.old == "" && app.thread == "" && !app.seen.parts.is_empty() { botbox.widgets.icon_button(mut v, kit, "clear", botbox.widgets.IconButton { icon: .RotateCcw, tip: .BelowEnd }, CLEAR, .AskClear) }
         if bot.now.phase is .Ready | .Working { botbox.widgets.icon_button(mut v, kit, "rest", botbox.widgets.IconButton { icon: .Moon, tip: .BelowEnd }, REST_NOW, .Rest) }
         botbox.widgets.icon_button(mut v, kit, "edit", botbox.widgets.IconButton { icon: .Pencil, tip: .BelowEnd, disabled: !app.can_edit() }, EDIT, .Edit)
-        if bot.now.phase != .Making { botbox.widgets.icon_button(mut v, kit, "delete", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, DELETE, .AskDelete) }
+        if bot.now.phase != .Making && !app.is_fresh { botbox.widgets.icon_button(mut v, kit, "delete", botbox.widgets.IconButton { icon: .Trash, tip: .BelowEnd }, if app.thread == "" { DELETE } else { DELETE_CHAT }, .AskDelete) }
         if !app.control { draw_side_button(app, HIDE_SIDE, SHOW_SIDE, mut v) }
     }
 }
@@ -113,7 +128,7 @@ priv fn draw_box(app: App, name: str, working: bool, model: Option<str>, layout:
     })
     v.col("box", ui.Box { style, w: .Fixed(layout.box_w), h: .Fixed(layout.box_h) }) { mut v =>
         v.col("text", ui.Box { h: .Hug, pad: ui.Insets { left: BOX_PAD_X, top: BOX_PAD_TOP, right: BOX_PAD_X, bottom: BOX_GAP } }) { mut v =>
-            botbox.input.input_view(mut v, "input", app.text, botbox.widgets.input_look(kit, .Prose), "$MESSAGE $name", .Submits) { move heard => .Text { heard } }
+            botbox.input.input_view(mut v, "input", app.text, botbox.input.Look { tints: app.tints(), ..botbox.widgets.input_look(kit, .Prose) }, if app.group() is .Some(_) || app.others_here().is_empty() { "$MESSAGE $name" } else { "$MESSAGE $name $OR_ANOTHER" }, .Submits) { move heard => .Text { heard } }
         }
         v.row("under", ui.Box { h: .Fixed(BOX_BAR), align: .Center, gap: botbox.theme.GAP_2, pad: ui.Insets { left: BOX_PAD_X, top: 0.0, right: BOX_BAR_PAD, bottom: 0.0 } }) { mut v =>
             v.on_click(.WriteOn)
@@ -204,6 +219,11 @@ priv fn draw_row(app: App, laid: Laid, width: f32, mut v: ui.View<Msg>) {
             }
             .Waits(_) => draw_ended(kit, "waits", laid.pages[0], width, mut v)
             .Watch { .. } => draw_ended(kit, "watch", laid.pages[0], width, mut v)
+            .Asks { bot, name, id, why, answer, .. } => draw_help(app, Help { talk: botbox.bots.talk_for(bot, id, app.talk()), bot: bot.clone(), name: name.clone(), why: why.clone(), is_over: answer is .Some(_), has_answer: (answer ?? "") != "", index }, laid, mut v)
+            .Asked { name, .. } => v.col("asked", ui.Box { h: .Hug }) { mut v =>
+                v.row("who", ui.Box { h: .Fixed(DEED), justify: .End, align: .Center }) { mut v => botbox.widgets.line(mut v, kit, "words", "${botbox.bots.plain(name)} asks", botbox.widgets.Line { text: .Small, color: kit.colors().dim }) }
+                draw_person(laid.pages[0], "", kit, mut v)
+            }
             .Fresh => v.row("fresh", ui.Box { h: .Fixed(FORGOT_ROW), gap: botbox.theme.GAP_3, align: .Center }) { mut v =>
                 botbox.widgets.divider(mut v, kit, "before")
                 botbox.widgets.line(mut v, kit, "words", FORGOT, botbox.widgets.Line { text: .Small, color: kit.colors().dim })
@@ -396,7 +416,7 @@ priv fn draw_doing(app: App, phase: botbox.bots.Phase, since: i64, ahead: u64, n
     let kit = app.kit
     let colors = kit.colors()
     let group: Option<botbox.bots.Group> = if app.bot() is .Some(bot) { app.group_at_work(bot.id) } else { .None }
-    let words = if name != "" { "${doing_words(phase, name)}${if phase == .Waiting { line_words(since, ahead, app.wall_ns) } else { "" }}" } else if phase == .Working && group is .Some(one) { "At work in \"${botbox.bots.plain(one.name)}\"" } else { match phase {
+    let words = if name != "" { "${doing_words(phase, name)}${if phase == .Waiting { line_words(since, ahead, app.wall_ns) } else { "" }}" } else if phase == .Working && group is .Some(one) { "At work in \"${botbox.bots.plain(one.name)}\"" } else if phase == .Working && !app.is_working() { app.elsewhere_words() } else { match phase {
         .Making => MAKING
         .Waiting => "$WAITING${line_words(since, ahead, app.wall_ns)}"
         .Starting => STARTING

@@ -20,17 +20,20 @@ fn App.choices_at(app: App, x: f32, y: f32) -> Vec<Choice> {
     choices
 }
 
-/// What can be done with a bot or a group in the list. It opens first, so that the person sees what is meant.
+/// What can be done with a bot, a side chat or a group in the list. It opens first, so that the person sees what is meant.
 fn App.choices_for(app: App, id: str) -> Vec<Choice> {
+    if app.side_chat_named(id) is .Some(_) { return [Choice { title: DELETE_CHAT, does: [.Open { id: id.clone() }, .AskDelete] }] }
     let is_group = app.seen.groups.any({ group => group.id == id })
     if !is_group && !app.seen.bots.any({ bot => bot.id == id && bot.now.phase != .Making }) { return [] }
     let open: Msg = .Open { id: id.clone() }
-    [
+    let choices: Vec<Choice> = if is_group { [] } else { [Choice { title: NEW_CHAT, does: [.NewChat { bot: id.clone() }] }] }
+    choices.append_cloned([
         Choice { title: if is_group { EDIT_GROUP } else { EDIT }, does: [open.clone(), .Edit] }
         Choice { title: CLEAR, does: [open.clone(), .AskClear] }
         Choice {}
         Choice { title: if is_group { DELETE_GROUP } else { DELETE }, does: [open, .AskDelete] }
-    ]
+    ])
+    choices
 }
 
 /// Takes a click with the right button on a text field, and puts the menu for it there.

@@ -11,6 +11,16 @@ pub struct Words {
     pub code: bool = false
     /// Where a click leads.
     pub link: Option<str> = .None
+    /// The character of the bot that the text names.
+    pub named: Option<u64> = .None
+}
+
+/// A part of a text that names a bot, and the character of that bot.
+@derive(Copy, Eq, Show)
+pub struct Tag {
+    pub start: u64
+    pub end: u64
+    pub look: u64
 }
 
 @derive(Copy, Eq, Show)
@@ -44,6 +54,40 @@ pub enum Block {
     Item { marker: Marker, first: bool }
     ItemEnd
     ListEnd
+}
+
+/// The block with the names of bots as words of their own. `tags` finds them in a text, in its order.
+fn with_tags(block: Block, tags: |str| -> Vec<Tag>) -> Block {
+    match block {
+        .Heading { level, words } => .Heading { level, words: tagged(words, tags) }
+        .Paragraph { words, tight } => .Paragraph { words: tagged(words, tags), tight }
+        .Table { sides, rows } => .Table { sides: sides.clone(), rows: [[tagged(cell, tags) for cell in row] for row in rows] }
+        .Named { rows } => .Named { rows: [(tagged(row.0, tags), tagged(row.1, tags)) for row in rows] }
+        _ => block.clone()
+    }
+}
+
+/// Code and links stay as they are.
+priv fn tagged(words: Vec<Words>, tags: |str| -> Vec<Tag>) -> Vec<Words> {
+    let all: Vec<Words> = []
+    for word in words {
+        let at: u64 = 0
+        if !word.code && word.link.is_none() && word.text.contains("@") {
+            for tag in tags(word.text) {
+                if tag.start > at { all.push(Words { text: word.text[at..tag.start].clone(), ..word.clone() }) }
+                all.push(Words { text: word.text[tag.start..tag.end].clone(), named: .Some(tag.look), ..word.clone() })
+                at = tag.end
+            }
+        }
+        if at == 0 { all.push(word.clone()) } else if at < word.text.len() { all.push(Words { text: word.text[at..].clone(), ..word.clone() }) }
+    }
+    all
+}
+
+/// Whether the words are bold from end to end and nothing else. A name among them changes nothing.
+fn is_bold_line(words: Vec<Words>) -> bool {
+    (words.len() == 1 || words.any({ word => word.named.is_some() }))
+        && words.all({ word => word.strong && !word.code && word.link.is_none() && word.slanted == words[0].slanted && word.struck == words[0].struck })
 }
 
 pub fn blocks_of(markdown: str) -> Vec<Block> {
