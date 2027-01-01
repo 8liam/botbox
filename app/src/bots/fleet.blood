@@ -68,6 +68,8 @@ struct Slot {
     paired: bool = false
     /// The code that the person has typed for it and that nobody has tried yet.
     code: str = ""
+    /// Why the last one did not pair the two.
+    refused: str = ""
 }
 
 /// Something that the window has to hear once.
@@ -183,10 +185,10 @@ fn Fleet.whole(mut fleet: Fleet, wish: Wish) -> Option<Seen> {
     for slot in fleet.slots {
         let .Some(peer) = slot.peer else { continue }
         let .Some(there) = slot.look else {
-            look.devices.push(Device { id: peer.id.clone(), name: peer.name.clone(), contact: slot.contact, paired: slot.paired })
+            look.devices.push(Device { id: peer.id.clone(), name: peer.name.clone(), contact: slot.contact, paired: slot.paired, refused: slot.refused.clone() })
             continue
         }
-        look.devices.push(Device { id: peer.id.clone(), name: peer.name.clone(), contact: slot.contact, paired: slot.paired, setup: there.setup.clone(), services: there.services.clone(), signed_out: there.signed_out.clone() })
+        look.devices.push(Device { id: peer.id.clone(), name: peer.name.clone(), contact: slot.contact, paired: slot.paired, refused: slot.refused.clone(), setup: there.setup.clone(), services: there.services.clone(), signed_out: there.signed_out.clone() })
         for bot in there.bots { look.bots.push(slot.bot_now(bot)) }
         for group in there.groups { look.groups.push(slot.group_now(group)) }
         // A new one stands in the list before its Mac has made it.
@@ -290,7 +292,14 @@ priv fn about_pairs(home: Home, order: Order, fleet: std.sync.Mutex<Fleet>) need
             drop_code(home)
             std.sync.Mutex.with(fleet) { mut all => all.code = .None }
         }
-        .Pair { device, code } => std.sync.Mutex.with(fleet) { mut all => for at in 0..all.slots.len() { if all.slots[at].peer is .Some(peer) && peer.id == device { all.slots[at].code = code.clone() } } }
+        .Pair { device, code } => std.sync.Mutex.with(fleet) { mut all =>
+            for at in 0..all.slots.len() {
+                if all.slots[at].peer is .Some(peer) && peer.id == device {
+                    all.slots[at].code = code.clone()
+                    all.slots[at].refused = ""
+                }
+            }
+        }
         .Unpair(device) => {
             let gone = forget_device(home, device)
             std.sync.Mutex.with(fleet) { mut all =>
@@ -505,11 +514,8 @@ priv fn stay_with(home: Home, link: LinkPlace, session: str, at: u64, fleet: std
         if peer is .Some(mac) && code != "" {
             set_contact(at, visit, .Pairing, fleet, wish, seen)
             let came = if mac.online && me != "" { pair_with(home, link, me, mac, code) } else { Paired.Silent }
+            std.sync.Mutex.with(fleet) { mut all => if all.is_there(at, visit) { all.slots[at].refused = came.words(mac.name) } }
             set_contact(at, visit, if came == .Yes { .Calling } else { .NotPaired }, fleet, wish, seen)
-            if came != .Yes {
-                std.sync.Mutex.with(fleet) { mut all => all.news.push(News { trouble: came.words(mac.name) }) }
-                show_all(fleet, wish, seen)
-            }
             next = 0
         }
         // The other Mac may have done the pairing. Then the link has written the secret down.

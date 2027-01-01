@@ -203,6 +203,8 @@ struct App {
     /// The Mac whose code the person types now, or empty.
     pairing: str = ""
     code: botbox.input.Field
+    /// What stood in the field when it was sent last.
+    tried: str = ""
     /// The Mac that the person is asked about before it is forgotten, or empty.
     unpairing: str = ""
     /// The price watch that the person is asked about before it ends, or empty.
